@@ -1,0 +1,14 @@
+//! Player and stage gameplay translation.
+//!
+//! `player.rs` mirrors `Player.hpp` / `Player.cpp` (movement, shooting,
+//! bombs and collision handling); `stage.rs` mirrors `Stage.hpp` /
+//! `Stage.cpp` (the STD stage-data interpreter). Managers that are not
+//! ported yet live in [`shims`], with every placeholder marked `TODO(port)`.
+
+pub mod player;
+pub mod shims;
+pub mod stage;
+
+pub use player::*;
+pub use shims::*;
+pub use stage::*;

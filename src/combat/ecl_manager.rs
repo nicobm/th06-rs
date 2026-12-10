@@ -1,0 +1,2240 @@
+//! `EclManager.hpp` / `EclManager.cpp` — the ECL bytecode VM.
+//!
+//! The instruction stream is read with unaligned loads from the raw script
+//! bytes, exactly like the C++ casts to `EclRawInstr::args`. Control-flow
+//! `goto`s are expressed as labeled loop continues; every opcode keeps the
+//! original side effects, including the documented ZUN bugs.
+
+#![allow(non_snake_case)]
+
+use std::cell::{RefCell, UnsafeCell};
+use std::mem::size_of;
+use std::ptr::null_mut;
+
+use crate::compat::{D3DCOLOR, D3DXVECTOR3, FALSE, TRUE};
+use crate::core::{
+    file_system, reduce_angle, reduce_angle_add, sincosmul, with_rng, ZunResult, ZUN_HALF_PI,
+    ZUN_PI,
+};
+use crate::game::is_valid_script_id;
+
+use super::bullet::{self, effects_color, BULLET_CANCEL};
+use super::enemy::{
+    EclValueType, Enemy, EnemyDeathMode, EnemyInterpMode, EnemyMoveMode, EnemyPose,
+    ENEMY_ANM_SLOTS, MAX_ECL_STACK_DEPTH, MAX_ENEMY_SPELL_EFFECTS, NO_SUB,
+};
+use super::enemy_ecl_instr;
+use super::enemy_manager;
+use super::shims::*;
+
+// ---------------------------------------------------------------------------
+// ECL variable ids and opcodes
+// ---------------------------------------------------------------------------
+
+/// `enum EclVarId`
+#[repr(i32)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EclVarId {
+    I0 = -10001,
+    I1 = -10002,
+    I2 = -10003,
+    I3 = -10004,
+    F0 = -10005,
+    F1 = -10006,
+    F2 = -10007,
+    F3 = -10008,
+    Ic0 = -10009,
+    Ic1 = -10010,
+    Ic2 = -10011,
+    Ic3 = -10012,
+    Difficulty = -10013,
+    Rank = -10014,
+    SelfPosX = -10015,
+    SelfPosY = -10016,
+    SelfPosZ = -10017,
+    PlayerPosX = -10018,
+    PlayerPosY = -10019,
+    PlayerPosZ = -10020,
+    PlayerAngle = -10021,
+    EnemyTimer = -10022,
+    PlayerDistance = -10023,
+    EnemyLife = -10024,
+    PlayerShot = -10025,
+}
+
+#[must_use]
+pub const fn is_valid_sub_id(sub: i16) -> bool {
+    sub >= 0
+}
+pub const NO_SUB_ID: i16 = -1;
+
+/// `enum EclOpcode` (the 1.02h layout, including `MATH_LINE_ANGLE`,
+/// `LASER_TEST`/`LASER_CANCEL` and `SPELLCARD_FLAG_TIMEOUT`).
+#[repr(i32)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EclOpcode {
+    Nop = 0,
+    EnemyDelete = 1,
+    Jump = 2,
+    Loop = 3,
+    SetInt = 4,
+    SetFloat = 5,
+    SetIntRand = 6,
+    SetIntRandMin = 7,
+    SetFloatRand = 8,
+    SetFloatRandMin = 9,
+    SetVarSelfX = 10,
+    SetVarSelfY = 11,
+    SetVarSelfZ = 12,
+    MathIntAdd = 13,
+    MathIntSub = 14,
+    MathIntMul = 15,
+    MathIntDiv = 16,
+    MathIntMod = 17,
+    MathInc = 18,
+    MathDec = 19,
+    MathFloatAdd = 20,
+    MathFloatSub = 21,
+    MathFloatMul = 22,
+    MathFloatDiv = 23,
+    MathFloatMod = 24,
+    MathLineAngle = 25,
+    MathReduceAngle = 26,
+    CmpInt = 27,
+    CmpFloat = 28,
+    JumpLss = 29,
+    JumpLeq = 30,
+    JumpEqu = 31,
+    JumpGre = 32,
+    JumpGeq = 33,
+    JumpNeq = 34,
+    Call = 35,
+    Ret = 36,
+    CallLss = 37,
+    CallLeq = 38,
+    CallEqu = 39,
+    CallGre = 40,
+    CallGeq = 41,
+    CallNeq = 42,
+    MovePosition = 43,
+    MoveAxisSpeed = 44,
+    MoveVelocity = 45,
+    MoveAngularVelocity = 46,
+    MoveSpeed = 47,
+    MoveAcceleration = 48,
+    MoveRand = 49,
+    MoveRandInBounds = 50,
+    MoveTowardsPlayer = 51,
+    MoveVelocityInterpDecelerate = 52,
+    MoveVelocityInterpDecelerateFast = 53,
+    MoveVelocityInterpAccelerate = 54,
+    MoveVelocityInterpAccelerateFast = 55,
+    MovePositionInterpLinear = 56,
+    MovePositionInterpDecelerate = 57,
+    MovePositionInterpDecelerateFast = 58,
+    MovePositionInterpAccelerate = 59,
+    MovePositionInterpAccelerateFast = 60,
+    MoveAsInterpDecelerate = 61,
+    MoveAsInterpDecelerateFast = 62,
+    MoveAsInterpAccelerate = 63,
+    MoveAsInterpAccelerateFast = 64,
+    MoveBoundsSet = 65,
+    MoveBoundsDisable = 66,
+    BulletFanAimed = 67,
+    BulletFan = 68,
+    BulletCircleAimed = 69,
+    BulletCircle = 70,
+    BulletOffsetCircleAimed = 71,
+    BulletOffsetCircle = 72,
+    BulletRandomAngle = 73,
+    BulletRandomSpeed = 74,
+    BulletRandom = 75,
+    ShootInterval = 76,
+    ShootIntervalDelayed = 77,
+    ShootDisable = 78,
+    ShootEnable = 79,
+    ShootNow = 80,
+    ShootOffset = 81,
+    BulletEffects = 82,
+    BulletCancel = 83,
+    BulletSound = 84,
+    LaserCreate = 85,
+    LaserCreateAimed = 86,
+    LaserIndex = 87,
+    LaserRotate = 88,
+    LaserRotateFromPlayer = 89,
+    LaserOffset = 90,
+    LaserTest = 91,
+    LaserCancel = 92,
+    SpellcardStart = 93,
+    SpellcardEnd = 94,
+    EnemyCreate = 95,
+    EnemyKillAll = 96,
+    AnmSetMain = 97,
+    AnmSetPoses = 98,
+    AnmSetSlot = 99,
+    AnmDeathEffects = 100,
+    BossSet = 101,
+    SpellcardEffect = 102,
+    EnemySetHitbox = 103,
+    EnemyFlagCollision = 104,
+    EnemyFlagCanTakeDamage = 105,
+    EffectSound = 106,
+    EnemyFlagsDeath = 107,
+    DeathCallbackSub = 108,
+    EnemyInterruptSet = 109,
+    EnemyInterrupt = 110,
+    EnemyLifeSet = 111,
+    PhaseTimerSet = 112,
+    LifeCallbackThreshold = 113,
+    LifeCallbackSub = 114,
+    TimerCallbackThreshold = 115,
+    TimerCallbackSub = 116,
+    EnemyFlagInteractable = 117,
+    EffectParticle = 118,
+    DropItems = 119,
+    AnmFlagRotation = 120,
+    ExInsCall = 121,
+    ExInsRepeat = 122,
+    EclTimeAdd = 123,
+    DropItemId = 124,
+    StdUnpause = 125,
+    BossSetLifeCount = 126,
+    DebugWatch = 127,
+    AnmInterruptMain = 128,
+    AnmInterruptSlot = 129,
+    EnemyFlagDisableCallstack = 130,
+    BulletRankInfluence = 131,
+    EnemyFlagInvisible = 132,
+    PhaseAdvance = 133,
+    LaserClearAll = 134,
+    SpellcardFlagTimeout = 135,
+}
+
+impl EclOpcode {
+    #[must_use]
+    pub fn from_raw(raw: i32) -> Option<Self> {
+        use EclOpcode::*;
+        let ops = [
+            Nop,
+            EnemyDelete,
+            Jump,
+            Loop,
+            SetInt,
+            SetFloat,
+            SetIntRand,
+            SetIntRandMin,
+            SetFloatRand,
+            SetFloatRandMin,
+            SetVarSelfX,
+            SetVarSelfY,
+            SetVarSelfZ,
+            MathIntAdd,
+            MathIntSub,
+            MathIntMul,
+            MathIntDiv,
+            MathIntMod,
+            MathInc,
+            MathDec,
+            MathFloatAdd,
+            MathFloatSub,
+            MathFloatMul,
+            MathFloatDiv,
+            MathFloatMod,
+            MathLineAngle,
+            MathReduceAngle,
+            CmpInt,
+            CmpFloat,
+            JumpLss,
+            JumpLeq,
+            JumpEqu,
+            JumpGre,
+            JumpGeq,
+            JumpNeq,
+            Call,
+            Ret,
+            CallLss,
+            CallLeq,
+            CallEqu,
+            CallGre,
+            CallGeq,
+            CallNeq,
+            MovePosition,
+            MoveAxisSpeed,
+            MoveVelocity,
+            MoveAngularVelocity,
+            MoveSpeed,
+            MoveAcceleration,
+            MoveRand,
+            MoveRandInBounds,
+            MoveTowardsPlayer,
+            MoveVelocityInterpDecelerate,
+            MoveVelocityInterpDecelerateFast,
+            MoveVelocityInterpAccelerate,
+            MoveVelocityInterpAccelerateFast,
+            MovePositionInterpLinear,
+            MovePositionInterpDecelerate,
+            MovePositionInterpDecelerateFast,
+            MovePositionInterpAccelerate,
+            MovePositionInterpAccelerateFast,
+            MoveAsInterpDecelerate,
+            MoveAsInterpDecelerateFast,
+            MoveAsInterpAccelerate,
+            MoveAsInterpAccelerateFast,
+            MoveBoundsSet,
+            MoveBoundsDisable,
+            BulletFanAimed,
+            BulletFan,
+            BulletCircleAimed,
+            BulletCircle,
+            BulletOffsetCircleAimed,
+            BulletOffsetCircle,
+            BulletRandomAngle,
+            BulletRandomSpeed,
+            BulletRandom,
+            ShootInterval,
+            ShootIntervalDelayed,
+            ShootDisable,
+            ShootEnable,
+            ShootNow,
+            ShootOffset,
+            BulletEffects,
+            BulletCancel,
+            BulletSound,
+            LaserCreate,
+            LaserCreateAimed,
+            LaserIndex,
+            LaserRotate,
+            LaserRotateFromPlayer,
+            LaserOffset,
+            LaserTest,
+            LaserCancel,
+            SpellcardStart,
+            SpellcardEnd,
+            EnemyCreate,
+            EnemyKillAll,
+            AnmSetMain,
+            AnmSetPoses,
+            AnmSetSlot,
+            AnmDeathEffects,
+            BossSet,
+            SpellcardEffect,
+            EnemySetHitbox,
+            EnemyFlagCollision,
+            EnemyFlagCanTakeDamage,
+            EffectSound,
+            EnemyFlagsDeath,
+            DeathCallbackSub,
+            EnemyInterruptSet,
+            EnemyInterrupt,
+            EnemyLifeSet,
+            PhaseTimerSet,
+            LifeCallbackThreshold,
+            LifeCallbackSub,
+            TimerCallbackThreshold,
+            TimerCallbackSub,
+            EnemyFlagInteractable,
+            EffectParticle,
+            DropItems,
+            AnmFlagRotation,
+            ExInsCall,
+            ExInsRepeat,
+            EclTimeAdd,
+            DropItemId,
+            StdUnpause,
+            BossSetLifeCount,
+            DebugWatch,
+            AnmInterruptMain,
+            AnmInterruptSlot,
+            EnemyFlagDisableCallstack,
+            BulletRankInfluence,
+            EnemyFlagInvisible,
+            PhaseAdvance,
+            LaserClearAll,
+            SpellcardFlagTimeout,
+        ];
+        ops.get(raw as usize).copied()
+    }
+}
+
+/// `enum TimelineOpcode`
+#[repr(i32)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TimelineOpcode {
+    EnemyCreate = 0,
+    DummyCreate = 1,
+    EnemyCreateMirror = 2,
+    DummyCreateMirror = 3,
+    EnemyCreateRandom = 4,
+    DummyCreateRandom = 5,
+    EnemyCreateMirrorRandom = 6,
+    DummyCreateMirrorRandom = 7,
+    MsgRead = 8,
+    MsgWait = 9,
+    BossInterrupt = 10,
+    PlayerPower = 11,
+    BossWait = 12,
+}
+
+impl TimelineOpcode {
+    #[must_use]
+    pub fn from_raw(raw: i32) -> Option<Self> {
+        use TimelineOpcode::*;
+        let ops = [
+            EnemyCreate,
+            DummyCreate,
+            EnemyCreateMirror,
+            DummyCreateMirror,
+            EnemyCreateRandom,
+            DummyCreateRandom,
+            EnemyCreateMirrorRandom,
+            DummyCreateMirrorRandom,
+            MsgRead,
+            MsgWait,
+            BossInterrupt,
+            PlayerPower,
+            BossWait,
+        ];
+        ops.get(raw as usize).copied()
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Raw instruction structures
+// ---------------------------------------------------------------------------
+
+/// `struct TimelineEnemyCreateArgs` (0x14 bytes).
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct TimelineEnemyCreateArgs {
+    pub pos: D3DXVECTOR3,
+    pub sub_life: u16,
+    pub item_drop: u16,
+    pub score: u32,
+}
+
+/// `struct TimelineInstr` — a 8-byte header followed by `args[]`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct TimelineInstr {
+    pub time: i16,
+    pub arg0: i16,
+    pub op_code: i16,
+    pub size: i16,
+    pub args: [u8; 0],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct EclRawInstrAnmSetDeathArgs {
+    pub death_particle: i8,
+    pub death_spark_particle: i8,
+    pub unk_particle: i8,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct EclRawInstrBulletArgs {
+    pub sprite: i16,
+    pub color: i16,
+    pub count1: i32,
+    pub count2: i32,
+    pub speed1: f32,
+    pub speed2: f32,
+    pub angle1: f32,
+    pub angle2: f32,
+    pub flags: i32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct EclRawInstrLaserArgs {
+    pub sprite: i16,
+    pub color: i16,
+    pub angle: f32,
+    pub speed: f32,
+    pub start_offset: f32,
+    pub end_offset: f32,
+    pub max_length: f32,
+    pub max_width: f32,
+    pub start_time: i32,
+    pub duration: i32,
+    pub despawn_duration: i32,
+    pub hitbox_start_time: i32,
+    pub hitbox_end_delay: i32,
+    pub flags: i32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct EclRawInstrSpellcardEffectArgs {
+    pub color_id: i32,
+    pub direction: D3DXVECTOR3,
+    pub radius: f32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct EclRawInstrLaserOffsetArgs {
+    pub laser_id: i32,
+    pub offset: D3DXVECTOR3,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct EclRawInstrSpellcardStartArgs {
+    pub spellcard_sprite: i16,
+    pub spellcard_id: i16,
+    pub spellcard_name: [u8; 34],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct EclRawInstrEnemyCreateArgs {
+    pub sub_id: i32,
+    pub pos: D3DXVECTOR3,
+    pub life: i16,
+    pub item_drop: i16,
+    pub score: i32,
+}
+
+/// `struct EclRawInstr` — 0xc-byte header plus flexible `args[]`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct EclRawInstr {
+    pub time: i32,
+    pub op_code: i16,
+    pub offset_to_next: i16,
+    pub unreferenced0: [u8; 1],
+    /// One bit per difficulty: `1` skips the instruction on that difficulty.
+    pub skip_for_difficulty: u8,
+    pub unreferenced1: [u8; 2],
+    pub args: [u8; 0],
+}
+
+impl EclRawInstr {
+    pub const HEADER_SIZE: usize = 0xc;
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct EclRawHeader {
+    pub sub_count: i16,
+    pub main_count: i16,
+    pub timeline_offsets: [*mut TimelineInstr; 3],
+    pub sub_offsets: [*mut EclRawInstr; 0],
+}
+
+#[cfg(target_pointer_width = "32")]
+const _: () = assert!(size_of::<EclRawInstr>() == 0xc);
+#[cfg(target_pointer_width = "32")]
+const _: () = assert!(size_of::<TimelineInstr>() == 0x8);
+#[cfg(target_pointer_width = "32")]
+const _: () = assert!(size_of::<EclRawInstrBulletArgs>() == 0x20);
+#[cfg(target_pointer_width = "32")]
+const _: () = assert!(size_of::<EclRawInstrLaserArgs>() == 0x34);
+#[cfg(target_pointer_width = "32")]
+const _: () = assert!(size_of::<EclRawInstrSpellcardStartArgs>() == 0x26);
+#[cfg(target_pointer_width = "32")]
+const _: () = assert!(size_of::<EclRawHeader>() == 0x10);
+
+// ---------------------------------------------------------------------------
+// Raw argument readers (mirror the GET_*_ARG macros)
+// ---------------------------------------------------------------------------
+
+#[must_use]
+pub unsafe fn arg_i32(instr: *const EclRawInstr, n: usize) -> i32 {
+    let ptr = (instr as *const u8).add(EclRawInstr::HEADER_SIZE + n * 4) as *const i32;
+    // SAFETY: the script buffer has at least (offset + 4) initialized bytes.
+    ptr.read_unaligned()
+}
+
+#[must_use]
+pub unsafe fn arg_f32(instr: *const EclRawInstr, n: usize) -> f32 {
+    let ptr = (instr as *const u8).add(EclRawInstr::HEADER_SIZE + n * 4) as *const f32;
+    // SAFETY: see `arg_i32`.
+    ptr.read_unaligned()
+}
+
+#[must_use]
+pub unsafe fn arg_i16(instr: *const EclRawInstr, n: usize) -> i16 {
+    let ptr = (instr as *const u8).add(EclRawInstr::HEADER_SIZE + n * 2) as *const i16;
+    // SAFETY: the script buffer has at least (offset + 2) initialized bytes.
+    ptr.read_unaligned()
+}
+
+#[must_use]
+pub unsafe fn arg_struct<T: Copy>(instr: *const EclRawInstr, n: usize) -> T {
+    let ptr = (instr as *const u8).add(EclRawInstr::HEADER_SIZE + n * size_of::<T>()) as *const T;
+    // SAFETY: `T` is a POD argument structure and the script has the bytes.
+    ptr.read_unaligned()
+}
+
+#[must_use]
+unsafe fn instr_next(instr: *const EclRawInstr) -> *mut EclRawInstr {
+    // SAFETY: the header is initialized and `offset_to_next` is a byte offset
+    // within the same ECL script buffer.
+    (instr as *mut u8).add((*instr).offset_to_next as usize) as *mut EclRawInstr
+}
+
+#[must_use]
+unsafe fn instr_add(instr: *const EclRawInstr, offset: i32) -> *mut EclRawInstr {
+    // SAFETY: ECL jump offsets are byte offsets into the script buffer.
+    (instr as *mut u8).add(offset as usize) as *mut EclRawInstr
+}
+
+// ---------------------------------------------------------------------------
+// ECL variables
+// ---------------------------------------------------------------------------
+
+/// A resolved ECL variable: either a pointer into the context or a literal
+/// (the C++ code returns `EclVarId *` itself for immediate values).
+#[derive(Clone, Copy, Debug)]
+pub enum EclVarRef {
+    Int(*mut i32),
+    Float(*mut f32),
+    LiteralInt(i32),
+    LiteralFloat(f32),
+}
+
+impl EclVarRef {
+    #[must_use]
+    pub fn value_type(self) -> EclValueType {
+        match self {
+            EclVarRef::Int(_) => EclValueType::Int,
+            EclVarRef::Float(_) => EclValueType::Float,
+            EclVarRef::LiteralInt(_) => EclValueType::Undefined,
+            EclVarRef::LiteralFloat(_) => EclValueType::Undefined,
+        }
+    }
+
+    #[must_use]
+    pub fn as_i32(self) -> i32 {
+        // SAFETY: pointers point at live i32/f32 slots in the enemy context or
+        // in the game globals; these are read for the duration of this call.
+        unsafe {
+            match self {
+                EclVarRef::Int(p) => *p,
+                EclVarRef::Float(p) => (*p).to_bits() as i32,
+                EclVarRef::LiteralInt(v) => v,
+                EclVarRef::LiteralFloat(v) => v.to_bits() as i32,
+            }
+        }
+    }
+
+    #[must_use]
+    pub fn as_f32(self) -> f32 {
+        // SAFETY: see `as_i32`.
+        unsafe {
+            match self {
+                EclVarRef::Int(p) => f32::from_bits(*p as u32),
+                EclVarRef::Float(p) => *p,
+                EclVarRef::LiteralInt(v) => f32::from_bits(v as u32),
+                EclVarRef::LiteralFloat(v) => v,
+            }
+        }
+    }
+
+    pub fn set_i32(self, value: i32) {
+        // SAFETY: see `as_i32`; writes replace the slot's previous value.
+        unsafe {
+            match self {
+                EclVarRef::Int(p) => *p = value,
+                EclVarRef::Float(p) => *p = f32::from_bits(value as u32),
+                EclVarRef::LiteralInt(_) | EclVarRef::LiteralFloat(_) => {}
+            }
+        }
+    }
+
+    pub fn set_f32(self, value: f32) {
+        self.set_i32(value.to_bits() as i32);
+    }
+}
+
+struct StaticF32(UnsafeCell<f32>);
+struct StaticI32(UnsafeCell<i32>);
+// SAFETY: the game is single-threaded and these scratch values are only
+// written immediately before being handed to the ECL VM on the same thread.
+unsafe impl Sync for StaticF32 {}
+unsafe impl Sync for StaticI32 {}
+
+static PLAYER_ANGLE: StaticF32 = StaticF32(UnsafeCell::new(0.0));
+static PLAYER_DISTANCE: StaticF32 = StaticF32(UnsafeCell::new(0.0));
+static PLAYER_SHOT: StaticI32 = StaticI32(UnsafeCell::new(0));
+
+/// `static i32 *EclGetVar(Enemy *, EclVarId *, EclValueType *)`.
+pub fn EclGetVar(
+    enemy: &mut Enemy,
+    id: i32,
+    mut value_type: Option<&mut EclValueType>,
+) -> EclVarRef {
+    set_type(&mut value_type, EclValueType::Undefined);
+    let ctx = std::ptr::addr_of_mut!(enemy.current_context);
+    // SAFETY: all accesses below are to distinct fields of `enemy`, reached
+    // through raw pointers, or to game globals via their accessors.
+    unsafe {
+        let res = match id {
+            x if x == EclVarId::I0 as i32 => {
+                set_type(&mut value_type, EclValueType::Int);
+                EclVarRef::Int(std::ptr::addr_of_mut!((*ctx).int0))
+            }
+            x if x == EclVarId::I1 as i32 => {
+                set_type(&mut value_type, EclValueType::Int);
+                EclVarRef::Int(std::ptr::addr_of_mut!((*ctx).int1))
+            }
+            x if x == EclVarId::I2 as i32 => {
+                set_type(&mut value_type, EclValueType::Int);
+                EclVarRef::Int(std::ptr::addr_of_mut!((*ctx).int2))
+            }
+            x if x == EclVarId::I3 as i32 => {
+                set_type(&mut value_type, EclValueType::Int);
+                EclVarRef::Int(std::ptr::addr_of_mut!((*ctx).int3))
+            }
+            x if x == EclVarId::F0 as i32 => {
+                set_type(&mut value_type, EclValueType::Float);
+                EclVarRef::Float(std::ptr::addr_of_mut!((*ctx).float0))
+            }
+            x if x == EclVarId::F1 as i32 => {
+                set_type(&mut value_type, EclValueType::Float);
+                EclVarRef::Float(std::ptr::addr_of_mut!((*ctx).float1))
+            }
+            x if x == EclVarId::F2 as i32 => {
+                set_type(&mut value_type, EclValueType::Float);
+                EclVarRef::Float(std::ptr::addr_of_mut!((*ctx).float2))
+            }
+            x if x == EclVarId::F3 as i32 => {
+                set_type(&mut value_type, EclValueType::Float);
+                EclVarRef::Float(std::ptr::addr_of_mut!((*ctx).float3))
+            }
+            x if x == EclVarId::Ic0 as i32 => {
+                set_type(&mut value_type, EclValueType::Int);
+                EclVarRef::Int(std::ptr::addr_of_mut!((*ctx).counter0))
+            }
+            x if x == EclVarId::Ic1 as i32 => {
+                set_type(&mut value_type, EclValueType::Int);
+                EclVarRef::Int(std::ptr::addr_of_mut!((*ctx).counter1))
+            }
+            x if x == EclVarId::Ic2 as i32 => {
+                set_type(&mut value_type, EclValueType::Int);
+                EclVarRef::Int(std::ptr::addr_of_mut!((*ctx).counter2))
+            }
+            x if x == EclVarId::Ic3 as i32 => {
+                set_type(&mut value_type, EclValueType::Int);
+                EclVarRef::Int(std::ptr::addr_of_mut!((*ctx).counter3))
+            }
+            x if x == EclVarId::Difficulty as i32 => {
+                set_type(&mut value_type, EclValueType::Readonly);
+                EclVarRef::Int(DIFFICULTY_SCRATCH.0.get())
+            }
+            x if x == EclVarId::Rank as i32 => {
+                set_type(&mut value_type, EclValueType::Readonly);
+                EclVarRef::Int(RANK_SCRATCH.0.get())
+            }
+            x if x == EclVarId::SelfPosX as i32 => {
+                set_type(&mut value_type, EclValueType::Float);
+                EclVarRef::Float(std::ptr::addr_of_mut!(enemy.position.x))
+            }
+            x if x == EclVarId::SelfPosY as i32 => {
+                set_type(&mut value_type, EclValueType::Float);
+                EclVarRef::Float(std::ptr::addr_of_mut!(enemy.position.y))
+            }
+            x if x == EclVarId::SelfPosZ as i32 => {
+                set_type(&mut value_type, EclValueType::Float);
+                EclVarRef::Float(std::ptr::addr_of_mut!(enemy.position.z))
+            }
+            x if x == EclVarId::PlayerPosX as i32
+                || x == EclVarId::PlayerPosY as i32
+                || x == EclVarId::PlayerPosZ as i32 =>
+            {
+                set_type(&mut value_type, EclValueType::Readonly);
+                let idx = (x - EclVarId::PlayerPosX as i32) as usize;
+                let dst = match idx {
+                    0 => PLAYER_POS_SCRATCH[0].0.get(),
+                    1 => PLAYER_POS_SCRATCH[1].0.get(),
+                    _ => PLAYER_POS_SCRATCH[2].0.get(),
+                };
+                *dst = player(|p| match idx {
+                    0 => p.position.x,
+                    1 => p.position.y,
+                    _ => p.position.z,
+                });
+                EclVarRef::Float(dst)
+            }
+            x if x == EclVarId::PlayerAngle as i32 => {
+                set_type(&mut value_type, EclValueType::Readonly);
+                let dst = PLAYER_ANGLE.0.get();
+                *dst = player(|p| p.AngleToPlayer(&enemy.position));
+                EclVarRef::Float(dst)
+            }
+            x if x == EclVarId::EnemyTimer as i32 => {
+                set_type(&mut value_type, EclValueType::Int);
+                EclVarRef::Int(std::ptr::addr_of_mut!((*ctx).time.current))
+            }
+            x if x == EclVarId::PlayerDistance as i32 => {
+                set_type(&mut value_type, EclValueType::Readonly);
+                let dst = PLAYER_DISTANCE.0.get();
+                let pos = player(|p| p.position);
+                let delta = pos - enemy.position;
+                *dst = delta.length();
+                EclVarRef::Float(dst)
+            }
+            x if x == EclVarId::EnemyLife as i32 => {
+                set_type(&mut value_type, EclValueType::Int);
+                EclVarRef::Int(std::ptr::addr_of_mut!(enemy.life))
+            }
+            x if x == EclVarId::PlayerShot as i32 => {
+                set_type(&mut value_type, EclValueType::Int);
+                let dst = PLAYER_SHOT.0.get();
+                *dst = current_shottype();
+                EclVarRef::Int(dst)
+            }
+            _ => EclVarRef::LiteralInt(id),
+        };
+        res
+    }
+}
+
+fn set_type(value_type: &mut Option<&mut EclValueType>, value: EclValueType) {
+    if let Some(out) = value_type.as_deref_mut() {
+        *out = value;
+    }
+}
+
+static DIFFICULTY_SCRATCH: StaticI32 = StaticI32(UnsafeCell::new(1));
+static RANK_SCRATCH: StaticI32 = StaticI32(UnsafeCell::new(0));
+static PLAYER_POS_SCRATCH: [StaticF32; 3] = [
+    StaticF32(UnsafeCell::new(0.0)),
+    StaticF32(UnsafeCell::new(0.0)),
+    StaticF32(UnsafeCell::new(0.0)),
+];
+
+#[must_use]
+pub fn current_shottype() -> i32 {
+    game_manager(|g| shottype_id(g.character, g.shot_type))
+}
+
+#[must_use]
+pub fn shottype_id(character: i32, shot_type: i32) -> i32 {
+    character * 2 + shot_type
+}
+
+/// `static f32 *EclGetVarFloat(Enemy *, f32 *, EclValueType *)`.
+pub fn EclGetVarFloat(
+    enemy: &mut Enemy,
+    value: f32,
+    value_type: Option<&mut EclValueType>,
+) -> EclVarRef {
+    match EclGetVar(enemy, value.to_bits() as i32, value_type) {
+        EclVarRef::LiteralInt(id) => {
+            if id == value.to_bits() as i32 {
+                EclVarRef::LiteralFloat(value)
+            } else {
+                EclVarRef::LiteralInt(id)
+            }
+        }
+        other => other,
+    }
+}
+
+/// `static void EclSetVar(Enemy *, EclVarId, void *)`.
+pub fn EclSetVar(enemy: &mut Enemy, out_id: i32, value: EclVarRef) {
+    let mut out_type = EclValueType::Undefined;
+    let out = EclGetVar(enemy, out_id, Some(&mut out_type));
+    match out_type {
+        EclValueType::Int => out.set_i32(value.as_i32()),
+        EclValueType::Float => out.set_f32(value.as_f32()),
+        _ => {}
+    }
+}
+
+fn math_binary(enemy: &mut Enemy, out_id: i32, lhs: i32, rhs: i32, op: u8) {
+    let mut out_type = EclValueType::Undefined;
+    let out = EclGetVar(enemy, out_id, Some(&mut out_type));
+    match out_type {
+        EclValueType::Int => {
+            let l = EclGetVar(enemy, lhs, None).as_i32();
+            let r = EclGetVar(enemy, rhs, None).as_i32();
+            let result = match op {
+                0 => l.wrapping_add(r),
+                1 => l.wrapping_sub(r),
+                2 => l.wrapping_mul(r),
+                3 => l.wrapping_div(r),
+                4 => l.wrapping_rem(r),
+                _ => l,
+            };
+            out.set_i32(result);
+        }
+        EclValueType::Float => {
+            let l = EclGetVarFloat(enemy, f32::from_bits(lhs as u32), None).as_f32();
+            let r = EclGetVarFloat(enemy, f32::from_bits(rhs as u32), None).as_f32();
+            let result = match op {
+                0 => l + r,
+                1 => l - r,
+                2 => l * r,
+                3 => l / r,
+                4 => l % r,
+                _ => l,
+            };
+            out.set_f32(result);
+        }
+        _ => {}
+    }
+}
+
+// ---------------------------------------------------------------------------
+// EclManager
+// ---------------------------------------------------------------------------
+
+/// `struct EclManagerExtraData` (0x160 bytes).
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct EclManagerExtraData {
+    pub unreferenced0: [u8; 0x80],
+    pub star_angle_table: [f32; 6],
+    pub unreferenced1: [u8; 0x68],
+    pub coords: [D3DXVECTOR3; 8],
+}
+
+impl Default for EclManagerExtraData {
+    fn default() -> Self {
+        // SAFETY: every field is a POD array.
+        unsafe { std::mem::zeroed() }
+    }
+}
+
+/// `struct EclManager` (0x16c bytes on the original 32-bit build).
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct EclManager {
+    pub ecl_file: *mut EclRawHeader,
+    pub sub_table: *mut *mut EclRawInstr,
+    pub timeline: *mut TimelineInstr,
+    pub extra: EclManagerExtraData,
+}
+
+#[cfg(target_pointer_width = "32")]
+const _: () = assert!(size_of::<EclManagerExtraData>() == 0x160);
+#[cfg(target_pointer_width = "32")]
+const _: () = assert!(size_of::<EclManager>() == 0x16c);
+
+impl Default for EclManager {
+    fn default() -> Self {
+        Self {
+            ecl_file: null_mut(),
+            sub_table: null_mut(),
+            timeline: null_mut(),
+            extra: EclManagerExtraData::default(),
+        }
+    }
+}
+
+thread_local! {
+    static ECL_MANAGER: RefCell<EclManager> = RefCell::new(EclManager::default());
+    /// Owns the bytes that `EclManager::ecl_file` points into.
+    static ECL_FILE_STORAGE: RefCell<Option<Box<[u8]>>> = const { RefCell::new(None) };
+}
+
+pub fn ecl_manager<R>(f: impl FnOnce(&mut EclManager) -> R) -> R {
+    ECL_MANAGER.with(|cell| f(&mut cell.borrow_mut()))
+}
+
+/// `g_SpellcardScore` — 1.02h values (64 spellcards).
+pub const SPELLCARD_SCORE: [i32; 64] = [
+    200000, 200000, 200000, 200000, 200000, 200000, 200000, 250000, 250000, 250000, 250000, 250000,
+    250000, 250000, 300000, 300000, 300000, 300000, 300000, 300000, 300000, 300000, 300000, 300000,
+    300000, 300000, 300000, 300000, 300000, 300000, 300000, 300000, 400000, 400000, 400000, 400000,
+    400000, 400000, 400000, 400000, 500000, 500000, 500000, 500000, 500000, 600000, 600000, 600000,
+    600000, 600000, 600000, 700000, 700000, 700000, 700000, 700000, 700000, 700000, 700000, 700000,
+    700000, 700000, 700000, 700000,
+];
+
+/// `ExInsn g_EclExInsn[]`.
+pub type ExInsn = Option<extern "C" fn(*mut Enemy, *mut EclRawInstr)>;
+pub static ECL_EX_INSN: [ExInsn; 17] = [
+    Some(enemy_ecl_instr::ExInsCirnoRainbowBallJank),
+    Some(enemy_ecl_instr::ExInsShootAtRandomArea),
+    Some(enemy_ecl_instr::ExInsShootStarPattern),
+    Some(enemy_ecl_instr::ExInsPatchouliShottypeSetVars),
+    Some(enemy_ecl_instr::ExInsStage56Func4),
+    Some(enemy_ecl_instr::ExInsStage5Func5),
+    Some(enemy_ecl_instr::ExInsBatWingEffect),
+    Some(enemy_ecl_instr::ExInsStage6Func7),
+    Some(enemy_ecl_instr::ExInsStage6Func8),
+    Some(enemy_ecl_instr::ExInsStage6Func9),
+    Some(enemy_ecl_instr::ExInsBatTransformation),
+    Some(enemy_ecl_instr::ExInsStage6Func11),
+    Some(enemy_ecl_instr::ExInsStage4Func12),
+    Some(enemy_ecl_instr::ExInsStageXFunc13),
+    Some(enemy_ecl_instr::ExInsStageXFunc14),
+    Some(enemy_ecl_instr::ExInsStageXFunc15),
+    Some(enemy_ecl_instr::ExInsFlandreFinalContextUpdate),
+];
+
+impl EclManager {
+    /// `ZunResult EclManager::Load(const char *ecl)`.
+    pub fn Load(&mut self, ecl_path: &str) -> ZunResult {
+        let bytes = match file_system::open_path(ecl_path, FALSE) {
+            Some(bytes) => bytes.into_boxed_slice(),
+            None => {
+                crate::core::GAME_ERROR_CONTEXT
+                    .with(|ctx| ctx.borrow_mut().log(TH_ERR_ECLMANAGER_ENEMY_DATA_CORRUPT));
+                return ZunResult::ZunError;
+            }
+        };
+        // SAFETY: the box is moved into `ECL_FILE_STORAGE` without being
+        // reallocated; `base` stays valid until `Unload` clears that cell.
+        unsafe {
+            let mut bytes = bytes;
+            let base = bytes.as_mut_ptr();
+            ECL_FILE_STORAGE.with(|storage| *storage.borrow_mut() = Some(bytes));
+            let header = base as *mut EclRawHeader;
+            let timeline =
+                (base as usize + (*header).timeline_offsets[0] as usize) as *mut TimelineInstr;
+            (*header).timeline_offsets[0] = timeline;
+            let sub_table = std::ptr::addr_of_mut!((*header).sub_offsets) as *mut *mut EclRawInstr;
+            for i in 0..(*header).sub_count as usize {
+                let offset = *sub_table.add(i) as usize;
+                *sub_table.add(i) = (base as usize + offset) as *mut EclRawInstr;
+            }
+            self.ecl_file = header;
+            self.sub_table = sub_table;
+            self.timeline = timeline;
+        }
+        ZunResult::ZunSuccess
+    }
+
+    /// `void EclManager::Unload()`.
+    pub fn Unload(&mut self) {
+        self.ecl_file = null_mut();
+        self.sub_table = null_mut();
+        self.timeline = null_mut();
+        ECL_FILE_STORAGE.with(|storage| *storage.borrow_mut() = None);
+    }
+
+    /// `ZunResult EclManager::SetContextSub(EclContext *, i16)`.
+    pub fn SetContextSub(&self, ctx: &mut super::enemy::EclContext, sub_id: i16) {
+        if self.sub_table.is_null() || sub_id < 0 {
+            ctx.current_instr = null_mut();
+        } else {
+            // SAFETY: `subTable[subId]` is an entry in the loaded ECL script.
+            ctx.current_instr = unsafe { *self.sub_table.add(sub_id as usize) };
+        }
+        ctx.time.set_current(0);
+        ctx.sub_id = sub_id as u16;
+    }
+
+    /// `ZunResult EclManager::RunEcl(Enemy *)`.
+    pub fn RunEcl(&mut self, enemy: &mut Enemy) -> ZunResult {
+        run_ecl(enemy)
+    }
+
+    /// `void EclManager::DebugWatch(i32)` — dead code in the original.
+    pub fn DebugWatch(&mut self, _value: i32) {}
+}
+
+/// Helper used by [`Enemy::HandleLifeCallback`] and friends.
+pub fn set_context_sub(enemy: &mut Enemy, sub_id: i16) {
+    ecl_manager(|mgr| mgr.SetContextSub(&mut enemy.current_context, sub_id));
+}
+
+// ---------------------------------------------------------------------------
+// Small opcode helpers
+// ---------------------------------------------------------------------------
+
+fn ecl_move_dir_time(enemy: &mut Enemy, instr: *mut EclRawInstr) {
+    // SAFETY: instruction args are initialized in the ECL script.
+    unsafe {
+        let angle = EclGetVarFloat(enemy, arg_f32(instr, 1), None).as_f32();
+        let duration = arg_i32(instr, 0) as f32;
+        let amount = arg_f32(instr, 2);
+        enemy.move_interp_offset.x = angle.cos() * amount * duration / 2.0;
+        enemy.move_interp_offset.y = angle.sin() * amount * duration / 2.0;
+        enemy.move_interp_offset.z = 0.0;
+        enemy.move_interp_initial_pos = enemy.position;
+        enemy.move_interp_duration = arg_i32(instr, 0);
+        enemy
+            .move_interp_time
+            .set_current(enemy.move_interp_duration);
+        enemy.flags.set_movement_mode(EnemyMoveMode::Interp);
+    }
+}
+
+fn ecl_move_pos_time(enemy: &mut Enemy, instr: *mut EclRawInstr) {
+    // SAFETY: instruction args are initialized in the ECL script.
+    unsafe {
+        let new_pos = D3DXVECTOR3::new(
+            EclGetVarFloat(enemy, arg_f32(instr, 1), None).as_f32(),
+            EclGetVarFloat(enemy, arg_f32(instr, 2), None).as_f32(),
+            EclGetVarFloat(enemy, arg_f32(instr, 3), None).as_f32(),
+        );
+        enemy.move_interp_offset = new_pos - enemy.position;
+        enemy.move_interp_initial_pos = enemy.position;
+        enemy.move_interp_duration = arg_i32(instr, 0);
+        enemy
+            .move_interp_time
+            .set_current(enemy.move_interp_duration);
+        enemy.flags.set_movement_mode(EnemyMoveMode::Interp);
+        enemy.axis_speed = D3DXVECTOR3::new(0.0, 0.0, 0.0);
+    }
+}
+
+fn ecl_move_time(enemy: &mut Enemy, instr: *mut EclRawInstr) {
+    // SAFETY: instruction args are initialized in the ECL script.
+    unsafe {
+        let angle = EclGetVarFloat(enemy, enemy.angle, None).as_f32();
+        let duration = arg_i32(instr, 0) as f32;
+        enemy.move_interp_offset.x = angle.cos() * enemy.speed * duration / 2.0;
+        enemy.move_interp_offset.y = angle.sin() * enemy.speed * duration / 2.0;
+        enemy.move_interp_offset.z = 0.0;
+        enemy.move_interp_initial_pos = enemy.position;
+        enemy.move_interp_duration = arg_i32(instr, 0);
+        enemy
+            .move_interp_time
+            .set_current(enemy.move_interp_duration);
+        enemy.flags.set_movement_mode(EnemyMoveMode::Interp);
+    }
+}
+
+fn report_ecl_error(_message: &str) {
+    // The release build's `ReportEclError` is an empty stub.
+}
+
+// ---------------------------------------------------------------------------
+// The VM
+// ---------------------------------------------------------------------------
+
+/// `ZunResult EclManager::RunEcl(Enemy *enemy)`.
+pub fn run_ecl(enemy: &mut Enemy) -> ZunResult {
+    'restart_sub_changed: loop {
+        let mut cur = enemy.current_context.current_instr;
+        if cur.is_null() {
+            return ZunResult::ZunError;
+        }
+        if enemy.pending_interrupt >= 0 {
+            handle_interrupt(enemy, &mut cur);
+            continue 'restart_sub_changed;
+        }
+
+        loop {
+            // SAFETY: `cur` points into the loaded ECL script and the while
+            // condition reads its initialized `time` header.
+            if enemy.current_context.time.current != unsafe { (*cur).time } {
+                break;
+            }
+            // SAFETY: raw ECL pointers and thread-local globals stay live for
+            // the duration of this call; see the module-level notes above.
+            let skip = unsafe { (*cur).skip_for_difficulty };
+            let difficulty = game_manager(|g| g.difficulty);
+            if skip & (1 << difficulty) == 0 {
+                // SAFETY: raw ECL pointers and thread-local globals stay live for
+                // the duration of this call; see the module-level notes above.
+                cur = unsafe { instr_next(cur) };
+                enemy.current_context.current_instr = cur;
+                continue;
+            }
+            if cur.is_null() {
+                break;
+            }
+
+            // SAFETY: the opcode header is initialized.
+            let op = unsafe { (*cur).op_code as i32 };
+            let opcode = EclOpcode::from_raw(op);
+            let mut do_jump = false;
+            let mut do_call: Option<i32> = None;
+            let do_ret = false;
+            let mut do_interrupt = false;
+            let mut delete_enemy = false;
+
+            // SAFETY: all `arg_*` calls below read initialized argument bytes
+            // trailing `cur` in the ECL script buffer.
+            unsafe {
+                match opcode {
+                    Some(EclOpcode::EnemyDelete) => delete_enemy = true,
+                    Some(EclOpcode::Loop) => {
+                        let var = EclGetVar(enemy, arg_i32(cur, 2), None);
+                        let value = var.as_i32() - 1;
+                        var.set_i32(value);
+                        if value > 0 {
+                            do_jump = true;
+                        }
+                    }
+                    Some(EclOpcode::Jump) => do_jump = true,
+                    Some(EclOpcode::SetInt) | Some(EclOpcode::SetFloat) => {
+                        let value = EclGetVar(enemy, arg_i32(cur, 1), None);
+                        EclSetVar(enemy, arg_i32(cur, 0), value);
+                    }
+                    Some(EclOpcode::MathReduceAngle) => {
+                        let var = EclGetVar(enemy, arg_i32(cur, 0), None);
+                        var.set_f32(reduce_angle(var.as_f32()));
+                    }
+                    Some(EclOpcode::SetIntRand) => {
+                        let range = EclGetVar(enemy, arg_i32(cur, 1), None).as_i32() as u32;
+                        let value = with_rng(|rng| rng.get_random_u32_in_range(range)) as i32;
+                        EclSetVar(enemy, arg_i32(cur, 0), EclVarRef::LiteralInt(value));
+                    }
+                    Some(EclOpcode::SetIntRandMin) => {
+                        let range = EclGetVar(enemy, arg_i32(cur, 1), None).as_i32() as u32;
+                        let minimum = EclGetVar(enemy, arg_i32(cur, 2), None).as_i32();
+                        let value =
+                            with_rng(|rng| rng.get_random_u32_in_range(range)) as i32 + minimum;
+                        EclSetVar(enemy, arg_i32(cur, 0), EclVarRef::LiteralInt(value));
+                    }
+                    Some(EclOpcode::SetFloatRand) => {
+                        let range = EclGetVarFloat(enemy, arg_f32(cur, 1), None).as_f32();
+                        let value = with_rng(|rng| rng.get_random_f32_in_range(range));
+                        EclSetVar(enemy, arg_i32(cur, 0), EclVarRef::LiteralFloat(value));
+                    }
+                    Some(EclOpcode::SetFloatRandMin) => {
+                        let range = EclGetVarFloat(enemy, arg_f32(cur, 1), None).as_f32();
+                        let minimum = EclGetVarFloat(enemy, arg_f32(cur, 2), None).as_f32();
+                        let value = with_rng(|rng| rng.get_random_f32_in_range(range)) + minimum;
+                        EclSetVar(enemy, arg_i32(cur, 0), EclVarRef::LiteralFloat(value));
+                    }
+                    Some(EclOpcode::SetVarSelfX) => {
+                        let value = EclVarRef::Float(std::ptr::addr_of_mut!(enemy.position.x));
+                        EclSetVar(enemy, arg_i32(cur, 0), value);
+                    }
+                    Some(EclOpcode::SetVarSelfY) => {
+                        let value = EclVarRef::Float(std::ptr::addr_of_mut!(enemy.position.y));
+                        EclSetVar(enemy, arg_i32(cur, 0), value);
+                    }
+                    Some(EclOpcode::SetVarSelfZ) => {
+                        let value = EclVarRef::Float(std::ptr::addr_of_mut!(enemy.position.z));
+                        EclSetVar(enemy, arg_i32(cur, 0), value);
+                    }
+                    Some(EclOpcode::MathIntAdd) | Some(EclOpcode::MathFloatAdd) => {
+                        math_binary(enemy, arg_i32(cur, 0), arg_i32(cur, 1), arg_i32(cur, 2), 0);
+                    }
+                    Some(EclOpcode::MathIntSub) | Some(EclOpcode::MathFloatSub) => {
+                        math_binary(enemy, arg_i32(cur, 0), arg_i32(cur, 1), arg_i32(cur, 2), 1);
+                    }
+                    Some(EclOpcode::MathIntMul) | Some(EclOpcode::MathFloatMul) => {
+                        math_binary(enemy, arg_i32(cur, 0), arg_i32(cur, 1), arg_i32(cur, 2), 2);
+                    }
+                    Some(EclOpcode::MathIntDiv) | Some(EclOpcode::MathFloatDiv) => {
+                        math_binary(enemy, arg_i32(cur, 0), arg_i32(cur, 1), arg_i32(cur, 2), 3);
+                    }
+                    Some(EclOpcode::MathIntMod) | Some(EclOpcode::MathFloatMod) => {
+                        math_binary(enemy, arg_i32(cur, 0), arg_i32(cur, 1), arg_i32(cur, 2), 4);
+                    }
+                    Some(EclOpcode::MathLineAngle) => {
+                        let out = EclGetVar(enemy, arg_i32(cur, 0), None);
+                        let x1 = EclGetVarFloat(enemy, arg_f32(cur, 1), None).as_f32();
+                        let y1 = EclGetVarFloat(enemy, arg_f32(cur, 2), None).as_f32();
+                        let y2 = EclGetVarFloat(enemy, arg_f32(cur, 3), None).as_f32();
+                        let x2 = EclGetVarFloat(enemy, arg_f32(cur, 4), None).as_f32();
+                        // BUG: the C++ passes (y1, y2) and (x2, x1) swapped.
+                        if out.value_type() == EclValueType::Float {
+                            out.set_f32((x2 - x1).atan2(y2 - y1));
+                        }
+                    }
+                    Some(EclOpcode::MathInc) => {
+                        let var = EclGetVar(enemy, arg_i32(cur, 0), None);
+                        var.set_i32(var.as_i32().wrapping_add(1));
+                    }
+                    Some(EclOpcode::MathDec) => {
+                        let var = EclGetVar(enemy, arg_i32(cur, 0), None);
+                        var.set_i32(var.as_i32().wrapping_sub(1));
+                    }
+                    Some(EclOpcode::CmpInt) => {
+                        let lhs = EclGetVar(enemy, arg_i32(cur, 0), None).as_i32();
+                        let rhs = EclGetVar(enemy, arg_i32(cur, 1), None).as_i32();
+                        enemy.current_context.compare_register = compare(lhs, rhs);
+                    }
+                    Some(EclOpcode::CmpFloat) => {
+                        let lhs = EclGetVarFloat(enemy, arg_f32(cur, 0), None).as_f32();
+                        let rhs = EclGetVarFloat(enemy, arg_f32(cur, 1), None).as_f32();
+                        enemy.current_context.compare_register = compare(lhs, rhs);
+                    }
+                    Some(EclOpcode::JumpLss) => {
+                        do_jump = enemy.current_context.compare_register < 0
+                    }
+                    Some(EclOpcode::JumpLeq) => {
+                        do_jump = enemy.current_context.compare_register <= 0
+                    }
+                    Some(EclOpcode::JumpEqu) => {
+                        do_jump = enemy.current_context.compare_register == 0
+                    }
+                    Some(EclOpcode::JumpGre) => {
+                        do_jump = enemy.current_context.compare_register > 0
+                    }
+                    Some(EclOpcode::JumpGeq) => {
+                        do_jump = enemy.current_context.compare_register >= 0
+                    }
+                    Some(EclOpcode::JumpNeq) => {
+                        do_jump = enemy.current_context.compare_register != 0
+                    }
+                    Some(EclOpcode::Call) => do_call = Some(arg_i32(cur, 0)),
+                    Some(EclOpcode::CallLss) => {
+                        let var = EclGetVar(enemy, arg_i32(cur, 3), None);
+                        if var.as_i32() < arg_i32(cur, 4) {
+                            do_call = Some(arg_i32(cur, 0));
+                        }
+                    }
+                    Some(EclOpcode::CallLeq) => {
+                        let var = EclGetVar(enemy, arg_i32(cur, 3), None);
+                        if var.as_i32() <= arg_i32(cur, 4) {
+                            do_call = Some(arg_i32(cur, 0));
+                        }
+                    }
+                    Some(EclOpcode::CallEqu) => {
+                        let var = EclGetVar(enemy, arg_i32(cur, 3), None);
+                        if var.as_i32() == arg_i32(cur, 4) {
+                            do_call = Some(arg_i32(cur, 0));
+                        }
+                    }
+                    Some(EclOpcode::CallGre) => {
+                        let var = EclGetVar(enemy, arg_i32(cur, 3), None);
+                        if var.as_i32() > arg_i32(cur, 4) {
+                            do_call = Some(arg_i32(cur, 0));
+                        }
+                    }
+                    Some(EclOpcode::CallGeq) => {
+                        let var = EclGetVar(enemy, arg_i32(cur, 3), None);
+                        if var.as_i32() >= arg_i32(cur, 4) {
+                            do_call = Some(arg_i32(cur, 0));
+                        }
+                    }
+                    Some(EclOpcode::CallNeq) => {
+                        let var = EclGetVar(enemy, arg_i32(cur, 3), None);
+                        if var.as_i32() != arg_i32(cur, 4) {
+                            do_call = Some(arg_i32(cur, 0));
+                        }
+                    }
+                    Some(EclOpcode::Ret) => {
+                        if enemy.flags.disable_call_stack() {
+                            report_ecl_error("error : no Stack Ret\n");
+                        }
+                        enemy.stack_depth -= 1;
+                        let idx = enemy.stack_depth as usize;
+                        enemy.current_context = *enemy
+                            .saved_context_stack
+                            .get(idx)
+                            .unwrap_or(&enemy.current_context);
+                    }
+                    Some(EclOpcode::AnmSetMain) => anm_manager(|mgr| {
+                        mgr.SetScript(&mut enemy.primary_vm, arg_i32(cur, 0) + 0x100);
+                    }),
+                    Some(EclOpcode::AnmSetPoses) => {
+                        enemy.anm_pose_default = arg_i16(cur, 0);
+                        enemy.anm_pose_neutral_from_left = arg_i16(cur, 1);
+                        enemy.anm_pose_neutral_from_right = arg_i16(cur, 2);
+                        enemy.anm_pose_left = arg_i16(cur, 3);
+                        enemy.anm_pose_right = arg_i16(cur, 4);
+                        enemy.anm_pose_current = EnemyPose::Default as u8;
+                    }
+                    Some(EclOpcode::AnmSetSlot) => {
+                        let idx = arg_i32(cur, 0);
+                        if idx >= ENEMY_ANM_SLOTS as i32 {
+                            report_ecl_error("error : sub anim overflow\n");
+                        } else {
+                            anm_manager(|mgr| {
+                                mgr.SetScript(
+                                    &mut enemy.vms[idx as usize],
+                                    arg_i32(cur, 1) + 0x100,
+                                );
+                            });
+                        }
+                    }
+                    Some(EclOpcode::MovePosition) => {
+                        let pos = arg_struct::<D3DXVECTOR3>(cur, 0);
+                        enemy.position = pos;
+                        enemy.position.x = EclGetVarFloat(enemy, enemy.position.x, None).as_f32();
+                        enemy.position.y = EclGetVarFloat(enemy, enemy.position.y, None).as_f32();
+                        enemy.position.z = EclGetVarFloat(enemy, enemy.position.z, None).as_f32();
+                        enemy.ClampPos();
+                    }
+                    Some(EclOpcode::MoveAxisSpeed) => {
+                        enemy.axis_speed = arg_struct::<D3DXVECTOR3>(cur, 0);
+                        enemy.axis_speed.x =
+                            EclGetVarFloat(enemy, enemy.axis_speed.x, None).as_f32();
+                        enemy.axis_speed.y =
+                            EclGetVarFloat(enemy, enemy.axis_speed.y, None).as_f32();
+                        enemy.axis_speed.z =
+                            EclGetVarFloat(enemy, enemy.axis_speed.z, None).as_f32();
+                        enemy.flags.set_movement_mode(EnemyMoveMode::AxisSpeed);
+                    }
+                    Some(EclOpcode::MoveVelocity) => {
+                        // BUG: encoded with 2 floats, not 3.
+                        let v = arg_struct::<crate::core::Float3>(cur, 0);
+                        enemy.angle = EclGetVarFloat(enemy, v.x, None).as_f32();
+                        enemy.speed = EclGetVarFloat(enemy, v.y, None).as_f32();
+                        enemy.flags.set_movement_mode(EnemyMoveMode::Velocity);
+                    }
+                    Some(EclOpcode::MoveAngularVelocity) => {
+                        let v = arg_struct::<crate::core::Float3>(cur, 0);
+                        enemy.angular_velocity = EclGetVarFloat(enemy, v.x, None).as_f32();
+                        enemy.flags.set_movement_mode(EnemyMoveMode::Velocity);
+                    }
+                    Some(EclOpcode::MoveTowardsPlayer) => {
+                        let v = arg_struct::<crate::core::Float3>(cur, 0);
+                        enemy.angle = player(|p| p.AngleToPlayer(&enemy.position)) + v.x;
+                        enemy.speed = EclGetVarFloat(enemy, v.y, None).as_f32();
+                        enemy.flags.set_movement_mode(EnemyMoveMode::Velocity);
+                    }
+                    Some(EclOpcode::MoveSpeed) => {
+                        let v = arg_struct::<crate::core::Float3>(cur, 0);
+                        enemy.speed = EclGetVarFloat(enemy, v.x, None).as_f32();
+                        enemy.flags.set_movement_mode(EnemyMoveMode::Velocity);
+                    }
+                    Some(EclOpcode::MoveAcceleration) => {
+                        let v = arg_struct::<crate::core::Float3>(cur, 0);
+                        enemy.acceleration = EclGetVarFloat(enemy, v.x, None).as_f32();
+                        enemy.flags.set_movement_mode(EnemyMoveMode::Velocity);
+                    }
+                    Some(EclOpcode::MoveRand) => {
+                        let v = arg_struct::<crate::core::Float3>(cur, 0);
+                        enemy.angle = with_rng(|rng| rng.get_random_f32_in_range(v.y - v.x)) + v.x;
+                    }
+                    Some(EclOpcode::MoveRandInBounds) => {
+                        let v = arg_struct::<crate::core::Float3>(cur, 0);
+                        enemy.angle = with_rng(|rng| rng.get_random_f32_in_range(v.y - v.x)) + v.x;
+                        if enemy.position.x < enemy.move_limit.left + 96.0 {
+                            if enemy.angle > ZUN_HALF_PI {
+                                enemy.angle = ZUN_PI - enemy.angle;
+                            } else if enemy.angle < -ZUN_HALF_PI {
+                                enemy.angle = -ZUN_PI - enemy.angle;
+                            }
+                        }
+                        if enemy.position.x > enemy.move_limit.right - 96.0 {
+                            if enemy.angle < ZUN_HALF_PI && enemy.angle >= 0.0 {
+                                enemy.angle = ZUN_PI - enemy.angle;
+                            } else if enemy.angle > -ZUN_HALF_PI && enemy.angle <= 0.0 {
+                                enemy.angle = -ZUN_PI - enemy.angle;
+                            }
+                        }
+                        if enemy.position.y < enemy.move_limit.top + 48.0 && enemy.angle < 0.0 {
+                            enemy.angle = -enemy.angle;
+                        }
+                        if enemy.position.y > enemy.move_limit.bottom - 48.0 && enemy.angle > 0.0 {
+                            enemy.angle = -enemy.angle;
+                        }
+                    }
+                    Some(EclOpcode::MoveBoundsSet) => {
+                        enemy.move_limit.left = arg_f32(cur, 0);
+                        enemy.move_limit.top = arg_f32(cur, 1);
+                        enemy.move_limit.right = arg_f32(cur, 2);
+                        enemy.move_limit.bottom = arg_f32(cur, 3);
+                        enemy.flags.set_has_movement_bounds(true);
+                    }
+                    Some(EclOpcode::MoveBoundsDisable) => {
+                        enemy.flags.set_has_movement_bounds(false)
+                    }
+                    Some(EclOpcode::MoveVelocityInterpDecelerate)
+                    | Some(EclOpcode::MoveVelocityInterpDecelerateFast)
+                    | Some(EclOpcode::MoveVelocityInterpAccelerate)
+                    | Some(EclOpcode::MoveVelocityInterpAccelerateFast) => {
+                        ecl_move_dir_time(enemy, cur);
+                        let mode = match opcode {
+                            Some(EclOpcode::MoveVelocityInterpDecelerate) => {
+                                EnemyInterpMode::Decelerate
+                            }
+                            Some(EclOpcode::MoveVelocityInterpDecelerateFast) => {
+                                EnemyInterpMode::DecelerateFast
+                            }
+                            Some(EclOpcode::MoveVelocityInterpAccelerate) => {
+                                EnemyInterpMode::Accelerate
+                            }
+                            _ => EnemyInterpMode::AccelerateFast,
+                        };
+                        enemy.flags.set_move_interp_mode(mode);
+                    }
+                    Some(EclOpcode::MovePositionInterpLinear)
+                    | Some(EclOpcode::MovePositionInterpDecelerate)
+                    | Some(EclOpcode::MovePositionInterpDecelerateFast)
+                    | Some(EclOpcode::MovePositionInterpAccelerate)
+                    | Some(EclOpcode::MovePositionInterpAccelerateFast) => {
+                        ecl_move_pos_time(enemy, cur);
+                        let mode = match opcode {
+                            Some(EclOpcode::MovePositionInterpLinear) => EnemyInterpMode::Linear,
+                            Some(EclOpcode::MovePositionInterpDecelerate) => {
+                                EnemyInterpMode::Decelerate
+                            }
+                            Some(EclOpcode::MovePositionInterpDecelerateFast) => {
+                                EnemyInterpMode::DecelerateFast
+                            }
+                            Some(EclOpcode::MovePositionInterpAccelerate) => {
+                                EnemyInterpMode::Accelerate
+                            }
+                            _ => EnemyInterpMode::AccelerateFast,
+                        };
+                        enemy.flags.set_move_interp_mode(mode);
+                    }
+                    Some(EclOpcode::MoveAsInterpDecelerate)
+                    | Some(EclOpcode::MoveAsInterpDecelerateFast)
+                    | Some(EclOpcode::MoveAsInterpAccelerate)
+                    | Some(EclOpcode::MoveAsInterpAccelerateFast) => {
+                        ecl_move_time(enemy, cur);
+                        let mode = match opcode {
+                            Some(EclOpcode::MoveAsInterpDecelerate) => EnemyInterpMode::Decelerate,
+                            Some(EclOpcode::MoveAsInterpDecelerateFast) => {
+                                EnemyInterpMode::DecelerateFast
+                            }
+                            Some(EclOpcode::MoveAsInterpAccelerate) => EnemyInterpMode::Accelerate,
+                            _ => EnemyInterpMode::AccelerateFast,
+                        };
+                        enemy.flags.set_move_interp_mode(mode);
+                    }
+                    Some(EclOpcode::BulletFanAimed)
+                    | Some(EclOpcode::BulletFan)
+                    | Some(EclOpcode::BulletCircleAimed)
+                    | Some(EclOpcode::BulletCircle)
+                    | Some(EclOpcode::BulletOffsetCircleAimed)
+                    | Some(EclOpcode::BulletOffsetCircle)
+                    | Some(EclOpcode::BulletRandomAngle)
+                    | Some(EclOpcode::BulletRandomSpeed)
+                    | Some(EclOpcode::BulletRandom) => {
+                        let args = arg_struct::<EclRawInstrBulletArgs>(cur, 0);
+                        // Resolve every ECL variable before taking the mutable
+                        // borrow of `bullet_props` (the C++ reads them in the
+                        // same order).
+                        let mut count1 = EclGetVar(enemy, args.count1, None).as_i32() as i16;
+                        count1 += game_manager(|g| {
+                            g.RankLerpInt(
+                                enemy.bullet_rank_amount1_low as i32,
+                                enemy.bullet_rank_amount1_high as i32,
+                            )
+                        }) as i16;
+                        if count1 <= 0 {
+                            count1 = 1;
+                        }
+                        let mut count2 = EclGetVar(enemy, args.count2, None).as_i32() as i16;
+                        count2 += game_manager(|g| {
+                            g.RankLerpInt(
+                                enemy.bullet_rank_amount2_low as i32,
+                                enemy.bullet_rank_amount2_high as i32,
+                            )
+                        }) as i16;
+                        if count2 <= 0 {
+                            count2 = 1;
+                        }
+                        let position = enemy.position + enemy.shoot_offset;
+                        let angle1 =
+                            reduce_angle(EclGetVarFloat(enemy, args.angle1, None).as_f32());
+                        let mut speed1 = EclGetVarFloat(enemy, args.speed1, None).as_f32();
+                        if speed1 != 0.0 {
+                            speed1 += game_manager(|g| {
+                                g.RankLerpFloat(
+                                    enemy.bullet_rank_speed_low,
+                                    enemy.bullet_rank_speed_high,
+                                )
+                            });
+                            if speed1 < 0.3 {
+                                speed1 = 0.3;
+                            }
+                        }
+                        let angle2 = EclGetVarFloat(enemy, args.angle2, None).as_f32();
+                        let mut speed2 = EclGetVarFloat(enemy, args.speed2, None).as_f32();
+                        speed2 += game_manager(|g| {
+                            g.RankLerpFloat(
+                                enemy.bullet_rank_speed_low,
+                                enemy.bullet_rank_speed_high,
+                            )
+                        }) / 2.0;
+                        if speed2 < 0.3 {
+                            speed2 = 0.3;
+                        }
+                        let color = EclGetVar(enemy, args.color as i32, None).as_i32() as i16;
+                        let shooting_disabled = enemy.flags.shooting_disabled();
+                        let shooter = &mut enemy.bullet_props;
+                        shooter.sprite = args.sprite;
+                        shooter.aim_mode = (op - EclOpcode::BulletFanAimed as i32) as u16;
+                        shooter.count1 = count1;
+                        shooter.count2 = count2;
+                        shooter.position = position;
+                        shooter.angle1 = angle1;
+                        shooter.speed1 = speed1;
+                        shooter.angle2 = angle2;
+                        shooter.speed2 = speed2;
+                        shooter.unk_4a = 0;
+                        shooter.flags = args.flags as u32;
+                        shooter.color = color;
+                        if !shooting_disabled {
+                            bullet::spawn_bullet_pattern(shooter);
+                        }
+                    }
+                    Some(EclOpcode::BulletEffects) => {
+                        for i in 0..4 {
+                            enemy.bullet_props.ex_ints[i] =
+                                EclGetVar(enemy, arg_i32(cur, i), None).as_i32();
+                        }
+                        for i in 0..4 {
+                            enemy.bullet_props.ex_floats[i] =
+                                EclGetVarFloat(enemy, arg_f32(cur, 4 + i), None).as_f32();
+                        }
+                    }
+                    Some(EclOpcode::AnmDeathEffects) => {
+                        let args = arg_struct::<EclRawInstrAnmSetDeathArgs>(cur, 0);
+                        enemy.death_particle = args.death_particle as u8;
+                        enemy.death_spark_particle = args.death_spark_particle as u8;
+                        enemy.unk_particle = args.unk_particle as u8;
+                    }
+                    Some(EclOpcode::ShootInterval) => {
+                        enemy.shoot_interval = arg_i32(cur, 0);
+                        enemy.shoot_interval += game_manager(|g| {
+                            g.RankLerpInt(enemy.shoot_interval / 5, -enemy.shoot_interval / 5)
+                        });
+                        enemy.shoot_interval_timer.set_current(0);
+                    }
+                    Some(EclOpcode::ShootIntervalDelayed) => {
+                        enemy.shoot_interval = arg_i32(cur, 0);
+                        enemy.shoot_interval += game_manager(|g| {
+                            g.RankLerpInt(enemy.shoot_interval / 5, -enemy.shoot_interval / 5)
+                        });
+                        if enemy.shoot_interval != 0 {
+                            enemy
+                                .shoot_interval_timer
+                                .set_current(with_rng(|rng| {
+                                    rng.get_random_u32_in_range(enemy.shoot_interval as u32)
+                                }) as i32);
+                        }
+                    }
+                    Some(EclOpcode::ShootDisable) => enemy.flags.set_shooting_disabled(true),
+                    Some(EclOpcode::ShootEnable) => enemy.flags.set_shooting_disabled(false),
+                    Some(EclOpcode::ShootNow) => {
+                        enemy.bullet_props.position = enemy.position + enemy.shoot_offset;
+                        bullet::spawn_bullet_pattern(&enemy.bullet_props);
+                    }
+                    Some(EclOpcode::ShootOffset) => {
+                        let x = EclGetVarFloat(enemy, arg_f32(cur, 0), None).as_f32();
+                        let y = EclGetVarFloat(enemy, arg_f32(cur, 1), None).as_f32();
+                        let z = EclGetVarFloat(enemy, arg_f32(cur, 2), None).as_f32();
+                        enemy.shoot_offset = D3DXVECTOR3::new(x, y, z);
+                    }
+                    Some(EclOpcode::LaserCreate) | Some(EclOpcode::LaserCreateAimed) => {
+                        let args = arg_struct::<EclRawInstrLaserArgs>(cur, 0);
+                        let position = enemy.position + enemy.shoot_offset;
+                        let angle = EclGetVarFloat(enemy, args.angle, None).as_f32();
+                        let speed = EclGetVarFloat(enemy, args.speed, None).as_f32();
+                        let start_offset = EclGetVarFloat(enemy, args.start_offset, None).as_f32();
+                        let end_offset = EclGetVarFloat(enemy, args.end_offset, None).as_f32();
+                        let max_length = EclGetVarFloat(enemy, args.max_length, None).as_f32();
+                        let shooter = &mut enemy.laser_props;
+                        shooter.position = position;
+                        shooter.sprite = args.sprite;
+                        shooter.color = args.color;
+                        shooter.angle1 = angle;
+                        shooter.speed1 = speed;
+                        shooter.set_start_offset(start_offset);
+                        shooter.set_end_offset(end_offset);
+                        shooter.set_max_length(max_length);
+                        shooter.set_max_width(args.max_width);
+                        shooter.set_start_time(args.start_time);
+                        shooter.set_duration(args.duration);
+                        shooter.set_despawn_duration(args.despawn_duration);
+                        shooter.set_hitbox_start_time(args.hitbox_start_time);
+                        shooter.set_hitbox_end_delay(args.hitbox_end_delay);
+                        shooter.flags = args.flags as u32;
+                        shooter.aim_mode = if opcode == Some(EclOpcode::LaserCreateAimed) {
+                            0
+                        } else {
+                            1
+                        };
+                        let laser = bullet::spawn_laser_pattern(shooter);
+                        enemy.lasers[enemy.laser_store as usize] = laser;
+                    }
+                    Some(EclOpcode::LaserIndex) => {
+                        enemy.laser_store = EclGetVar(enemy, arg_i32(cur, 0), None).as_i32();
+                    }
+                    Some(EclOpcode::LaserRotate) => {
+                        let id = arg_i32(cur, 0) as usize;
+                        if let Some(laser) = enemy.lasers.get(id).copied() {
+                            if !laser.is_null() {
+                                (*laser).angle +=
+                                    EclGetVarFloat(enemy, arg_f32(cur, 1), None).as_f32();
+                            }
+                        }
+                    }
+                    Some(EclOpcode::LaserRotateFromPlayer) => {
+                        let id = arg_i32(cur, 0) as usize;
+                        if let Some(laser) = enemy.lasers.get(id).copied() {
+                            if !laser.is_null() {
+                                (*laser).angle = player(|p| p.AngleToPlayer(&(*laser).pos))
+                                    + EclGetVarFloat(enemy, arg_f32(cur, 1), None).as_f32();
+                            }
+                        }
+                    }
+                    Some(EclOpcode::LaserOffset) => {
+                        let args = arg_struct::<EclRawInstrLaserOffsetArgs>(cur, 0);
+                        let id = args.laser_id as usize;
+                        if let Some(laser) = enemy.lasers.get(id).copied() {
+                            if !laser.is_null() {
+                                (*laser).pos = enemy.position + args.offset;
+                            }
+                        }
+                    }
+                    Some(EclOpcode::LaserTest) => {
+                        let id = arg_i32(cur, 0) as usize;
+                        let active = enemy.lasers.get(id).copied().is_some_and(|p| {
+                            // SAFETY: raw ECL pointers and thread-local globals stay live for
+                            // the duration of this call; see the module-level notes above.
+                            !p.is_null() && (*p).in_use != FALSE
+                        });
+                        enemy.current_context.compare_register = if active { 0 } else { 1 };
+                    }
+                    Some(EclOpcode::LaserCancel) => {
+                        let id = arg_i32(cur, 0) as usize;
+                        if let Some(laser) = enemy.lasers.get(id).copied() {
+                            if !laser.is_null()
+                                && (*laser).in_use != FALSE
+                                && (*laser).state < crate::combat::bullet::LaserState::Despawning
+                            {
+                                (*laser).state = crate::combat::bullet::LaserState::Despawning;
+                                (*laser).timer.set_current(0);
+                            }
+                        }
+                    }
+                    Some(EclOpcode::LaserClearAll) => {
+                        enemy.lasers.fill(null_mut());
+                    }
+                    Some(EclOpcode::BossSet) => {
+                        let id = arg_i32(cur, 0);
+                        if id >= 0 {
+                            enemy_manager(|mgr| mgr.bosses[id as usize] = enemy as *mut Enemy);
+                            gui(|g| {
+                                g.SetBossPresent(TRUE);
+                                g.boss_health_bar_value = 1.0;
+                            });
+                            enemy.flags.set_is_boss(true);
+                            enemy.boss_id = id as u8;
+                        } else {
+                            gui(|g| g.SetBossPresent(FALSE));
+                            enemy_manager(|mgr| {
+                                let id = enemy.boss_id as usize;
+                                if id < mgr.bosses.len() {
+                                    mgr.bosses[id] = null_mut();
+                                }
+                            });
+                            enemy.flags.set_is_boss(false);
+                        }
+                    }
+                    Some(EclOpcode::SpellcardEffect) => {
+                        let args = arg_struct::<EclRawInstrSpellcardEffectArgs>(cur, 0);
+                        let tint = effects_color(args.color_id as usize);
+                        let effect = effect_manager(|mgr| {
+                            let effect =
+                                mgr.SpawnParticles(PARTICLE_SPELL_ORBIT, &enemy.position, 1, tint);
+                            effect
+                        });
+                        if !effect.is_null()
+                            && enemy.spell_effect_count >= 0
+                            && (enemy.spell_effect_count as usize) < MAX_ENEMY_SPELL_EFFECTS
+                        {
+                            (*effect).direction = args.direction;
+                            enemy.spell_effects[enemy.spell_effect_count as usize] = effect;
+                        }
+                        enemy.spell_effect_radius = args.radius;
+                        enemy.spell_effect_count += 1;
+                    }
+                    Some(EclOpcode::EnemySetHitbox) => {
+                        enemy.hitbox_size.x = arg_f32(cur, 0);
+                        enemy.hitbox_size.y = arg_f32(cur, 1);
+                        enemy.hitbox_size.z = arg_f32(cur, 2);
+                    }
+                    Some(EclOpcode::EnemyFlagCollision) => {
+                        enemy.flags.set_has_contact_hitbox(arg_i32(cur, 0) != 0);
+                    }
+                    Some(EclOpcode::EnemyFlagCanTakeDamage) => {
+                        enemy.flags.set_is_damageable(arg_i32(cur, 0) != 0);
+                    }
+                    Some(EclOpcode::EffectSound) => {
+                        sound_player(|s| s.PlaySoundId(arg_i32(cur, 0)))
+                    }
+                    Some(EclOpcode::EnemyFlagsDeath) => {
+                        let mode = match arg_i32(cur, 0) {
+                            1 => EnemyDeathMode::DisableInteraction,
+                            2 => EnemyDeathMode::DropItemsOnly,
+                            3 => EnemyDeathMode::SetHpTo1,
+                            _ => EnemyDeathMode::DespawnNoCallback,
+                        };
+                        enemy.flags.set_death_mode(mode);
+                    }
+                    Some(EclOpcode::DeathCallbackSub) => enemy.death_callback_sub = arg_i32(cur, 0),
+                    Some(EclOpcode::EnemyInterruptSet) => {
+                        let slot = arg_i32(cur, 1) as usize;
+                        if slot < enemy.interrupts.len() {
+                            enemy.interrupts[slot] = arg_i32(cur, 0);
+                        }
+                    }
+                    Some(EclOpcode::EnemyInterrupt) => {
+                        enemy.pending_interrupt = arg_i32(cur, 0);
+                        do_interrupt = true;
+                    }
+                    Some(EclOpcode::EnemyLifeSet) => {
+                        enemy.life = arg_i32(cur, 0);
+                        enemy.max_life = enemy.life;
+                    }
+                    Some(EclOpcode::SpellcardStart) => {
+                        let name = arg_struct::<EclRawInstrSpellcardStartArgs>(cur, 0);
+                        let sprite = name.spellcard_sprite as i32;
+                        let cstr: Vec<u8> = name
+                            .spellcard_name
+                            .iter()
+                            .copied()
+                            .take_while(|b| *b != 0)
+                            .collect();
+                        gui(|g| g.ShowSpellcard(sprite, &cstr));
+                        let id = name.spellcard_id as usize;
+                        let score = SPELLCARD_SCORE.get(id).copied().unwrap_or(0);
+                        enemy_manager(|mgr| {
+                            mgr.spellcard.is_capturing = TRUE;
+                            mgr.spellcard.ticks_active = 1;
+                            mgr.spellcard.id = name.spellcard_id as u32;
+                            mgr.spellcard.capture_score = score;
+                        });
+                        bullet::cancel_all_bullets();
+                        stage(|s| {
+                            s.spellcard_state = SPELL_STATE_FADING_IN;
+                            s.spellcard_ticks = 0;
+                        });
+                        enemy.ResetRank();
+                        let in_replay = game_manager(|g| g.is_in_replay != FALSE);
+                        if !in_replay {
+                            let id = id.min(CATK_COUNT - 1);
+                            game_manager(|g| {
+                                let catk = &mut g.catk[id];
+                                catk.name[..cstr.len().min(33)]
+                                    .copy_from_slice(&cstr[..cstr.len().min(33)]);
+                                let mut csum = 0u32;
+                                for &b in &catk.name {
+                                    csum = csum.wrapping_add(b as u32);
+                                }
+                                if catk.name_csum != csum as u8 {
+                                    catk.captures = 0;
+                                    catk.attempts = 0;
+                                    catk.name_csum = csum as u8;
+                                }
+                                catk.capture_score = score;
+                                if (catk.attempts as i32) < MAX_SPELL_ATTEMPTS {
+                                    catk.attempts += 1;
+                                }
+                            });
+                        }
+                    }
+                    Some(EclOpcode::SpellcardEnd) => {
+                        let was_active = enemy_manager(|mgr| mgr.spellcard.ticks_active);
+                        if was_active != 0 {
+                            gui(|g| g.EndEnemySpellcard());
+                            if was_active == 1 {
+                                bullet::despawn_bullets_for_score(12800, BULLET_CANCEL);
+                                let (capturing, id, capture_score) = enemy_manager(|mgr| {
+                                    (
+                                        mgr.spellcard.is_capturing,
+                                        mgr.spellcard.id as usize,
+                                        mgr.spellcard.capture_score,
+                                    )
+                                });
+                                if capturing != FALSE {
+                                    let score = if capture_score >= 500000 {
+                                        500000 / 10
+                                    } else {
+                                        capture_score / 10
+                                    };
+                                    let seconds = gui(|g| g.SpellcardSecondsRemaining());
+                                    let bonus = capture_score + capture_score * seconds / 10;
+                                    let _ = score;
+                                    gui(|g| g.ShowSpellcardBonus(bonus));
+                                    game_manager(|g| {
+                                        g.AddScore(bonus);
+                                        g.spellcards_captured += 1;
+                                    });
+                                    let in_replay = game_manager(|g| g.is_in_replay != FALSE);
+                                    if !in_replay {
+                                        let id = id.min(CATK_COUNT - 1);
+                                        game_manager(|g| {
+                                            let catk = &mut g.catk[id];
+                                            catk.captures = catk.captures.wrapping_add(1);
+                                            for j in (1..catk.recent_shot_types.len()).rev() {
+                                                catk.recent_shot_types[j] =
+                                                    catk.recent_shot_types[j - 1];
+                                            }
+                                            catk.recent_shot_types[0] = current_shottype() as u8;
+                                        });
+                                    }
+                                }
+                            }
+                            enemy_manager(|mgr| mgr.spellcard.ticks_active = 0);
+                        }
+                        stage(|s| s.spellcard_state = SPELL_STATE_NOT_ACTIVE);
+                    }
+                    Some(EclOpcode::PhaseTimerSet) => {
+                        enemy.phase_timer.set_current(arg_i32(cur, 0))
+                    }
+                    Some(EclOpcode::LifeCallbackThreshold) => {
+                        enemy.life_callback_threshold = arg_i32(cur, 0)
+                    }
+                    Some(EclOpcode::LifeCallbackSub) => enemy.life_callback_sub = arg_i32(cur, 0),
+                    Some(EclOpcode::TimerCallbackThreshold) => {
+                        enemy.timer_callback_threshold = arg_i32(cur, 0);
+                        enemy.phase_timer.set_current(0);
+                    }
+                    Some(EclOpcode::TimerCallbackSub) => enemy.timer_callback_sub = arg_i32(cur, 0),
+                    Some(EclOpcode::EnemyFlagInteractable) => {
+                        enemy.flags.set_is_interactable(arg_i32(cur, 0) != 0)
+                    }
+                    Some(EclOpcode::EffectParticle) => {
+                        effect_manager(|mgr| {
+                            let _ = mgr.SpawnParticles(
+                                arg_i32(cur, 0),
+                                &enemy.position,
+                                arg_i32(cur, 1),
+                                arg_i32(cur, 2) as D3DCOLOR,
+                            );
+                        });
+                    }
+                    Some(EclOpcode::DropItems) => {
+                        for i in 0..arg_i32(cur, 0) {
+                            let mut pos = enemy.position;
+                            pos.x += with_rng(|rng| rng.get_random_f32_in_range(ITEM_DROP_RANGE))
+                                - ITEM_DROP_RANGE / 2.0;
+                            pos.y += with_rng(|rng| rng.get_random_f32_in_range(ITEM_DROP_RANGE))
+                                - ITEM_DROP_RANGE / 2.0;
+                            let full_power = game_manager(|g| g.current_power >= MAX_POWER);
+                            let item = if full_power {
+                                if i == 0 {
+                                    ITEM_POWER_BIG
+                                } else {
+                                    ITEM_POWER_SMALL
+                                }
+                            } else {
+                                ITEM_POINT
+                            };
+                            // BUG: the C++ chooses the big power item when
+                            // power is full, point items otherwise; the
+                            // `i == 0` branch above mirrors the source.
+                            item_manager(|mgr| mgr.SpawnItem(&pos, item, ITEM_STATE_FALLING));
+                        }
+                    }
+                    Some(EclOpcode::AnmFlagRotation) => {
+                        enemy.flags.set_rotate_anm(arg_i32(cur, 0) != 0)
+                    }
+                    Some(EclOpcode::ExInsCall) => {
+                        let idx = arg_i32(cur, 0) as usize;
+                        if let Some(func) = ECL_EX_INSN.get(idx).copied().flatten() {
+                            func(enemy as *mut Enemy, cur);
+                        }
+                    }
+                    Some(EclOpcode::ExInsRepeat) => {
+                        let idx = arg_i32(cur, 0);
+                        enemy.current_context.func_set_func = if idx >= 0 {
+                            ECL_EX_INSN.get(idx as usize).copied().flatten()
+                        } else {
+                            None
+                        };
+                    }
+                    Some(EclOpcode::EclTimeAdd) => {
+                        let add = EclGetVar(enemy, arg_i32(cur, 0), None).as_i32();
+                        enemy.current_context.time.increment(add);
+                    }
+                    Some(EclOpcode::DropItemId) => {
+                        item_manager(|mgr| {
+                            mgr.SpawnItem(&enemy.position, arg_i32(cur, 0), ITEM_STATE_FALLING)
+                        });
+                    }
+                    Some(EclOpcode::StdUnpause) => stage(|s| s.unpause_flag = 1),
+                    Some(EclOpcode::BossSetLifeCount) => {
+                        gui(|g| g.SetLives(arg_i32(cur, 0)));
+                        game_manager(|g| g.gameplay_ticks += 1800);
+                    }
+                    Some(EclOpcode::EnemyCreate) => {
+                        let mut args = arg_struct::<EclRawInstrEnemyCreateArgs>(cur, 0);
+                        args.pos.x = EclGetVarFloat(enemy, args.pos.x, None).as_f32();
+                        args.pos.y = EclGetVarFloat(enemy, args.pos.y, None).as_f32();
+                        args.pos.z = EclGetVarFloat(enemy, args.pos.z, None).as_f32();
+                        enemy_manager(|mgr| {
+                            mgr.SpawnEnemy(
+                                args.sub_id,
+                                &args.pos,
+                                args.life,
+                                args.item_drop,
+                                args.score,
+                            );
+                        });
+                    }
+                    Some(EclOpcode::EnemyKillAll) => {
+                        enemy_manager::kill_nonboss_enemies();
+                    }
+                    Some(EclOpcode::AnmInterruptMain) => {
+                        enemy.primary_vm.pending_interrupt = arg_i32(cur, 0) as i16;
+                    }
+                    Some(EclOpcode::AnmInterruptSlot) => {
+                        let idx = arg_i32(cur, 0) as usize;
+                        if idx < enemy.vms.len() {
+                            enemy.vms[idx].pending_interrupt = arg_i32(cur, 1) as i16;
+                        }
+                    }
+                    Some(EclOpcode::BulletCancel) => bullet::cancel_all_bullets(),
+                    Some(EclOpcode::BulletSound) => {
+                        let sfx = arg_i32(cur, 0);
+                        if IS_VALID_SFX(sfx) {
+                            enemy.bullet_props.shoot_sfx = sfx;
+                            enemy.bullet_props.flags |= bullet::EX_SPAWN_SOUND;
+                        } else {
+                            enemy.bullet_props.flags &= !bullet::EX_SPAWN_SOUND;
+                        }
+                    }
+                    Some(EclOpcode::EnemyFlagDisableCallstack) => {
+                        enemy.flags.set_disable_call_stack(arg_i32(cur, 0) != 0)
+                    }
+                    Some(EclOpcode::BulletRankInfluence) => {
+                        enemy.bullet_rank_speed_low = arg_f32(cur, 0);
+                        enemy.bullet_rank_speed_high = arg_f32(cur, 1);
+                        enemy.bullet_rank_amount1_low = arg_i32(cur, 2) as i16;
+                        enemy.bullet_rank_amount1_high = arg_i32(cur, 3) as i16;
+                        enemy.bullet_rank_amount2_low = arg_i32(cur, 4) as i16;
+                        enemy.bullet_rank_amount2_high = arg_i32(cur, 5) as i16;
+                    }
+                    Some(EclOpcode::EnemyFlagInvisible) => {
+                        enemy.flags.set_is_invisible(arg_i32(cur, 0) != 0)
+                    }
+                    Some(EclOpcode::PhaseAdvance) => {
+                        enemy.timer_callback_sub = enemy.death_callback_sub;
+                        enemy.phase_timer.set_current(0);
+                    }
+                    Some(EclOpcode::SpellcardFlagTimeout) => {
+                        enemy.flags.set_is_timeout_spell(arg_i32(cur, 0) != 0)
+                    }
+                    Some(EclOpcode::Nop) | Some(EclOpcode::DebugWatch) | None => {}
+                }
+            }
+
+            if delete_enemy {
+                return ZunResult::ZunError;
+            }
+            if do_jump {
+                // `handle_jump`: time = arg0, cur += arg1.
+                // SAFETY: raw ECL pointers and thread-local globals stay live for
+                // the duration of this call; see the module-level notes above.
+                enemy
+                    .current_context
+                    .time
+                    .set_current(unsafe { arg_i32(cur, 0) });
+                // SAFETY: raw ECL pointers and thread-local globals stay live for
+                // the duration of this call; see the module-level notes above.
+                cur = unsafe { instr_add(cur, arg_i32(cur, 1)) };
+                enemy.current_context.current_instr = cur;
+                continue;
+            }
+            if let Some(sub_id) = do_call {
+                handle_call(enemy, cur, sub_id);
+                continue 'restart_sub_changed;
+            }
+            if do_interrupt {
+                handle_interrupt(enemy, &mut cur);
+                continue 'restart_sub_changed;
+            }
+            let _ = do_ret;
+            // SAFETY: raw ECL pointers and thread-local globals stay live for
+            // the duration of this call; see the module-level notes above.
+            cur = unsafe { instr_next(cur) };
+            enemy.current_context.current_instr = cur;
+            if cur.is_null() {
+                break;
+            }
+        }
+
+        // Movement update after the instruction stream for this tick.
+        match enemy.flags.movement_mode() {
+            EnemyMoveMode::Velocity => {
+                enemy.angle = reduce_angle_add(enemy.angle, game_speed() * enemy.angular_velocity);
+                enemy.speed += game_speed() * enemy.acceleration;
+                sincosmul(&mut enemy.axis_speed, enemy.angle, enemy.speed);
+                enemy.axis_speed.z = 0.0;
+            }
+            EnemyMoveMode::Interp => {
+                enemy.move_interp_time.decrement(1);
+                let mut interp_val =
+                    enemy.move_interp_time.value_f32() / enemy.move_interp_duration as f32;
+                if interp_val >= 1.0 {
+                    interp_val = 1.0;
+                }
+                interp_val = match enemy.flags.move_interp_mode() {
+                    EnemyInterpMode::Linear => 1.0 - interp_val,
+                    EnemyInterpMode::Decelerate => 1.0 - interp_val * interp_val,
+                    EnemyInterpMode::DecelerateFast => {
+                        1.0 - interp_val * interp_val * interp_val * interp_val
+                    }
+                    EnemyInterpMode::Accelerate => (1.0 - interp_val) * (1.0 - interp_val),
+                    EnemyInterpMode::AccelerateFast => {
+                        let v = 1.0 - interp_val;
+                        v * v * v * v
+                    }
+                };
+                enemy.axis_speed = enemy.move_interp_offset * interp_val
+                    + enemy.move_interp_initial_pos
+                    - enemy.position;
+                enemy.angle = enemy.axis_speed.y.atan2(enemy.axis_speed.x);
+                if enemy.move_interp_time.current <= 0 {
+                    enemy.flags.set_movement_mode(EnemyMoveMode::AxisSpeed);
+                    enemy.position = enemy.move_interp_initial_pos + enemy.move_interp_offset;
+                    enemy.axis_speed = D3DXVECTOR3::new(0.0, 0.0, 0.0);
+                }
+            }
+            EnemyMoveMode::AxisSpeed => {}
+        }
+
+        if enemy.life > 0 {
+            if enemy.shoot_interval > 0 {
+                enemy.shoot_interval_timer.tick();
+                if enemy.shoot_interval_timer.current >= enemy.shoot_interval {
+                    enemy.bullet_props.position = enemy.position + enemy.shoot_offset;
+                    bullet::spawn_bullet_pattern(&enemy.bullet_props);
+                    enemy.shoot_interval_timer.set_current(0);
+                }
+            }
+            update_pose(enemy);
+            if let Some(func) = enemy.current_context.func_set_func {
+                func(enemy as *mut Enemy, null_mut());
+            }
+        }
+
+        enemy.current_context.current_instr = cur;
+        enemy.current_context.time.tick();
+        return ZunResult::ZunSuccess;
+    }
+}
+
+fn compare<T: PartialOrd + PartialEq>(lhs: T, rhs: T) -> i32 {
+    if lhs == rhs {
+        0
+    } else if lhs < rhs {
+        -1
+    } else {
+        1
+    }
+}
+
+/// `handle_call` label from `RunEcl`.
+fn handle_call(enemy: &mut Enemy, cur: *mut EclRawInstr, sub_id: i32) {
+    // SAFETY: `cur` is a live instruction in the loaded script.
+    unsafe {
+        let next = instr_next(cur);
+        enemy.current_context.current_instr = next;
+        if !enemy.flags.disable_call_stack() && enemy.stack_depth >= 0 {
+            let idx = enemy.stack_depth as usize;
+            if idx < enemy.saved_context_stack.len() {
+                enemy.saved_context_stack[idx] = enemy.current_context;
+            }
+        }
+        set_context_sub(enemy, sub_id as i16);
+        if !enemy.flags.disable_call_stack() && (enemy.stack_depth as usize) < MAX_ECL_STACK_DEPTH {
+            enemy.stack_depth += 1;
+        }
+        enemy.current_context.int0 = arg_i32(cur, 1);
+        enemy.current_context.float0 = arg_f32(cur, 2);
+    }
+}
+
+/// `run_interrupt` label from `RunEcl`.
+fn handle_interrupt(enemy: &mut Enemy, cur: &mut *mut EclRawInstr) {
+    // SAFETY: `cur` is a live instruction in the loaded script.
+    unsafe {
+        *cur = instr_next(*cur);
+        enemy.current_context.current_instr = *cur;
+        if !enemy.flags.disable_call_stack() {
+            let idx = enemy.stack_depth as usize;
+            if idx < enemy.saved_context_stack.len() {
+                enemy.saved_context_stack[idx] = enemy.current_context;
+            }
+        }
+        let slot = enemy.pending_interrupt as usize;
+        let sub = enemy.interrupts.get(slot).copied().unwrap_or(NO_SUB);
+        set_context_sub(enemy, sub as i16);
+        if (enemy.stack_depth as usize) < MAX_ECL_STACK_DEPTH {
+            enemy.stack_depth += 1;
+        }
+        enemy.pending_interrupt = -1;
+    }
+}
+
+fn update_pose(enemy: &mut Enemy) {
+    if !is_valid_script_id(enemy.anm_pose_left as i32) {
+        return;
+    }
+    let mut new_pose = EnemyPose::Neutral;
+    if enemy.axis_speed.x < 0.0 {
+        new_pose = EnemyPose::Left;
+    } else if enemy.axis_speed.x > 0.0 {
+        new_pose = EnemyPose::Right;
+    }
+    if enemy.anm_pose_current == new_pose as u8 {
+        return;
+    }
+    let script = match new_pose {
+        EnemyPose::Neutral => match enemy.anm_pose_current {
+            x if x == EnemyPose::Default as u8 => enemy.anm_pose_default,
+            x if x == EnemyPose::Left as u8 => enemy.anm_pose_neutral_from_left,
+            _ => enemy.anm_pose_neutral_from_right,
+        },
+        EnemyPose::Left => enemy.anm_pose_left,
+        EnemyPose::Right => enemy.anm_pose_right,
+        EnemyPose::Default => enemy.anm_pose_default,
+    };
+    anm_manager(|mgr| mgr.SetScript(&mut enemy.primary_vm, script as i32 + 0x100));
+    enemy.anm_pose_current = new_pose as u8;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::mem::offset_of;
+
+    #[test]
+    fn opcode_discriminants() {
+        assert_eq!(EclOpcode::Nop as i32, 0);
+        assert_eq!(EclOpcode::MathLineAngle as i32, 25);
+        assert_eq!(EclOpcode::BulletFanAimed as i32, 67);
+        assert_eq!(EclOpcode::SpellcardFlagTimeout as i32, 135);
+        assert_eq!(
+            EclOpcode::from_raw(135),
+            Some(EclOpcode::SpellcardFlagTimeout)
+        );
+        assert_eq!(EclOpcode::from_raw(136), None);
+        assert_eq!(TimelineOpcode::BossWait as i32, 12);
+    }
+
+    #[test]
+    fn var_ids() {
+        assert_eq!(EclVarId::I0 as i32, -10001);
+        assert_eq!(EclVarId::PlayerShot as i32, -10025);
+        assert_eq!(SPELLCARD_SCORE.len(), 64);
+        assert_eq!(SPELLCARD_SCORE[0], 200000);
+        assert_eq!(SPELLCARD_SCORE[63], 700000);
+    }
+
+    #[test]
+    fn variable_refs() {
+        let mut value = 7i32;
+        let r = EclVarRef::Int(&mut value as *mut i32);
+        assert_eq!(r.as_i32(), 7);
+        r.set_i32(9);
+        assert_eq!(value, 9);
+        let lit = EclVarRef::LiteralInt(3);
+        assert_eq!(lit.as_i32(), 3);
+        let f = EclVarRef::LiteralFloat(1.5);
+        assert!((f.as_f32() - 1.5).abs() < 1e-6);
+    }
+
+    #[cfg(target_pointer_width = "32")]
+    #[test]
+    fn original_sizes() {
+        assert_eq!(size_of::<EclRawInstrAnmSetDeathArgs>(), 3);
+        assert_eq!(size_of::<EclRawInstrBulletArgs>(), 0x20);
+        assert_eq!(size_of::<EclRawInstrLaserArgs>(), 0x34);
+        assert_eq!(size_of::<EclRawInstrSpellcardEffectArgs>(), 0x14);
+        assert_eq!(size_of::<EclRawInstrLaserOffsetArgs>(), 0x10);
+        assert_eq!(size_of::<EclRawInstrSpellcardStartArgs>(), 0x26);
+        assert_eq!(size_of::<EclRawInstrEnemyCreateArgs>(), 0x18);
+        assert_eq!(size_of::<EclRawHeader>(), 0x10);
+        assert_eq!(size_of::<EclManagerExtraData>(), 0x160);
+        assert_eq!(size_of::<EclManager>(), 0x16c);
+    }
+
+    #[test]
+    fn field_order() {
+        assert_eq!(offset_of!(EclRawInstr, time), 0);
+        assert!(offset_of!(EclRawInstr, op_code) < offset_of!(EclRawInstr, offset_to_next));
+        assert!(offset_of!(EclRawInstr, skip_for_difficulty) < offset_of!(EclRawInstr, args));
+        assert_eq!(offset_of!(EclRawInstr, args), EclRawInstr::HEADER_SIZE);
+    }
+}

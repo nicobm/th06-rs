@@ -1,0 +1,1738 @@
+//! `BulletManager.hpp` / `BulletManager.cpp` — enemy bullets and lasers.
+//!
+//! The update/draw logic is a direct translation: bullet slot allocation,
+//! aim modes, the EX flag state machine (speedup/acceleration/velocity/angle/
+//! bounce), laser phases, graze/cancel item spawning and the two draw passes.
+//! Direct3D calls are no-ops; see [`super::shims::D3dDeviceShim`].
+
+#![allow(non_snake_case)]
+
+use std::cell::RefCell;
+use std::ffi::c_char;
+use std::ptr::null_mut;
+
+use crate::compat::{c_void, BOOL, D3DCOLOR, D3DXVECTOR3, FALSE, TRUE};
+use crate::core::{
+    color_combine_alpha, color_set_alpha, fsincos_wrapper, func_chain, ramp_down, ramp_up,
+    reduce_angle, reduce_angle_add, sincosmul, with_rng, ChainCallbackResult, ChainElem, ZunResult,
+    ZunTimer, COLOR_WHITE, COLOR_YELLOW, TH_CHAIN_PRIO_CALC_BULLETMANAGER,
+    TH_CHAIN_PRIO_DRAW_BULLETMANAGER, ZUN_2PI, ZUN_HALF_PI, ZUN_PI,
+};
+use crate::game::{AnmAutoRotate, AnmVm};
+
+use super::enemy::EnemyShooter;
+use super::shims::*;
+
+pub const MAX_ENEMY_BULLET_TYPES: usize = 16;
+pub const MAX_ENEMY_BULLETS: usize = 640;
+pub const MAX_ENEMY_LASERS: usize = 64;
+
+pub const BULLET_SIZE_TINY: u8 = 8;
+pub const BULLET_SIZE_SMALL: u8 = 16;
+pub const BULLET_SIZE_MEDIUM: u8 = 30;
+pub const BULLET_SIZE_LARGE: u8 = 32;
+pub const BULLET_SIZE_HUGE: u8 = 64;
+
+/// `enum BulletAimMode`
+#[repr(i32)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BulletAimMode {
+    FanAimed = 0,
+    Fan = 1,
+    CircleAimed = 2,
+    Circle = 3,
+    OffsetCircleAimed = 4,
+    OffsetCircle = 5,
+    RandomAngle = 6,
+    RandomSpeed = 7,
+    Random = 8,
+}
+
+impl BulletAimMode {
+    #[must_use]
+    pub const fn from_raw(raw: i32) -> Option<Self> {
+        match raw {
+            0 => Some(Self::FanAimed),
+            1 => Some(Self::Fan),
+            2 => Some(Self::CircleAimed),
+            3 => Some(Self::Circle),
+            4 => Some(Self::OffsetCircleAimed),
+            5 => Some(Self::OffsetCircle),
+            6 => Some(Self::RandomAngle),
+            7 => Some(Self::RandomSpeed),
+            8 => Some(Self::Random),
+            _ => None,
+        }
+    }
+}
+
+/// `enum LaserAimMode`
+#[repr(i32)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LaserAimMode {
+    Aimed = 0,
+    Unaimed = 1,
+}
+
+/// `enum BulletType`
+#[repr(i32)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BulletType {
+    Pellet = 0,
+    RingBall = 1,
+    Rice = 2,
+    Ball = 3,
+    Kunai = 4,
+    Shard = 5,
+    BigBall = 6,
+    Fireball = 7,
+    Dagger = 8,
+    Bubble = 9,
+    Count = 10,
+}
+
+/// `enum LaserSprite`
+#[repr(i32)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LaserSprite {
+    Line = 0,
+    Beam = 1,
+}
+
+/// `enum BulletColor16`
+#[repr(i32)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BulletColor16 {
+    Gray = 0,
+    DarkRed = 1,
+    Red = 2,
+    DarkPurple = 3,
+    Purple = 4,
+    DarkBlue = 5,
+    Blue = 6,
+    DarkCyan = 7,
+    Cyan = 8,
+    DarkGreen = 9,
+    Green = 10,
+    Lime = 11,
+    DarkYellow = 12,
+    Yellow = 13,
+    Orange = 14,
+    White = 15,
+}
+
+/// `enum BulletColor8`
+#[repr(i32)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BulletColor8 {
+    Gray8 = 0,
+    Red8 = 1,
+    Purple8 = 2,
+    Blue8 = 3,
+    Cyan8 = 4,
+    Green8 = 5,
+    Yellow8 = 6,
+    White8 = 7,
+}
+
+/// `enum BulletColor4`
+#[repr(i32)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BulletColor4 {
+    Red4 = 0,
+    Blue4 = 1,
+    Green4 = 2,
+    Yellow4 = 3,
+}
+
+/// `enum BulletState`
+#[repr(u16)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BulletState {
+    Inactive = 0,
+    Fired = 1,
+    SpawningFast = 2,
+    SpawningNormal = 3,
+    SpawningSlow = 4,
+    Despawning = 5,
+}
+
+/// `enum LaserState`
+#[repr(u8)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum LaserState {
+    StartDelay = 0,
+    Active = 1,
+    Despawning = 2,
+}
+
+/// `enum BulletEffectType` — bit flags on `Bullet::ex_flags` and
+/// `EnemyShooter::flags`.
+#[repr(u32)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BulletEffectType {
+    Speedup = 0x1,
+    SpawnEffectShort = 0x2,
+    SpawnEffect = 0x4,
+    SpawnEffectLong = 0x8,
+    Acceleration = 0x10,
+    Velocity = 0x20,
+    AngleAdd = 0x40,
+    AnglePlayer = 0x80,
+    AngleSet = 0x100,
+    SpawnSound = 0x200,
+    BounceTblr = 0x400,
+    BounceTlr = 0x800,
+}
+
+pub const EX_SPEEDUP: u32 = BulletEffectType::Speedup as u32;
+pub const EX_SPAWN_EFFECT_SHORT: u32 = BulletEffectType::SpawnEffectShort as u32;
+pub const EX_SPAWN_EFFECT: u32 = BulletEffectType::SpawnEffect as u32;
+pub const EX_SPAWN_EFFECT_LONG: u32 = BulletEffectType::SpawnEffectLong as u32;
+pub const EX_ACCELERATION: u32 = BulletEffectType::Acceleration as u32;
+pub const EX_VELOCITY: u32 = BulletEffectType::Velocity as u32;
+pub const EX_ANGLE_ADD: u32 = BulletEffectType::AngleAdd as u32;
+pub const EX_ANGLE_PLAYER: u32 = BulletEffectType::AnglePlayer as u32;
+pub const EX_ANGLE_SET: u32 = BulletEffectType::AngleSet as u32;
+pub const EX_SPAWN_SOUND: u32 = BulletEffectType::SpawnSound as u32;
+pub const EX_BOUNCE_TBLR: u32 = BulletEffectType::BounceTblr as u32;
+pub const EX_BOUNCE_TLR: u32 = BulletEffectType::BounceTlr as u32;
+pub const EX_ANGLE: u32 = EX_ANGLE_ADD | EX_ANGLE_PLAYER | EX_ANGLE_SET;
+pub const EX_BOUNCE: u32 = EX_BOUNCE_TBLR | EX_BOUNCE_TLR;
+
+/// `enum LaserFlags`
+#[repr(u32)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LaserFlags {
+    FadeInOut = 0x1,
+    Unused = 0x2,
+}
+pub const LASER_FLAG_FADE_IN_OUT: u32 = LaserFlags::FadeInOut as u32;
+pub const LASER_FLAG_UNUSED: u32 = LaserFlags::Unused as u32;
+
+/// `enum CancelType`
+#[repr(i32)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CancelType {
+    Clear = 0,
+    Cancel = 1,
+}
+pub const BULLET_CLEAR: BOOL = CancelType::Clear as BOOL;
+pub const BULLET_CANCEL: BOOL = CancelType::Cancel as BOOL;
+
+/// `enum SpawnEffectColors` from `BulletManager.cpp`.
+#[repr(i32)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SpawnEffectColors {
+    White = 0,
+    Red = 1,
+    Blue = 2,
+    Green = 3,
+    Yellow = 4,
+}
+pub const SPAWN_EFFECT_WHITE: i32 = SpawnEffectColors::White as i32;
+pub const SPAWN_EFFECT_RED: i32 = SpawnEffectColors::Red as i32;
+pub const SPAWN_EFFECT_BLUE: i32 = SpawnEffectColors::Blue as i32;
+pub const SPAWN_EFFECT_GREEN: i32 = SpawnEffectColors::Green as i32;
+pub const SPAWN_EFFECT_YELLOW: i32 = SpawnEffectColors::Yellow as i32;
+
+/// `struct BulletBase` (0x560 bytes on the original 32-bit build).
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct BulletBase {
+    pub vm: AnmVm,
+    pub spawn_effect_fast: AnmVm,
+    pub spawn_effect_normal: AnmVm,
+    pub spawn_effect_slow: AnmVm,
+    pub despawn_effect: AnmVm,
+    pub graze_size: D3DXVECTOR3,
+    /// Possibly an old width field.
+    pub unk_55c: u8,
+    pub height: u8,
+    pub alignment_padding: [u8; 2],
+}
+
+impl Default for BulletBase {
+    fn default() -> Self {
+        // SAFETY: all fields are POD/repr(C), and AnmVm contains only scalars,
+        // arrays and raw pointers for which zero is valid.
+        unsafe { std::mem::zeroed() }
+    }
+}
+
+/// `struct Bullet : BulletBase` (0x5c4 bytes on the original 32-bit build).
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct Bullet {
+    pub base: BulletBase,
+    pub pos: D3DXVECTOR3,
+    pub velocity: D3DXVECTOR3,
+    pub ex_acceleration: D3DXVECTOR3,
+    pub speed: f32,
+    pub ex_velocity: f32,
+    pub ex_speed: f32,
+    pub angle: f32,
+    pub ex_angular_velocity: f32,
+    pub ex_angle: f32,
+    pub timer: ZunTimer,
+    pub ex_duration: i32,
+    pub ex_interval: i32,
+    pub ex_count: i32,
+    pub ex_count_max: i32,
+    pub ex_flags: u16,
+    pub color: i16,
+    pub unreferenced: [u8; 2],
+    pub state: BulletState,
+    pub out_of_bounds_time: u16,
+    pub unk_5c2: u8,
+    pub is_grazed: u8,
+}
+
+impl Default for Bullet {
+    fn default() -> Self {
+        // SAFETY: every field is a POD scalar, a repr(C) struct or a raw
+        // pointer; all-zero is a valid representation.
+        unsafe { std::mem::zeroed() }
+    }
+}
+
+impl std::ops::Deref for Bullet {
+    type Target = BulletBase;
+    fn deref(&self) -> &Self::Target {
+        &self.base
+    }
+}
+impl std::ops::DerefMut for Bullet {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.base
+    }
+}
+
+/// `struct Laser` (0x270 bytes on the original 32-bit build).
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct Laser {
+    pub vm: AnmVm,
+    pub base_glow_vm: AnmVm,
+    pub pos: D3DXVECTOR3,
+    pub angle: f32,
+    pub start_offset: f32,
+    pub end_offset: f32,
+    pub max_length: f32,
+    pub max_width: f32,
+    pub speed: f32,
+    pub start_time: i32,
+    pub hitbox_start_time: i32,
+    pub duration: i32,
+    pub despawn_duration: i32,
+    pub hitbox_end_delay: i32,
+    pub in_use: BOOL,
+    pub timer: ZunTimer,
+    pub flags: u16,
+    pub color: i16,
+    pub state: LaserState,
+    pub alignment_padding: [u8; 3],
+}
+
+impl Default for Laser {
+    fn default() -> Self {
+        // SAFETY: all fields are POD/repr(C), including AnmVm's raw pointers.
+        unsafe { std::mem::zeroed() }
+    }
+}
+
+/// `struct BulletManager` (0xf5c18 bytes on the original 32-bit build).
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct BulletManager {
+    pub bullet_templates: [BulletBase; MAX_ENEMY_BULLET_TYPES],
+    pub bullets: [Bullet; MAX_ENEMY_BULLETS],
+    pub lasers: [Laser; MAX_ENEMY_LASERS],
+    pub next_bullet_index: i32,
+    pub bullet_count: i32,
+    pub time: ZunTimer,
+    pub bullet_anm_path: *const c_char,
+}
+
+#[cfg(target_pointer_width = "32")]
+const _: () = assert!(std::mem::size_of::<BulletBase>() == 0x560);
+#[cfg(target_pointer_width = "32")]
+const _: () = assert!(std::mem::size_of::<Bullet>() == 0x5c4);
+#[cfg(target_pointer_width = "32")]
+const _: () = assert!(std::mem::size_of::<Laser>() == 0x270);
+#[cfg(target_pointer_width = "32")]
+const _: () = assert!(std::mem::size_of::<BulletManager>() == 0xf5c18);
+
+impl Default for BulletManager {
+    fn default() -> Self {
+        // SAFETY: all fields are POD/repr(C) arrays and a C-string pointer.
+        unsafe { std::mem::zeroed() }
+    }
+}
+
+/// `struct BulletSpriteInfo` from `BulletManager.cpp`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BulletSpriteInfo {
+    pub bullet: u32,
+    pub spawn_effect_fast: u32,
+    pub spawn_effect_normal: u32,
+    pub spawn_effect_slow: u32,
+    pub despawn_effect: u32,
+}
+
+/// `g_BulletAnmScripts` — script ids for the ten bullet types.
+pub const BULLET_ANM_SCRIPTS: [BulletSpriteInfo; 10] = [
+    BulletSpriteInfo {
+        bullet: 0x200,
+        spawn_effect_fast: 0x20e,
+        spawn_effect_normal: 0x20f,
+        spawn_effect_slow: 0x210,
+        despawn_effect: 0x20b,
+    }, // pellet / tiny
+    BulletSpriteInfo {
+        bullet: 0x201,
+        spawn_effect_fast: 0x211,
+        spawn_effect_normal: 0x212,
+        spawn_effect_slow: 0x213,
+        despawn_effect: 0x20c,
+    }, // ring ball / small
+    BulletSpriteInfo {
+        bullet: 0x202,
+        spawn_effect_fast: 0x211,
+        spawn_effect_normal: 0x212,
+        spawn_effect_slow: 0x213,
+        despawn_effect: 0x20c,
+    }, // rice
+    BulletSpriteInfo {
+        bullet: 0x203,
+        spawn_effect_fast: 0x211,
+        spawn_effect_normal: 0x212,
+        spawn_effect_slow: 0x213,
+        despawn_effect: 0x20c,
+    }, // ball
+    BulletSpriteInfo {
+        bullet: 0x204,
+        spawn_effect_fast: 0x211,
+        spawn_effect_normal: 0x212,
+        spawn_effect_slow: 0x213,
+        despawn_effect: 0x20c,
+    }, // kunai
+    BulletSpriteInfo {
+        bullet: 0x205,
+        spawn_effect_fast: 0x211,
+        spawn_effect_normal: 0x212,
+        spawn_effect_slow: 0x213,
+        despawn_effect: 0x20c,
+    }, // shard
+    BulletSpriteInfo {
+        bullet: 0x206,
+        spawn_effect_fast: 0x214,
+        spawn_effect_normal: 0x214,
+        spawn_effect_slow: 0x214,
+        despawn_effect: 0x20d,
+    }, // big ball / large
+    BulletSpriteInfo {
+        bullet: 0x207,
+        spawn_effect_fast: 0x214,
+        spawn_effect_normal: 0x214,
+        spawn_effect_slow: 0x214,
+        despawn_effect: 0x20d,
+    }, // fireball
+    BulletSpriteInfo {
+        bullet: 0x208,
+        spawn_effect_fast: 0x214,
+        spawn_effect_normal: 0x214,
+        spawn_effect_slow: 0x214,
+        despawn_effect: 0x20d,
+    }, // dagger
+    BulletSpriteInfo {
+        bullet: 0x29a,
+        spawn_effect_fast: 0x29c,
+        spawn_effect_normal: 0x29c,
+        spawn_effect_slow: 0x29c,
+        despawn_effect: 0x29b,
+    }, // bubble / huge
+];
+
+pub const EFFECTS_COLOR_WITH_TEXTURE_BLENDING: [D3DCOLOR; 28] = [
+    0xff000000, 0xff303030, 0xff606060, 0xff500000, 0xff900000, 0xffff2020, 0xff400040, 0xff800080,
+    0xffff30ff, 0xff000050, 0xff000090, 0xff2020ff, 0xff203060, 0xff304090, 0xff3080ff, 0xff005000,
+    0xff009000, 0xff20ff20, 0xff206000, 0xff409010, 0xff80ff20, 0xff505000, 0xff909000, 0xffffff20,
+    0xff603000, 0xff904010, 0xfff08020, 0xffffffff,
+];
+
+pub const EFFECTS_COLOR_WITHOUT_TEXTURE_BLENDING: [D3DCOLOR; 28] = [
+    0xfff0f0f0, 0xfff0f0f0, 0xffffffff, 0xffffe0e0, 0xffffe0e0, 0xffffe0e0, 0xffffe0ff, 0xffffe0ff,
+    0xffffe0ff, 0xffe0e0ff, 0xffe0e0ff, 0xffe0e0ff, 0xffe0ffff, 0xffe0ffff, 0xffe0ffff, 0xffe0ffe0,
+    0xffe0ffe0, 0xffe0ffe0, 0xffe0ffe0, 0xffe0ffe0, 0xffe0ffe0, 0xffffffe0, 0xffffffe0, 0xffffffe0,
+    0xffffe0e0, 0xffffe0e0, 0xffffe0e0, 0xffffffff,
+];
+
+pub const BULLET_SPAWN_EFFECTS_16_COLORS: [i32; 16] = [
+    SPAWN_EFFECT_WHITE,
+    SPAWN_EFFECT_RED,
+    SPAWN_EFFECT_RED,
+    SPAWN_EFFECT_RED,
+    SPAWN_EFFECT_RED,
+    SPAWN_EFFECT_BLUE,
+    SPAWN_EFFECT_BLUE,
+    SPAWN_EFFECT_BLUE,
+    SPAWN_EFFECT_BLUE,
+    SPAWN_EFFECT_GREEN,
+    SPAWN_EFFECT_GREEN,
+    SPAWN_EFFECT_GREEN,
+    SPAWN_EFFECT_YELLOW,
+    SPAWN_EFFECT_YELLOW,
+    SPAWN_EFFECT_YELLOW,
+    SPAWN_EFFECT_WHITE,
+];
+
+pub const BULLET_SPAWN_EFFECTS_8_COLORS: [i32; 8] = [
+    SPAWN_EFFECT_WHITE,
+    SPAWN_EFFECT_RED,
+    SPAWN_EFFECT_RED,
+    SPAWN_EFFECT_BLUE,
+    SPAWN_EFFECT_BLUE,
+    SPAWN_EFFECT_GREEN,
+    SPAWN_EFFECT_YELLOW,
+    SPAWN_EFFECT_WHITE,
+];
+
+thread_local! {
+    /// `g_BulletManager`. Boxed because the original object is ~1 MiB.
+    pub static BULLET_MANAGER: RefCell<Box<BulletManager>> = RefCell::new(Box::new(BulletManager::default()));
+    /// `g_BulletManagerCalcChainElem`.
+    static CALC_CHAIN_ELEM: RefCell<ChainElem> = RefCell::new(ChainElem::new());
+    /// `g_BulletManagerDrawChainElem`.
+    static DRAW_CHAIN_ELEM: RefCell<ChainElem> = RefCell::new(ChainElem::new());
+}
+
+/// Applies `f` to `g_BulletManager` while the borrow is alive; never hands the
+/// `RefMut` out of the closure.
+pub fn bullet_manager<R>(f: impl FnOnce(&mut BulletManager) -> R) -> R {
+    BULLET_MANAGER.with(|cell| f(&mut cell.borrow_mut()))
+}
+
+/// `g_EffectsColor` — selects one of the two tint tables.
+#[must_use]
+pub fn effects_color(index: usize) -> D3DCOLOR {
+    let idx = index.min(27);
+    EFFECTS_COLOR_TABLE.with(|table| {
+        if *table.borrow() == 0 {
+            EFFECTS_COLOR_WITH_TEXTURE_BLENDING[idx]
+        } else {
+            EFFECTS_COLOR_WITHOUT_TEXTURE_BLENDING[idx]
+        }
+    })
+}
+
+fn set_effects_color_table(with_texture_blending: bool) {
+    EFFECTS_COLOR_TABLE.with(|table| {
+        *table.borrow_mut() = if with_texture_blending { 0 } else { 1 };
+    });
+}
+
+/// The height of an animation's current sprite. The shimmed `AnmManager`
+/// never sets `AnmVm::sprite`, so this falls back to zero like a null pointer
+/// would in the original code.
+#[must_use]
+pub fn sprite_height(vm: &AnmVm) -> f32 {
+    if vm.sprite.is_null() {
+        return 0.0;
+    }
+    // SAFETY: `AnmVm::sprite` is a non-owning pointer into the animation
+    // manager's loaded sprite table, which outlives the VM.
+    unsafe { (*vm.sprite).height }
+}
+
+/// Clamps a bullet colour before indexing one of the colour tables. C++ uses
+/// the raw `i16` as an index; clamping avoids a Rust panic on malformed ECL.
+#[must_use]
+pub fn color_index(color: i16, len: usize) -> usize {
+    (color as i32).clamp(0, len.saturating_sub(1) as i32) as usize
+}
+
+#[must_use]
+fn template_index(sprite: i16) -> usize {
+    color_index(sprite, MAX_ENEMY_BULLET_TYPES)
+}
+
+/// Mirrors the repeated "pick a spawn-effect sprite by bullet size" block.
+fn set_spawn_sprite(vm: &AnmVm, effect: &mut AnmVm, color: i16) {
+    let height = sprite_height(vm);
+    let sprite = if height <= BULLET_SIZE_SMALL as f32 {
+        effect.sprite_id as i32 + BULLET_SPAWN_EFFECTS_16_COLORS[color_index(color, 16)]
+    } else if height <= BULLET_SIZE_LARGE as f32 {
+        if vm.script_id != 0x207 {
+            effect.sprite_id as i32 + BULLET_SPAWN_EFFECTS_8_COLORS[color_index(color, 8)]
+        } else {
+            effect.sprite_id as i32 + SPAWN_EFFECT_RED
+        }
+    } else {
+        effect.sprite_id as i32 + color as i32
+    };
+    anm_manager(|mgr| mgr.SetSprite(effect, sprite));
+}
+
+impl BulletManager {
+    /// `BulletManager::Reset()` — `ZERO_MEMORY(this)`.
+    pub fn Reset(&mut self) {
+        *self = BulletManager::default();
+    }
+
+    /// `u32 BulletManager::SpawnSingleBullet(EnemyShooter *, i32, i32, f32)`.
+    pub fn SpawnSingleBullet(
+        &mut self,
+        bullet_props: &EnemyShooter,
+        bullet_idx1: i32,
+        bullet_idx2: i32,
+        angle: f32,
+    ) -> u32 {
+        let mut i = 0i32;
+        let mut slot = self.next_bullet_index as usize;
+        while i < MAX_ENEMY_BULLETS as i32 {
+            self.next_bullet_index += 1;
+            if self.next_bullet_index >= MAX_ENEMY_BULLETS as i32 {
+                self.next_bullet_index = 0;
+            }
+            if self.bullets[slot].state != BulletState::Inactive {
+                slot += 1;
+                if self.next_bullet_index == 0 {
+                    slot = 0;
+                }
+            } else {
+                break;
+            }
+            i += 1;
+        }
+        if i >= MAX_ENEMY_BULLETS as i32 {
+            return 1;
+        }
+
+        let bullet = &mut self.bullets[slot];
+        let mut bullet_angle = 0.0f32;
+        let mut bullet_speed = bullet_props.speed1
+            - (bullet_props.speed1 - bullet_props.speed2) * bullet_idx2 as f32
+                / bullet_props.count2 as f32;
+
+        match BulletAimMode::from_raw(bullet_props.aim_mode as i32) {
+            Some(BulletAimMode::FanAimed) | Some(BulletAimMode::Fan) => {
+                if bullet_props.count1 & 1 != 0 {
+                    bullet_angle += ((bullet_idx1 + 1) / 2) as f32 * bullet_props.angle2;
+                } else {
+                    bullet_angle +=
+                        (bullet_idx1 / 2) as f32 * bullet_props.angle2 + bullet_props.angle2 * 0.5;
+                }
+                if bullet_idx1 & 1 != 0 {
+                    bullet_angle *= -1.0;
+                }
+                if bullet_props.aim_mode == BulletAimMode::FanAimed as u16 {
+                    bullet_angle += angle;
+                }
+                bullet_angle += bullet_props.angle1;
+            }
+            Some(BulletAimMode::CircleAimed) => {
+                bullet_angle += angle;
+                bullet_angle += bullet_idx1 as f32 * ZUN_2PI / bullet_props.count1 as f32;
+                bullet_angle += bullet_idx2 as f32 * bullet_props.angle2 + bullet_props.angle1;
+            }
+            Some(BulletAimMode::Circle) => {
+                bullet_angle += bullet_idx1 as f32 * ZUN_2PI / bullet_props.count1 as f32;
+                bullet_angle += bullet_idx2 as f32 * bullet_props.angle2 + bullet_props.angle1;
+            }
+            Some(BulletAimMode::OffsetCircleAimed) => {
+                bullet_angle += angle;
+                bullet_angle += ZUN_PI / bullet_props.count1 as f32;
+                bullet_angle += bullet_idx1 as f32 * ZUN_2PI / bullet_props.count1 as f32;
+                bullet_angle += bullet_props.angle1;
+            }
+            Some(BulletAimMode::OffsetCircle) => {
+                bullet_angle += ZUN_PI / bullet_props.count1 as f32;
+                bullet_angle += bullet_idx1 as f32 * ZUN_2PI / bullet_props.count1 as f32;
+                bullet_angle += bullet_props.angle1;
+            }
+            Some(BulletAimMode::RandomAngle) => {
+                bullet_angle = with_rng(|rng| {
+                    rng.get_random_f32_in_range(bullet_props.angle1 - bullet_props.angle2)
+                }) + bullet_props.angle2;
+            }
+            Some(BulletAimMode::RandomSpeed) => {
+                bullet_speed = with_rng(|rng| {
+                    rng.get_random_f32_in_range(bullet_props.speed1 - bullet_props.speed2)
+                }) + bullet_props.speed2;
+                bullet_angle += bullet_idx1 as f32 * ZUN_2PI / bullet_props.count1 as f32;
+                bullet_angle += bullet_idx2 as f32 * bullet_props.angle2 + bullet_props.angle1;
+            }
+            Some(BulletAimMode::Random) => {
+                bullet_angle = with_rng(|rng| {
+                    rng.get_random_f32_in_range(bullet_props.angle1 - bullet_props.angle2)
+                }) + bullet_props.angle2;
+                bullet_speed = with_rng(|rng| {
+                    rng.get_random_f32_in_range(bullet_props.speed1 - bullet_props.speed2)
+                }) + bullet_props.speed2;
+            }
+            None => {}
+        }
+
+        bullet.state = BulletState::Fired;
+        bullet.unk_5c2 = 1;
+        bullet.speed = bullet_speed;
+        bullet.angle = reduce_angle(bullet_angle);
+        bullet.pos = bullet_props.position;
+        bullet.pos.z = 0.1;
+        // 1.02h: normalize the angle before building the velocity vector.
+        sincosmul(&mut bullet.velocity, bullet.angle, bullet_speed);
+        bullet.ex_flags = bullet_props.flags as u16;
+        bullet.color = bullet_props.color;
+        bullet.vm = self.bullet_templates[template_index(bullet_props.sprite)].vm;
+        bullet.despawn_effect =
+            self.bullet_templates[template_index(bullet_props.sprite)].despawn_effect;
+        bullet.graze_size = self.bullet_templates[template_index(bullet_props.sprite)].graze_size;
+        bullet.unk_55c = self.bullet_templates[template_index(bullet_props.sprite)].unk_55c;
+        bullet.height = self.bullet_templates[template_index(bullet_props.sprite)].height;
+
+        // Copy the bullet VM so `set_spawn_sprite` can read it without
+        // overlapping the mutable borrow of one of the effect VMs.
+        let vm_copy = bullet.vm;
+        let color = bullet.color;
+        if bullet.ex_flags as u32 & EX_SPAWN_EFFECT_SHORT != 0 {
+            bullet.spawn_effect_fast =
+                self.bullet_templates[template_index(bullet_props.sprite)].spawn_effect_fast;
+            set_spawn_sprite(&vm_copy, &mut bullet.spawn_effect_fast, color);
+            bullet.state = BulletState::SpawningFast;
+        } else if bullet.ex_flags as u32 & EX_SPAWN_EFFECT != 0 {
+            bullet.spawn_effect_normal =
+                self.bullet_templates[template_index(bullet_props.sprite)].spawn_effect_normal;
+            set_spawn_sprite(&vm_copy, &mut bullet.spawn_effect_normal, color);
+            bullet.state = BulletState::SpawningNormal;
+        } else if bullet.ex_flags as u32 & EX_SPAWN_EFFECT_LONG != 0 {
+            bullet.spawn_effect_slow =
+                self.bullet_templates[template_index(bullet_props.sprite)].spawn_effect_slow;
+            set_spawn_sprite(&vm_copy, &mut bullet.spawn_effect_slow, color);
+            bullet.state = BulletState::SpawningSlow;
+        }
+
+        anm_manager(|mgr| {
+            let sprite = bullet.vm.sprite_id as i32 + bullet.color as i32;
+            mgr.SetSprite(&mut bullet.vm, sprite);
+            let despawn_sprite = bullet.despawn_effect.sprite_id as i32 + bullet.color as i32;
+            let height = sprite_height(&bullet.vm);
+            let despawn_sprite = if height <= BULLET_SIZE_SMALL as f32 {
+                despawn_sprite - bullet.color as i32
+                    + BULLET_SPAWN_EFFECTS_16_COLORS[color_index(bullet.color, 16)]
+            } else if height <= BULLET_SIZE_LARGE as f32 {
+                if bullet.vm.script_id != 0x207 {
+                    despawn_sprite - bullet.color as i32
+                        + BULLET_SPAWN_EFFECTS_8_COLORS[color_index(bullet.color, 8)]
+                } else {
+                    despawn_sprite - bullet.color as i32 + SPAWN_EFFECT_RED
+                }
+            } else {
+                despawn_sprite
+            };
+            mgr.SetSprite(&mut bullet.despawn_effect, despawn_sprite);
+        });
+
+        if bullet.ex_flags as u32 & EX_ACCELERATION != 0 {
+            if bullet_props.ex_floats[1] <= -999.0 {
+                sincosmul(
+                    &mut bullet.ex_acceleration,
+                    bullet_angle,
+                    bullet_props.ex_floats[0],
+                );
+            } else {
+                sincosmul(
+                    &mut bullet.ex_acceleration,
+                    bullet_props.ex_floats[1],
+                    bullet_props.ex_floats[0],
+                );
+            }
+            bullet.ex_duration = if bullet_props.ex_ints[0] > 0 {
+                bullet_props.ex_ints[0]
+            } else {
+                99999
+            };
+            bullet.ex_acceleration.z = 0.0;
+        } else if bullet.ex_flags as u32 & EX_VELOCITY != 0 {
+            bullet.ex_velocity = bullet_props.ex_floats[0];
+            bullet.ex_angular_velocity = bullet_props.ex_floats[1];
+            bullet.ex_duration = bullet_props.ex_ints[0];
+        }
+
+        if bullet.ex_flags as u32 & EX_ANGLE != 0 {
+            bullet.ex_angle = bullet_props.ex_floats[0];
+            bullet.ex_speed = if bullet_props.ex_floats[1] >= 0.0 {
+                bullet_props.ex_floats[1]
+            } else {
+                bullet_speed
+            };
+            bullet.ex_interval = bullet_props.ex_ints[0];
+            bullet.ex_count_max = bullet_props.ex_ints[1];
+            bullet.ex_count = 0;
+        }
+
+        if bullet.ex_flags as u32 & EX_BOUNCE != 0 {
+            bullet.ex_speed = if bullet_props.ex_floats[0] >= 0.0 {
+                bullet_props.ex_floats[0]
+            } else {
+                bullet_speed
+            };
+            bullet.ex_count_max = bullet_props.ex_ints[0];
+            bullet.ex_count = 0;
+        }
+        0
+    }
+
+    /// `ZunResult BulletManager::SpawnBulletPattern(EnemyShooter *)`.
+    pub fn SpawnBulletPattern(&mut self, bullet_props: &EnemyShooter) -> ZunResult {
+        let angle = player(|p| p.AngleToPlayer(&bullet_props.position));
+        for idx1 in 0..bullet_props.count2 as i32 {
+            for idx2 in 0..bullet_props.count1 as i32 {
+                if self.SpawnSingleBullet(bullet_props, idx2, idx1, angle) != 0 {
+                    break;
+                }
+            }
+        }
+        if bullet_props.flags & EX_SPAWN_SOUND != 0 {
+            sound_player(|s| s.PlaySoundId(bullet_props.shoot_sfx));
+        }
+        ZunResult::ZunSuccess
+    }
+
+    /// `Laser *BulletManager::SpawnLaserPattern(EnemyShooter *)`.
+    pub fn SpawnLaserPattern(&mut self, bullet_props: &EnemyShooter) -> *mut Laser {
+        for laser in self.lasers.iter_mut() {
+            if laser.in_use != FALSE {
+                continue;
+            }
+            let script = bullet_props.sprite as i32 + 0x209; // ANM_SCRIPT_BULLET_LINE_LASER
+            let glow = BULLET_SPAWN_EFFECTS_16_COLORS[color_index(bullet_props.color, 16)] + 0x2e4; // ANM_SPRITE_BULLET_SPAWN_BIG_BALL
+            anm_manager(|mgr| {
+                mgr.SetScript(&mut laser.vm, script);
+                let sprite = laser.vm.sprite_id as i32 + bullet_props.color as i32;
+                mgr.SetSprite(&mut laser.vm, sprite);
+                mgr.SetNewSprite(&mut laser.base_glow_vm, glow);
+            });
+            laser.base_glow_vm.flags.set_blend_mode_bit(true);
+            laser.pos = bullet_props.position;
+            laser.color = bullet_props.color;
+            laser.in_use = TRUE;
+            laser.angle = bullet_props.angle1;
+            if bullet_props.aim_mode == LaserAimMode::Aimed as u16 {
+                let aimed = player(|p| p.AngleToPlayer(&bullet_props.position));
+                laser.angle += aimed;
+            }
+            laser.flags = bullet_props.flags as u16;
+            laser.timer = ZunTimer::default();
+            laser.start_offset = bullet_props.start_offset();
+            laser.end_offset = bullet_props.end_offset();
+            laser.max_length = bullet_props.max_length();
+            laser.max_width = bullet_props.max_width();
+            laser.speed = bullet_props.speed1;
+            laser.start_time = bullet_props.start_time();
+            laser.duration = bullet_props.duration();
+            laser.despawn_duration = bullet_props.despawn_duration();
+            laser.hitbox_start_time = bullet_props.hitbox_start_time();
+            laser.hitbox_end_delay = bullet_props.hitbox_end_delay();
+            laser.state = if laser.start_time == 0 {
+                LaserState::Active
+            } else {
+                LaserState::StartDelay
+            };
+            return laser as *mut Laser;
+        }
+        // The original returns the slot past the end (a dummy pointer) when
+        // every slot is occupied. Rust's `last()` is the closest stand-in.
+        self.lasers
+            .last_mut()
+            .map_or(null_mut(), |l| l as *mut Laser)
+    }
+
+    /// `void BulletManager::DespawnBullets(BOOL spawnCancelItems)`.
+    pub fn DespawnBullets(&mut self, spawn_cancel_items: BOOL) {
+        despawn_bullets_impl(&mut self.bullets, &mut self.lasers, spawn_cancel_items);
+    }
+
+    /// `void BulletManager::CancelAllBullets()`.
+    pub fn CancelAllBullets(&mut self) {
+        self.DespawnBullets(BULLET_CANCEL);
+    }
+
+    /// `i32 BulletManager::DespawnBulletsForScore(i32, BOOL)`.
+    pub fn DespawnBulletsForScore(
+        &mut self,
+        max_bonus_score: i32,
+        spawn_cancel_items: BOOL,
+    ) -> i32 {
+        despawn_bullets_for_score_impl(
+            &mut self.bullets,
+            &mut self.lasers,
+            max_bonus_score,
+            spawn_cancel_items,
+        )
+    }
+
+    /// `ChainCallbackResult BulletManager_OnUpdate(BulletManager *)`.
+    pub fn OnUpdate(&mut self) -> ChainCallbackResult {
+        if game_manager(|g| g.is_time_stopped) != FALSE {
+            return ChainCallbackResult::Continue;
+        }
+        item_manager(|mgr| mgr.OnUpdate());
+        self.bullet_count = 0;
+        let mut active_count = 0i32;
+
+        for i in 0..MAX_ENEMY_BULLETS {
+            let cur = &mut self.bullets[i];
+            if cur.state == BulletState::Inactive {
+                continue;
+            }
+            active_count += 1;
+            let mut spawn_done = false;
+            match cur.state {
+                BulletState::SpawningFast => {
+                    cur.pos += cur.velocity / 2.0 * game_speed();
+                    if anm_manager(|mgr| mgr.RunAnm(&mut cur.spawn_effect_fast)) != SCRIPT_RUNNING {
+                        spawn_done = true;
+                    }
+                }
+                BulletState::SpawningNormal => {
+                    cur.pos += cur.velocity / 2.5 * game_speed();
+                    if anm_manager(|mgr| mgr.RunAnm(&mut cur.spawn_effect_normal)) != SCRIPT_RUNNING
+                    {
+                        spawn_done = true;
+                    }
+                }
+                BulletState::SpawningSlow => {
+                    cur.pos += cur.velocity / 3.0 * game_speed();
+                    if anm_manager(|mgr| mgr.RunAnm(&mut cur.spawn_effect_slow)) != SCRIPT_RUNNING {
+                        spawn_done = true;
+                    }
+                }
+                _ => {}
+            }
+            if spawn_done {
+                cur.state = BulletState::Fired;
+                cur.timer = ZunTimer::default();
+            }
+
+            if cur.state == BulletState::Fired {
+                if cur.ex_flags != 0 {
+                    let flags = cur.ex_flags as u32;
+                    if flags & EX_SPEEDUP != 0 {
+                        if cur.timer.current <= 16 {
+                            let speed = ramp_down(5.0, cur.timer.current as f32, 16.0);
+                            sincosmul(&mut cur.velocity, cur.angle, speed + cur.speed);
+                        } else {
+                            cur.ex_flags ^= EX_SPEEDUP as u16;
+                        }
+                    } else if flags & EX_ACCELERATION != 0 {
+                        if cur.timer.current >= cur.ex_duration {
+                            cur.ex_flags &= !(EX_ACCELERATION as u16);
+                        } else {
+                            cur.velocity += cur.ex_acceleration * game_speed();
+                            cur.angle = cur.velocity.y.atan2(cur.velocity.x);
+                        }
+                    } else if flags & EX_VELOCITY != 0 {
+                        if cur.timer.current >= cur.ex_duration {
+                            cur.ex_flags &= !(EX_VELOCITY as u16);
+                        } else {
+                            cur.angle =
+                                reduce_angle_add(cur.angle, cur.ex_angular_velocity * game_speed());
+                            cur.speed += cur.ex_velocity * game_speed();
+                            sincosmul(&mut cur.velocity, cur.angle, cur.speed);
+                        }
+                    }
+
+                    let flags = cur.ex_flags as u32;
+                    if flags & EX_ANGLE_ADD != 0 {
+                        apply_angle_change(cur, AngleChangeKind::Add);
+                    } else if flags & EX_ANGLE_SET != 0 {
+                        apply_angle_change(cur, AngleChangeKind::Set);
+                    } else if flags & EX_ANGLE_PLAYER != 0 {
+                        apply_angle_change(cur, AngleChangeKind::Player);
+                    } else if flags & EX_BOUNCE_TBLR != 0 {
+                        apply_bounce(cur, true);
+                    } else if flags & EX_BOUNCE_TLR != 0 {
+                        apply_bounce(cur, false);
+                    }
+                }
+
+                cur.pos += cur.velocity * game_speed();
+                let in_bounds = game_manager(|g| {
+                    g.IsInBounds(
+                        cur.pos.x,
+                        cur.pos.y,
+                        sprite_width(&cur.vm),
+                        sprite_height(&cur.vm),
+                    )
+                });
+                if in_bounds == FALSE {
+                    let flags = cur.ex_flags as u32;
+                    let may_return = flags & EX_ANGLE_ADD != 0
+                        || flags & EX_ANGLE_SET != 0
+                        || flags & EX_ANGLE_PLAYER != 0
+                        || flags & EX_BOUNCE_TBLR != 0
+                        || flags & EX_BOUNCE_TLR != 0;
+                    if !may_return && cur.out_of_bounds_time == 0 {
+                        *cur = Bullet::default();
+                        continue;
+                    } else {
+                        cur.out_of_bounds_time += 1;
+                        if cur.out_of_bounds_time >= 256 {
+                            self.bullets[i] = Bullet::default();
+                            continue;
+                        }
+                    }
+                } else {
+                    cur.out_of_bounds_time = 0;
+                }
+
+                if cur.is_grazed == 0 {
+                    let check = player(|p| p.CheckGraze(&cur.pos, &cur.graze_size));
+                    if check == GRAZE_TRUE {
+                        cur.is_grazed = TRUE as u8;
+                    } else if check == CANCELED_BY_BOMB {
+                        cur.state = BulletState::Despawning;
+                        item_manager(|mgr| mgr.SpawnItem(&cur.pos, ITEM_STAR, ITEM_STATE_MAGNETED));
+                    }
+                }
+                if cur.is_grazed != 0 {
+                    let check = player(|p| p.CheckCollision(&cur.pos, &cur.graze_size));
+                    if check != COLLISION_NONE {
+                        cur.state = BulletState::Despawning;
+                        if check == COLLISION_GRAZE {
+                            item_manager(|mgr| {
+                                mgr.SpawnItem(&cur.pos, ITEM_STAR, ITEM_STATE_MAGNETED)
+                            });
+                        }
+                    }
+                }
+                anm_manager(|mgr| mgr.RunAnm(&mut cur.vm));
+            } else if cur.state == BulletState::Despawning {
+                cur.pos += cur.velocity / 2.0 * game_speed();
+                if anm_manager(|mgr| mgr.RunAnm(&mut cur.despawn_effect)) != SCRIPT_RUNNING {
+                    self.bullets[i] = Bullet::default();
+                    continue;
+                }
+            }
+            cur.timer.tick();
+        }
+        self.bullet_count = active_count;
+
+        for i in 0..MAX_ENEMY_LASERS {
+            self.update_laser(i);
+        }
+        self.time.tick();
+        ChainCallbackResult::Continue
+    }
+
+    fn update_laser(&mut self, i: usize) {
+        const LASER_GRAZE_RATE: i32 = 12;
+        let cur = &mut self.lasers[i];
+        if cur.in_use == FALSE {
+            return;
+        }
+        cur.end_offset += cur.speed * game_speed();
+        if cur.max_length < laser_length(cur) {
+            cur.start_offset = cur.end_offset - cur.max_length;
+        }
+        if cur.start_offset < 0.0 {
+            cur.start_offset = 0.0;
+        }
+
+        let mut laser_size = D3DXVECTOR3::default();
+        laser_size.y = cur.max_width / 2.0;
+        laser_size.x = laser_length(cur);
+        let mut laser_center = D3DXVECTOR3::default();
+        laser_center.x = cur.pos.x + (cur.start_offset + laser_length(cur) / 2.0);
+        laser_center.y = cur.pos.y;
+        cur.vm.scale_x = cur.max_width / sprite_width(&cur.vm);
+        let mut size = laser_length(cur);
+        cur.vm.scale_y = size / sprite_height(&cur.vm);
+        cur.vm.rotation.z = ZUN_HALF_PI - cur.angle;
+
+        match cur.state {
+            LaserState::StartDelay => {
+                if cur.flags as u32 & LASER_FLAG_FADE_IN_OUT != 0 {
+                    let mut laser_alpha =
+                        ramp_up(255.0, cur.timer.current as f32, cur.start_time as f32) as i32;
+                    if laser_alpha > 255 {
+                        laser_alpha = 255;
+                    }
+                    // BUG: overwrites the whole colour, not just alpha.
+                    cur.vm.color = (laser_alpha as u32) << crate::core::COLOR_ALPHA_SHIFT;
+                } else {
+                    let res = cur.start_time.min(30);
+                    size = if cur.start_time - res < cur.timer.current {
+                        ramp_up(
+                            cur.max_width,
+                            cur.timer.current as f32,
+                            cur.start_time as f32,
+                        )
+                    } else {
+                        1.2
+                    };
+                    cur.vm.scale_x = size / 16.0;
+                    laser_size.x = size / 2.0;
+                }
+                if cur.timer.current >= cur.hitbox_start_time {
+                    player(|p| {
+                        let _ = p.CalcLaserHitbox(
+                            &laser_center,
+                            &laser_size,
+                            &cur.pos,
+                            cur.angle,
+                            (cur.timer.current % LASER_GRAZE_RATE == 0) as BOOL,
+                        );
+                    });
+                }
+                if cur.timer.current < cur.start_time {
+                    cur.timer.tick();
+                    anm_manager(|mgr| mgr.RunAnm(&mut cur.vm));
+                    return;
+                }
+                cur.timer = ZunTimer::default();
+                cur.state = LaserState::Active;
+            }
+            _ => {}
+        }
+
+        if cur.state == LaserState::Active {
+            player(|p| {
+                let _ = p.CalcLaserHitbox(
+                    &laser_center,
+                    &laser_size,
+                    &cur.pos,
+                    cur.angle,
+                    (cur.timer.current % LASER_GRAZE_RATE == 0) as BOOL,
+                );
+            });
+            if cur.timer.current < cur.duration {
+                cur.timer.tick();
+                anm_manager(|mgr| mgr.RunAnm(&mut cur.vm));
+                return;
+            }
+            cur.timer = ZunTimer::default();
+            cur.state = LaserState::Despawning;
+            if cur.despawn_duration == 0 {
+                cur.in_use = FALSE;
+                return;
+            }
+        }
+
+        if cur.state == LaserState::Despawning {
+            if cur.flags as u32 & LASER_FLAG_FADE_IN_OUT != 0 {
+                let mut laser_alpha =
+                    ramp_up(255.0, cur.timer.current as f32, cur.start_time as f32) as i32;
+                if laser_alpha > 255 {
+                    laser_alpha = 255;
+                }
+                cur.vm.color = (laser_alpha as u32) << crate::core::COLOR_ALPHA_SHIFT;
+            } else if cur.despawn_duration > 0 {
+                size = ramp_down(
+                    cur.max_width,
+                    cur.timer.current as f32,
+                    cur.despawn_duration as f32,
+                );
+                cur.vm.scale_x = size / 16.0;
+                laser_size.x = size / 2.0;
+            }
+            if cur.timer.current < cur.hitbox_end_delay {
+                player(|p| {
+                    let _ = p.CalcLaserHitbox(
+                        &laser_center,
+                        &laser_size,
+                        &cur.pos,
+                        cur.angle,
+                        (cur.timer.current % LASER_GRAZE_RATE == 0) as BOOL,
+                    );
+                });
+            }
+            if cur.timer.current < cur.despawn_duration {
+                cur.timer.tick();
+                anm_manager(|mgr| mgr.RunAnm(&mut cur.vm));
+                return;
+            }
+            cur.in_use = FALSE;
+            return;
+        }
+
+        // BUG(?): compares a screen coordinate with GAME_WINDOW_WIDTH; the
+        // game region is much narrower, so this rarely triggers.
+        if cur.start_offset >= GAME_WINDOW_WIDTH as f32 {
+            cur.in_use = FALSE;
+        }
+        cur.timer.tick();
+        anm_manager(|mgr| mgr.RunAnm(&mut cur.vm));
+    }
+
+    /// `ChainCallbackResult BulletManager_OnDraw(BulletManager *)`.
+    pub fn OnDraw(&mut self) -> ChainCallbackResult {
+        supervisor(|s| s.d3d_device.SetRenderState(7, 1)); // D3DRS_ZFUNC, D3DCMP_ALWAYS
+        for i in 0..MAX_ENEMY_LASERS {
+            let cur = &mut self.lasers[i];
+            if cur.in_use == FALSE {
+                continue;
+            }
+            let (mut sine, mut cosine) = (0.0f32, 0.0f32);
+            fsincos_wrapper(&mut sine, &mut cosine, cur.angle);
+            let laser_center_offset = laser_length(cur) / 2.0 + cur.start_offset;
+            cur.vm.pos.x = cosine * laser_center_offset + cur.pos.x;
+            cur.vm.pos.y = sine * laser_center_offset + cur.pos.y;
+            cur.vm.pos.z = 0.0;
+            cur.color = color_combine_alpha(COLOR_WHITE, cur.color as u32) as i16;
+            anm_manager(|mgr| mgr.Draw3DRotated(&cur.vm));
+
+            if cur.start_offset < 16.0 || cur.speed == 0.0 {
+                cur.base_glow_vm.pos.x = cosine * cur.start_offset + cur.pos.x;
+                cur.base_glow_vm.pos.y = sine * cur.start_offset + cur.pos.y;
+                cur.base_glow_vm.pos.z = 0.0;
+                cur.base_glow_vm.color = color_set_alpha(cur.vm.color, 0xff);
+                cur.base_glow_vm.flags.set_color_op_bit(true);
+                let mut scale = (cur.max_width / 10.0) * ((16.0 - cur.start_offset) / 16.0);
+                if scale < 0.0 {
+                    scale = cur.max_width / 10.0;
+                }
+                cur.base_glow_vm.scale_x = scale;
+                cur.base_glow_vm.scale_y = scale;
+                anm_manager(|mgr| mgr.Draw3DRotated(&cur.base_glow_vm));
+            }
+        }
+        item_manager(|mgr| mgr.OnDraw());
+
+        if HasD3dHardwareVertexProcessing() {
+            for i in 0..MAX_ENEMY_BULLETS {
+                let b = &mut self.bullets[i];
+                if b.state != BulletState::Inactive && b.height > BULLET_SIZE_SMALL {
+                    DrawBullet(b);
+                }
+            }
+            for i in 0..MAX_ENEMY_BULLETS {
+                let b = &mut self.bullets[i];
+                if b.state != BulletState::Inactive
+                    && b.height == BULLET_SIZE_SMALL
+                    && (b.vm.script_id == 0x201 || b.vm.script_id == 0x203)
+                {
+                    DrawBullet(b);
+                }
+            }
+            for i in 0..MAX_ENEMY_BULLETS {
+                let b = &mut self.bullets[i];
+                if b.state != BulletState::Inactive
+                    && b.height == BULLET_SIZE_SMALL
+                    && b.vm.script_id != 0x201
+                    && b.vm.script_id != 0x203
+                {
+                    DrawBullet(b);
+                }
+            }
+            for i in 0..MAX_ENEMY_BULLETS {
+                let b = &mut self.bullets[i];
+                if b.state != BulletState::Inactive && b.height == BULLET_SIZE_TINY {
+                    DrawBullet(b);
+                }
+            }
+        } else {
+            for i in 0..MAX_ENEMY_BULLETS {
+                let b = &mut self.bullets[i];
+                if b.state != BulletState::Inactive && b.height > BULLET_SIZE_SMALL {
+                    DrawBulletNoHwVertex(b);
+                }
+            }
+            for i in 0..MAX_ENEMY_BULLETS {
+                let b = &mut self.bullets[i];
+                if b.state != BulletState::Inactive
+                    && b.height == BULLET_SIZE_SMALL
+                    && (b.vm.script_id == 0x201 || b.vm.script_id == 0x203)
+                {
+                    DrawBulletNoHwVertex(b);
+                }
+            }
+            for i in 0..MAX_ENEMY_BULLETS {
+                let b = &mut self.bullets[i];
+                if b.state != BulletState::Inactive
+                    && b.height == BULLET_SIZE_SMALL
+                    && b.vm.script_id != 0x201
+                    && b.vm.script_id != 0x203
+                {
+                    DrawBulletNoHwVertex(b);
+                }
+            }
+            for i in 0..MAX_ENEMY_BULLETS {
+                let b = &mut self.bullets[i];
+                if b.state != BulletState::Inactive && b.height == BULLET_SIZE_TINY {
+                    DrawBulletNoHwVertex(b);
+                }
+            }
+        }
+        supervisor(|s| s.d3d_device.SetRenderState(7, 2)); // D3DCMP_LESSEQUAL
+        ChainCallbackResult::Continue
+    }
+}
+
+#[derive(Clone, Copy)]
+enum AngleChangeKind {
+    Add,
+    Set,
+    Player,
+}
+
+fn apply_angle_change(bullet: &mut Bullet, kind: AngleChangeKind) {
+    let flags = bullet.ex_flags as u32;
+    let interval = bullet.ex_interval;
+    let count = bullet.ex_count;
+    if bullet.timer.current >= interval * (count + 1) {
+        bullet.ex_count += 1;
+        let flag = match kind {
+            AngleChangeKind::Add => EX_ANGLE_ADD,
+            AngleChangeKind::Set => EX_ANGLE_SET,
+            AngleChangeKind::Player => EX_ANGLE_PLAYER,
+        };
+        if bullet.ex_count >= bullet.ex_count_max {
+            bullet.ex_flags &= !(flag as u16);
+        }
+        bullet.angle = match kind {
+            AngleChangeKind::Add => bullet.angle + bullet.ex_angle,
+            AngleChangeKind::Set => bullet.ex_angle,
+            AngleChangeKind::Player => {
+                let aimed = player(|p| p.AngleToPlayer(&bullet.pos));
+                aimed + bullet.ex_angle
+            }
+        };
+        bullet.speed = bullet.ex_speed;
+        sincosmul(&mut bullet.velocity, bullet.angle, bullet.speed);
+    } else {
+        let speed = ramp_down(
+            bullet.speed,
+            bullet.timer.current as f32 - (interval * count) as f32,
+            interval as f32,
+        );
+        sincosmul(&mut bullet.velocity, bullet.angle, speed);
+    }
+    let _ = flags;
+}
+
+fn apply_bounce(bullet: &mut Bullet, top_left_right_bottom: bool) {
+    let in_bounds = game_manager(|g| {
+        g.IsInBounds(
+            bullet.pos.x,
+            bullet.pos.y,
+            sprite_width(&bullet.vm),
+            sprite_height(&bullet.vm),
+        )
+    });
+    if in_bounds != FALSE {
+        return;
+    }
+    if bullet.pos.x < GAME_REGION_LEFT || bullet.pos.x >= GAME_REGION_RIGHT {
+        bullet.angle = reduce_angle(-bullet.angle - ZUN_PI);
+    }
+    if bullet.pos.y < GAME_REGION_TOP
+        || (top_left_right_bottom && bullet.pos.y >= GAME_REGION_BOTTOM)
+    {
+        bullet.angle = -bullet.angle;
+    }
+    bullet.speed = bullet.ex_speed;
+    sincosmul(&mut bullet.velocity, bullet.angle, bullet.speed);
+    bullet.ex_count += 1;
+    let flag = if top_left_right_bottom {
+        EX_BOUNCE_TBLR
+    } else {
+        EX_BOUNCE_TLR
+    };
+    if bullet.ex_count >= bullet.ex_count_max {
+        bullet.ex_flags &= !(flag as u16);
+    }
+}
+
+fn laser_length(laser: &Laser) -> f32 {
+    laser.end_offset - laser.start_offset
+}
+
+#[must_use]
+pub fn sprite_width(vm: &AnmVm) -> f32 {
+    if vm.sprite.is_null() {
+        return 0.0;
+    }
+    // SAFETY: `sprite` is a non-owning pointer to an AnmLoadedSprite in the
+    // animation manager, which outlives the VM.
+    unsafe { (*vm.sprite).width }
+}
+
+fn draw_vm_for_state(bullet: &mut Bullet) -> *mut AnmVm {
+    // `addr_of_mut!` never dereferences the pointer, so no unsafe is needed.
+    match bullet.state {
+        BulletState::SpawningFast => std::ptr::addr_of_mut!((*bullet).spawn_effect_fast),
+        BulletState::SpawningNormal => std::ptr::addr_of_mut!((*bullet).spawn_effect_normal),
+        BulletState::SpawningSlow => std::ptr::addr_of_mut!((*bullet).spawn_effect_slow),
+        BulletState::Despawning => std::ptr::addr_of_mut!((*bullet).despawn_effect),
+        _ => std::ptr::addr_of_mut!((*bullet).vm),
+    }
+}
+
+fn DrawBullet(bullet: &mut Bullet) {
+    let src = draw_vm_for_state(bullet);
+    // SAFETY: `src` is one of `bullet`'s AnmVm members, exclusively borrowed.
+    let anmVm = unsafe { &mut *src };
+    anmVm.pos.x = bullet.pos.x;
+    anmVm.pos.y = bullet.pos.y;
+    anmVm.pos.z = 0.0;
+    anmVm.color = color_combine_alpha(COLOR_WHITE, anmVm.color);
+    if anmVm.auto_rotate != AnmAutoRotate::AnmAutoRotateOff as i16 {
+        anmVm.rotation.z = ZUN_HALF_PI - bullet.angle;
+    }
+    anm_manager(|mgr| mgr.Draw3D(anmVm));
+}
+
+fn DrawBulletNoHwVertex(bullet: &mut Bullet) {
+    let src = draw_vm_for_state(bullet);
+    // SAFETY: see `DrawBullet`; the selected member belongs to `bullet`.
+    let anmVm = unsafe { &mut *src };
+    let region = game_manager(|g| g.game_region_position);
+    anmVm.pos.x = region.x + bullet.pos.x;
+    anmVm.pos.y = region.y + bullet.pos.y;
+    anmVm.pos.z = 0.0;
+    anmVm.color = color_combine_alpha(COLOR_WHITE, anmVm.color);
+    if anmVm.auto_rotate != AnmAutoRotate::AnmAutoRotateOff as i16 {
+        anmVm.rotation.z = ZUN_HALF_PI - bullet.angle;
+    }
+    anm_manager(|mgr| mgr.Draw2DRotated(anmVm));
+}
+
+fn despawn_bullets_impl(
+    bullets: &mut [Bullet; MAX_ENEMY_BULLETS],
+    lasers: &mut [Laser; MAX_ENEMY_LASERS],
+    spawn_cancel_items: BOOL,
+) {
+    for bullet in bullets.iter_mut() {
+        if bullet.state == BulletState::Inactive || bullet.state == BulletState::Despawning {
+            continue;
+        }
+        if spawn_cancel_items != FALSE {
+            item_manager(|mgr| mgr.SpawnItem(&bullet.pos, ITEM_STAR, ITEM_STATE_MAGNETED));
+            *bullet = Bullet::default();
+        } else {
+            bullet.state = BulletState::Despawning;
+        }
+    }
+    for laser in lasers.iter_mut() {
+        if laser.in_use == FALSE {
+            continue;
+        }
+        if laser.state < LaserState::Despawning {
+            laser.state = LaserState::Despawning;
+            laser.timer = ZunTimer::default();
+            if spawn_cancel_items != FALSE {
+                let mut offset = laser.start_offset;
+                let (mut sine, mut cosine) = (0.0f32, 0.0f32);
+                fsincos_wrapper(&mut sine, &mut cosine, laser.angle);
+                while laser.end_offset > offset {
+                    let item_pos = D3DXVECTOR3::new(
+                        cosine * offset + laser.pos.x,
+                        sine * offset + laser.pos.y,
+                        0.0,
+                    );
+                    item_manager(|mgr| mgr.SpawnItem(&item_pos, ITEM_STAR, ITEM_STATE_MAGNETED));
+                    offset += 32.0;
+                }
+            }
+        }
+        laser.hitbox_end_delay = 0;
+    }
+}
+
+fn despawn_bullets_for_score_impl(
+    bullets: &mut [Bullet; MAX_ENEMY_BULLETS],
+    lasers: &mut [Laser; MAX_ENEMY_LASERS],
+    max_bonus_score: i32,
+    spawn_cancel_items: BOOL,
+) -> i32 {
+    let mut total_bonus_score = 0;
+    let mut bullet_score = 2000;
+    for bullet in bullets.iter_mut() {
+        if bullet.state == BulletState::Inactive {
+            continue;
+        }
+        if spawn_cancel_items != FALSE {
+            item_manager(|mgr| mgr.SpawnItem(&bullet.pos, ITEM_STAR, ITEM_STATE_MAGNETED));
+        }
+        ascii_manager(|mgr| {
+            mgr.CreateScorePopup(
+                &bullet.pos,
+                bullet_score,
+                if bullet_score >= max_bonus_score {
+                    COLOR_YELLOW
+                } else {
+                    COLOR_WHITE
+                },
+            );
+        });
+        total_bonus_score += bullet_score;
+        bullet_score += 10;
+        if bullet_score > max_bonus_score {
+            bullet_score = max_bonus_score;
+        }
+        bullet.state = BulletState::Despawning;
+    }
+    for laser in lasers.iter_mut() {
+        if laser.in_use == FALSE {
+            continue;
+        }
+        if laser.state < LaserState::Despawning {
+            laser.state = LaserState::Despawning;
+            laser.timer = ZunTimer::default();
+            if spawn_cancel_items != FALSE {
+                // 1.02h: spawn an extra item at the laser origin before the
+                // items spaced along its length.
+                item_manager(|mgr| mgr.SpawnItem(&laser.pos, ITEM_STAR, ITEM_STATE_MAGNETED));
+                let mut offset = laser.start_offset;
+                let (mut sine, mut cosine) = (0.0f32, 0.0f32);
+                fsincos_wrapper(&mut sine, &mut cosine, laser.angle);
+                while laser.end_offset > offset {
+                    let item_pos = D3DXVECTOR3::new(
+                        cosine * offset + laser.pos.x,
+                        sine * offset + laser.pos.y,
+                        0.0,
+                    );
+                    item_manager(|mgr| mgr.SpawnItem(&item_pos, ITEM_STAR, ITEM_STATE_MAGNETED));
+                    offset += 32.0;
+                }
+            }
+        }
+        laser.hitbox_end_delay = 0;
+    }
+    game_manager(|g| g.AddScore(total_bonus_score));
+    if total_bonus_score != 0 {
+        gui(|g| g.ShowBonusScore(total_bonus_score));
+    }
+    total_bonus_score
+}
+
+// ---------------------------------------------------------------------------
+// Free-function entry points used by other combat modules.
+// ---------------------------------------------------------------------------
+
+pub fn despawn_bullets(spawn_cancel_items: BOOL) {
+    bullet_manager(|mgr| mgr.DespawnBullets(spawn_cancel_items));
+}
+
+pub fn cancel_all_bullets() {
+    bullet_manager(|mgr| mgr.CancelAllBullets());
+}
+
+pub fn despawn_bullets_for_score(max_bonus_score: i32, spawn_cancel_items: BOOL) -> i32 {
+    bullet_manager(|mgr| mgr.DespawnBulletsForScore(max_bonus_score, spawn_cancel_items))
+}
+
+pub fn spawn_bullet_pattern(props: &EnemyShooter) -> ZunResult {
+    bullet_manager(|mgr| mgr.SpawnBulletPattern(props))
+}
+
+pub fn spawn_laser_pattern(props: &EnemyShooter) -> *mut Laser {
+    bullet_manager(|mgr| mgr.SpawnLaserPattern(props))
+}
+
+// ---------------------------------------------------------------------------
+// Chain registration
+// ---------------------------------------------------------------------------
+
+extern "C" fn on_update(arg: *mut c_void) -> ChainCallbackResult {
+    // SAFETY: `arg` is set to the address of `g_BulletManager` by
+    // `register_chain`, which lives for the whole thread.
+    let mgr = unsafe { &mut *(arg as *mut BulletManager) };
+    mgr.OnUpdate()
+}
+
+extern "C" fn on_draw(arg: *mut c_void) -> ChainCallbackResult {
+    // SAFETY: see `on_update`.
+    let mgr = unsafe { &mut *(arg as *mut BulletManager) };
+    mgr.OnDraw()
+}
+
+extern "C" fn added_callback(_arg: *mut c_void) -> ZunResult {
+    if IsNotLoadingNextStage() {
+        let loaded = anm_manager(|mgr| {
+            if mgr.LoadAnm(6, "data/etama3.anm", ANM_OFFSET_BULLET3_VALUE) != ZunResult::ZunSuccess
+            {
+                return false;
+            }
+            if mgr.LoadAnm(7, "data/etama4.anm", ANM_OFFSET_BULLET4_VALUE) != ZunResult::ZunSuccess
+            {
+                return false;
+            }
+            true
+        });
+        if !loaded {
+            return ZunResult::ZunError;
+        }
+    }
+
+    bullet_manager(|mgr| {
+        for i in 0..BulletType::Count as usize {
+            let scripts = BULLET_ANM_SCRIPTS[i];
+            let template = &mut mgr.bullet_templates[i];
+            anm_manager(|anm| {
+                anm.SetScript(&mut template.vm, scripts.bullet as i32);
+                anm.SetScript(
+                    &mut template.spawn_effect_fast,
+                    scripts.spawn_effect_fast as i32,
+                );
+                anm.SetScript(
+                    &mut template.spawn_effect_normal,
+                    scripts.spawn_effect_normal as i32,
+                );
+                anm.SetScript(
+                    &mut template.spawn_effect_slow,
+                    scripts.spawn_effect_slow as i32,
+                );
+                anm.SetScript(&mut template.despawn_effect, scripts.despawn_effect as i32);
+            });
+            template.vm.base_sprite_id = template.vm.sprite_id;
+            template.height = sprite_height(&template.vm) as u8;
+            let height = sprite_height(&template.vm);
+            if height <= BULLET_SIZE_TINY as f32 {
+                template.graze_size.x = 4.0;
+                template.graze_size.y = 4.0;
+            } else if height <= BULLET_SIZE_SMALL as f32 {
+                let graze = match scripts.bullet {
+                    0x202 | 0x204 => 4.0, // rice, kunai
+                    0x205 => 4.0,         // shard
+                    _ => 6.0,
+                };
+                template.graze_size.x = graze;
+                template.graze_size.y = graze;
+            } else if height <= BULLET_SIZE_LARGE as f32 {
+                let graze = match scripts.bullet {
+                    0x207 => 11.0, // fireball
+                    0x208 => 9.0,  // dagger
+                    _ => 16.0,     // big ball
+                };
+                template.graze_size.x = graze;
+                template.graze_size.y = graze;
+            } else {
+                template.graze_size.x = 32.0;
+                template.graze_size.y = 32.0;
+            }
+        }
+    });
+    item_manager(|mgr| mgr.Reset());
+    ZunResult::ZunSuccess
+}
+
+extern "C" fn deleted_callback(_arg: *mut c_void) -> ZunResult {
+    if IsNotLoadingNextStage() {
+        anm_manager(|mgr| {
+            mgr.UnloadAnm(6);
+            mgr.UnloadAnm(7);
+        });
+    }
+    ZunResult::ZunSuccess
+}
+
+const ANM_OFFSET_BULLET3_VALUE: i32 = 0x200;
+const ANM_OFFSET_BULLET4_VALUE: i32 = 0x29a;
+
+/// `ZunResult BulletManager_RegisterChain(const char *bulletAnmPath)`.
+pub fn register_chain(bullet_anm_path: *const c_char) -> ZunResult {
+    set_effects_color_table(!IsHardwareBlendingDisabled());
+    let mgr_ptr = BULLET_MANAGER.with(|cell| cell.borrow_mut().as_mut() as *mut BulletManager);
+    // SAFETY: the boxed `g_BulletManager` outlives every chain callback.
+    unsafe {
+        (*mgr_ptr).Reset();
+        (*mgr_ptr).bullet_anm_path = bullet_anm_path;
+    }
+
+    let result = CALC_CHAIN_ELEM.with(|cell| {
+        let mut elem = cell.borrow_mut();
+        elem.set_callback(on_update);
+        elem.added_callback = Some(added_callback);
+        elem.deleted_callback = Some(deleted_callback);
+        elem.arg = mgr_ptr as *mut c_void;
+        func_chain().add_to_calc_chain(
+            &mut *elem as *mut ChainElem,
+            TH_CHAIN_PRIO_CALC_BULLETMANAGER,
+        )
+    });
+    if result != ZunResult::ZunSuccess {
+        return result;
+    }
+
+    DRAW_CHAIN_ELEM.with(|cell| {
+        let mut elem = cell.borrow_mut();
+        elem.set_callback(on_draw);
+        elem.arg = mgr_ptr as *mut c_void;
+        func_chain().add_to_draw_chain(
+            &mut *elem as *mut ChainElem,
+            TH_CHAIN_PRIO_DRAW_BULLETMANAGER,
+        )
+    });
+    ZunResult::ZunSuccess
+}
+
+/// `void BulletManager_CutChain()`.
+pub fn cut_chain() {
+    CALC_CHAIN_ELEM.with(|cell| {
+        let ptr = &mut *cell.borrow_mut() as *mut ChainElem;
+        func_chain().cut(ptr);
+    });
+    DRAW_CHAIN_ELEM.with(|cell| {
+        let ptr = &mut *cell.borrow_mut() as *mut ChainElem;
+        func_chain().cut(ptr);
+    });
+}
+
+/// A tiny no-op stand-in for the D3D types used by `Laser` drawing.
+/// TODO(port): use `AnmScriptBullet3` / `AnmSpriteBullet` constants once the
+/// generated `AnmIdx` aliases are available here.
+
+/// `ANM_SCRIPT_BULLET_FIREBALL` from `AnmIdx.hpp`.
+pub const ANM_SCRIPT_BULLET_FIREBALL: i32 = 0x207;
+/// `ANM_SCRIPT_BULLET_RING_BALL` from `AnmIdx.hpp`.
+pub const ANM_SCRIPT_BULLET_RING_BALL: i32 = 0x201;
+/// `ANM_SCRIPT_BULLET_BALL` from `AnmIdx.hpp`.
+pub const ANM_SCRIPT_BULLET_BALL: i32 = 0x203;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::mem::{offset_of, size_of};
+
+    #[test]
+    fn enums_and_flags() {
+        assert_eq!(BulletType::Count as i32, 10);
+        assert_eq!(BulletState::Despawning as u16, 5);
+        assert_eq!(LaserState::Despawning as u8, 2);
+        assert_eq!(EX_ANGLE, 0x40 | 0x80 | 0x100);
+        assert_eq!(EX_BOUNCE, 0x400 | 0x800);
+        assert_eq!(BULLET_CLEAR, 0);
+        assert_eq!(BULLET_CANCEL, 1);
+        assert_eq!(BulletAimMode::from_raw(8), Some(BulletAimMode::Random));
+        assert_eq!(BulletAimMode::from_raw(9), None);
+    }
+
+    #[test]
+    fn field_order() {
+        assert_eq!(offset_of!(Bullet, base), 0);
+        assert!(offset_of!(Bullet, pos) >= size_of::<BulletBase>());
+        assert!(offset_of!(Bullet, velocity) < offset_of!(Bullet, ex_acceleration));
+        assert!(offset_of!(Bullet, ex_acceleration) < offset_of!(Bullet, speed));
+        assert!(offset_of!(Bullet, timer) < offset_of!(Bullet, ex_duration));
+        assert!(offset_of!(Bullet, ex_flags) < offset_of!(Bullet, state));
+        assert!(offset_of!(Laser, vm) == 0);
+        assert!(offset_of!(Laser, base_glow_vm) < offset_of!(Laser, pos));
+        assert!(offset_of!(Laser, in_use) < offset_of!(Laser, timer));
+        assert!(offset_of!(BulletManager, bullet_templates) == 0);
+        assert!(offset_of!(BulletManager, bullets) < offset_of!(BulletManager, lasers));
+    }
+
+    #[test]
+    fn sprite_tables() {
+        assert_eq!(BULLET_ANM_SCRIPTS.len(), 10);
+        assert_eq!(BULLET_ANM_SCRIPTS[0].bullet, 0x200);
+        assert_eq!(BULLET_ANM_SCRIPTS[9].despawn_effect, 0x29b);
+        assert_eq!(EFFECTS_COLOR_WITH_TEXTURE_BLENDING.len(), 28);
+        assert_eq!(effects_color(0), 0xff000000);
+        assert_eq!(BULLET_SPAWN_EFFECTS_16_COLORS[15], SPAWN_EFFECT_WHITE);
+    }
+}

@@ -1,0 +1,29 @@
+//! Game data structures translated from the C++ decompilation.
+//!
+//! C++ inheritance (`AnmVm : AnmVmBase`) is represented by `#[repr(C)]`
+//! composition: the base struct is embedded as the first field and exposed
+//! through `Deref`, so field order and binary layout stay the same.
+//!
+//! [`shims`] holds inert placeholders for types that have not been ported yet
+//! (renderer, managers and globals); the game logic in the other modules is
+//! translated from the C++ source.
+
+pub mod anm_idx;
+pub mod anm_vm;
+pub mod effect;
+pub mod effect_manager;
+pub mod item_manager;
+pub mod music_room;
+pub mod replay_data;
+pub mod screen_effect;
+pub mod shims;
+
+pub use anm_idx::*;
+pub use anm_vm::*;
+pub use effect::*;
+pub use effect_manager::*;
+pub use item_manager::*;
+pub use music_room::*;
+pub use replay_data::*;
+pub use screen_effect::*;
+pub use shims::*;

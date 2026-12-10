@@ -1,0 +1,56 @@
+[package]
+name = "th06"
+version = "0.1.0"
+edition = "2021"
+description = "Rust translation of the th06 (Touhou Koumakyou) decompilation"
+
+[lib]
+path = "src/lib.rs"
+
+# Examples and integration tests live together in `agent_tools/` at the repo
+# root, so Cargo cannot auto-discover them from the conventional directories.
+# Declare explicit targets to keep `cargo test` / `cargo run --example` working.
+[[example]]
+name = "check_anm"
+path = "agent_tools/check_anm.rs"
+
+[[example]]
+name = "list_assets"
+path = "agent_tools/list_assets.rs"
+
+[[example]]
+name = "play_sfx"
+path = "agent_tools/play_sfx.rs"
+
+[[example]]
+name = "preview_anm"
+path = "agent_tools/preview_anm.rs"
+
+[[example]]
+name = "verify_assets"
+path = "agent_tools/verify_assets.rs"
+
+[[test]]
+name = "byte_exact"
+path = "agent_tools/byte_exact.rs"
+
+[features]
+default = ["vulkan"]
+# Wayland-only window/input + Vulkan renderer. No X11, no SDL, no native
+# toolchain: winit uses libwayland via dlopen and wgpu loads libvulkan at
+# runtime.
+vulkan = ["dep:winit", "dep:wgpu", "dep:pollster"]
+
+[dependencies]
+winit = { version = "0.30.13", default-features = false, features = [
+    "wayland",
+    "wayland-dlopen",
+    "rwh_06",
+], optional = true }
+wgpu = { version = "31.0.1", optional = true }
+pollster = { version = "0.4.0", optional = true }
+png = "0.18.1"
+cpal = "0.18.2"
+
+[profile.dev]
+opt-level = 1

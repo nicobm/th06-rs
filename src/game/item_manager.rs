@@ -1,0 +1,600 @@
+//! `ItemManager.hpp` / `ItemManager.cpp` — dropped items, their movement and
+//! pick-up effects.
+
+use std::cell::RefCell;
+
+use crate::compat::{BOOL, D3DXVECTOR3, FALSE, TRUE};
+use crate::core::{color_set_alpha, ramp_up, sincosmul, ZunTimer};
+
+use super::anm_idx::{
+    ANM_SCRIPT_ITEMS_START, ANM_SPRITE_ITEM_INDICATORS_START, ANM_SPRITE_ITEM_START,
+};
+use super::anm_vm::AnmVm;
+use super::shims::{
+    anm_manager, ascii_manager, bullet_manager, game_manager, gui, player, sound_player,
+    supervisor, Difficulty, MAX_POWER, POWER_PER_LEVEL, SOUND_EXTEND, SOUND_ITEM_COLLECT,
+    SOUND_POWERUP,
+};
+use crate::core::COLOR_WHITE;
+use crate::core::{COLOR_BABY_BLUE, COLOR_YELLOW};
+
+use crate::core::RNG;
+
+/// `enum ItemType` — one byte on `Enemy`.
+#[repr(i8)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ItemType {
+    NoItem = -2,
+    RandomItem = -1,
+    PowerSmall = 0,
+    Point = 1,
+    PowerBig = 2,
+    Bomb = 3,
+    FullPower = 4,
+    Life = 5,
+    Star = 6,
+}
+
+/// `enum ItemState`
+#[repr(i8)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ItemState {
+    Falling = 0,
+    Magneted = 1,
+    SpawnedByPlayerDeath = 2,
+}
+
+/// `struct Item` (0x144 bytes on the original 32-bit build).
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct Item {
+    pub vm: AnmVm,
+    pub position: D3DXVECTOR3,
+    /// Reused for `startPosition` and `velocity`.
+    pub start_position_velocity: D3DXVECTOR3,
+    pub target_position: D3DXVECTOR3,
+    pub timer: ZunTimer,
+    pub item_type: i8,
+    pub is_in_use: i8,
+    pub is_indicator_hidden: i8,
+    pub state: i8,
+}
+
+impl Default for Item {
+    fn default() -> Self {
+        Self {
+            vm: AnmVm::default(),
+            position: D3DXVECTOR3::default(),
+            start_position_velocity: D3DXVECTOR3::default(),
+            target_position: D3DXVECTOR3::default(),
+            timer: ZunTimer::default(),
+            item_type: ItemType::NoItem as i8,
+            is_in_use: 0,
+            is_indicator_hidden: 0,
+            state: ItemState::Falling as i8,
+        }
+    }
+}
+
+/// `MAX_ITEMS`
+pub const MAX_ITEMS: usize = 512;
+/// `ITEM_DROP_RANGE` — max spawn distance used by `ECL_OPCODE_DROP_ITEMS`.
+pub const ITEM_DROP_RANGE: f32 = 144.0;
+const PIV_LINE: i32 = 128;
+const ITEM_SIZE: f32 = 16.0;
+const ITEM_HIT_SIZE: D3DXVECTOR3 = D3DXVECTOR3::new(ITEM_SIZE, ITEM_SIZE, ITEM_SIZE);
+
+/// `struct ItemManager` (0x2894c bytes on the original 32-bit build).
+#[repr(C)]
+pub struct ItemManager {
+    /// +1 dummy slot, so a failed spawn can be returned without a null check.
+    pub items: [Item; MAX_ITEMS + 1],
+    pub next_index: i32,
+    pub item_count: u32,
+}
+
+impl Default for ItemManager {
+    fn default() -> Self {
+        Self {
+            items: std::array::from_fn(|_| Item::default()),
+            next_index: 0,
+            item_count: 0,
+        }
+    }
+}
+
+impl ItemManager {
+    /// `void ItemManager::SpawnItem(D3DXVECTOR3 *position, i32 type, i32 state)`
+    pub fn spawn_item(&mut self, position: &D3DXVECTOR3, item_type: i32, state: i32) {
+        let mut i = 0i32;
+        let mut current = self.next_index.clamp(0, MAX_ITEMS as i32) as usize;
+        while i < MAX_ITEMS as i32 {
+            self.next_index += 1;
+
+            if self.items[current].is_in_use != 0 {
+                if self.next_index >= MAX_ITEMS as i32 {
+                    self.next_index = 0;
+                    current = 0;
+                } else {
+                    current += 1;
+                }
+                i += 1;
+                continue;
+            }
+            if self.next_index >= MAX_ITEMS as i32 {
+                self.next_index = 0;
+            }
+
+            {
+                let item = &mut self.items[current];
+                item.is_in_use = 1;
+                item.position = *position;
+                item.start_position_velocity.x = 0.0;
+                item.start_position_velocity.y = -2.2;
+                item.start_position_velocity.z = 0.0;
+                item.item_type = item_type as i8;
+                item.state = state as i8;
+                item.timer.current = 0;
+                item.timer.previous = -999;
+
+                if state == ItemState::SpawnedByPlayerDeath as i32 {
+                    // From 48.0f to 336.0f
+                    item.target_position.x =
+                        RNG.with(|r| r.borrow_mut().get_random_f32_in_range(288.0)) + 48.0;
+                    // From -64.0f to 128.0f
+                    item.target_position.y =
+                        RNG.with(|r| r.borrow_mut().get_random_f32_in_range(192.0)) - 64.0;
+                    item.target_position.z = 0.0;
+                    // start position
+                    item.start_position_velocity = item.position;
+                }
+
+                anm_manager(|m| m.set_script(&mut item.vm, ANM_SCRIPT_ITEMS_START + item_type));
+                item.vm.color = COLOR_WHITE;
+                item.is_indicator_hidden = 1;
+            }
+            return;
+        }
+    }
+
+    /// `void ItemManager::OnUpdate()`
+    pub fn on_update(&mut self) {
+        let game_speed = supervisor(|s| s.game_speed);
+        let mut item_acquired: BOOL = FALSE;
+
+        self.item_count = 0;
+        for i in 0..MAX_ITEMS {
+            if self.items[i].is_in_use == 0 {
+                continue;
+            }
+            self.item_count += 1;
+
+            // The slot is borrowed for the rest of this iteration; all other
+            // state is reached through the (separate) global shims.
+            let cur = &mut self.items[i];
+            let mut jumped_to_yolo = false;
+
+            if cur.state == ItemState::SpawnedByPlayerDeath as i8 {
+                if cur.timer < 60 {
+                    let f = f32::from(cur.timer) / 60.0;
+                    // start position
+                    cur.position =
+                        cur.target_position * f + cur.start_position_velocity * (1.0 - f);
+                    // `goto yolo`
+                    jumped_to_yolo = true;
+                } else if cur.timer == 60 {
+                    cur.start_position_velocity = D3DXVECTOR3::new(0.0, 0.0, 0.0);
+                }
+            } else {
+                let magneted = cur.state == ItemState::Magneted as i8
+                    || (game_manager(|m| m.current_power) >= MAX_POWER
+                        && player(|p| p.position.y) < PIV_LINE as f32);
+                if magneted {
+                    let player_angle = player(|p| p.angle_to_player(&cur.position));
+                    sincosmul(&mut cur.start_position_velocity, player_angle, 8.0);
+                    cur.state = ItemState::Magneted as i8;
+                } else {
+                    cur.start_position_velocity.x = 0.0;
+                    cur.start_position_velocity.z = 0.0;
+                    if cur.start_position_velocity.y < -2.2 {
+                        cur.start_position_velocity.y = -2.2;
+                    }
+                }
+            }
+
+            if !jumped_to_yolo {
+                cur.position += cur.start_position_velocity * game_speed;
+                if game_manager(|m| m.game_region_size.y) + ITEM_SIZE <= cur.position.y {
+                    cur.is_in_use = 0;
+                    game_manager(|m| m.decrease_subrank(3));
+                    continue;
+                }
+                if cur.start_position_velocity.y < 3.0 {
+                    cur.start_position_velocity.y += 0.03 * game_speed;
+                } else {
+                    cur.start_position_velocity.y = 3.0;
+                }
+            }
+
+            // yolo:
+            if player(|p| p.calc_item_box_collision(&cur.position, &ITEM_HIT_SIZE)) != 0 {
+                game_manager(|gm| {
+                    match cur.item_type {
+                        t if t == ItemType::PowerSmall as i8 => {
+                            if gm.current_power >= MAX_POWER {
+                                gm.full_power_score_idx += 1;
+                                if gm.full_power_score_idx >= G_POWER_ITEM_SCORE.len() as i32 {
+                                    gm.full_power_score_idx = G_POWER_ITEM_SCORE.len() as i32 - 1;
+                                }
+                                let score = G_POWER_ITEM_SCORE[gm.full_power_score_idx as usize];
+                                gm.add_score(score);
+                                ascii_manager(|m| {
+                                    m.create_score_popup(
+                                        &cur.position,
+                                        score,
+                                        if score >= 12800 {
+                                            COLOR_YELLOW
+                                        } else {
+                                            COLOR_WHITE
+                                        },
+                                    )
+                                });
+                            } else {
+                                // `#pragma var_order(powerLevel, prevPowerLevel)`
+                                let mut power_level = 0usize;
+                                while gm.current_power >= G_POWER_UP_THRESHOLDS[power_level] {
+                                    power_level += 1;
+                                }
+                                let prev_power_level = power_level;
+                                gm.full_power_score_idx = 0;
+                                gm.current_power += 1;
+                                if gm.current_power >= MAX_POWER {
+                                    gm.current_power = MAX_POWER;
+                                    bullet_manager(|m| m.cancel_all_bullets());
+                                    gui(|g| g.show_full_power_mode(0));
+                                }
+                                gm.add_score(10);
+                                gui(|g| g.redraw_frames.power_gauge = 2);
+                                while gm.current_power >= G_POWER_UP_THRESHOLDS[power_level] {
+                                    power_level += 1;
+                                }
+                                if power_level != prev_power_level {
+                                    ascii_manager(|m| {
+                                        m.create_power_up_popup(&cur.position, COLOR_BABY_BLUE)
+                                    });
+                                    sound_player(|m| m.play_sound_id(SOUND_POWERUP));
+                                } else {
+                                    ascii_manager(|m| {
+                                        m.create_score_popup(&cur.position, 10, COLOR_WHITE)
+                                    });
+                                }
+                            }
+                            gm.increase_subrank(1);
+                        }
+                        t if t == ItemType::Point as i8 => {
+                            let score = match gm.difficulty {
+                                d if d == Difficulty::Easy as i32
+                                    || d == Difficulty::Normal as i32 =>
+                                {
+                                    calculate_point_score(cur.position.y, 100000, 60000, 100)
+                                }
+                                d if d == Difficulty::Hard as i32 => {
+                                    calculate_point_score(cur.position.y, 150000, 100000, 180)
+                                }
+                                d if d == Difficulty::Lunatic as i32 => {
+                                    calculate_point_score(cur.position.y, 200000, 150000, 270)
+                                }
+                                d if d == Difficulty::Extra as i32 => {
+                                    calculate_point_score(cur.position.y, 300000, 200000, 400)
+                                }
+                                _ => 0, // the C++ switch has no default
+                            };
+                            let yellow = match gm.difficulty {
+                                d if d == Difficulty::Easy as i32
+                                    || d == Difficulty::Normal as i32 =>
+                                {
+                                    score >= 100000
+                                }
+                                d if d == Difficulty::Hard as i32 => score >= 150000,
+                                d if d == Difficulty::Lunatic as i32 => score >= 200000,
+                                d if d == Difficulty::Extra as i32 => score >= 300000,
+                                _ => false,
+                            };
+                            ascii_manager(|m| {
+                                m.create_score_popup(
+                                    &cur.position,
+                                    score,
+                                    if yellow { COLOR_YELLOW } else { COLOR_WHITE },
+                                )
+                            });
+                            gm.add_score(score);
+                            gm.point_items_collected_in_stage += 1;
+                            gm.point_items_collected += 1;
+                            gui(|g| g.redraw_frames.point_item_counter = 2);
+                            if cur.position.y < PIV_LINE as f32 {
+                                gm.increase_subrank(30);
+                            } else {
+                                gm.increase_subrank(3);
+                            }
+                        }
+                        t if t == ItemType::PowerBig as i8 => {
+                            if gm.current_power >= MAX_POWER {
+                                gm.full_power_score_idx += POWER_PER_LEVEL / 2;
+                                if gm.full_power_score_idx >= G_POWER_ITEM_SCORE.len() as i32 {
+                                    gm.full_power_score_idx = G_POWER_ITEM_SCORE.len() as i32 - 1;
+                                }
+                                let score = G_POWER_ITEM_SCORE[gm.full_power_score_idx as usize];
+                                gm.add_score(score);
+                                ascii_manager(|m| {
+                                    m.create_score_popup(
+                                        &cur.position,
+                                        score,
+                                        if score >= 12800 {
+                                            COLOR_YELLOW
+                                        } else {
+                                            COLOR_WHITE
+                                        },
+                                    )
+                                });
+                            } else {
+                                let mut power_level = 0usize;
+                                while gm.current_power >= G_POWER_UP_THRESHOLDS[power_level] {
+                                    power_level += 1;
+                                }
+                                let prev_power_level = power_level;
+                                // BUG: fullPowerScoreIdx is not reset, unlike
+                                // for regular power items.
+                                gm.current_power += POWER_PER_LEVEL / 2;
+                                if gm.current_power >= MAX_POWER {
+                                    gm.current_power = MAX_POWER;
+                                    bullet_manager(|m| m.cancel_all_bullets());
+                                    gui(|g| g.show_full_power_mode(0));
+                                }
+                                gui(|g| g.redraw_frames.power_gauge = 2);
+                                gm.add_score(10);
+                                while gm.current_power >= G_POWER_UP_THRESHOLDS[power_level] {
+                                    power_level += 1;
+                                }
+                                if power_level != prev_power_level {
+                                    ascii_manager(|m| {
+                                        m.create_power_up_popup(&cur.position, COLOR_BABY_BLUE)
+                                    });
+                                    sound_player(|m| m.play_sound_id(SOUND_POWERUP));
+                                } else {
+                                    ascii_manager(|m| {
+                                        m.create_score_popup(&cur.position, 10, COLOR_WHITE)
+                                    });
+                                }
+                            }
+                        }
+                        t if t == ItemType::Bomb as i8 => {
+                            if gm.bombs_remaining < 8 {
+                                gm.bombs_remaining += 1;
+                                gui(|g| g.redraw_frames.bomb_icons = 2);
+                            }
+                            gm.increase_subrank(5);
+                        }
+                        t if t == ItemType::Life as i8 => {
+                            if gm.lives_remaining < 8 {
+                                gm.lives_remaining += 1;
+                                gui(|g| g.redraw_frames.life_icons = 2);
+                            }
+                            gm.increase_subrank(200);
+                            sound_player(|m| m.play_sound_id(SOUND_EXTEND));
+                        }
+                        t if t == ItemType::FullPower as i8 => {
+                            if gm.current_power < MAX_POWER {
+                                bullet_manager(|m| m.cancel_all_bullets());
+                                gui(|g| g.show_full_power_mode(0));
+                                sound_player(|m| m.play_sound_id(SOUND_POWERUP));
+                                ascii_manager(|m| {
+                                    m.create_power_up_popup(&cur.position, COLOR_BABY_BLUE)
+                                });
+                            }
+                            gm.current_power = MAX_POWER;
+                            gm.add_score(1000);
+                            ascii_manager(|m| {
+                                m.create_score_popup(&cur.position, 1000, COLOR_WHITE)
+                            });
+                            gui(|g| g.redraw_frames.power_gauge = 2);
+                        }
+                        t if t == ItemType::Star as i8 => {
+                            let mut score = (gm.graze_in_stage / 3) * 10 + 500;
+                            if player(|p| p.bomb.is_active) != 0 {
+                                score = 100;
+                            }
+                            gm.add_score(score);
+                            ascii_manager(|m| {
+                                m.create_star_popup(&cur.position, score, COLOR_WHITE)
+                            });
+                        }
+                        _ => {}
+                    }
+                });
+                cur.is_in_use = 0;
+                item_acquired = TRUE;
+                continue;
+            }
+
+            cur.timer += 1;
+            anm_manager(|m| m.run_anm(&mut cur.vm));
+        }
+
+        if item_acquired != 0 {
+            sound_player(|m| m.play_sound_id(SOUND_ITEM_COLLECT));
+        }
+    }
+
+    /// `void ItemManager::MagnetAllItems()`
+    pub fn magnet_all_items(&mut self) {
+        for item in self.items.iter_mut().take(MAX_ITEMS) {
+            if item.is_in_use == 0 {
+                continue;
+            }
+            item.state = ItemState::Magneted as i8;
+        }
+    }
+
+    /// `void ItemManager::OnDraw()`
+    pub fn on_draw(&mut self) {
+        for i in 0..MAX_ITEMS {
+            let cur = &mut self.items[i];
+            if cur.is_in_use == 0 {
+                continue;
+            }
+
+            let (region_x, region_y) =
+                { game_manager(|gm| (gm.game_region_position.x, gm.game_region_position.y)) };
+            cur.vm.pos.x = region_x + cur.position.x;
+            cur.vm.pos.y = region_y + cur.position.y;
+            cur.vm.pos.z = 0.01;
+
+            if cur.position.y < -(ITEM_SIZE / 2.0) {
+                cur.vm.pos.y = (ITEM_SIZE / 2.0) + region_y;
+                if cur.is_indicator_hidden != 0 {
+                    let sprite = ANM_SPRITE_ITEM_INDICATORS_START + cur.item_type as i32;
+                    anm_manager(|m| m.set_sprite(&mut cur.vm, sprite));
+                    cur.is_indicator_hidden = 0;
+                }
+                let mut item_alpha =
+                    255 - ramp_up(255.0, (ITEM_SIZE / 2.0) - cur.position.y, 128.0) as i32;
+                if item_alpha < 0x40 {
+                    item_alpha = 0x40;
+                }
+                cur.vm.color = color_set_alpha(cur.vm.color, item_alpha as u32);
+            } else if cur.is_indicator_hidden == 0 {
+                let sprite = ANM_SPRITE_ITEM_START + cur.item_type as i32;
+                anm_manager(|m| m.set_sprite(&mut cur.vm, sprite));
+                cur.is_indicator_hidden = 1;
+                cur.vm.color = COLOR_WHITE;
+            }
+
+            anm_manager(|m| m.draw_2d(&cur.vm));
+        }
+    }
+}
+
+// `ItemManager g_ItemManager`, `ChainElem g_ItemManagerCalcChain; // unused`
+// and `ChainElem g_ItemMgrOnDrawElem; // unused`
+thread_local! {
+    pub static G_ITEM_MANAGER: RefCell<ItemManager> = RefCell::new(ItemManager::default());
+    static ITEM_MANAGER_CALC_CHAIN: RefCell<crate::core::ChainElem> =
+        RefCell::new(crate::core::ChainElem::new());
+    static ITEM_MGR_ON_DRAW_ELEM: RefCell<crate::core::ChainElem> =
+        RefCell::new(crate::core::ChainElem::new());
+}
+
+/// TODO(port): apply `f` to the global `ItemManager` stand-in.
+pub fn item_manager<R>(f: impl FnOnce(&mut ItemManager) -> R) -> R {
+    G_ITEM_MANAGER.with(|x| f(&mut x.borrow_mut()))
+}
+
+// `i32 g_PowerItemScore[]`
+const G_POWER_ITEM_SCORE: [i32; 31] = [
+    10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 200, 300, 400, 500, 600, 700, 800, 900, 1000, 2000,
+    3000, 4000, 5000, 6000, 7000, 8000, 9000, 10000, 11000, 12000, 51200,
+];
+
+// `i32 g_PowerUpThresholds[]`
+const G_POWER_UP_THRESHOLDS: [i32; 11] = [
+    8,   // LEVEL_1
+    16,  // LEVEL_2
+    32,  // LEVEL_3
+    48,  // LEVEL_4
+    64,  // LEVEL_5
+    80,  // LEVEL_6
+    96,  // LEVEL_7
+    128, // MAX_POWER
+    999, // LEVEL_UNREACHABLE
+    1,   // "Why are there a 1 and 0 at the end of this???"
+    0,
+];
+
+/// `CALCULATE_POINT_SCORE(item, top, bottom, multiplier)`
+#[must_use]
+pub fn calculate_point_score(y: f32, top: i32, bottom: i32, multiplier: i32) -> i32 {
+    if (y as i32) < PIV_LINE {
+        top
+    } else {
+        bottom - ((y as i32 - PIV_LINE) * multiplier)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::mem::offset_of;
+    #[cfg(target_pointer_width = "32")]
+    use std::mem::size_of;
+
+    use super::*;
+
+    #[test]
+    fn enum_discriminants() {
+        assert_eq!(ItemType::NoItem as i8, -2);
+        assert_eq!(ItemType::RandomItem as i8, -1);
+        assert_eq!(ItemType::PowerSmall as i8, 0);
+        assert_eq!(ItemType::Star as i8, 6);
+        assert_eq!(ItemState::Falling as i8, 0);
+        assert_eq!(ItemState::SpawnedByPlayerDeath as i8, 2);
+        assert_eq!(MAX_ITEMS, 512);
+        assert_eq!(ITEM_DROP_RANGE, 144.0);
+    }
+
+    #[test]
+    fn field_order() {
+        assert_eq!(offset_of!(Item, vm), 0);
+        assert!(offset_of!(Item, position) < offset_of!(Item, start_position_velocity));
+        assert!(offset_of!(Item, start_position_velocity) < offset_of!(Item, target_position));
+        assert!(offset_of!(Item, target_position) < offset_of!(Item, timer));
+        assert!(offset_of!(Item, timer) < offset_of!(Item, item_type));
+        assert!(offset_of!(Item, item_type) < offset_of!(Item, is_in_use));
+        assert!(offset_of!(Item, is_in_use) < offset_of!(Item, is_indicator_hidden));
+        assert!(offset_of!(Item, is_indicator_hidden) < offset_of!(Item, state));
+        assert_eq!(offset_of!(ItemManager, items), 0);
+        assert!(offset_of!(ItemManager, items) < offset_of!(ItemManager, next_index));
+        assert!(offset_of!(ItemManager, next_index) < offset_of!(ItemManager, item_count));
+    }
+
+    #[test]
+    fn score_tables() {
+        assert_eq!(G_POWER_ITEM_SCORE.len(), 31);
+        assert_eq!(G_POWER_ITEM_SCORE[0], 10);
+        assert_eq!(G_POWER_ITEM_SCORE[29], 12000);
+        assert_eq!(G_POWER_ITEM_SCORE[30], 51200);
+        assert_eq!(
+            G_POWER_UP_THRESHOLDS,
+            [8, 16, 32, 48, 64, 80, 96, 128, 999, 1, 0]
+        );
+    }
+
+    #[test]
+    fn point_score_macro() {
+        assert_eq!(calculate_point_score(127.9, 100000, 60000, 100), 100000);
+        assert_eq!(calculate_point_score(128.0, 100000, 60000, 100), 60000);
+        assert_eq!(calculate_point_score(228.0, 100000, 60000, 100), 50000);
+    }
+
+    #[test]
+    fn spawn_and_magnet() {
+        let mut mgr = ItemManager::default();
+        let pos = D3DXVECTOR3::new(10.0, 20.0, 30.0);
+        mgr.spawn_item(&pos, ItemType::PowerSmall as i32, ItemState::Falling as i32);
+        assert_eq!(mgr.next_index, 1);
+        assert_eq!(mgr.items[0].is_in_use, 1);
+        assert_eq!(mgr.items[0].start_position_velocity.y, -2.2);
+        assert_eq!(mgr.items[0].position, pos);
+
+        mgr.magnet_all_items();
+        assert_eq!(mgr.items[0].state, ItemState::Magneted as i8);
+
+        mgr.on_update();
+        assert_eq!(mgr.item_count, 1);
+    }
+
+    #[cfg(target_pointer_width = "32")]
+    #[test]
+    fn original_sizes() {
+        assert_eq!(size_of::<Item>(), 0x144);
+        assert_eq!(size_of::<ItemManager>(), 0x2894c);
+    }
+}

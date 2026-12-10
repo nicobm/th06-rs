@@ -1,0 +1,2450 @@
+//! `ResultScreen.hpp` / `ResultScreen.cpp` — high-score tables, the name-entry
+//! keyboards, replay saving and the final statistics screen.
+//!
+//! Structs are `#[repr(C)]` and keep the original field order. Score/ranking
+//! arithmetic and every menu transition are preserved; text rendering, audio
+//! and asset loading go through the documented no-op shims in [`super::shims`].
+//! TODO(port): real `AnmManager`, `AsciiManager`, `SoundPlayer`, `GameManager`
+//! and `Supervisor` implementations.
+
+use std::ffi::c_char;
+use std::mem::size_of;
+use std::ptr;
+
+use crate::compat::{c_void, BOOL, D3DXVECTOR3, FALSE, TRUE};
+use crate::core::{
+    button, color_set_alpha, func_chain, is_pressed, shottype_id, was_pressed,
+    was_pressed_repeating, ChainCallbackResult, ChainElem, ZunResult, COLOR_ASHEN_GREY,
+    COLOR_BARELY_BLUE, COLOR_BARELY_RED, COLOR_BLACK, COLOR_DIRTY_PALE_RED, COLOR_GREY,
+    COLOR_LIGHT_GREY, COLOR_LIGHT_RED, COLOR_PASTEL_BLUE, COLOR_PASTEL_RED, COLOR_PASTEL_YELLOW,
+    COLOR_TRANSPARENT_WHITE, COLOR_WHITE, TH_CHAIN_PRIO_CALC_RESULTSCREEN,
+    TH_CHAIN_PRIO_DRAW_RESULTSCREEN,
+};
+use crate::game::{AnmFileIdx, AnmVm, NO_SPRITE};
+use crate::replay::{save_replay, REPLAY_MAGIC};
+
+use super::shims::{
+    self, anm_manager, ascii_manager, game_manager, global_mut, sound_player, supervisor,
+    FormatArg, Global, ALL_CLEARED, CATK_COUNT, CHARACTER_NAMES, CLRD_NUM_DIFFICULTIES,
+    DEFAULT_HIGH_SCORE_NAME, GAME_WINDOW_HEIGHT, GAME_WINDOW_WIDTH, HSCR_NUM_DIFFICULTIES,
+    HSCR_NUM_SCORES_SLOTS, PSCR_NUM_DIFFICULTIES, PSCR_NUM_STAGES, RESULT_FONT_SIZE,
+    RESULT_KEYBOARD, RESULT_KEYBOARD_CHARACTERS, RESULT_KEYBOARD_COLUMNS, RESULT_KEYBOARD_END,
+    RESULT_KEYBOARD_ROWS, RESULT_KEYBOARD_SPACE, SOUND_EXTEND, SOUND_MENU_CANCEL,
+    SOUND_MENU_SELECT, SOUND_MOVE_CURSOR, TH6K_VERSION, TH_UNKNOWN_SPELLCARD,
+};
+
+// ---------------------------------------------------------------------------
+// Result-screen states. Discriminants match the C++ enums exactly.
+// ---------------------------------------------------------------------------
+
+/// `enum ResultScreenState`
+#[repr(i32)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ResultScreenState {
+    Init = 0,
+    ChoosingDifficulty = 1,
+    Exiting = 2,
+    BestScoresEasy = 3,
+    BestScoresNormal = 4,
+    BestScoresHard = 5,
+    BestScoresLunatic = 6,
+    BestScoresExtra = 7,
+    Spellcards = 8,
+    WritingHighscoreName = 9,
+    SaveReplayQuestion = 10,
+    CantSaveReplay = 11,
+    ChoosingReplayFile = 12,
+    WritingReplayName = 13,
+    OverwriteReplayFile = 14,
+    StatsScreen = 15,
+    StatsToSaveTransition = 16,
+    Exit = 17,
+}
+
+/// `enum ResultScreenMainMenuCursor`
+#[repr(i32)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ResultScreenMainMenuCursor {
+    Easy = 0,
+    Normal = 1,
+    Hard = 2,
+    Lunatic = 3,
+    Extra = 4,
+    Spellcards = 5,
+    Exit = 6,
+}
+
+// ---------------------------------------------------------------------------
+// score.dat records.
+// ---------------------------------------------------------------------------
+
+/// Multi-character literal helper: C++ `'RCSH'` stores `R` in the low byte.
+#[must_use]
+pub const fn fourcc(bytes: &[u8; 4]) -> u32 {
+    u32::from_le_bytes(*bytes)
+}
+
+pub const DEFAULT_MAGIC: u32 = fourcc(b"DMYS");
+pub const TH6K_MAGIC: u32 = fourcc(b"K6HT");
+pub const HSCR_MAGIC: u32 = fourcc(b"RCSH");
+/// `*(i32 *)"HSCR"` in `HandleResultKeyboard` (kept verbatim from C++).
+pub const HSCR_NAME_MAGIC: u32 = fourcc(b"HSCR");
+pub const CLRD_MAGIC: u32 = fourcc(b"DRLC");
+pub const PSCR_MAGIC: u32 = fourcc(b"RCSP");
+pub const CATK_MAGIC: u32 = fourcc(b"KTAC");
+
+pub const SPELLS_PER_PAGE: usize = 10;
+pub const TOTAL_SPELL_PAGES: usize = CATK_COUNT / SPELLS_PER_PAGE
+    + if CATK_COUNT % SPELLS_PER_PAGE != 0 {
+        1
+    } else {
+        0
+    };
+pub const MAX_SPELL_ATTEMPTS: u16 = 9999;
+
+/// `struct Th6k` (0xc bytes).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Th6k {
+    pub magic: u32,
+    pub length: u16,
+    pub unk_len: u16,
+    pub version: u8,
+    pub flag_9: u8,
+    /// `alignment_padding(0x2)` in the C++ struct.
+    pub alignment_padding: [u8; 2],
+}
+
+impl Th6k {
+    #[must_use]
+    pub const fn new() -> Self {
+        Self {
+            magic: 0,
+            length: 0,
+            unk_len: 0,
+            version: 0,
+            flag_9: 0,
+            alignment_padding: [0; 2],
+        }
+    }
+}
+impl Default for Th6k {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// `struct Catk` (0x40 bytes).
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct Catk {
+    pub base: Th6k,
+    pub capture_score: i32,
+    pub idx: u16,
+    pub name_csum: u8,
+    pub recent_shot_types: [u8; 5],
+    pub name: [c_char; 34],
+    /// `unreferenced_fields(0x2)` in the C++ struct.
+    pub unreferenced: [u8; 2],
+    pub attempts: u16,
+    pub captures: u16,
+}
+
+impl Catk {
+    #[must_use]
+    pub const fn new() -> Self {
+        Self {
+            base: Th6k::new(),
+            capture_score: 0,
+            idx: 0,
+            name_csum: 0,
+            recent_shot_types: [0; 5],
+            name: [0; 34],
+            unreferenced: [0; 2],
+            attempts: 0,
+            captures: 0,
+        }
+    }
+}
+impl Default for Catk {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// `struct Clrd` (0x18 bytes).
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct Clrd {
+    pub base: Th6k,
+    pub stages_cleared_without_continues: [u8; CLRD_NUM_DIFFICULTIES],
+    pub stages_cleared: [u8; CLRD_NUM_DIFFICULTIES],
+    pub shottype_id: u8,
+    /// `alignment_padding(0x1)` in the C++ struct.
+    pub alignment_padding: [u8; 1],
+}
+
+impl Clrd {
+    #[must_use]
+    pub const fn new() -> Self {
+        Self {
+            base: Th6k::new(),
+            stages_cleared_without_continues: [0; CLRD_NUM_DIFFICULTIES],
+            stages_cleared: [0; CLRD_NUM_DIFFICULTIES],
+            shottype_id: 0,
+            alignment_padding: [0; 1],
+        }
+    }
+}
+impl Default for Clrd {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// `struct Pscr` (0x14 bytes).
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct Pscr {
+    pub base: Th6k,
+    pub score: i32,
+    pub shottype_id: u8,
+    pub difficulty: u8,
+    pub stage: u8,
+    /// `alignment_padding(0x1)` in the C++ struct.
+    pub alignment_padding: [u8; 1],
+}
+
+impl Pscr {
+    #[must_use]
+    pub const fn new() -> Self {
+        Self {
+            base: Th6k::new(),
+            score: 0,
+            shottype_id: 0,
+            difficulty: 0,
+            stage: 0,
+            alignment_padding: [0; 1],
+        }
+    }
+}
+impl Default for Pscr {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// `struct Hscr` (0x1c bytes).
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct Hscr {
+    pub base: Th6k,
+    pub score: u32,
+    pub shottype_id: u8,
+    pub difficulty: u8,
+    pub stage: u8,
+    pub name: [c_char; 9],
+}
+
+impl Hscr {
+    #[must_use]
+    pub const fn new() -> Self {
+        Self {
+            base: Th6k::new(),
+            score: 0,
+            shottype_id: 0,
+            difficulty: 0,
+            stage: 0,
+            name: [0; 9],
+        }
+    }
+
+    /// `strcpy(name, text)`
+    pub fn set_name(&mut self, text: &str) {
+        for (slot, byte) in self.name.iter_mut().zip(text.as_bytes()) {
+            *slot = *byte as c_char;
+        }
+        if text.len() < self.name.len() {
+            self.name[text.len()] = 0;
+        }
+    }
+}
+impl Default for Hscr {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+// C++ `ZUN_ASSERT_TYPE(...)` values for the score.dat records.
+#[cfg(target_pointer_width = "32")]
+const _: () = {
+    assert!(size_of::<Th6k>() == 0xc);
+    assert!(size_of::<Catk>() == 0x40);
+    assert!(size_of::<Clrd>() == 0x18);
+    assert!(size_of::<Pscr>() == 0x14);
+    assert!(size_of::<Hscr>() == 0x1c);
+};
+
+/// `struct ScoreListNode` (0xc bytes on the original 32-bit build).
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct ScoreListNode {
+    pub prev: *mut ScoreListNode,
+    pub next: *mut ScoreListNode,
+    pub data: *mut Hscr,
+}
+
+impl ScoreListNode {
+    #[must_use]
+    pub const fn new() -> Self {
+        Self {
+            prev: ptr::null_mut(),
+            next: ptr::null_mut(),
+            data: ptr::null_mut(),
+        }
+    }
+}
+impl Default for ScoreListNode {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// `struct ScoreDat` (0x14 bytes on the original 32-bit build).
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct ScoreDat {
+    pub xorseed: [u8; 2],
+    pub csum: u16,
+    pub unk_8: u16,
+    pub unk_9: u8,
+    /// `alignment_padding(0x1)` in the C++ struct.
+    pub alignment_padding: [u8; 1],
+    pub data_offset: u32,
+    pub scores: *mut ScoreListNode,
+    pub file_len: u32,
+}
+
+impl ScoreDat {
+    #[must_use]
+    pub const fn new() -> Self {
+        Self {
+            xorseed: [0; 2],
+            csum: 0,
+            unk_8: 0,
+            unk_9: 0,
+            alignment_padding: [0; 1],
+            data_offset: 0,
+            scores: ptr::null_mut(),
+            file_len: 0,
+        }
+    }
+}
+impl Default for ScoreDat {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+#[cfg(target_pointer_width = "32")]
+const _: () = {
+    assert!(size_of::<ScoreListNode>() == 0xc);
+    assert!(size_of::<ScoreDat>() == 0x14);
+};
+
+// score.dat's decrypted bytes are retained so `Hscr` pointers stay valid.
+struct ScoreDatStorage {
+    words: Vec<u32>,
+    len: usize,
+    owner: *mut ScoreDat,
+}
+
+impl ScoreDatStorage {
+    fn new() -> Self {
+        Self {
+            words: Vec::new(),
+            len: 0,
+            owner: ptr::null_mut(),
+        }
+    }
+}
+
+thread_local! {
+    static SCORE_DAT_STORAGE: Global<ScoreDatStorage> = Global::new(ScoreDatStorage::new());
+}
+
+fn storage() -> &'static mut ScoreDatStorage {
+    global_mut(&SCORE_DAT_STORAGE)
+}
+
+fn read_u16(bytes: &[u8], at: usize) -> u16 {
+    if at + 2 > bytes.len() {
+        return 0;
+    }
+    u16::from_le_bytes([bytes[at], bytes[at + 1]])
+}
+
+fn read_u32(bytes: &[u8], at: usize) -> u32 {
+    if at + 4 > bytes.len() {
+        return 0;
+    }
+    u32::from_le_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]])
+}
+
+// ---------------------------------------------------------------------------
+// score.dat helpers (`OpenScore`, `GetHighScore`, parsers, `WriteScore`).
+// ---------------------------------------------------------------------------
+
+/// `LinkScore` — inserts a node before the first score that beats `new_score`.
+fn link_score(mut prev_node: *mut ScoreListNode, new_score: *mut Hscr) -> i32 {
+    let mut amount = 0i32;
+    // SAFETY: `prev_node` is a valid list node owned by ResultScreen/ScoreDat.
+    unsafe {
+        while !(*prev_node).next.is_null() {
+            let next = (*prev_node).next;
+            if !(*next).data.is_null() && (*(*next).data).score <= (*new_score).score {
+                break;
+            }
+            prev_node = next;
+            amount += 1;
+        }
+        let next_node = (*prev_node).next;
+        let inserted = Box::into_raw(Box::new(ScoreListNode::new()));
+        (*inserted).prev = prev_node;
+        (*prev_node).next = inserted;
+        (*inserted).data = new_score;
+        (*inserted).next = next_node;
+    }
+    amount
+}
+
+/// `FreeAllScores` — frees every node after the head.
+fn free_all_scores(scores: *mut ScoreListNode) {
+    // SAFETY: all nodes are boxed by `link_score`; the head is owned by its
+    // caller and is deliberately left alone, as in C++.
+    unsafe {
+        let mut current = if scores.is_null() {
+            ptr::null_mut()
+        } else {
+            (*scores).next
+        };
+        while !current.is_null() {
+            let next = (*current).next;
+            drop(Box::from_raw(current));
+            current = next;
+        }
+    }
+}
+
+fn reset_score_list(scores: *mut ScoreListNode) {
+    // SAFETY: `scores` is a valid head node.
+    unsafe {
+        free_all_scores(scores);
+        (*scores).next = ptr::null_mut();
+        (*scores).data = ptr::null_mut();
+        (*scores).prev = ptr::null_mut();
+    }
+}
+
+/// `OpenScore` — reads, decrypts and validates `score.dat`.
+pub fn open_score(path: &str) -> *mut ScoreDat {
+    let bytes = shims::file_bytes(path);
+    let file_size = bytes.as_ref().map_or(0, |b| b.len());
+    crate::core::set_read_file_size(file_size as i32);
+
+    let mut dat = ScoreDat::new();
+    let mut found = false;
+    if let Some(bytes) = bytes.as_ref() {
+        if bytes.len() >= size_of::<ScoreDat>() {
+            // Work on a 4-byte-aligned copy so the C-style byte walk is safe.
+            let mut words = vec![0u32; bytes.len().div_ceil(4)];
+            // SAFETY: both regions are valid for `bytes.len()` bytes.
+            unsafe {
+                ptr::copy_nonoverlapping(
+                    bytes.as_ptr(),
+                    words.as_mut_ptr() as *mut u8,
+                    bytes.len(),
+                );
+            }
+            // SAFETY: `words` has at least `bytes.len()` initialized bytes.
+            let buf: &mut [u8] = unsafe {
+                std::slice::from_raw_parts_mut(words.as_mut_ptr() as *mut u8, bytes.len())
+            };
+            let mut xor_value = 0u8;
+            let mut checksum = 0u16;
+            let mut shifted = 0usize;
+            for i in 0..file_size.saturating_sub(2) {
+                xor_value = xor_value.wrapping_add(buf[i + 1]);
+                xor_value = (xor_value & 0xe0) >> 5 | (xor_value & 0x1f) << 3;
+                buf[i + 2] ^= xor_value;
+                if shifted >= 2 {
+                    checksum = checksum.wrapping_add(u16::from(buf[i + 2]));
+                }
+                shifted += 1;
+            }
+            let stored_checksum = read_u16(buf, 2);
+            dat.xorseed = [buf[0], buf[1]];
+            dat.csum = stored_checksum;
+            dat.unk_8 = read_u16(buf, 4);
+            dat.unk_9 = buf[6];
+            dat.data_offset = read_u32(buf, 8);
+            dat.file_len = read_u32(buf, 16);
+            if stored_checksum == checksum {
+                let mut at = dat.data_offset as usize;
+                let mut remaining = dat.file_len as i32 - dat.data_offset as i32;
+                while remaining > 0 && at + 4 <= buf.len() {
+                    if read_u32(buf, at) == TH6K_MAGIC {
+                        found = true;
+                        break;
+                    }
+                    let length = read_u16(buf, at + 2) as i32;
+                    at = at.wrapping_add(length.max(0) as usize);
+                    remaining -= read_u16(buf, at + 2) as i32;
+                }
+                if found {
+                    let store = storage();
+                    store.words = words;
+                    store.len = bytes.len();
+                }
+            }
+        }
+    }
+    if !found {
+        dat.data_offset = size_of::<ScoreDat>() as u32;
+        dat.file_len = size_of::<ScoreDat>() as u32;
+    }
+    let leaked = Box::into_raw(Box::new(dat));
+    // SAFETY: freshly boxed and non-null.
+    unsafe {
+        (*leaked).scores = Box::into_raw(Box::new(ScoreListNode::new()));
+    }
+    storage().owner = leaked;
+    leaked
+}
+
+/// `ReleaseScoreDat` — frees the list, the header and its backing bytes.
+pub fn release_score_dat(score_dat: *mut ScoreDat) {
+    if score_dat.is_null() {
+        return;
+    }
+    // SAFETY: `score_dat` is the pointer returned by `open_score`.
+    unsafe {
+        if !(*score_dat).scores.is_null() {
+            free_all_scores((*score_dat).scores);
+            drop(Box::from_raw((*score_dat).scores));
+        }
+        drop(Box::from_raw(score_dat));
+    }
+    let store = storage();
+    store.owner = ptr::null_mut();
+    store.words.clear();
+    store.len = 0;
+}
+
+/// `GetHighScore` — links every matching `Hscr` and clamps the minimum to 1M.
+pub fn get_high_score(
+    score_dat: *mut ScoreDat,
+    node: *mut ScoreListNode,
+    shottype_id: u32,
+    difficulty: u32,
+) -> u32 {
+    // SAFETY: `score_dat` comes from `open_score`.
+    unsafe {
+        if node.is_null() {
+            reset_score_list((*score_dat).scores);
+        }
+    }
+    let (data_offset, file_len) = {
+        // SAFETY: see above.
+        unsafe {
+            (
+                (*score_dat).data_offset as usize,
+                (*score_dat).file_len as usize,
+            )
+        }
+    };
+    let store = storage();
+    // SAFETY: the storage bytes are initialized for `store.len` bytes.
+    let bytes: &[u8] =
+        unsafe { std::slice::from_raw_parts(store.words.as_ptr() as *const u8, store.len) };
+    let mut at = data_offset;
+    let mut remaining = file_len.saturating_sub(data_offset) as i32;
+    while remaining > 0 && at + size_of::<Hscr>() <= bytes.len() {
+        let magic = read_u32(bytes, at);
+        let version = bytes[at + 8];
+        let shot = bytes[at + 12];
+        let diff = bytes[at + 13];
+        if magic == HSCR_MAGIC
+            && version == TH6K_VERSION
+            && shot == shottype_id as u8
+            && diff == difficulty as u8
+        {
+            // SAFETY: `at` is a validated 0x1c-byte Hscr record in `bytes`.
+            let hscr = unsafe { bytes.as_ptr().add(at) } as *mut Hscr;
+            // SAFETY: `at` is a validated 0x1c-byte Hscr record in `bytes`.
+            unsafe {
+                link_score(
+                    if node.is_null() {
+                        (*score_dat).scores
+                    } else {
+                        node
+                    },
+                    hscr,
+                );
+            }
+        }
+        let length = read_u16(bytes, at + 2) as i32;
+        at = at.wrapping_add(length.max(0) as usize);
+        remaining -= length;
+    }
+    // SAFETY: the head node is valid.
+    unsafe {
+        let top = (*(*score_dat).scores).next;
+        if top.is_null() {
+            1_000_000
+        } else {
+            (*(*top).data).score.max(1_000_000)
+        }
+    }
+}
+
+/// `ParseCatk`
+pub fn parse_catk(score_dat: *mut ScoreDat, out: *mut Catk) -> ZunResult {
+    if out.is_null() {
+        return ZunResult::ZunError;
+    }
+    let (data_offset, file_len) = unsafe {
+        (
+            (*score_dat).data_offset as usize,
+            (*score_dat).file_len as usize,
+        )
+    };
+    let store = storage();
+    // SAFETY: initialized bytes for `store.len` bytes.
+    let bytes: &[u8] =
+        unsafe { std::slice::from_raw_parts(store.words.as_ptr() as *const u8, store.len) };
+    let mut at = data_offset;
+    let mut remaining = file_len.saturating_sub(data_offset) as i32;
+    while remaining > 0 && at + size_of::<Catk>() <= bytes.len() {
+        if read_u32(bytes, at) == CATK_MAGIC && bytes[at + 8] == TH6K_VERSION {
+            let idx = read_u16(bytes, at + 0x10) as usize;
+            if idx >= CATK_COUNT {
+                break;
+            }
+            // SAFETY: `out` points at `CATK_COUNT` Catk values.
+            unsafe {
+                let src = (bytes.as_ptr().add(at)) as *const Catk;
+                *out.add(idx) = *src;
+            }
+        }
+        let length = read_u16(bytes, at + 2) as i32;
+        at = at.wrapping_add(length.max(0) as usize);
+        remaining -= length;
+    }
+    ZunResult::ZunSuccess
+}
+
+/// `ParseClrd` — fills defaults first, then overlays records from score.dat.
+pub fn parse_clrd(score_dat: *mut ScoreDat, out: *mut Clrd) -> ZunResult {
+    if out.is_null() {
+        return ZunResult::ZunError;
+    }
+    // SAFETY: `out` points at four Clrd values.
+    unsafe {
+        for shottype in 0..4 {
+            *out.add(shottype) = Clrd::new();
+            let slot = &mut *out.add(shottype);
+            slot.base.magic = CLRD_MAGIC;
+            slot.base.unk_len = size_of::<Clrd>() as u16;
+            slot.base.length = size_of::<Clrd>() as u16;
+            slot.base.version = TH6K_VERSION;
+            slot.shottype_id = shottype as u8;
+            for difficulty in 0..CLRD_NUM_DIFFICULTIES {
+                slot.stages_cleared_without_continues[difficulty] = 1;
+                slot.stages_cleared[difficulty] = 1;
+            }
+        }
+    }
+    let (data_offset, file_len) = unsafe {
+        (
+            (*score_dat).data_offset as usize,
+            (*score_dat).file_len as usize,
+        )
+    };
+    let store = storage();
+    // SAFETY: initialized bytes for `store.len` bytes.
+    let bytes: &[u8] =
+        unsafe { std::slice::from_raw_parts(store.words.as_ptr() as *const u8, store.len) };
+    let mut at = data_offset;
+    let mut remaining = file_len.saturating_sub(data_offset) as i32;
+    while remaining > 0 && at + size_of::<Clrd>() <= bytes.len() {
+        if read_u32(bytes, at) == CLRD_MAGIC && bytes[at + 8] == TH6K_VERSION {
+            let shottype = bytes[at + 0x16] as usize;
+            if shottype >= 4 {
+                break;
+            }
+            // SAFETY: `out` points at four Clrd values.
+            unsafe {
+                let src = (bytes.as_ptr().add(at)) as *const Clrd;
+                *out.add(shottype) = *src;
+            }
+        }
+        let length = read_u16(bytes, at + 2) as i32;
+        at = at.wrapping_add(length.max(0) as usize);
+        remaining -= length;
+    }
+    ZunResult::ZunSuccess
+}
+
+/// `ParsePscr` — fills defaults first, then overlays records from score.dat.
+pub fn parse_pscr(score_dat: *mut ScoreDat, out: *mut Pscr) -> ZunResult {
+    if out.is_null() {
+        return ZunResult::ZunError;
+    }
+    // SAFETY: `out` points at 4*6*4 Pscr values.
+    unsafe {
+        for shottype in 0..4 {
+            for stage in 0..PSCR_NUM_STAGES {
+                for difficulty in 0..PSCR_NUM_DIFFICULTIES {
+                    let slot = &mut *out.add(
+                        shottype * PSCR_NUM_STAGES * PSCR_NUM_DIFFICULTIES
+                            + stage * PSCR_NUM_DIFFICULTIES
+                            + difficulty,
+                    );
+                    *slot = Pscr::new();
+                    slot.base.magic = PSCR_MAGIC;
+                    slot.base.unk_len = size_of::<Pscr>() as u16;
+                    slot.base.length = size_of::<Pscr>() as u16;
+                    slot.base.version = TH6K_VERSION;
+                    slot.shottype_id = shottype as u8;
+                    slot.difficulty = difficulty as u8;
+                    slot.stage = stage as u8;
+                }
+            }
+        }
+    }
+    let (data_offset, file_len) = unsafe {
+        (
+            (*score_dat).data_offset as usize,
+            (*score_dat).file_len as usize,
+        )
+    };
+    let store = storage();
+    // SAFETY: initialized bytes for `store.len` bytes.
+    let bytes: &[u8] =
+        unsafe { std::slice::from_raw_parts(store.words.as_ptr() as *const u8, store.len) };
+    let mut at = data_offset;
+    let mut remaining = file_len.saturating_sub(data_offset) as i32;
+    while remaining > 0 && at + size_of::<Pscr>() <= bytes.len() {
+        if read_u32(bytes, at) == PSCR_MAGIC && bytes[at + 8] == TH6K_VERSION {
+            let shottype = bytes[at + 0x10] as usize;
+            let difficulty = bytes[at + 0x11] as usize;
+            let stage = bytes[at + 0x12] as usize;
+            if shottype >= 4 || difficulty > PSCR_NUM_DIFFICULTIES || stage > PSCR_NUM_STAGES {
+                break;
+            }
+            let idx = shottype * PSCR_NUM_STAGES * 4 + stage * PSCR_NUM_DIFFICULTIES + difficulty;
+            // SAFETY: `idx` is bounded by the dimensions of `out`.
+            unsafe {
+                let src = (bytes.as_ptr().add(at)) as *const Pscr;
+                *out.add(idx) = *src;
+            }
+        }
+        let length = read_u16(bytes, at + 2) as i32;
+        at = at.wrapping_add(length.max(0) as usize);
+        remaining -= length;
+    }
+    ZunResult::ZunSuccess
+}
+
+// Byte-exact serializers for score.dat records (no 64-bit pointer padding).
+fn push_th6k(out: &mut Vec<u8>, base: &Th6k) {
+    out.extend_from_slice(&base.magic.to_le_bytes());
+    out.extend_from_slice(&base.length.to_le_bytes());
+    out.extend_from_slice(&base.unk_len.to_le_bytes());
+    out.push(base.version);
+    out.push(base.flag_9);
+    out.extend_from_slice(&base.alignment_padding);
+}
+
+fn push_hscr(out: &mut Vec<u8>, score: &Hscr) {
+    push_th6k(out, &score.base);
+    out.extend_from_slice(&score.score.to_le_bytes());
+    out.push(score.shottype_id);
+    out.push(score.difficulty);
+    out.push(score.stage);
+    out.extend_from_slice(&score.name.map(|c| c as u8));
+}
+
+fn push_clrd(out: &mut Vec<u8>, clrd: &Clrd) {
+    push_th6k(out, &clrd.base);
+    out.extend_from_slice(&clrd.stages_cleared_without_continues);
+    out.extend_from_slice(&clrd.stages_cleared);
+    out.push(clrd.shottype_id);
+    out.extend_from_slice(&clrd.alignment_padding);
+}
+
+fn push_catk(out: &mut Vec<u8>, catk: &Catk) {
+    push_th6k(out, &catk.base);
+    out.extend_from_slice(&catk.capture_score.to_le_bytes());
+    out.extend_from_slice(&catk.idx.to_le_bytes());
+    out.push(catk.name_csum);
+    out.extend_from_slice(&catk.recent_shot_types);
+    out.extend_from_slice(&catk.name.map(|c| c as u8));
+    out.extend_from_slice(&catk.unreferenced);
+    out.extend_from_slice(&catk.attempts.to_le_bytes());
+    out.extend_from_slice(&catk.captures.to_le_bytes());
+}
+
+fn push_pscr(out: &mut Vec<u8>, pscr: &Pscr) {
+    push_th6k(out, &pscr.base);
+    out.extend_from_slice(&pscr.score.to_le_bytes());
+    out.push(pscr.shottype_id);
+    out.push(pscr.difficulty);
+    out.push(pscr.stage);
+    out.extend_from_slice(&pscr.alignment_padding);
+}
+
+/// TODO(port): real `Rng` seeding; kept as the ported RNG for byte parity.
+fn random_byte() -> u8 {
+    crate::core::with_rng(|rng| rng.get_random_u16_in_range(0x100) as u8)
+}
+
+/// `WriteScore` — serializes the score table back to `score.dat`.
+pub fn write_score(result: &ResultScreen) {
+    let mut file = Vec::with_capacity(shims::SCORE_DAT_FILE_BUFFER_SIZE);
+    let dat = {
+        // SAFETY: `score_dat` is a live header from `open_score`.
+        unsafe { &*result.score_dat }
+    };
+    file.extend_from_slice(&dat.xorseed);
+    file.extend_from_slice(&dat.csum.to_le_bytes());
+    file.extend_from_slice(&dat.unk_8.to_le_bytes());
+    file.push(dat.unk_9);
+    file.push(0);
+    file.extend_from_slice(&dat.data_offset.to_le_bytes());
+    file.extend_from_slice(&[0u8; 4]); // scores pointer slot
+    file.extend_from_slice(&0u32.to_le_bytes()); // file_len slot
+
+    let mut header = result.file_header;
+    header.magic = TH6K_MAGIC;
+    header.unk_len = size_of::<Th6k>() as u16;
+    header.length = size_of::<Th6k>() as u16;
+    header.version = TH6K_VERSION;
+    push_th6k(&mut file, &header);
+
+    for difficulty in 0..HSCR_NUM_DIFFICULTIES {
+        for shottype in 0..4 {
+            let mut node = result.scores[difficulty][shottype].next;
+            let mut slot = 0usize;
+            // SAFETY: nodes are owned by the ResultScreen score lists.
+            unsafe {
+                while !node.is_null() && slot < HSCR_NUM_SCORES_SLOTS {
+                    let score = &mut *(*node).data;
+                    if score.base.magic == HSCR_MAGIC {
+                        score.shottype_id = shottype as u8;
+                        score.difficulty = difficulty as u8;
+                        score.base.unk_len = size_of::<Hscr>() as u16;
+                        score.base.length = size_of::<Hscr>() as u16;
+                        score.base.version = TH6K_VERSION;
+                        score.base.flag_9 = 0;
+                        push_hscr(&mut file, score);
+                    }
+                    node = (*node).next;
+                    slot += 1;
+                }
+            }
+        }
+    }
+
+    let gm = game_manager();
+    for clrd in gm.clrd.iter_mut().take(4) {
+        clrd.base.magic = CLRD_MAGIC;
+        clrd.base.unk_len = size_of::<Clrd>() as u16;
+        clrd.base.length = size_of::<Clrd>() as u16;
+        clrd.base.version = TH6K_VERSION;
+        push_clrd(&mut file, clrd);
+    }
+    for (idx, catk) in gm.catk.iter_mut().enumerate() {
+        if catk.base.magic == CATK_MAGIC {
+            catk.idx = idx as u16;
+            catk.base.unk_len = size_of::<Catk>() as u16;
+            catk.base.length = size_of::<Catk>() as u16;
+            catk.base.version = TH6K_VERSION;
+            push_catk(&mut file, catk);
+        }
+    }
+    for difficulty in 0..PSCR_NUM_DIFFICULTIES {
+        for stage in 0..PSCR_NUM_STAGES {
+            for shottype in 0..4 {
+                let pscr = &gm.pscr[shottype][stage][difficulty];
+                if pscr.score != 0 {
+                    push_pscr(&mut file, pscr);
+                }
+            }
+        }
+    }
+
+    let size = file.len();
+    file[8..12].copy_from_slice(&(size_of::<Pscr>() as u32).to_le_bytes());
+    file[16..20].copy_from_slice(&(size as u32).to_le_bytes());
+    file[2..4].copy_from_slice(&0u16.to_le_bytes());
+    file[1] = random_byte();
+    file[7] = random_byte();
+    file[4..6].copy_from_slice(&0x10u16.to_le_bytes());
+    let mut checksum = 0u16;
+    for byte in file.iter().skip(4) {
+        checksum = checksum.wrapping_add(u16::from(*byte));
+    }
+    file[2..4].copy_from_slice(&checksum.to_le_bytes());
+
+    let mut xor_value = file[1];
+    let mut original_byte;
+    for i in 2..size {
+        original_byte = file[i];
+        xor_value = (xor_value & 0xe0) >> 5 | (xor_value & 0x1f) << 3;
+        file[i] ^= xor_value;
+        xor_value = xor_value.wrapping_add(original_byte);
+    }
+    shims::write_file("score.dat", &file);
+}
+
+// ---------------------------------------------------------------------------
+// ResultScreen itself.
+// ---------------------------------------------------------------------------
+
+/// `struct ResultScreen` (0x56b0 bytes on the original 32-bit build).
+#[repr(C)]
+#[derive(Debug)]
+pub struct ResultScreen {
+    pub score_dat: *mut ScoreDat,
+    pub state_timer: i32,
+    pub state: i32,
+    pub last_result_screen_state: i32,
+    pub cursor: i32,
+    pub saved_cursor_scores: i32,
+    pub saved_cursor_spellcards: i32,
+    pub replay_number: i32,
+    pub keyboard_cursor: i32,
+    pub character: i32,
+    pub spell_page_num: i32,
+    pub difficulty: i32,
+    pub cheat_code_step: i32,
+    pub replay_name: [c_char; 9],
+    /// `alignment_padding(0x3)` in the C++ struct.
+    pub alignment_padding: [u8; 3],
+    pub vms: [AnmVm; 38],
+    pub text_line_vms: [AnmVm; 16],
+    pub unk_39a0: AnmVm,
+    pub scores: [[ScoreListNode; 4]; HSCR_NUM_DIFFICULTIES],
+    pub default_score: [[[Hscr; HSCR_NUM_SCORES_SLOTS]; 4]; HSCR_NUM_DIFFICULTIES],
+    pub hscr: Hscr,
+    pub file_header: Th6k,
+    pub calc_chain: *mut ChainElem,
+    pub draw_chain: *mut ChainElem,
+    pub replays: [crate::game::ReplayData; NORMAL_REPLAY_COUNT],
+    pub default_replay: crate::game::ReplayData,
+}
+
+use crate::screens::shims::NORMAL_REPLAY_COUNT;
+
+// C++ `ZUN_ASSERT_TYPE(ResultScreen, 0x56b0, 4)`.
+#[cfg(target_pointer_width = "32")]
+const _: () = assert!(size_of::<ResultScreen>() == 0x56b0);
+
+impl ResultScreen {
+    /// `ResultScreen::ResultScreen()` — zeroed, then `cursor = NORMAL`.
+    #[must_use]
+    pub fn new() -> Self {
+        Self {
+            score_dat: ptr::null_mut(),
+            state_timer: 0,
+            state: 0,
+            last_result_screen_state: 0,
+            cursor: ResultScreenMainMenuCursor::Normal as i32,
+            saved_cursor_scores: 0,
+            saved_cursor_spellcards: 0,
+            replay_number: 0,
+            keyboard_cursor: 0,
+            character: 0,
+            spell_page_num: 0,
+            difficulty: 0,
+            cheat_code_step: 0,
+            replay_name: [0; 9],
+            alignment_padding: [0; 3],
+            vms: std::array::from_fn(|_| AnmVm::new()),
+            text_line_vms: std::array::from_fn(|_| AnmVm::new()),
+            unk_39a0: AnmVm::new(),
+            scores: std::array::from_fn(|_| std::array::from_fn(|_| ScoreListNode::new())),
+            default_score: std::array::from_fn(|_| {
+                std::array::from_fn(|_| std::array::from_fn(|_| Hscr::new()))
+            }),
+            hscr: Hscr::new(),
+            file_header: Th6k::new(),
+            calc_chain: ptr::null_mut(),
+            draw_chain: ptr::null_mut(),
+            replays: std::array::from_fn(|_| crate::game::ReplayData::default()),
+            default_replay: crate::game::ReplayData::default(),
+        }
+    }
+
+    /// `LinkScoreEx`
+    pub fn link_score_ex(&mut self, out: *mut Hscr, difficulty: i32, shottype: i32) -> i32 {
+        link_score(
+            &mut self.scores[difficulty as usize][shottype as usize] as *mut ScoreListNode,
+            out,
+        )
+    }
+
+    /// `FreeScore`
+    pub fn free_score(&mut self, difficulty: i32, shottype: i32) {
+        free_all_scores(
+            &mut self.scores[difficulty as usize][shottype as usize] as *mut ScoreListNode,
+        );
+    }
+
+    /// `GET_NAME_CURSOR`
+    #[must_use]
+    pub fn name_cursor(&self) -> usize {
+        // Negative cursors never occur in normal play; clamp them so the
+        // translated code cannot index out of bounds like the C++ macro could.
+        if self.cursor < 0 {
+            0
+        } else if self.cursor >= 8 {
+            7
+        } else {
+            self.cursor as usize
+        }
+    }
+
+    /// The keyboard movement shared by both name-entry states.
+    fn move_keyboard_cursor(&mut self) {
+        let alphabet = RESULT_KEYBOARD;
+        if was_pressed_repeating(button::TH_BUTTON_UP) {
+            loop {
+                self.keyboard_cursor -= RESULT_KEYBOARD_COLUMNS as i32;
+                if self.keyboard_cursor < 0 {
+                    self.keyboard_cursor += RESULT_KEYBOARD_CHARACTERS as i32;
+                }
+                if alphabet[self.keyboard_cursor as usize] != b' ' {
+                    break;
+                }
+            }
+            sound_player().play_sound_id(SOUND_MOVE_CURSOR);
+        }
+        if was_pressed_repeating(button::TH_BUTTON_DOWN) {
+            loop {
+                self.keyboard_cursor += RESULT_KEYBOARD_COLUMNS as i32;
+                if self.keyboard_cursor >= RESULT_KEYBOARD_CHARACTERS as i32 {
+                    self.keyboard_cursor -= RESULT_KEYBOARD_CHARACTERS as i32;
+                }
+                if alphabet[self.keyboard_cursor as usize] != b' ' {
+                    break;
+                }
+            }
+            sound_player().play_sound_id(SOUND_MOVE_CURSOR);
+        }
+        if was_pressed_repeating(button::TH_BUTTON_LEFT) {
+            loop {
+                self.keyboard_cursor -= 1;
+                if self
+                    .keyboard_cursor
+                    .rem_euclid(RESULT_KEYBOARD_COLUMNS as i32)
+                    == RESULT_KEYBOARD_COLUMNS as i32 - 1
+                {
+                    self.keyboard_cursor += RESULT_KEYBOARD_COLUMNS as i32;
+                }
+                if self.keyboard_cursor < 0 {
+                    self.keyboard_cursor = RESULT_KEYBOARD_COLUMNS as i32 - 1;
+                }
+                if alphabet[self.keyboard_cursor as usize] != b' ' {
+                    break;
+                }
+            }
+            sound_player().play_sound_id(SOUND_MOVE_CURSOR);
+        }
+        if was_pressed_repeating(button::TH_BUTTON_RIGHT) {
+            loop {
+                self.keyboard_cursor += 1;
+                if self.keyboard_cursor % RESULT_KEYBOARD_COLUMNS as i32 == 0 {
+                    self.keyboard_cursor -= RESULT_KEYBOARD_COLUMNS as i32;
+                }
+                if alphabet[self.keyboard_cursor as usize] != b' ' {
+                    break;
+                }
+            }
+            sound_player().play_sound_id(SOUND_MOVE_CURSOR);
+        }
+    }
+
+    /// `HandleResultKeyboard`
+    pub fn handle_result_keyboard(&mut self) -> i32 {
+        if self.state_timer == 0 {
+            let gm = game_manager();
+            self.character = gm.character as i32;
+            self.difficulty = gm.difficulty;
+            for vm in self.vms.iter_mut() {
+                vm.pending_interrupt = (self.difficulty + 3) as i16;
+            }
+            let shot_a = shottype_id(self.character, 0) as usize;
+            let shot_b = shottype_id(self.character, 1) as usize;
+            anm_manager().draw_text_to_texture_center(
+                &mut self.text_line_vms[0],
+                crate::core::color_rgb(COLOR_WHITE),
+                crate::core::color_rgb(COLOR_BLACK),
+                CHARACTER_NAMES[shot_a].as_bytes(),
+            );
+            if gm.shot_type as i32 != 0 {
+                self.text_line_vms[0].color = COLOR_TRANSPARENT_WHITE;
+            }
+            anm_manager().draw_text_to_texture_center(
+                &mut self.text_line_vms[1],
+                crate::core::color_rgb(COLOR_WHITE),
+                crate::core::color_rgb(COLOR_BLACK),
+                CHARACTER_NAMES[shot_b].as_bytes(),
+            );
+            if gm.shot_type as i32 != 1 {
+                self.text_line_vms[1].color = COLOR_TRANSPARENT_WHITE;
+            }
+            self.hscr.shottype_id = shottype_id(self.character, gm.shot_type as i32) as u8;
+            self.hscr.difficulty = self.difficulty as u8;
+            self.hscr.score = gm.score;
+            self.hscr.base.version = TH6K_VERSION;
+            self.hscr.base.magic = HSCR_NAME_MAGIC;
+            self.hscr.stage = if gm.is_game_completed == 0 {
+                gm.current_stage as u8
+            } else {
+                ALL_CLEARED as u8
+            };
+            self.hscr.base.flag_9 = 1;
+            self.hscr.set_name("        ");
+            let shot = shottype_id(self.character, gm.shot_type as i32);
+            // A raw pointer to `hscr` avoids borrowing `self` twice;
+            // `link_score` only mutates the score list, not `hscr`.
+            let hscr_ptr: *mut Hscr = &self.hscr as *const Hscr as *mut Hscr;
+            if link_score(
+                &mut self.scores[self.difficulty as usize][shot as usize] as *mut ScoreListNode,
+                hscr_ptr,
+            ) >= 8
+            {
+                self.return_to_stats_without_sound();
+                return 0;
+            }
+            self.cursor = 0;
+            self.replay_name[0] = 0;
+        }
+        if self.state_timer < 30 {
+            return 0;
+        }
+        self.move_keyboard_cursor();
+
+        if was_pressed_repeating(button::TH_BUTTON_SELECTMENU) {
+            let idx = self.name_cursor();
+            if self.keyboard_cursor < RESULT_KEYBOARD_SPACE as i32 {
+                self.hscr.name[idx] = RESULT_KEYBOARD[self.keyboard_cursor as usize] as c_char;
+            } else if self.keyboard_cursor == RESULT_KEYBOARD_SPACE as i32 {
+                self.hscr.name[idx] = b' ' as c_char;
+            } else {
+                sound_player().play_sound_id(SOUND_MENU_CANCEL);
+                self.return_to_stats_without_sound();
+                return 0;
+            }
+            if self.cursor < 8 {
+                self.cursor += 1;
+                if self.cursor == 8 {
+                    self.keyboard_cursor = RESULT_KEYBOARD_END as i32;
+                }
+            }
+            sound_player().play_sound_id(SOUND_MENU_SELECT);
+        }
+        if was_pressed_repeating(button::TH_BUTTON_RETURNMENU) {
+            let idx = self.name_cursor();
+            if self.cursor > 0 {
+                self.cursor -= 1;
+                self.hscr.name[idx] = b' ' as c_char;
+            }
+            sound_player().play_sound_id(SOUND_MENU_CANCEL);
+        }
+        if was_pressed(button::TH_BUTTON_MENU) {
+            sound_player().play_sound_id(SOUND_MENU_CANCEL);
+            self.return_to_stats_without_sound();
+        }
+        0
+    }
+
+    fn return_to_stats_without_sound(&mut self) {
+        self.state = ResultScreenState::StatsScreen as i32;
+        self.state_timer = 0;
+        for vm in self.vms.iter_mut() {
+            vm.pending_interrupt = 2;
+        }
+        let name = self.hscr.name;
+        for (slot, byte) in self.replay_name.iter_mut().zip(name.iter()) {
+            *slot = *byte;
+        }
+    }
+
+    /// `CheckConfirmButton`
+    pub fn check_confirm_button(&mut self) -> ZunResult {
+        match self.state {
+            s if s == ResultScreenState::StatsScreen as i32 => {
+                if self.state_timer <= 30 {
+                    self.vms[37].pending_interrupt = 16;
+                }
+                if self.state_timer >= 90 && was_pressed(button::TH_BUTTON_SELECTMENU) {
+                    self.vms[37].pending_interrupt = 2;
+                    self.state_timer = 0;
+                    self.state = ResultScreenState::StatsToSaveTransition as i32;
+                }
+            }
+            s if s == ResultScreenState::StatsToSaveTransition as i32 => {
+                if self.state_timer >= 30 {
+                    self.state_timer = 59;
+                    self.state = ResultScreenState::SaveReplayQuestion as i32;
+                }
+            }
+            _ => {}
+        }
+        ZunResult::ZunSuccess
+    }
+
+    /// `DrawFinalStats` — keeps the exact rating formula from C++.
+    pub fn draw_final_stats(&mut self) -> u32 {
+        const DIFFICULTY_LIST: [&str; 5] = [
+            "     Easy",
+            "   Normal",
+            "     Hard",
+            "  Lunatic",
+            "    Extra",
+        ];
+        const DIFFICULTY_WEIGHTS: [f32; 5] = [-30.0, -10.0, 20.0, 30.0, 30.0];
+        const SPELLCARD_WEIGHTS: [f32; 5] = [1.0, 1.5, 1.5, 2.0, 2.5];
+        const FULL_GAME_DURATION_NORMAL: f32 = 89500.0;
+        const FULL_GAME_DURATION_EXTRA: f32 = 39600.0;
+
+        match self.state {
+            s if s == ResultScreenState::StatsScreen as i32
+                || s == ResultScreenState::StatsToSaveTransition as i32 =>
+            {
+                let vm_color = self.vms[37].color;
+                ascii_manager().set_color(vm_color);
+                let gm = game_manager();
+                let mut rating = 0.0f32;
+                let completion = if gm.difficulty < 4 {
+                    gm.gameplay_ticks as f32 / FULL_GAME_DURATION_NORMAL
+                } else {
+                    gm.gameplay_ticks as f32 / FULL_GAME_DURATION_EXTRA
+                };
+                let mut str_pos = self.vms[37].pos;
+                str_pos.x += 224.0;
+                str_pos.y += 32.0;
+                ascii_manager().add_format_text(&str_pos, "%9d", &[FormatArg::Uint(gm.gui_score)]);
+                if gm.gui_score < 2_000_000 {
+                    rating -= 20.0;
+                } else if gm.gui_score < 200_000_000 {
+                    rating += (gm.gui_score as f32 - 2_000_000.0) / 198_000_000.0 * 60.0 - 20.0;
+                } else {
+                    rating += 40.0;
+                }
+                str_pos.y += 22.0;
+                ascii_manager()
+                    .add_string(&str_pos, DIFFICULTY_LIST[gm.difficulty as usize].as_bytes());
+                rating += DIFFICULTY_WEIGHTS[gm.difficulty as usize];
+                str_pos.y += 22.0;
+                if gm.difficulty == 0 || gm.is_game_completed == 0 {
+                    ascii_manager().add_format_text(
+                        &str_pos,
+                        "    %3.2f%%",
+                        &[FormatArg::Float(completion * 100.0)],
+                    );
+                    rating += completion * 70.0;
+                } else {
+                    ascii_manager().add_string(&str_pos, b"      100%%");
+                    rating += 70.0;
+                }
+                str_pos.y += 22.0;
+                ascii_manager().add_format_text(
+                    &str_pos,
+                    "%9d",
+                    &[FormatArg::Uint(gm.continues_used as u32)],
+                );
+                rating -= gm.continues_used as f32 * 10.0;
+                str_pos.y += 22.0;
+                ascii_manager().add_format_text(&str_pos, "%9d", &[FormatArg::Int(gm.deaths)]);
+                rating -= gm.deaths as f32 * 5.0 - 10.0;
+                str_pos.y += 22.0;
+                ascii_manager().add_format_text(&str_pos, "%9d", &[FormatArg::Int(gm.bombs_used)]);
+                rating -= gm.bombs_used as f32 * 2.0 - 10.0;
+                str_pos.y += 22.0;
+                ascii_manager().add_format_text(
+                    &str_pos,
+                    "%9d",
+                    &[FormatArg::Int(gm.spellcards_captured)],
+                );
+                rating += gm.spellcards_captured as f32 * SPELLCARD_WEIGHTS[gm.difficulty as usize];
+                let sup = supervisor();
+                let mut slowdown_rate =
+                    (sup.effective_total_frame_time / sup.target_total_frame_time - 0.5) * 2.0;
+                slowdown_rate = slowdown_rate.clamp(0.0, 1.0);
+                slowdown_rate = (1.0 - slowdown_rate) * 100.0;
+                str_pos.y += 22.0;
+                ascii_manager().add_format_text(
+                    &str_pos,
+                    "    %3.2f%%",
+                    &[FormatArg::Float(slowdown_rate)],
+                );
+                if slowdown_rate < 50.0 {
+                    rating -= 70.0 * slowdown_rate / 100.0;
+                } else {
+                    rating = -999.0;
+                }
+                if gm.point_items_collected < 800 {
+                    rating += 0.01 * gm.point_items_collected as f32;
+                } else {
+                    rating += 8.0;
+                }
+                if gm.graze_in_total < 5000 {
+                    rating += 0.0025 * gm.graze_in_total as f32;
+                } else {
+                    rating += 12.5;
+                }
+                ascii_manager().set_color(COLOR_WHITE);
+                let _ = rating;
+            }
+            _ => {}
+        }
+        0
+    }
+
+    /// `HandleReplaySaveKeyboard`
+    pub fn handle_replay_save_keyboard(&mut self) -> i32 {
+        match self.state {
+            s if s == ResultScreenState::SaveReplayQuestion as i32 => {
+                let save_interrupt = {
+                    let gm = game_manager();
+                    if gm.continues_used != 0 {
+                        12
+                    } else if supervisor().framerate_multiplier < 0.99 {
+                        13
+                    } else {
+                        9
+                    }
+                };
+                if self.state_timer == 60 {
+                    for vm in self.vms.iter_mut().skip(1) {
+                        vm.pending_interrupt = save_interrupt;
+                    }
+                    if save_interrupt != 9 {
+                        self.state = ResultScreenState::CantSaveReplay as i32;
+                    }
+                    self.cursor = 0;
+                }
+                self.color_replay_buttons();
+                if self.state_timer < 80 {
+                    return 0;
+                }
+                self.move_result_cursor_horizontally(2);
+                if was_pressed(button::TH_BUTTON_RETURNMENU) || was_pressed(button::TH_BUTTON_MENU)
+                {
+                    self.exit_with_sound();
+                    return 0;
+                }
+                if was_pressed(button::TH_BUTTON_SELECTMENU) {
+                    if self.cursor == 0 {
+                        self.go_to_choose_replay_file();
+                        self.choosing_replay_file_case();
+                    } else {
+                        self.exit_with_sound();
+                    }
+                }
+            }
+            s if s == ResultScreenState::CantSaveReplay as i32 => {
+                if self.state_timer < 20 {
+                    return 0;
+                }
+                if was_pressed(button::TH_BUTTON_SELECTMENU)
+                    || was_pressed(button::TH_BUTTON_RETURNMENU)
+                {
+                    self.exit_with_sound();
+                }
+            }
+            s if s == ResultScreenState::ChoosingReplayFile as i32 => {
+                self.choosing_replay_file_case();
+            }
+            s if s == ResultScreenState::WritingReplayName as i32 => {
+                if self.state_timer < 30 {
+                    return 0;
+                }
+                self.move_keyboard_cursor();
+                if was_pressed_repeating(button::TH_BUTTON_SELECTMENU) {
+                    let idx = self.name_cursor();
+                    if self.keyboard_cursor < RESULT_KEYBOARD_SPACE as i32 {
+                        self.replay_name[idx] =
+                            RESULT_KEYBOARD[self.keyboard_cursor as usize] as c_char;
+                    } else if self.keyboard_cursor == RESULT_KEYBOARD_SPACE as i32 {
+                        self.replay_name[idx] = b' ' as c_char;
+                    } else {
+                        let path = format!("./replay/th6_{:02}.rpy", self.replay_number + 1);
+                        let name = c_string(&self.replay_name);
+                        save_replay(&path, &name);
+                        self.state_timer = 0;
+                        self.state = ResultScreenState::Exiting as i32;
+                        for vm in self.vms.iter_mut() {
+                            vm.pending_interrupt = 2;
+                        }
+                    }
+                    if self.cursor < 8 {
+                        self.cursor += 1;
+                        if self.cursor == 8 {
+                            self.keyboard_cursor = RESULT_KEYBOARD_END as i32;
+                        }
+                    }
+                    sound_player().play_sound_id(SOUND_MENU_SELECT);
+                }
+                if was_pressed_repeating(button::TH_BUTTON_RETURNMENU) {
+                    let idx = self.name_cursor();
+                    if self.cursor > 0 {
+                        self.cursor -= 1;
+                        self.replay_name[idx] = b' ' as c_char;
+                    }
+                    sound_player().play_sound_id(SOUND_MENU_CANCEL);
+                }
+                if was_pressed(button::TH_BUTTON_MENU) {
+                    self.go_to_choose_replay_file();
+                    self.choosing_replay_file_case();
+                }
+            }
+            s if s == ResultScreenState::OverwriteReplayFile as i32 => {
+                self.color_replay_buttons();
+                if self.state_timer < 20 {
+                    return 0;
+                }
+                self.move_result_cursor_horizontally(2);
+                if was_pressed(button::TH_BUTTON_RETURNMENU) || was_pressed(button::TH_BUTTON_MENU)
+                {
+                    self.go_to_choose_replay_file();
+                    self.choosing_replay_file_case();
+                    return 0;
+                }
+                if was_pressed(button::TH_BUTTON_SELECTMENU) {
+                    self.state_timer = 0;
+                    if self.cursor == 0 {
+                        for vm in self.vms.iter_mut() {
+                            vm.pending_interrupt = 15;
+                        }
+                        self.vms[self.replay_number as usize + 22].pending_interrupt = 14;
+                        self.state = ResultScreenState::WritingReplayName as i32;
+                        return 0;
+                    }
+                    self.go_to_choose_replay_file();
+                    self.choosing_replay_file_case();
+                }
+            }
+            _ => {}
+        }
+        0
+    }
+
+    fn color_replay_buttons(&mut self) {
+        if self.cursor == 0 {
+            self.vms[16].color =
+                crate::core::color_combine_alpha(COLOR_PASTEL_RED, self.vms[16].color);
+            self.vms[17].color =
+                crate::core::color_combine_alpha(COLOR_ASHEN_GREY, self.vms[17].color);
+        } else {
+            self.vms[16].color =
+                crate::core::color_combine_alpha(COLOR_ASHEN_GREY, self.vms[16].color);
+            self.vms[17].color =
+                crate::core::color_combine_alpha(COLOR_PASTEL_RED, self.vms[17].color);
+        }
+    }
+
+    fn exit_with_sound(&mut self) {
+        self.state_timer = 0;
+        sound_player().play_sound_id(SOUND_MENU_CANCEL);
+        self.state = ResultScreenState::Exiting as i32;
+        for vm in self.vms.iter_mut() {
+            vm.pending_interrupt = 2;
+        }
+    }
+
+    fn go_to_choose_replay_file(&mut self) {
+        sound_player().play_sound_id(SOUND_MENU_SELECT);
+        self.state = ResultScreenState::ChoosingReplayFile as i32;
+        for vm in self.vms.iter_mut() {
+            vm.pending_interrupt = 10;
+        }
+        self.state_timer = 0;
+    }
+
+    fn choosing_replay_file_case(&mut self) {
+        if self.state_timer == 0 {
+            let _ = std::fs::create_dir("replay");
+            for i in 0..NORMAL_REPLAY_COUNT {
+                let path = format!("./replay/th6_{:02}.rpy", i + 1);
+                if let Some(mut buffer) = shims::ReplayFileBuffer::open(&path) {
+                    if buffer.validate() == ZunResult::ZunSuccess {
+                        if let Some(data) = buffer.to_replay_data() {
+                            self.replays[i] = data;
+                        }
+                    }
+                }
+            }
+        }
+        if self.state_timer < 20 {
+            return;
+        }
+        self.move_result_cursor(NORMAL_REPLAY_COUNT as i32);
+        self.replay_number = self.cursor;
+        if was_pressed(button::TH_BUTTON_SELECTMENU) {
+            sound_player().play_sound_id(SOUND_MENU_SELECT);
+            self.replay_number = self.cursor;
+            self.state_timer = 0;
+            self.default_replay.date = shims::format_date();
+            self.default_replay.score = game_manager().score as i32;
+            let valid = self.replays[self.cursor as usize].magic[..4]
+                == REPLAY_MAGIC.map(|b| b as c_char)
+                && self.replays[self.cursor as usize].version == shims::REPLAY_VERSION;
+            if !valid {
+                for vm in self.vms.iter_mut() {
+                    vm.pending_interrupt = 15;
+                }
+                self.vms[self.replay_number as usize + 22].pending_interrupt = 14;
+                self.state = ResultScreenState::WritingReplayName as i32;
+            } else {
+                for vm in self.vms.iter_mut() {
+                    vm.pending_interrupt = 11;
+                }
+                self.vms[self.replay_number as usize + 22].pending_interrupt = 14;
+                self.state = ResultScreenState::OverwriteReplayFile as i32;
+            }
+            self.cursor = 0;
+            self.keyboard_cursor = 0;
+        }
+        if was_pressed(button::TH_BUTTON_RETURNMENU) {
+            sound_player().play_sound_id(SOUND_MENU_CANCEL);
+            self.state = ResultScreenState::SaveReplayQuestion as i32;
+            for vm in self.vms.iter_mut() {
+                vm.pending_interrupt = 2;
+            }
+            self.state_timer = 0;
+        }
+    }
+
+    /// `MoveResultCursor`
+    pub fn move_result_cursor(&mut self, length: i32) {
+        if was_pressed_repeating(button::TH_BUTTON_UP) {
+            self.cursor -= 1;
+            if self.cursor < 0 {
+                self.cursor += length;
+            }
+            sound_player().play_sound_id(SOUND_MOVE_CURSOR);
+        }
+        if was_pressed_repeating(button::TH_BUTTON_DOWN) {
+            self.cursor += 1;
+            if self.cursor >= length {
+                self.cursor -= length;
+            }
+            sound_player().play_sound_id(SOUND_MOVE_CURSOR);
+        }
+    }
+
+    /// `MoveResultCursorHorizontally`
+    pub fn move_result_cursor_horizontally(&mut self, length: i32) -> BOOL {
+        if was_pressed_repeating(button::TH_BUTTON_LEFT) {
+            self.cursor -= 1;
+            if self.cursor < 0 {
+                self.cursor += length;
+            }
+            sound_player().play_sound_id(SOUND_MOVE_CURSOR);
+            TRUE
+        } else if was_pressed_repeating(button::TH_BUTTON_RIGHT) {
+            self.cursor += 1;
+            if self.cursor >= length {
+                self.cursor -= length;
+            }
+            sound_player().play_sound_id(SOUND_MOVE_CURSOR);
+            TRUE
+        } else {
+            FALSE
+        }
+    }
+}
+
+fn c_string(bytes: &[c_char]) -> String {
+    bytes
+        .iter()
+        .take_while(|&&c| c != 0)
+        .map(|&c| c as u8 as char)
+        .collect()
+}
+
+// ---------------------------------------------------------------------------
+// Chain callbacks and registration.
+// ---------------------------------------------------------------------------
+
+fn set_menu_item_colors(result: &mut ResultScreen, count: usize) {
+    for i in 0..count {
+        let vm = &mut result.vms[i + 1];
+        if i == result.cursor as usize {
+            vm.color = if supervisor().is_hardware_blending_disabled() == FALSE {
+                crate::core::COLOR_DARK_GREY
+            } else {
+                COLOR_WHITE
+            };
+            vm.offset = D3DXVECTOR3::new(-4.0, -4.0, 0.0);
+        } else {
+            vm.color = if supervisor().is_hardware_blending_disabled() == FALSE {
+                color_set_alpha(COLOR_BLACK, 0xb0)
+            } else {
+                color_set_alpha(COLOR_WHITE, 0xb0)
+            };
+            vm.offset = D3DXVECTOR3::new(0.0, 0.0, 0.0);
+        }
+    }
+}
+
+fn set_all_interrupts(result: &mut ResultScreen, interrupt: i16) {
+    for vm in result.vms.iter_mut() {
+        vm.pending_interrupt = interrupt;
+    }
+}
+
+fn choosing_difficulty_case(result: &mut ResultScreen) {
+    result.move_result_cursor(7);
+    set_menu_item_colors(result, 7);
+    if was_pressed(button::TH_BUTTON_SELECTMENU) {
+        match ResultScreenMainMenuCursor::try_from_i32(result.cursor) {
+            Some(
+                ResultScreenMainMenuCursor::Easy
+                | ResultScreenMainMenuCursor::Normal
+                | ResultScreenMainMenuCursor::Hard
+                | ResultScreenMainMenuCursor::Lunatic
+                | ResultScreenMainMenuCursor::Extra,
+            ) => {
+                set_all_interrupts(result, (result.cursor + 3) as i16);
+                result.difficulty = result.cursor;
+                result.state = result.cursor + ResultScreenState::BestScoresEasy as i32;
+                result.last_result_screen_state = result.state;
+                result.state_timer = 0;
+                result.cursor = result.saved_cursor_scores;
+                result.character = -1;
+                result.spell_page_num = -1;
+            }
+            Some(ResultScreenMainMenuCursor::Spellcards) => {
+                set_all_interrupts(result, (result.cursor + 3) as i16);
+                result.difficulty = result.cursor;
+                result.state = ResultScreenState::Spellcards as i32;
+                result.last_result_screen_state = result.state;
+                result.state_timer = 0;
+                result.character = -1;
+                result.cursor = result.saved_cursor_spellcards;
+                result.spell_page_num = -1;
+            }
+            Some(ResultScreenMainMenuCursor::Exit) => {
+                set_all_interrupts(result, 2);
+                result.state = ResultScreenState::Exiting as i32;
+                sound_player().play_sound_id(SOUND_MENU_CANCEL);
+            }
+            None => {}
+        }
+    }
+    if was_pressed(button::TH_BUTTON_RETURNMENU) {
+        result.cursor = ResultScreenMainMenuCursor::Exit as i32;
+        sound_player().play_sound_id(SOUND_MENU_CANCEL);
+    }
+}
+
+fn on_update(result: &mut ResultScreen) -> ChainCallbackResult {
+    match ResultScreenState::try_from_i32(result.state) {
+        Some(ResultScreenState::Exit) => {
+            supervisor().cur_state = shims::SUPERVISOR_STATE_MAINMENU;
+            return ChainCallbackResult::ContinueAndRemoveJob;
+        }
+        Some(ResultScreenState::Init) => {
+            if result.state_timer == 0 {
+                for vm in result.vms.iter_mut() {
+                    vm.pending_interrupt = 1;
+                    vm.base.flags.set_color_op_bit(true);
+                    if supervisor().is_hardware_blending_disabled() == FALSE {
+                        vm.color &= COLOR_BLACK;
+                    } else {
+                        vm.color &= COLOR_WHITE;
+                    }
+                }
+                set_menu_item_colors(result, 7);
+            }
+            if result.state_timer >= 20 {
+                // C++ falls through from INIT into CHOOSING_DIFFICULTY.
+                result.state += 1;
+                result.state_timer = 0;
+                choosing_difficulty_case(result);
+            }
+        }
+        Some(ResultScreenState::ChoosingDifficulty) => choosing_difficulty_case(result),
+        Some(ResultScreenState::Exiting) => {
+            if result.state_timer >= 60 {
+                supervisor().cur_state = shims::SUPERVISOR_STATE_MAINMENU;
+                return ChainCallbackResult::ContinueAndRemoveJob;
+            }
+        }
+        Some(ResultScreenState::BestScoresExtra) => {
+            update_cheat_code(result);
+            update_score_browser(result, true);
+        }
+        Some(
+            ResultScreenState::BestScoresEasy
+            | ResultScreenState::BestScoresNormal
+            | ResultScreenState::BestScoresHard
+            | ResultScreenState::BestScoresLunatic,
+        ) => update_score_browser(result, false),
+        Some(ResultScreenState::Spellcards) => {
+            if result.spell_page_num != result.cursor && result.state_timer == 20 {
+                result.spell_page_num = result.cursor;
+                let gm = game_manager();
+                for i in result.spell_page_num as usize * SPELLS_PER_PAGE
+                    ..result.spell_page_num as usize * SPELLS_PER_PAGE + SPELLS_PER_PAGE
+                {
+                    if i >= CATK_COUNT {
+                        break;
+                    }
+                    let spell_name = shims::c_char_bytes(&gm.catk[i].name);
+                    let text: &[u8] = if gm.catk[i].attempts == 0 {
+                        TH_UNKNOWN_SPELLCARD
+                    } else {
+                        &spell_name
+                    };
+                    anm_manager().draw_text_to_texture_left(
+                        &mut result.text_line_vms[i % SPELLS_PER_PAGE],
+                        crate::core::color_rgb(COLOR_WHITE),
+                        crate::core::color_rgb(COLOR_BLACK),
+                        text,
+                    );
+                }
+            }
+            if result.state_timer < 30 {
+                // handled by the common tail
+            } else if result.move_result_cursor_horizontally(TOTAL_SPELL_PAGES as i32) != FALSE {
+                result.state_timer = 0;
+                set_all_interrupts(result, (result.difficulty + 3) as i16);
+            }
+            if was_pressed(button::TH_BUTTON_RETURNMENU) {
+                sound_player().play_sound_id(SOUND_MENU_CANCEL);
+                result.state = ResultScreenState::Init as i32;
+                result.state_timer = 1;
+                set_all_interrupts(result, 1);
+                result.saved_cursor_spellcards = result.cursor;
+                result.cursor = result.difficulty;
+            }
+        }
+        Some(ResultScreenState::WritingHighscoreName) => {
+            result.handle_result_keyboard();
+        }
+        Some(
+            ResultScreenState::SaveReplayQuestion
+            | ResultScreenState::CantSaveReplay
+            | ResultScreenState::ChoosingReplayFile
+            | ResultScreenState::WritingReplayName
+            | ResultScreenState::OverwriteReplayFile,
+        ) => {
+            result.handle_replay_save_keyboard();
+        }
+        Some(ResultScreenState::StatsScreen | ResultScreenState::StatsToSaveTransition) => {
+            let _ = result.check_confirm_button();
+        }
+        None => {}
+    }
+    for vm in result.vms.iter_mut() {
+        let _ = anm_manager().run_anm(vm);
+    }
+    result.state_timer += 1;
+    ChainCallbackResult::Continue
+}
+
+fn update_cheat_code(result: &mut ResultScreen) {
+    if !(is_pressed(button::TH_BUTTON_FOCUS) || is_pressed(button::TH_BUTTON_SKIP)) {
+        result.cheat_code_step = 0;
+        return;
+    }
+    if result.cheat_code_step < 5 {
+        if was_pressed(button::TH_BUTTON_HOME) {
+            result.cheat_code_step += 1;
+        } else if was_pressed(button::TH_BUTTON_WRONG_CHEATCODE) {
+            result.cheat_code_step = 0;
+        }
+    } else if result.cheat_code_step < 7 {
+        if was_pressed(button::TH_BUTTON_Q) {
+            result.cheat_code_step += 1;
+        } else if was_pressed(button::TH_BUTTON_WRONG_CHEATCODE) {
+            result.cheat_code_step = 0;
+        }
+    } else if result.cheat_code_step < 10 {
+        if was_pressed(button::TH_BUTTON_S) {
+            result.cheat_code_step += 1;
+        } else if was_pressed(button::TH_BUTTON_WRONG_CHEATCODE) {
+            result.cheat_code_step = 0;
+        }
+    } else {
+        let gm = game_manager();
+        for clrd in gm.clrd.iter_mut() {
+            for slot in clrd.stages_cleared_without_continues.iter_mut() {
+                *slot = ALL_CLEARED as u8;
+            }
+            for slot in clrd.stages_cleared.iter_mut() {
+                *slot = ALL_CLEARED as u8;
+            }
+        }
+        result.cheat_code_step = 0;
+        sound_player().play_sound_id(SOUND_EXTEND);
+    }
+}
+
+fn update_score_browser(result: &mut ResultScreen, extra: bool) {
+    if result.character != result.cursor && result.state_timer == 20 {
+        result.character = result.cursor;
+        let a = shottype_id(result.character, 0) as usize;
+        let b = shottype_id(result.character, 1) as usize;
+        let anm = anm_manager();
+        anm.draw_text_to_texture_center(
+            &mut result.text_line_vms[0],
+            crate::core::color_rgb(COLOR_WHITE),
+            crate::core::color_rgb(COLOR_BLACK),
+            CHARACTER_NAMES[a].as_bytes(),
+        );
+        anm.draw_text_to_texture_center(
+            &mut result.text_line_vms[1],
+            crate::core::color_rgb(COLOR_WHITE),
+            crate::core::color_rgb(COLOR_BLACK),
+            CHARACTER_NAMES[b].as_bytes(),
+        );
+    }
+    if result.state_timer < 30 {
+        return;
+    }
+    if result.move_result_cursor_horizontally(2) != FALSE {
+        result.state_timer = 0;
+        set_all_interrupts(result, (result.difficulty + 3) as i16);
+    }
+    if was_pressed(button::TH_BUTTON_RETURNMENU) {
+        sound_player().play_sound_id(SOUND_MENU_CANCEL);
+        result.state = ResultScreenState::Init as i32;
+        result.state_timer = 1;
+        set_all_interrupts(result, 1);
+        result.saved_cursor_scores = result.cursor;
+        result.cursor = result.difficulty;
+    }
+    let _ = extra;
+}
+
+impl ResultScreenState {
+    fn try_from_i32(value: i32) -> Option<Self> {
+        let all: [ResultScreenState; 18] = [
+            Self::Init,
+            Self::ChoosingDifficulty,
+            Self::Exiting,
+            Self::BestScoresEasy,
+            Self::BestScoresNormal,
+            Self::BestScoresHard,
+            Self::BestScoresLunatic,
+            Self::BestScoresExtra,
+            Self::Spellcards,
+            Self::WritingHighscoreName,
+            Self::SaveReplayQuestion,
+            Self::CantSaveReplay,
+            Self::ChoosingReplayFile,
+            Self::WritingReplayName,
+            Self::OverwriteReplayFile,
+            Self::StatsScreen,
+            Self::StatsToSaveTransition,
+            Self::Exit,
+        ];
+        all.into_iter().find(|state| *state as i32 == value)
+    }
+}
+
+impl ResultScreenMainMenuCursor {
+    fn try_from_i32(value: i32) -> Option<Self> {
+        let all: [ResultScreenMainMenuCursor; 7] = [
+            Self::Easy,
+            Self::Normal,
+            Self::Hard,
+            Self::Lunatic,
+            Self::Extra,
+            Self::Spellcards,
+            Self::Exit,
+        ];
+        all.into_iter().find(|state| *state as i32 == value)
+    }
+}
+
+fn on_draw(result: &mut ResultScreen) -> ChainCallbackResult {
+    const SHORT_CHARACTER_LIST: [&str; 4] = ["ReimuA ", "ReimuB ", "MarisaA", "MarisaB"];
+    {
+        let sup = supervisor();
+        sup.viewport.x = 0;
+        sup.viewport.y = 0;
+        sup.viewport.width = GAME_WINDOW_WIDTH as u32;
+        sup.viewport.height = GAME_WINDOW_HEIGHT as u32;
+        sup.d3d_device.set_viewport(&sup.viewport);
+    }
+    anm_manager().copy_surface_to_back_buffer(0, 0, 0, 0, 0);
+    for vm in result.vms.iter_mut() {
+        let pos = vm.pos;
+        let offset = vm.offset;
+        vm.pos = pos + offset;
+        anm_manager().draw_2d(vm);
+        vm.pos = pos;
+    }
+    let vm_pos = result.vms[14].pos;
+    if vm_pos.x < 640.0 {
+        if result.last_result_screen_state != ResultScreenState::Spellcards as i32 {
+            let mut pos = vm_pos;
+            result.text_line_vms[0].pos = pos;
+            anm_manager().draw_2d(&mut result.text_line_vms[0]);
+            pos.x += 320.0;
+            result.text_line_vms[1].pos = pos;
+            anm_manager().draw_2d(&mut result.text_line_vms[1]);
+            pos.x -= 320.0;
+            pos.y += 36.0;
+            let shot_a = shottype_id(result.character, 0) as usize;
+            let shot_b = shottype_id(result.character, 1) as usize;
+            let mut node_a = result.scores[result.difficulty as usize][shot_a].next;
+            let mut node_b = result.scores[result.difficulty as usize][shot_b].next;
+            for i in 0..HSCR_NUM_SCORES_SLOTS {
+                // SAFETY: default scores keep ten nodes in every list.
+                unsafe {
+                    if node_a.is_null()
+                        || node_b.is_null()
+                        || (*node_a).data.is_null()
+                        || (*node_b).data.is_null()
+                    {
+                        break;
+                    }
+                    let score_a = &*(*node_a).data;
+                    let score_b = &*(*node_b).data;
+                    if result.state == ResultScreenState::WritingHighscoreName as i32 {
+                        if game_manager().shot_type == 0 {
+                            if score_a.base.flag_9 != 0 {
+                                ascii_manager().set_color(COLOR_BARELY_BLUE);
+                                let mut name = [b' '; 9];
+                                name[8] = 0;
+                                name[result.name_cursor()] = b'_';
+                                ascii_manager().add_format_text(
+                                    &pos,
+                                    "   %8s",
+                                    &[FormatArg::Str(name[..8].to_vec())],
+                                );
+                            } else {
+                                ascii_manager()
+                                    .set_color(color_set_alpha(COLOR_PASTEL_YELLOW, 0x80));
+                            }
+                        } else {
+                            ascii_manager().set_color(0x80ffc0c0);
+                        }
+                    } else {
+                        ascii_manager().set_color(0xffffc0c0);
+                    }
+                    ascii_manager().add_format_text(&pos, "%2d", &[FormatArg::Int(i as i32 + 1)]);
+                    pos.x += 36.0;
+                    if score_a.stage <= 6 {
+                        ascii_manager().add_format_text(
+                            &pos,
+                            "%8s %9d(%d)",
+                            &[
+                                FormatArg::Str(shims::c_char_bytes(&score_a.name)),
+                                FormatArg::Uint(score_a.score),
+                                FormatArg::Int(score_a.stage as i32),
+                            ],
+                        );
+                    } else if score_a.stage == 7 {
+                        ascii_manager().add_format_text(
+                            &pos,
+                            "%8s %9d(1)",
+                            &[
+                                FormatArg::Str(shims::c_char_bytes(&score_a.name)),
+                                FormatArg::Uint(score_a.score),
+                            ],
+                        );
+                    } else {
+                        ascii_manager().add_format_text(
+                            &pos,
+                            "%8s %9d(C)",
+                            &[
+                                FormatArg::Str(shims::c_char_bytes(&score_a.name)),
+                                FormatArg::Uint(score_a.score),
+                            ],
+                        );
+                    }
+                    pos.x += 300.0;
+                    if result.state == ResultScreenState::WritingHighscoreName as i32 {
+                        if game_manager().shot_type == 1 {
+                            if score_b.base.flag_9 != 0 {
+                                ascii_manager().set_color(COLOR_BARELY_RED);
+                                let mut name = [b' '; 9];
+                                name[8] = 0;
+                                name[result.name_cursor()] = b'_';
+                                ascii_manager().add_format_text(
+                                    &pos,
+                                    "%8s",
+                                    &[FormatArg::Str(name[..8].to_vec())],
+                                );
+                            } else {
+                                ascii_manager().set_color(color_set_alpha(COLOR_PASTEL_BLUE, 0xc0));
+                            }
+                        } else {
+                            ascii_manager().set_color(color_set_alpha(COLOR_PASTEL_BLUE, 0x80));
+                        }
+                    } else {
+                        ascii_manager().set_color(COLOR_PASTEL_BLUE);
+                    }
+                    if score_b.stage <= 6 {
+                        ascii_manager().add_format_text(
+                            &pos,
+                            "%8s %9d(%d)",
+                            &[
+                                FormatArg::Str(shims::c_char_bytes(&score_b.name)),
+                                FormatArg::Uint(score_b.score),
+                                FormatArg::Int(score_b.stage as i32),
+                            ],
+                        );
+                    } else if score_b.stage == 7 {
+                        ascii_manager().add_format_text(
+                            &pos,
+                            "%8s %9d(1)",
+                            &[
+                                FormatArg::Str(shims::c_char_bytes(&score_b.name)),
+                                FormatArg::Uint(score_b.score),
+                            ],
+                        );
+                    } else {
+                        ascii_manager().add_format_text(
+                            &pos,
+                            "%8s %9d(C)",
+                            &[
+                                FormatArg::Str(shims::c_char_bytes(&score_b.name)),
+                                FormatArg::Uint(score_b.score),
+                            ],
+                        );
+                    }
+                    pos.x -= 336.0;
+                    pos.y += 18.0;
+                    node_a = (*node_a).next;
+                    node_b = (*node_b).next;
+                }
+            }
+        } else {
+            let mut pos = vm_pos;
+            pos.y += 16.0;
+            let gm = game_manager();
+            for i in 0..SPELLS_PER_PAGE {
+                let spellcard_id = result.spell_page_num as usize * SPELLS_PER_PAGE + i;
+                if spellcard_id >= CATK_COUNT {
+                    break;
+                }
+                result.text_line_vms[i].pos = pos;
+                if gm.catk[spellcard_id].attempts == 0 {
+                    ascii_manager().set_color(color_set_alpha(COLOR_PASTEL_BLUE, 0x80));
+                } else if gm.catk[spellcard_id].captures == 0 {
+                    ascii_manager().set_color(COLOR_DIRTY_PALE_RED);
+                } else {
+                    ascii_manager().set_color(COLOR_BARELY_BLUE - i as u32 * 0x080800);
+                }
+                ascii_manager().add_format_text(
+                    &pos,
+                    "No.%.2d",
+                    &[FormatArg::Int(spellcard_id as i32 + 1)],
+                );
+                result.text_line_vms[i].pos.x += 96.0;
+                anm_manager().draw_2d(&mut result.text_line_vms[i]);
+                pos.x += 368.0;
+                ascii_manager().add_format_text(
+                    &pos,
+                    "%3d/%3d",
+                    &[
+                        FormatArg::Int(gm.catk[spellcard_id].captures as i32),
+                        FormatArg::Int(gm.catk[spellcard_id].attempts as i32),
+                    ],
+                );
+                pos.x -= 368.0;
+                pos.y += 30.0;
+            }
+        }
+    }
+    if result.state == ResultScreenState::WritingHighscoreName as i32
+        || result.state == ResultScreenState::WritingReplayName as i32
+    {
+        let mut pos = D3DXVECTOR3::new(160.0, 356.0, 0.0);
+        for row in 0..RESULT_KEYBOARD_ROWS {
+            for column in 0..RESULT_KEYBOARD_COLUMNS {
+                let mut char_x = 0.0f32;
+                let mut char_y = 0.0f32;
+                if result.keyboard_cursor == (row * RESULT_KEYBOARD_COLUMNS + column) as i32 {
+                    ascii_manager().set_color(COLOR_PASTEL_YELLOW);
+                    if result.state_timer % 64 < 32 {
+                        char_y = 1.2 + 0.8 * (result.state_timer % 32) as f32 / 32.0;
+                    } else {
+                        char_y = 2.0 - 0.8 * (result.state_timer % 32) as f32 / 32.0;
+                    }
+                    ascii_manager().set_scale(char_y, char_y);
+                    char_y = -(char_y - 1.0) * 8.0;
+                    char_x = char_y;
+                } else {
+                    ascii_manager().set_color(color_set_alpha(COLOR_LIGHT_GREY, 0x60));
+                    ascii_manager().set_scale(1.0, 1.0);
+                }
+                let mut str_pos = pos;
+                str_pos.x += char_y;
+                str_pos.y += char_x;
+                let mut character = [RESULT_KEYBOARD[row * RESULT_KEYBOARD_COLUMNS + column], 0];
+                if row == 5 && column == 14 {
+                    character[0] = 128;
+                } else if row == 5 && column == 15 {
+                    character[0] = 129;
+                }
+                ascii_manager().add_string(&str_pos, &character);
+                pos.x += 20.0;
+            }
+            pos.x -= (RESULT_KEYBOARD_COLUMNS as f32) * 20.0;
+            pos.y += 18.0;
+        }
+    }
+    ascii_manager().set_scale(1.0, 1.0);
+    if result.state >= ResultScreenState::SaveReplayQuestion as i32
+        && result.state <= ResultScreenState::OverwriteReplayFile as i32
+    {
+        for vm in result.vms.iter_mut().skip(15).take(6) {
+            anm_manager().draw_2d(vm);
+        }
+        let mut pos = result.vms[21].pos;
+        ascii_manager().add_format_text(&pos, "No.   Name     Date     Player Score", &[]);
+        let replay_name = result.replay_name;
+        let default_replay = result.default_replay;
+        let replay_number = result.replay_number;
+        let writing = result.state == ResultScreenState::WritingReplayName as i32;
+        let current_shottype = game_manager().current_shottype() as usize;
+        for i in 0..NORMAL_REPLAY_COUNT {
+            pos = result.vms[22 + i].pos;
+            if i as i32 == replay_number {
+                ascii_manager().set_color(COLOR_LIGHT_RED);
+            } else {
+                ascii_manager().set_color(COLOR_GREY);
+            }
+            if writing {
+                ascii_manager().add_format_text(
+                    &pos,
+                    "No.%.2d %8s %8s %7s %9d",
+                    &[
+                        FormatArg::Int(i as i32 + 1),
+                        FormatArg::Str(c_string(&replay_name).into_bytes()),
+                        FormatArg::Str(shims::c_char_bytes(&default_replay.date)),
+                        FormatArg::Str(SHORT_CHARACTER_LIST[current_shottype].as_bytes().to_vec()),
+                        FormatArg::Int(default_replay.score),
+                    ],
+                );
+                ascii_manager().set_color(COLOR_BARELY_BLUE);
+                let mut name = [b' '; 9];
+                name[8] = 0;
+                name[result.name_cursor()] = b'_';
+                ascii_manager().add_format_text(
+                    &pos,
+                    "      %8s",
+                    &[FormatArg::Str(name[..8].to_vec())],
+                );
+            } else if result.replays[i].magic[..4] != REPLAY_MAGIC.map(|b| b as c_char)
+                || result.replays[i].version != shims::REPLAY_VERSION
+            {
+                ascii_manager().add_format_text(
+                    &pos,
+                    "No.%.2d -------- --/--/-- -------         0",
+                    &[FormatArg::Int(i as i32 + 1)],
+                );
+            } else {
+                ascii_manager().add_format_text(
+                    &pos,
+                    "No.%.2d %8s %8s %7s %9d",
+                    &[
+                        FormatArg::Int(i as i32 + 1),
+                        FormatArg::Str(shims::c_char_bytes(&result.replays[i].name)),
+                        FormatArg::Str(shims::c_char_bytes(&result.replays[i].date)),
+                        FormatArg::Str(
+                            SHORT_CHARACTER_LIST[result.replays[i].shottype_id as usize]
+                                .as_bytes()
+                                .to_vec(),
+                        ),
+                        FormatArg::Int(result.replays[i].score),
+                    ],
+                );
+            }
+        }
+    }
+    ascii_manager().set_color(COLOR_WHITE);
+    result.draw_final_stats();
+    ChainCallbackResult::Continue
+}
+
+fn added(result: &mut ResultScreen) -> ZunResult {
+    if result.state != ResultScreenState::Exit as i32 {
+        let anm = anm_manager();
+        if anm.load_surface(0, "data/result/result.jpg") != ZunResult::ZunSuccess {
+            return ZunResult::ZunError;
+        }
+        if anm.load_anm(
+            AnmFileIdx::AnmFileResult00 as i32,
+            "data/result00.anm",
+            crate::game::ANM_OFFSET_RESULT00,
+        ) != ZunResult::ZunSuccess
+        {
+            return ZunResult::ZunError;
+        }
+        if anm.load_anm(
+            AnmFileIdx::AnmFileResult01 as i32,
+            "data/result01.anm",
+            crate::game::ANM_OFFSET_RESULT01,
+        ) != ZunResult::ZunSuccess
+        {
+            return ZunResult::ZunError;
+        }
+        if anm.load_anm(
+            AnmFileIdx::AnmFileResult02 as i32,
+            "data/result02.anm",
+            crate::game::ANM_OFFSET_RESULT02,
+        ) != ZunResult::ZunSuccess
+        {
+            return ZunResult::ZunError;
+        }
+        if anm.load_anm(
+            AnmFileIdx::AnmFileResult03 as i32,
+            "data/result03.anm",
+            crate::game::ANM_OFFSET_RESULT03,
+        ) != ZunResult::ZunSuccess
+        {
+            return ZunResult::ZunError;
+        }
+        for (i, vm) in result.vms.iter_mut().enumerate() {
+            vm.pos = D3DXVECTOR3::new(0.0, 0.0, 0.0);
+            vm.offset = D3DXVECTOR3::new(0.0, 0.0, 0.0);
+            anm.set_script(vm, crate::game::ANM_SCRIPT_RESULT00_START + i as i32);
+        }
+        for (i, vm) in result.text_line_vms.iter_mut().enumerate() {
+            anm.set_new_sprite(
+                vm,
+                shims::ANM_SCRIPT_TEXT_RESULTSCREEN_CHARACTER_NAME + i as i32,
+            );
+            vm.pos = D3DXVECTOR3::new(0.0, 0.0, 0.0);
+            vm.base
+                .flags
+                .set_anchor(crate::game::AnmVmAnchor::AnmVmAnchorTopLeft);
+            vm.font_width = RESULT_FONT_SIZE;
+            vm.font_height = RESULT_FONT_SIZE;
+        }
+    }
+    for difficulty in 0..HSCR_NUM_DIFFICULTIES {
+        for shottype in 0..4 {
+            for slot in 0..HSCR_NUM_SCORES_SLOTS {
+                let score = &mut result.default_score[difficulty][shottype][slot];
+                score.score = (1_000_000 - slot * 100_000) as u32;
+                score.base.magic = DEFAULT_MAGIC;
+                score.difficulty = difficulty as u8;
+                score.base.version = TH6K_VERSION;
+                score.base.unk_len = size_of::<Hscr>() as u16;
+                score.base.length = size_of::<Hscr>() as u16;
+                score.stage = 1;
+                score.base.flag_9 = 0;
+                score.set_name(DEFAULT_HIGH_SCORE_NAME);
+                let ptr: *mut Hscr = score as *mut Hscr;
+                result.link_score_ex(ptr, difficulty as i32, shottype as i32);
+            }
+        }
+    }
+    result.saved_cursor_scores = 0;
+    result.score_dat = open_score("score.dat");
+    for difficulty in 0..HSCR_NUM_DIFFICULTIES {
+        for shottype in 0..4 {
+            let head: *mut ScoreListNode =
+                &mut result.scores[difficulty][shottype] as *mut ScoreListNode;
+            get_high_score(result.score_dat, head, shottype as u32, difficulty as u32);
+        }
+    }
+    if result.state != ResultScreenState::WritingHighscoreName as i32
+        && result.state != ResultScreenState::Exit as i32
+    {
+        let gm = game_manager();
+        parse_catk(result.score_dat, gm.catk.as_mut_ptr());
+        parse_clrd(result.score_dat, gm.clrd.as_mut_ptr());
+        parse_pscr(result.score_dat, gm.pscr.as_mut_ptr() as *mut Pscr);
+    }
+    let gm = game_manager();
+    if result.state == ResultScreenState::Exit as i32 {
+        let current = gm.current_shottype();
+        let stage = (gm.current_stage - 1).clamp(0, PSCR_NUM_STAGES as i32 - 1) as usize;
+        if gm.pscr[current as usize][stage][gm.difficulty as usize].score < gm.score as i32 {
+            gm.pscr[current as usize][stage][gm.difficulty as usize].score = gm.score as i32;
+        }
+    }
+    result.unk_39a0.sprite_id = NO_SPRITE as i16;
+    ZunResult::ZunSuccess
+}
+
+fn deleted(result: &mut ResultScreen) -> ZunResult {
+    if !result.score_dat.is_null() {
+        write_score(result);
+        release_score_dat(result.score_dat);
+    }
+    result.score_dat = ptr::null_mut();
+    for difficulty in 0..HSCR_NUM_DIFFICULTIES {
+        for shottype in 0..4 {
+            result.free_score(difficulty as i32, shottype as i32);
+        }
+    }
+    let anm = anm_manager();
+    anm.unload_anm(AnmFileIdx::AnmFileResult00 as i32);
+    anm.unload_anm(AnmFileIdx::AnmFileResult01 as i32);
+    anm.unload_anm(AnmFileIdx::AnmFileResult02 as i32);
+    anm.unload_anm(AnmFileIdx::AnmFileResult03 as i32);
+    anm.unload_surface(0);
+    func_chain().cut(result.draw_chain);
+    result.draw_chain = ptr::null_mut();
+    ZunResult::ZunSuccess
+}
+
+extern "C" fn on_update_cb(arg: *mut c_void) -> ChainCallbackResult {
+    // SAFETY: `arg` was set to the boxed ResultScreen in `register_chain`.
+    unsafe { on_update(&mut *(arg as *mut ResultScreen)) }
+}
+extern "C" fn on_draw_cb(arg: *mut c_void) -> ChainCallbackResult {
+    // SAFETY: see `on_update_cb`.
+    unsafe { on_draw(&mut *(arg as *mut ResultScreen)) }
+}
+extern "C" fn added_cb(arg: *mut c_void) -> ZunResult {
+    // SAFETY: see `on_update_cb`.
+    unsafe { added(&mut *(arg as *mut ResultScreen)) }
+}
+extern "C" fn deleted_cb(arg: *mut c_void) -> ZunResult {
+    // SAFETY: see `on_update_cb`.
+    unsafe { deleted(&mut *(arg as *mut ResultScreen)) }
+}
+
+/// `ResultScreen_RegisterChain`
+pub fn result_screen_register_chain(unk: BOOL) -> ZunResult {
+    let screen = Box::into_raw(Box::new(ResultScreen::new()));
+    crate::debug_print!("counat = {}", game_manager().gameplay_ticks);
+    // SAFETY: `screen` is a live boxed ResultScreen.
+    unsafe {
+        (*screen).calc_chain = func_chain().create_elem(on_update_cb);
+        (*(*screen).calc_chain).added_callback = Some(added_cb);
+        (*(*screen).calc_chain).deleted_callback = Some(deleted_cb);
+        (*(*screen).calc_chain).arg = screen as *mut c_void;
+        if unk != FALSE {
+            if game_manager().is_in_practice_mode == 0 {
+                (*screen).state = ResultScreenState::WritingHighscoreName as i32;
+            } else {
+                (*screen).state = ResultScreenState::Exit as i32;
+            }
+        }
+        if func_chain().add_to_calc_chain((*screen).calc_chain, TH_CHAIN_PRIO_CALC_RESULTSCREEN)
+            != ZunResult::ZunSuccess
+        {
+            return ZunResult::ZunError;
+        }
+        (*screen).draw_chain = func_chain().create_elem(on_draw_cb);
+        (*(*screen).draw_chain).arg = screen as *mut c_void;
+        let _ =
+            func_chain().add_to_draw_chain((*screen).draw_chain, TH_CHAIN_PRIO_DRAW_RESULTSCREEN);
+    }
+    ZunResult::ZunSuccess
+}
+
+#[cfg(test)]
+mod tests {
+    use std::mem::offset_of;
+
+    use super::*;
+
+    #[test]
+    fn enum_discriminants() {
+        assert_eq!(ResultScreenState::Init as i32, 0);
+        assert_eq!(ResultScreenState::BestScoresEasy as i32, 3);
+        assert_eq!(ResultScreenState::Spellcards as i32, 8);
+        assert_eq!(ResultScreenState::StatsScreen as i32, 15);
+        assert_eq!(ResultScreenState::Exit as i32, 17);
+        assert_eq!(ResultScreenMainMenuCursor::Normal as i32, 1);
+        assert_eq!(ResultScreenMainMenuCursor::Exit as i32, 6);
+        assert_eq!(
+            ResultScreenState::try_from_i32(17),
+            Some(ResultScreenState::Exit)
+        );
+        assert_eq!(ResultScreenState::try_from_i32(18), None);
+        assert_eq!(
+            ResultScreenMainMenuCursor::try_from_i32(5),
+            Some(ResultScreenMainMenuCursor::Spellcards)
+        );
+    }
+
+    #[test]
+    fn magics_and_page_count() {
+        assert_eq!(fourcc(b"RCSH"), 0x4853_4352);
+        assert_eq!(fourcc(b"HSCR"), 0x5243_5348);
+        assert_eq!(DEFAULT_MAGIC, 0x5359_4d44);
+        assert_eq!(TOTAL_SPELL_PAGES, 7);
+    }
+
+    #[test]
+    fn name_cursor_is_clamped() {
+        let mut result = ResultScreen::new();
+        assert_eq!(result.cursor, ResultScreenMainMenuCursor::Normal as i32);
+        assert_eq!(result.name_cursor(), 1);
+        result.cursor = 99;
+        assert_eq!(result.name_cursor(), 7);
+        result.cursor = -3;
+        assert_eq!(result.name_cursor(), 0);
+    }
+
+    #[test]
+    fn field_order() {
+        assert_eq!(offset_of!(Th6k, magic), 0);
+        assert!(offset_of!(Th6k, version) < offset_of!(Th6k, alignment_padding));
+        assert_eq!(offset_of!(Catk, base), 0);
+        assert!(offset_of!(Catk, idx) < offset_of!(Catk, recent_shot_types));
+        assert!(offset_of!(Catk, recent_shot_types) < offset_of!(Catk, name));
+        assert!(offset_of!(Catk, name) < offset_of!(Catk, attempts));
+        assert!(offset_of!(Clrd, stages_cleared) < offset_of!(Clrd, shottype_id));
+        assert!(offset_of!(Pscr, score) < offset_of!(Pscr, shottype_id));
+        assert!(offset_of!(Hscr, score) < offset_of!(Hscr, shottype_id));
+        assert!(offset_of!(Hscr, stage) < offset_of!(Hscr, name));
+        assert_eq!(offset_of!(ScoreListNode, prev), 0);
+        assert!(offset_of!(ScoreListNode, next) < offset_of!(ScoreListNode, data));
+        assert_eq!(offset_of!(ScoreDat, xorseed), 0);
+        assert!(offset_of!(ScoreDat, data_offset) < offset_of!(ScoreDat, scores));
+        assert!(offset_of!(ScoreDat, scores) < offset_of!(ScoreDat, file_len));
+        assert_eq!(offset_of!(ResultScreen, score_dat), 0);
+        assert!(offset_of!(ResultScreen, vms) < offset_of!(ResultScreen, text_line_vms));
+        assert!(offset_of!(ResultScreen, text_line_vms) < offset_of!(ResultScreen, unk_39a0));
+        assert!(offset_of!(ResultScreen, unk_39a0) < offset_of!(ResultScreen, scores));
+        assert!(offset_of!(ResultScreen, scores) < offset_of!(ResultScreen, default_score));
+        assert!(offset_of!(ResultScreen, default_score) < offset_of!(ResultScreen, hscr));
+        assert!(offset_of!(ResultScreen, hscr) < offset_of!(ResultScreen, file_header));
+        assert!(offset_of!(ResultScreen, file_header) < offset_of!(ResultScreen, calc_chain));
+        assert!(offset_of!(ResultScreen, replays) < offset_of!(ResultScreen, default_replay));
+    }
+
+    #[cfg(target_pointer_width = "32")]
+    #[test]
+    fn original_sizes() {
+        assert_eq!(size_of::<Th6k>(), 0xc);
+        assert_eq!(size_of::<Catk>(), 0x40);
+        assert_eq!(size_of::<Clrd>(), 0x18);
+        assert_eq!(size_of::<Pscr>(), 0x14);
+        assert_eq!(size_of::<Hscr>(), 0x1c);
+        assert_eq!(size_of::<ScoreListNode>(), 0xc);
+        assert_eq!(size_of::<ScoreDat>(), 0x14);
+        assert_eq!(size_of::<ResultScreen>(), 0x56b0);
+    }
+
+    #[test]
+    fn rating_constants() {
+        // Guards the 1.02h values used by `DrawFinalStats`.
+        assert_eq!(crate::core::ramp_up(255.0, 30.0, 60.0), 127.5);
+        assert_eq!(HSCR_NUM_DIFFICULTIES, 5);
+        assert_eq!(PSCR_NUM_STAGES, 6);
+    }
+}

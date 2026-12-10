@@ -1,0 +1,1117 @@
+//! `AsciiManager.hpp` / `AsciiManager.cpp` — text, popups and the in-game
+//! pause/retry menus.
+//!
+//! Layouts stay `#[repr(C)]` with the original field order and asserted sizes
+//! on 32-bit targets. C varargs are emulated by [`crate::ui::shims::format_text`];
+//! all rendering goes through the no-op shims.
+//!
+//! TODO(port): real hardware texturing, ANM sprites and menu animation.
+
+use std::ffi::{c_char, c_void};
+#[cfg(target_pointer_width = "32")]
+use std::mem::size_of;
+
+use crate::compat::{BOOL, D3DCOLOR, D3DXVECTOR3, FALSE, TRUE};
+use crate::core::{
+    button, color_set_alpha, func_chain, was_pressed, ChainAddedCallback, ChainCallbackResult,
+    ChainDeletedCallback, ChainElem, Float2, ZunResult, ZunTimer, COLOR_GREY, COLOR_LIGHT_RED,
+    COLOR_WHITE, TH_CHAIN_PRIO_CALC_ASCIIMANAGER, TH_CHAIN_PRIO_DRAW_ASCIIMANAGER_MENUS,
+    TH_CHAIN_PRIO_DRAW_ASCIIMANAGER_POPUPS,
+};
+use crate::game::{
+    anm_sprite_ascii_font_sprite, anm_sprite_asciis_font_sprite, AnmFileIdx, AnmVm, AnmVmAnchor,
+    ANM_OFFSET_ASCII, ANM_OFFSET_ASCIIS, ANM_OFFSET_CAPTURE, ANM_SCRIPT_CAPTURE_PAUSE_BG,
+    ANM_SPRITE_SCORE_TEXT,
+};
+use crate::ui::gui::gui;
+use crate::ui::shims::{
+    self, anm_manager, game_manager, supervisor, Difficulty, FormatArg, Global, SupervisorState,
+};
+
+pub const TEXT_RIGHT_ARROW: u8 = 0x7f;
+pub const ASCII_SCORE_POPUPS_COUNT: usize = 512;
+pub const ASCII_STAR_POPUPS_COUNT: usize = 3;
+pub const ASCII_TOTAL_POPUPS_COUNT: usize = ASCII_SCORE_POPUPS_COUNT + ASCII_STAR_POPUPS_COUNT;
+pub const ASCII_SCORE_POPUPS_START: usize = 0;
+pub const ASCII_STAR_POPUPS_START: usize = ASCII_SCORE_POPUPS_COUNT;
+pub const ASCII_STRING_COUNT: usize = 256;
+const POWER_UP_DIGIT_HACK: u8 = shims::POWER_UP_DIGIT_HACK;
+
+/// `struct AsciiManagerString` (0x60 bytes).
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct AsciiManagerString {
+    pub text: [c_char; 64],
+    pub position: D3DXVECTOR3,
+    pub color: D3DCOLOR,
+    pub scale: Float2,
+    /// Drawing the currently selected MainMenu element.
+    pub is_selected: BOOL,
+    /// Drawing an element of the Gui class.
+    pub is_gui: BOOL,
+}
+
+impl Default for AsciiManagerString {
+    fn default() -> Self {
+        Self {
+            text: [0; 64],
+            position: D3DXVECTOR3::default(),
+            color: 0,
+            scale: Float2::default(),
+            is_selected: FALSE,
+            is_gui: FALSE,
+        }
+    }
+}
+
+#[cfg(target_pointer_width = "32")]
+const _: () = assert!(size_of::<AsciiManagerString>() == 0x60);
+
+/// `struct AsciiManagerPopup` (0x28 bytes).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct AsciiManagerPopup {
+    pub digits: [u8; 8],
+    pub position: D3DXVECTOR3,
+    pub color: D3DCOLOR,
+    pub timer: ZunTimer,
+    pub in_use: u8,
+    pub character_count: u8,
+    /// `alignment_padding(0x2)` in the C++ struct.
+    pub alignment_padding: [u8; 2],
+}
+
+#[cfg(target_pointer_width = "32")]
+const _: () = assert!(size_of::<AsciiManagerPopup>() == 0x28);
+
+#[repr(i32)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UpdateGameMenuState {
+    PauseOpening = 0,
+    PauseCursorUnpause = 1,
+    PauseCursorQuit = 2,
+    PauseSelectedUnpause = 3,
+    QuitCursorYes = 4,
+    QuitCursorNo = 5,
+    QuitSelectedYes = 6,
+}
+
+#[repr(i32)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RetryGameMenuState {
+    Opening = 0,
+    CursorYes = 1,
+    CursorNo = 2,
+    SelectedYes = 3,
+    SelectedNo = 4,
+}
+
+pub const GAME_MENU_SPRITE_TITLE_PAUSE: usize = 0;
+pub const GAME_MENU_SPRITE_CURSOR_UNPAUSE: usize = 1;
+pub const GAME_MENU_SPRITE_CURSOR_QUIT: usize = 2;
+pub const GAME_MENU_SPRITE_TITLE_QUIT: usize = 3;
+pub const GAME_MENU_SPRITE_CURSOR_YES: usize = 4;
+pub const GAME_MENU_SPRITE_CURSOR_NO: usize = 5;
+pub const GAME_MENU_SPRITES_START_PAUSE: usize = GAME_MENU_SPRITE_TITLE_PAUSE;
+pub const GAME_MENU_SPRITES_COUNT_PAUSE: usize = 3;
+pub const GAME_MENU_SPRITES_END_PAUSE: usize =
+    GAME_MENU_SPRITES_START_PAUSE + GAME_MENU_SPRITES_COUNT_PAUSE;
+pub const GAME_MENU_SPRITES_START_QUIT: usize = GAME_MENU_SPRITE_TITLE_QUIT;
+pub const GAME_MENU_SPRITES_COUNT_QUIT: usize = 3;
+pub const GAME_MENU_SPRITES_END_QUIT: usize =
+    GAME_MENU_SPRITES_START_QUIT + GAME_MENU_SPRITES_COUNT_QUIT;
+
+pub const RETRY_MENU_SPRITE_TITLE: usize = 0;
+pub const RETRY_MENU_SPRITE_RETRIES_LABEL: usize = 1;
+pub const RETRY_MENU_SPRITE_YES: usize = 2;
+pub const RETRY_MENU_SPRITE_NO: usize = 3;
+pub const RETRY_MENU_SPRITE_RETRIES_NUMBER: usize = 4;
+pub const RETRY_MENU_SPRITES_START: usize = RETRY_MENU_SPRITE_TITLE;
+pub const RETRY_MENU_SPRITES_COUNT: usize = 4;
+pub const RETRY_MENU_SPRITES_END: usize = RETRY_MENU_SPRITES_START + RETRY_MENU_SPRITES_COUNT;
+
+/// `class StageMenu` (0x778 bytes on the original 32-bit build).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct StageMenu {
+    pub cur_state: u32,
+    pub state_timer: i32,
+    pub vms: [AnmVm; 6],
+    pub background: AnmVm,
+}
+
+#[cfg(target_pointer_width = "32")]
+const _: () = assert!(size_of::<StageMenu>() == 0x778);
+
+impl StageMenu {
+    /// `StageMenu::OnUpdateGameMenu()`.
+    pub fn on_update_game_menu(&mut self) -> i32 {
+        if was_pressed(button::TH_BUTTON_MENU) {
+            self.cur_state = UpdateGameMenuState::PauseSelectedUnpause as u32;
+            for vm in &mut self.vms {
+                if vm.is_visible() != FALSE {
+                    vm.pending_interrupt = 2;
+                }
+            }
+            self.state_timer = 0;
+            self.background.pending_interrupt = 1;
+        }
+        if was_pressed(button::TH_BUTTON_Q) {
+            self.cur_state = UpdateGameMenuState::QuitSelectedYes as u32;
+            for vm in &mut self.vms {
+                if vm.is_visible() != FALSE {
+                    vm.pending_interrupt = 2;
+                }
+            }
+            self.state_timer = 0;
+        }
+        match self.cur_state as i32 {
+            state if state == UpdateGameMenuState::PauseOpening as i32 => {
+                let anm = anm_manager();
+                for (i, vm) in self.vms.iter_mut().enumerate() {
+                    anm.set_script(vm, i as i32 + 2);
+                }
+                for i in GAME_MENU_SPRITES_START_PAUSE..GAME_MENU_SPRITES_END_PAUSE {
+                    self.vms[i].pending_interrupt = 1;
+                }
+                self.cur_state += 1;
+                self.state_timer = 0;
+                if supervisor().lockable_backbuffer != FALSE {
+                    anm.request_back_buffer_copy(
+                        AnmFileIdx::AnmFileCapture as i32,
+                        shims::GAME_REGION_POS_X,
+                        shims::GAME_REGION_POS_Y,
+                        shims::GAME_REGION_WIDTH,
+                        shims::GAME_REGION_HEIGHT,
+                    );
+                    anm.set_script(&mut self.background, ANM_SCRIPT_CAPTURE_PAUSE_BG);
+                    self.background.pos.x = shims::GAME_REGION_POS_X;
+                    self.background.pos.y = shims::GAME_REGION_POS_Y;
+                    self.background.pos.z = 0.0;
+                }
+                self.update_pause_cursor_unpause(); // C++ fallthrough
+            }
+            state if state == UpdateGameMenuState::PauseCursorUnpause as i32 => {
+                self.update_pause_cursor_unpause();
+            }
+            state if state == UpdateGameMenuState::PauseCursorQuit as i32 => {
+                self.update_pause_cursor_quit();
+            }
+            state if state == UpdateGameMenuState::PauseSelectedUnpause as i32 => {
+                if self.state_timer >= 20 {
+                    self.cur_state = UpdateGameMenuState::PauseOpening as u32;
+                    game_manager().is_in_game_menu = FALSE;
+                    for vm in &mut self.vms {
+                        vm.set_invisible();
+                    }
+                }
+            }
+            state if state == UpdateGameMenuState::QuitCursorYes as i32 => {
+                self.update_quit_cursor_yes();
+            }
+            state if state == UpdateGameMenuState::QuitCursorNo as i32 => {
+                self.update_quit_cursor_no();
+            }
+            state if state == UpdateGameMenuState::QuitSelectedYes as i32 => {
+                if self.state_timer >= 20 {
+                    self.cur_state = UpdateGameMenuState::PauseOpening as u32;
+                    game_manager().is_in_game_menu = FALSE;
+                    supervisor().cur_state = SupervisorState::MainMenu;
+                    for vm in &mut self.vms {
+                        vm.set_invisible();
+                    }
+                }
+            }
+            _ => {}
+        }
+        let anm = anm_manager();
+        for vm in &mut self.vms {
+            anm.run_anm(vm);
+        }
+        if supervisor().lockable_backbuffer != FALSE {
+            anm.run_anm(&mut self.background);
+        }
+        self.state_timer += 1;
+        0
+    }
+
+    fn update_pause_cursor_unpause(&mut self) {
+        self.vms[GAME_MENU_SPRITE_CURSOR_UNPAUSE].color = COLOR_LIGHT_RED;
+        self.vms[GAME_MENU_SPRITE_CURSOR_QUIT].color = color_set_alpha(COLOR_GREY, 0x80);
+        self.vms[GAME_MENU_SPRITE_CURSOR_UNPAUSE].scale_x = 1.7;
+        self.vms[GAME_MENU_SPRITE_CURSOR_UNPAUSE].scale_y = 1.7;
+        self.vms[GAME_MENU_SPRITE_CURSOR_QUIT].scale_x = 1.5;
+        self.vms[GAME_MENU_SPRITE_CURSOR_QUIT].scale_y = 1.5;
+        self.vms[GAME_MENU_SPRITE_CURSOR_UNPAUSE].offset = D3DXVECTOR3::new(-4.0, -4.0, 0.0);
+        self.vms[GAME_MENU_SPRITE_CURSOR_QUIT].offset = D3DXVECTOR3::default();
+        if self.state_timer >= 4 {
+            if was_pressed(button::TH_BUTTON_UP) || was_pressed(button::TH_BUTTON_DOWN) {
+                self.cur_state = UpdateGameMenuState::PauseCursorQuit as u32;
+            }
+            if was_pressed(button::TH_BUTTON_SHOOT) {
+                for i in GAME_MENU_SPRITES_START_PAUSE..GAME_MENU_SPRITES_END_PAUSE {
+                    self.vms[i].pending_interrupt = 2;
+                }
+                self.cur_state = UpdateGameMenuState::PauseSelectedUnpause as u32;
+                self.state_timer = 0;
+                self.background.pending_interrupt = 1;
+            }
+        }
+    }
+
+    fn update_pause_cursor_quit(&mut self) {
+        self.vms[GAME_MENU_SPRITE_CURSOR_UNPAUSE].color = color_set_alpha(COLOR_GREY, 0x80);
+        self.vms[GAME_MENU_SPRITE_CURSOR_QUIT].color = COLOR_LIGHT_RED;
+        self.vms[GAME_MENU_SPRITE_CURSOR_UNPAUSE].scale_x = 1.5;
+        self.vms[GAME_MENU_SPRITE_CURSOR_UNPAUSE].scale_y = 1.5;
+        self.vms[GAME_MENU_SPRITE_CURSOR_QUIT].scale_x = 1.7;
+        self.vms[GAME_MENU_SPRITE_CURSOR_QUIT].scale_y = 1.7;
+        self.vms[GAME_MENU_SPRITE_CURSOR_UNPAUSE].offset = D3DXVECTOR3::default();
+        self.vms[GAME_MENU_SPRITE_CURSOR_QUIT].offset = D3DXVECTOR3::new(-4.0, -4.0, 0.0);
+        if self.state_timer >= 4 {
+            if was_pressed(button::TH_BUTTON_UP) || was_pressed(button::TH_BUTTON_DOWN) {
+                self.cur_state = UpdateGameMenuState::PauseCursorUnpause as u32;
+            }
+            if was_pressed(button::TH_BUTTON_SHOOT) {
+                for i in GAME_MENU_SPRITES_START_PAUSE..GAME_MENU_SPRITES_END_PAUSE {
+                    self.vms[i].pending_interrupt = 2;
+                }
+                for i in GAME_MENU_SPRITES_START_QUIT..GAME_MENU_SPRITES_END_QUIT {
+                    self.vms[i].pending_interrupt = 1;
+                }
+                self.cur_state = UpdateGameMenuState::QuitCursorNo as u32;
+                self.state_timer = 0;
+            }
+        }
+    }
+
+    fn update_quit_cursor_yes(&mut self) {
+        self.vms[GAME_MENU_SPRITE_CURSOR_YES].color = COLOR_LIGHT_RED;
+        self.vms[GAME_MENU_SPRITE_CURSOR_NO].color = color_set_alpha(COLOR_GREY, 0x80);
+        self.vms[GAME_MENU_SPRITE_CURSOR_YES].scale_x = 1.7;
+        self.vms[GAME_MENU_SPRITE_CURSOR_YES].scale_y = 1.7;
+        self.vms[GAME_MENU_SPRITE_CURSOR_NO].scale_x = 1.5;
+        self.vms[GAME_MENU_SPRITE_CURSOR_NO].scale_y = 1.5;
+        self.vms[GAME_MENU_SPRITE_CURSOR_YES].offset = D3DXVECTOR3::new(-4.0, -4.0, 0.0);
+        self.vms[GAME_MENU_SPRITE_CURSOR_NO].offset = D3DXVECTOR3::default();
+        if self.state_timer >= 4 {
+            if was_pressed(button::TH_BUTTON_UP) || was_pressed(button::TH_BUTTON_DOWN) {
+                self.cur_state = UpdateGameMenuState::QuitCursorNo as u32;
+            }
+            if was_pressed(button::TH_BUTTON_SHOOT) {
+                for i in GAME_MENU_SPRITES_START_QUIT..GAME_MENU_SPRITES_END_QUIT {
+                    self.vms[i].pending_interrupt = 2;
+                }
+                self.cur_state = UpdateGameMenuState::QuitSelectedYes as u32;
+                self.state_timer = 0;
+            }
+        }
+    }
+
+    fn update_quit_cursor_no(&mut self) {
+        self.vms[GAME_MENU_SPRITE_CURSOR_YES].color = color_set_alpha(COLOR_GREY, 0x80);
+        self.vms[GAME_MENU_SPRITE_CURSOR_NO].color = COLOR_LIGHT_RED;
+        self.vms[GAME_MENU_SPRITE_CURSOR_YES].scale_x = 1.5;
+        self.vms[GAME_MENU_SPRITE_CURSOR_YES].scale_y = 1.5;
+        self.vms[GAME_MENU_SPRITE_CURSOR_NO].scale_x = 1.7;
+        self.vms[GAME_MENU_SPRITE_CURSOR_NO].scale_y = 1.7;
+        self.vms[GAME_MENU_SPRITE_CURSOR_YES].offset = D3DXVECTOR3::default();
+        self.vms[GAME_MENU_SPRITE_CURSOR_NO].offset = D3DXVECTOR3::new(-4.0, -4.0, 0.0);
+        if self.state_timer >= 4 {
+            if was_pressed(button::TH_BUTTON_UP) || was_pressed(button::TH_BUTTON_DOWN) {
+                self.cur_state = UpdateGameMenuState::QuitCursorYes as u32;
+            }
+            if was_pressed(button::TH_BUTTON_SHOOT) {
+                for i in GAME_MENU_SPRITES_START_PAUSE..GAME_MENU_SPRITES_END_PAUSE {
+                    self.vms[i].pending_interrupt = 1;
+                }
+                for i in GAME_MENU_SPRITES_START_QUIT..GAME_MENU_SPRITES_END_QUIT {
+                    self.vms[i].pending_interrupt = 2;
+                }
+                self.cur_state = UpdateGameMenuState::PauseCursorQuit as u32;
+                self.state_timer = 0;
+            }
+        }
+    }
+
+    pub fn on_draw_game_menu(&mut self) {
+        if game_manager().is_in_game_menu == FALSE {
+            return;
+        }
+        let sup = supervisor();
+        sup.viewport.x = game_manager().game_region_position.x as u32;
+        sup.viewport.y = game_manager().game_region_position.y as u32;
+        sup.viewport.width = game_manager().game_region_size.x as u32;
+        sup.viewport.height = game_manager().game_region_size.y as u32;
+        sup.d3d_device.set_viewport(&sup.viewport);
+        let anm = anm_manager();
+        if sup.lockable_backbuffer != FALSE
+            && self.cur_state != UpdateGameMenuState::PauseOpening as u32
+        {
+            let mut background = self.background;
+            background.base.flags.set_z_write_disable(true);
+            anm.draw_2d(&mut background);
+        }
+        for vm in &mut self.vms {
+            if vm.is_visible() != FALSE {
+                anm.draw_2d(vm);
+            }
+        }
+    }
+
+    /// `StageMenu::OnUpdateRetryMenu()`.
+    pub fn on_update_retry_menu(&mut self) -> i32 {
+        let gm = game_manager();
+        if gm.is_in_practice_mode != FALSE {
+            gm.is_in_retry_menu = FALSE;
+            gm.gui_score = gm.score;
+            supervisor().cur_state = SupervisorState::ResultScreenFromGame;
+            return 1;
+        }
+        if gm.is_in_replay != FALSE {
+            gm.is_in_retry_menu = FALSE;
+            supervisor().cur_state = SupervisorState::MainMenuReplay;
+            gm.gui_score = gm.score;
+            return 1;
+        }
+        if gm.continues_used as i32 >= shims::MAX_CONTINUE_CREDITS
+            || gm.difficulty >= Difficulty::Extra as i32
+        {
+            gm.is_in_retry_menu = FALSE;
+            supervisor().cur_state = SupervisorState::ResultScreenFromGame;
+            gm.gui_score = gm.score;
+            return 1;
+        }
+        match self.cur_state as i32 {
+            state if state == RetryGameMenuState::Opening as i32 => {
+                let anm = anm_manager();
+                if self.state_timer == 0 {
+                    for i in RETRY_MENU_SPRITES_START..RETRY_MENU_SPRITES_END {
+                        if i < 2 {
+                            anm.set_script(&mut self.vms[i], i as i32 + 8);
+                        } else {
+                            anm.set_script(&mut self.vms[i], i as i32 + 4);
+                        }
+                        self.vms[i].pending_interrupt = 1;
+                    }
+                    if supervisor().lockable_backbuffer != FALSE {
+                        anm.request_back_buffer_copy(
+                            AnmFileIdx::AnmFileCapture as i32,
+                            shims::GAME_REGION_POS_X,
+                            shims::GAME_REGION_POS_Y,
+                            shims::GAME_REGION_WIDTH,
+                            shims::GAME_REGION_HEIGHT,
+                        );
+                        anm.set_script(&mut self.background, ANM_SCRIPT_CAPTURE_PAUSE_BG);
+                        self.background.pos.x = shims::GAME_REGION_POS_X;
+                        self.background.pos.y = shims::GAME_REGION_POS_Y;
+                        self.background.pos.z = 0.0;
+                    }
+                }
+                if self.state_timer > 8 {
+                    // C++ `break` here skips the state change.
+                } else {
+                    self.cur_state += RetryGameMenuState::CursorNo as u32;
+                    self.state_timer = 0;
+                    self.update_retry_cursor_yes(); // C++ fallthrough
+                }
+            }
+            state if state == RetryGameMenuState::CursorYes as i32 => {
+                self.update_retry_cursor_yes();
+            }
+            state if state == RetryGameMenuState::CursorNo as i32 => {
+                self.update_retry_cursor_no();
+            }
+            state if state == RetryGameMenuState::SelectedNo as i32 => {
+                if self.state_timer >= 20 {
+                    self.cur_state = RetryGameMenuState::Opening as u32;
+                    self.state_timer = 0;
+                    game_manager().is_in_retry_menu = FALSE;
+                    supervisor().cur_state = SupervisorState::ResultScreenFromGame;
+                    for i in RETRY_MENU_SPRITES_START..RETRY_MENU_SPRITES_END {
+                        self.vms[i].set_invisible();
+                    }
+                    game_manager().gui_score = game_manager().score;
+                    return 0;
+                }
+            }
+            state if state == RetryGameMenuState::SelectedYes as i32 => {
+                if self.state_timer >= 30 {
+                    self.cur_state = RetryGameMenuState::Opening as u32;
+                    self.state_timer = 0;
+                    game_manager().is_in_retry_menu = FALSE;
+                    for i in RETRY_MENU_SPRITES_START..RETRY_MENU_SPRITES_END {
+                        self.vms[i].set_invisible();
+                    }
+                    let gm = game_manager();
+                    gm.continues_used += 1;
+                    gm.gui_score = gm.continues_used as u32;
+                    gm.next_score_increment = 0;
+                    gm.score = gm.gui_score;
+                    gm.lives_remaining = supervisor().life_count as i8;
+                    gm.bombs_remaining = supervisor().bomb_count as i8;
+                    gm.graze_in_stage = 0;
+                    gm.point_items_collected_in_stage = 0;
+                    gm.current_power = 0;
+                    gm.lives_earned = 0;
+                    gui().redraw_frames.initialize();
+                    return 0;
+                }
+            }
+            _ => {}
+        }
+        let anm = anm_manager();
+        for i in RETRY_MENU_SPRITES_START..RETRY_MENU_SPRITES_END {
+            anm.run_anm(&mut self.vms[i]);
+        }
+        if supervisor().lockable_backbuffer != FALSE {
+            anm.run_anm(&mut self.background);
+        }
+        self.state_timer += 1;
+        0
+    }
+
+    fn update_retry_cursor_yes(&mut self) {
+        self.vms[RETRY_MENU_SPRITE_YES].color = COLOR_LIGHT_RED;
+        self.vms[RETRY_MENU_SPRITE_NO].color = color_set_alpha(COLOR_GREY, 0x80);
+        self.vms[RETRY_MENU_SPRITE_YES].scale_x = 1.7;
+        self.vms[RETRY_MENU_SPRITE_YES].scale_y = 1.7;
+        self.vms[RETRY_MENU_SPRITE_NO].scale_x = 1.5;
+        self.vms[RETRY_MENU_SPRITE_NO].scale_y = 1.5;
+        self.vms[RETRY_MENU_SPRITE_YES].offset = D3DXVECTOR3::new(-4.0, -4.0, 0.0);
+        self.vms[RETRY_MENU_SPRITE_NO].offset = D3DXVECTOR3::default();
+        if self.state_timer >= 4 {
+            if was_pressed(button::TH_BUTTON_UP) || was_pressed(button::TH_BUTTON_DOWN) {
+                self.cur_state = RetryGameMenuState::CursorNo as u32;
+            }
+            if was_pressed(button::TH_BUTTON_SHOOT) {
+                for i in RETRY_MENU_SPRITES_START..RETRY_MENU_SPRITES_END {
+                    self.vms[i].pending_interrupt = 2;
+                }
+                self.cur_state = RetryGameMenuState::SelectedYes as u32;
+                self.background.pending_interrupt = 1;
+                self.state_timer = 0;
+            }
+        }
+    }
+
+    fn update_retry_cursor_no(&mut self) {
+        self.vms[RETRY_MENU_SPRITE_NO].color = COLOR_LIGHT_RED;
+        self.vms[RETRY_MENU_SPRITE_YES].color = color_set_alpha(COLOR_GREY, 0x80);
+        self.vms[RETRY_MENU_SPRITE_YES].scale_x = 1.5;
+        self.vms[RETRY_MENU_SPRITE_YES].scale_y = 1.5;
+        self.vms[RETRY_MENU_SPRITE_NO].scale_x = 1.7;
+        self.vms[RETRY_MENU_SPRITE_NO].scale_y = 1.7;
+        self.vms[RETRY_MENU_SPRITE_NO].offset = D3DXVECTOR3::new(-4.0, -4.0, 0.0);
+        self.vms[RETRY_MENU_SPRITE_YES].offset = D3DXVECTOR3::default();
+        if self.state_timer >= 30 {
+            if was_pressed(button::TH_BUTTON_UP) || was_pressed(button::TH_BUTTON_DOWN) {
+                self.cur_state = RetryGameMenuState::CursorYes as u32;
+            }
+            if was_pressed(button::TH_BUTTON_SHOOT) {
+                for i in RETRY_MENU_SPRITES_START..RETRY_MENU_SPRITES_END {
+                    self.vms[i].pending_interrupt = 2;
+                }
+                self.cur_state = RetryGameMenuState::SelectedNo as u32;
+                self.state_timer = 0;
+            }
+        }
+    }
+
+    pub fn on_draw_retry_menu(&mut self) {
+        if game_manager().is_in_retry_menu == FALSE {
+            return;
+        }
+        let sup = supervisor();
+        sup.viewport.x = game_manager().game_region_position.x as u32;
+        sup.viewport.y = game_manager().game_region_position.y as u32;
+        sup.viewport.width = game_manager().game_region_size.x as u32;
+        sup.viewport.height = game_manager().game_region_size.y as u32;
+        sup.d3d_device.set_viewport(&sup.viewport);
+        let anm = anm_manager();
+        if sup.lockable_backbuffer != FALSE
+            && (self.cur_state != RetryGameMenuState::Opening as u32 || self.state_timer > 2)
+        {
+            anm.draw_2d(&mut self.background);
+        }
+        if self.cur_state == RetryGameMenuState::CursorYes as u32
+            || self.cur_state == RetryGameMenuState::CursorNo as u32
+        {
+            self.vms[RETRY_MENU_SPRITE_RETRIES_NUMBER] = self.vms[RETRY_MENU_SPRITE_RETRIES_LABEL];
+            self.vms[RETRY_MENU_SPRITE_RETRIES_NUMBER].pos.x +=
+                8.0 * self.vms[RETRY_MENU_SPRITE_RETRIES_NUMBER].scale_x;
+            let sprite =
+                anm_sprite_ascii_font_sprite(' ' as i32) + '0' as i32 + shims::MAX_CONTINUE_CREDITS
+                    - game_manager().continues_used as i32;
+            self.vms[RETRY_MENU_SPRITE_RETRIES_NUMBER].sprite = anm.get_sprite(sprite);
+            anm.draw_2d(&mut self.vms[RETRY_MENU_SPRITE_RETRIES_NUMBER]);
+        }
+        for i in RETRY_MENU_SPRITES_START..RETRY_MENU_SPRITES_END {
+            if self.vms[i].is_visible() != FALSE {
+                anm.draw_2d(&mut self.vms[i]);
+            }
+        }
+    }
+}
+
+/// `struct AsciiManager` (0xc1ac bytes on the original 32-bit build).
+#[repr(C)]
+pub struct AsciiManager {
+    pub font_vm: AnmVm,
+    pub popup_vm: AnmVm,
+    pub strings: [AsciiManagerString; ASCII_STRING_COUNT],
+    pub num_strings: i32,
+    pub color: D3DCOLOR,
+    pub scale: Float2,
+    /// Drawing an element of the Gui class.
+    pub is_gui: BOOL,
+    /// Drawing the currently selected MainMenu element.
+    pub is_selected: BOOL,
+    pub next_score_popup: i32,
+    pub next_star_popup: i32,
+    /// `unreferenced_fields(0x4)` in the C++ struct.
+    pub unreferenced: [u8; 4],
+    pub game_menu: StageMenu,
+    pub retry_menu: StageMenu,
+    pub popups: [AsciiManagerPopup; ASCII_TOTAL_POPUPS_COUNT],
+}
+
+#[cfg(target_pointer_width = "32")]
+const _: () = assert!(size_of::<AsciiManager>() == 0xc1ac);
+
+impl AsciiManager {
+    #[must_use]
+    pub fn new() -> Self {
+        // SAFETY: every field is POD (no `Drop` glue), so all-zero is a valid
+        // starting value, matching the C++ global's zero-initialization.
+        let mut this: Self = unsafe { std::mem::zeroed() };
+        this.initialize_vms();
+        this
+    }
+
+    /// `AsciiManager::InitializeVms()`.
+    pub fn initialize_vms(&mut self) {
+        // SAFETY: see `new()`; `AsciiManager` has no owned resources here.
+        unsafe { std::ptr::write_bytes(self as *mut AsciiManager, 0, 1) };
+        self.color = COLOR_WHITE;
+        self.scale.x = 1.0;
+        self.scale.y = 1.0;
+        self.popup_vm
+            .base
+            .flags
+            .set_anchor(AnmVmAnchor::AnmVmAnchorTopLeft);
+        let anm = anm_manager();
+        anm.set_new_sprite(&mut self.popup_vm, 0);
+        // BUG (faithful): that is not how sprite numbers work. ZUN.
+        anm.set_new_sprite(&mut self.font_vm, ' ' as i32);
+        self.popup_vm.pos.z = 0.1;
+        self.is_selected = FALSE;
+    }
+
+    pub fn add_string(&mut self, position: &D3DXVECTOR3, text: &str) {
+        if self.num_strings as usize >= ASCII_STRING_COUNT {
+            return;
+        }
+        let index = self.num_strings as usize;
+        self.num_strings += 1;
+        let cur_string = &mut self.strings[index];
+        // TODO(port): the C++ uses an unguarded `strcpy`; here the text is
+        // truncated to 63 bytes so no memory is overwritten.
+        for (dst, byte) in cur_string.text.iter_mut().zip(text.bytes().take(63)) {
+            *dst = byte as c_char;
+        }
+        cur_string.text[63] = 0;
+        cur_string.position = *position;
+        cur_string.color = self.color;
+        cur_string.scale.x = self.scale.x;
+        cur_string.scale.y = self.scale.y;
+        cur_string.is_gui = self.is_gui;
+        if supervisor().is_software_texturing() {
+            cur_string.is_selected = self.is_selected;
+        } else {
+            cur_string.is_selected = FALSE;
+        }
+    }
+
+    /// `AsciiManager::AddFormatText()` — C varargs replaced by [`FormatArg`].
+    pub fn add_format_text(&mut self, position: &D3DXVECTOR3, fmt: &str, args: &[FormatArg<'_>]) {
+        let text = shims::format_text(fmt, args);
+        self.add_string(position, &text);
+    }
+
+    /// `AsciiManager::DrawStrings()`.
+    pub fn draw_strings(&mut self) {
+        let mut gui_string: BOOL = TRUE;
+        self.font_vm.base.flags.set_is_visible(true);
+        self.font_vm
+            .base
+            .flags
+            .set_anchor(AnmVmAnchor::AnmVmAnchorTopLeft);
+        let anm = anm_manager();
+        for i in 0..self.num_strings as usize {
+            let string = &self.strings[i];
+            self.font_vm.pos = string.position;
+            self.font_vm.scale_x = string.scale.x;
+            self.font_vm.scale_y = string.scale.y;
+            let char_width = 14.0 * string.scale.x;
+            if gui_string != string.is_gui {
+                gui_string = string.is_gui;
+                if gui_string != FALSE {
+                    let sup = supervisor();
+                    sup.viewport.x = game_manager().game_region_position.x as u32;
+                    sup.viewport.y = game_manager().game_region_position.y as u32;
+                    sup.viewport.width = game_manager().game_region_size.x as u32;
+                    sup.viewport.height = game_manager().game_region_size.y as u32;
+                    sup.d3d_device.set_viewport(&sup.viewport);
+                } else {
+                    let sup = supervisor();
+                    sup.viewport.x = 0;
+                    sup.viewport.y = 0;
+                    sup.viewport.width = shims::GAME_WINDOW_WIDTH as u32;
+                    sup.viewport.height = shims::GAME_WINDOW_HEIGHT as u32;
+                    sup.d3d_device.set_viewport(&sup.viewport);
+                }
+            }
+            for raw in string.text {
+                let byte = raw as u8;
+                if byte == 0 {
+                    break;
+                }
+                if byte == b'\n' {
+                    self.font_vm.pos.y = 16.0 * string.scale.y + self.font_vm.pos.y;
+                    self.font_vm.pos.x = string.position.x;
+                } else if byte == b' ' {
+                    self.font_vm.pos.x += char_width;
+                } else {
+                    if string.is_selected == FALSE {
+                        let sprite = anm_sprite_ascii_font_sprite(i32::from(byte));
+                        self.font_vm.sprite = anm.get_sprite(sprite);
+                        self.font_vm.color = string.color;
+                    } else {
+                        let sprite = anm_sprite_asciis_font_sprite(i32::from(byte));
+                        self.font_vm.sprite = anm.get_sprite(sprite);
+                        self.font_vm.color = COLOR_WHITE;
+                    }
+                    anm.draw_2d(&mut self.font_vm);
+                    self.font_vm.pos.x += char_width;
+                }
+            }
+        }
+    }
+
+    /// Fills `digits`/`character_count` exactly like both C++ popup creators.
+    #[must_use]
+    pub fn digits_for_score(score: i32) -> ([u8; 8], u8) {
+        let mut digits = [0u8; 8];
+        let mut count = 0i32;
+        if score >= 0 {
+            let mut value = score;
+            while value != 0 {
+                if (count as usize) < digits.len() {
+                    digits[count as usize] = (value % 10) as u8;
+                }
+                count += 1;
+                value /= 10;
+            }
+        } else {
+            // Negative scores display "PowerUp" via digit 10.
+            digits[0] = POWER_UP_DIGIT_HACK;
+            count = 1;
+        }
+        if count == 0 {
+            digits[0] = 0;
+            count = 1;
+        }
+        (digits, count as u8)
+    }
+
+    fn set_popup_fields(
+        popup: &mut AsciiManagerPopup,
+        position: &D3DXVECTOR3,
+        score: i32,
+        color: D3DCOLOR,
+    ) {
+        let (digits, count) = Self::digits_for_score(score);
+        popup.digits = digits;
+        popup.character_count = count;
+        popup.in_use = 1;
+        popup.color = color;
+        popup.timer = ZunTimer::new();
+        popup.position = *position;
+        // BUILT_BEFORE(102) software-vertex offset is omitted: 1.02h always
+        // uses the hardware path here.
+    }
+
+    pub fn create_score_popup(&mut self, position: &D3DXVECTOR3, score: i32, color: D3DCOLOR) {
+        if self.next_score_popup as usize >= ASCII_SCORE_POPUPS_COUNT {
+            self.next_score_popup = 0;
+        }
+        let index = ASCII_SCORE_POPUPS_START + self.next_score_popup as usize;
+        let popup = &mut self.popups[index];
+        Self::set_popup_fields(popup, position, score, color);
+        self.next_score_popup += 1;
+    }
+
+    pub fn create_star_popup(&mut self, position: &D3DXVECTOR3, score: i32, color: D3DCOLOR) {
+        if self.next_star_popup as usize >= ASCII_STAR_POPUPS_COUNT {
+            self.next_star_popup = 0;
+        }
+        let index = ASCII_STAR_POPUPS_START + self.next_star_popup as usize;
+        let popup = &mut self.popups[index];
+        Self::set_popup_fields(popup, position, score, color);
+        self.next_star_popup += 1;
+    }
+
+    pub fn reset_strings(&mut self) {
+        self.num_strings = 0;
+    }
+    pub fn set_color(&mut self, color: D3DCOLOR) {
+        self.color = color;
+    }
+    pub fn set_scale(&mut self, x: f32, y: f32) {
+        self.scale.x = x;
+        self.scale.y = y;
+    }
+    pub fn set_is_gui_mode(&mut self, is_gui: BOOL) {
+        self.is_gui = is_gui;
+    }
+    pub fn set_is_selected(&mut self, is_selected: BOOL) {
+        self.is_selected = is_selected;
+    }
+
+    fn draw_popups(&mut self, hardware_vertex_processing: bool) {
+        let sup = supervisor();
+        sup.viewport.x = game_manager().game_region_position.x as u32;
+        sup.viewport.y = game_manager().game_region_position.y as u32;
+        sup.viewport.width = game_manager().game_region_size.x as u32;
+        sup.viewport.height = game_manager().game_region_size.y as u32;
+        sup.d3d_device.set_viewport(&sup.viewport);
+        let anm = anm_manager();
+        for index in 0..ASCII_TOTAL_POPUPS_COUNT {
+            let popup = &self.popups[index];
+            if popup.in_use == 0 {
+                continue;
+            }
+            let count = popup.character_count as usize;
+            if count == 0 || count > popup.digits.len() {
+                continue;
+            }
+            self.popup_vm.pos.x = popup.position.x - count as f32 * 4.0;
+            self.popup_vm.pos.y = popup.position.y;
+            self.popup_vm.color = popup.color;
+            for j in 0..count {
+                let digit = popup.digits[count - 1 - j];
+                self.popup_vm.sprite = anm.get_sprite(digit as i32 + ANM_SPRITE_SCORE_TEXT);
+                if digit >= POWER_UP_DIGIT_HACK {
+                    // Dimensions of the "Power Up" text.
+                    self.popup_vm.matrix.m[0][0] = 48.0 / 256.0;
+                    self.popup_vm.matrix.m[1][1] = 8.0 / 256.0;
+                    if hardware_vertex_processing {
+                        anm.draw_3d(&mut self.popup_vm);
+                    } else {
+                        anm.draw_2d(&mut self.popup_vm);
+                    }
+                    // Dimensions of normal popup text.
+                    self.popup_vm.matrix.m[0][0] = 8.0 / 256.0;
+                    self.popup_vm.matrix.m[1][1] = 8.0 / 256.0;
+                } else {
+                    anm.draw_3d(&mut self.popup_vm);
+                }
+                self.popup_vm.pos.x += 8.0;
+            }
+        }
+    }
+
+    pub fn draw_popups_with_hw_vertex_processing(&mut self) {
+        self.draw_popups(true);
+    }
+    pub fn draw_popups_without_hw_vertex_processing(&mut self) {
+        self.draw_popups(false);
+    }
+}
+
+impl Default for AsciiManager {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Chain callbacks and globals.
+// ---------------------------------------------------------------------------
+
+#[allow(non_snake_case)] // C++ function names are preserved verbatim.
+#[must_use]
+pub extern "C" fn AsciiManager_OnUpdate(arg: *mut c_void) -> ChainCallbackResult {
+    // SAFETY: `arg` was set to `&g_AsciiManager` by `AsciiManager_RegisterChain`.
+    let mgr = unsafe { &mut *(arg as *mut AsciiManager) };
+    let gm = game_manager();
+    if gm.is_in_game_menu == FALSE && gm.is_in_retry_menu == FALSE {
+        for popup in &mut mgr.popups {
+            if popup.in_use == 0 {
+                continue;
+            }
+            popup.position.y -= 0.5 * supervisor().game_speed;
+            popup.timer.increment(1);
+            if popup.timer.current > 60 {
+                popup.in_use = 0;
+            }
+        }
+    } else if gm.is_in_game_menu != FALSE {
+        mgr.game_menu.on_update_game_menu();
+    }
+    if gm.is_in_retry_menu != FALSE {
+        mgr.retry_menu.on_update_retry_menu();
+    }
+    ChainCallbackResult::Continue
+}
+
+#[allow(non_snake_case)] // C++ function names are preserved verbatim.
+#[must_use]
+pub extern "C" fn AsciiManager_OnDrawMenus(arg: *mut c_void) -> ChainCallbackResult {
+    // SAFETY: `arg` was set to `&g_AsciiManager` by `AsciiManager_RegisterChain`.
+    let mgr = unsafe { &mut *(arg as *mut AsciiManager) };
+    mgr.draw_strings();
+    mgr.reset_strings();
+    mgr.game_menu.on_draw_game_menu();
+    mgr.retry_menu.on_draw_retry_menu();
+    ChainCallbackResult::Continue
+}
+
+#[allow(non_snake_case)] // C++ function names are preserved verbatim.
+#[must_use]
+pub extern "C" fn AsciiManager_OnDrawPopups(arg: *mut c_void) -> ChainCallbackResult {
+    // SAFETY: `arg` was set to `&g_AsciiManager` by `AsciiManager_RegisterChain`.
+    let mgr = unsafe { &mut *(arg as *mut AsciiManager) };
+    if supervisor().has_d3d_hardware_vertex_processing != FALSE {
+        mgr.draw_popups_with_hw_vertex_processing();
+    } else {
+        mgr.draw_popups_without_hw_vertex_processing();
+    }
+    ChainCallbackResult::Continue
+}
+
+#[allow(non_snake_case)] // C++ function names are preserved verbatim.
+#[must_use]
+pub extern "C" fn AsciiManager_AddedCallback(arg: *mut c_void) -> ZunResult {
+    let anm = anm_manager();
+    if anm.load_anm(
+        AnmFileIdx::AnmFileAscii as i32,
+        "data/ascii.anm",
+        ANM_OFFSET_ASCII,
+    ) != ZunResult::ZunSuccess
+    {
+        return ZunResult::ZunError;
+    }
+    if anm.load_anm(
+        AnmFileIdx::AnmFileAsciiS as i32,
+        "data/asciis.anm",
+        ANM_OFFSET_ASCIIS,
+    ) != ZunResult::ZunSuccess
+    {
+        return ZunResult::ZunError;
+    }
+    if anm.load_anm(
+        AnmFileIdx::AnmFileCapture as i32,
+        "data/capture.anm",
+        ANM_OFFSET_CAPTURE,
+    ) != ZunResult::ZunSuccess
+    {
+        return ZunResult::ZunError;
+    }
+    // SAFETY: `arg` was set to `&g_AsciiManager` by `AsciiManager_RegisterChain`.
+    let mgr = unsafe { &mut *(arg as *mut AsciiManager) };
+    mgr.initialize_vms();
+    ZunResult::ZunSuccess
+}
+
+#[allow(non_snake_case)] // C++ function names are preserved verbatim.
+#[must_use]
+pub extern "C" fn AsciiManager_DeletedCallback(_arg: *mut c_void) -> ZunResult {
+    let anm = anm_manager();
+    anm.unload_anm(AnmFileIdx::AnmFileAscii as i32);
+    anm.unload_anm(AnmFileIdx::AnmFileAsciiS as i32);
+    anm.unload_anm(AnmFileIdx::AnmFileCapture as i32);
+    ZunResult::ZunSuccess
+}
+
+static G_ASCII_MANAGER: Global<Option<AsciiManager>> = Global::new(None);
+static G_ASCII_MGR_CALC_CHAIN: Global<ChainElem> = Global::new(shims::empty_chain_elem());
+static G_ASCII_MGR_DRAW_MENUS_CHAIN: Global<ChainElem> = Global::new(shims::empty_chain_elem());
+static G_ASCII_MGR_DRAW_POPUPS_CHAIN: Global<ChainElem> = Global::new(shims::empty_chain_elem());
+
+#[must_use]
+pub fn ascii_manager() -> &'static mut AsciiManager {
+    // The manager is created on first use; the chain's added callback calls
+    // `initialize_vms()` again, exactly like the C++ global's constructor.
+    G_ASCII_MANAGER.get().get_or_insert_with(AsciiManager::new)
+}
+#[must_use]
+pub fn ascii_mgr_calc_chain() -> &'static mut ChainElem {
+    G_ASCII_MGR_CALC_CHAIN.get()
+}
+#[must_use]
+pub fn ascii_mgr_draw_menus_chain() -> &'static mut ChainElem {
+    G_ASCII_MGR_DRAW_MENUS_CHAIN.get()
+}
+#[must_use]
+pub fn ascii_mgr_draw_popups_chain() -> &'static mut ChainElem {
+    G_ASCII_MGR_DRAW_POPUPS_CHAIN.get()
+}
+
+#[must_use]
+pub fn ascii_manager_register_chain() -> ZunResult {
+    let mgr = ascii_manager() as *mut AsciiManager;
+    let calc = ascii_mgr_calc_chain();
+    calc.set_callback(AsciiManager_OnUpdate);
+    calc.added_callback = Some(AsciiManager_AddedCallback as ChainAddedCallback);
+    calc.deleted_callback = Some(AsciiManager_DeletedCallback as ChainDeletedCallback);
+    calc.arg = mgr as *mut c_void;
+    if func_chain().add_to_calc_chain(calc as *mut ChainElem, TH_CHAIN_PRIO_CALC_ASCIIMANAGER)
+        != ZunResult::ZunSuccess
+    {
+        return ZunResult::ZunError;
+    }
+    let menus = ascii_mgr_draw_menus_chain();
+    menus.set_callback(AsciiManager_OnDrawMenus);
+    menus.arg = mgr as *mut c_void;
+    func_chain().add_to_draw_chain(
+        menus as *mut ChainElem,
+        TH_CHAIN_PRIO_DRAW_ASCIIMANAGER_MENUS,
+    );
+    let popups = ascii_mgr_draw_popups_chain();
+    popups.set_callback(AsciiManager_OnDrawPopups);
+    popups.arg = mgr as *mut c_void;
+    func_chain().add_to_draw_chain(
+        popups as *mut ChainElem,
+        TH_CHAIN_PRIO_DRAW_ASCIIMANAGER_POPUPS,
+    );
+    ZunResult::ZunSuccess
+}
+
+pub fn ascii_manager_cut_chain() {
+    func_chain().cut(ascii_mgr_calc_chain() as *mut ChainElem);
+    func_chain().cut(ascii_mgr_draw_menus_chain() as *mut ChainElem);
+    // Faithful to the original: the popup chain element is never cut.
+}
+
+#[cfg(test)]
+mod tests {
+    use std::mem::offset_of;
+    #[cfg(target_pointer_width = "32")]
+    use std::mem::size_of;
+
+    use super::*;
+
+    #[test]
+    fn buffer_sizes() {
+        assert_eq!(ASCII_SCORE_POPUPS_COUNT, 512);
+        assert_eq!(ASCII_STAR_POPUPS_COUNT, 3);
+        assert_eq!(ASCII_TOTAL_POPUPS_COUNT, 515);
+        assert_eq!(ASCII_STRING_COUNT, 256);
+        assert_eq!(TEXT_RIGHT_ARROW, 0x7f);
+        assert_eq!(POWER_UP_DIGIT_HACK, 10);
+    }
+
+    #[test]
+    fn menu_state_values() {
+        assert_eq!(UpdateGameMenuState::PauseOpening as i32, 0);
+        assert_eq!(UpdateGameMenuState::QuitSelectedYes as i32, 6);
+        assert_eq!(RetryGameMenuState::Opening as i32, 0);
+        assert_eq!(RetryGameMenuState::SelectedNo as i32, 4);
+        assert_eq!(GAME_MENU_SPRITES_END_PAUSE, 3);
+        assert_eq!(RETRY_MENU_SPRITES_END, 4);
+    }
+
+    #[test]
+    fn popup_digits_match_cpp() {
+        assert_eq!(AsciiManager::digits_for_score(0), ([0; 8], 1));
+        assert_eq!(
+            AsciiManager::digits_for_score(123),
+            ([3, 2, 1, 0, 0, 0, 0, 0], 3)
+        );
+        assert_eq!(
+            AsciiManager::digits_for_score(-1),
+            ([10, 0, 0, 0, 0, 0, 0, 0], 1)
+        );
+    }
+
+    #[test]
+    fn field_order_invariants() {
+        assert_eq!(offset_of!(AsciiManagerString, text), 0);
+        assert!(offset_of!(AsciiManagerString, text) < offset_of!(AsciiManagerString, position));
+        assert!(offset_of!(AsciiManagerString, position) < offset_of!(AsciiManagerString, color));
+        assert!(offset_of!(AsciiManagerString, color) < offset_of!(AsciiManagerString, scale));
+        assert!(
+            offset_of!(AsciiManagerString, scale) < offset_of!(AsciiManagerString, is_selected)
+        );
+        assert!(
+            offset_of!(AsciiManagerString, is_selected) < offset_of!(AsciiManagerString, is_gui)
+        );
+        assert_eq!(offset_of!(AsciiManagerPopup, digits), 0);
+        assert!(offset_of!(AsciiManagerPopup, position) < offset_of!(AsciiManagerPopup, color));
+        assert!(offset_of!(AsciiManagerPopup, color) < offset_of!(AsciiManagerPopup, timer));
+        assert!(offset_of!(AsciiManagerPopup, timer) < offset_of!(AsciiManagerPopup, in_use));
+        assert!(
+            offset_of!(AsciiManagerPopup, in_use) < offset_of!(AsciiManagerPopup, character_count)
+        );
+        assert_eq!(offset_of!(StageMenu, cur_state), 0);
+        assert!(offset_of!(StageMenu, state_timer) < offset_of!(StageMenu, vms));
+        assert!(offset_of!(StageMenu, vms) < offset_of!(StageMenu, background));
+        assert_eq!(offset_of!(AsciiManager, font_vm), 0);
+        assert!(offset_of!(AsciiManager, font_vm) < offset_of!(AsciiManager, popup_vm));
+        assert!(offset_of!(AsciiManager, popup_vm) < offset_of!(AsciiManager, strings));
+        assert!(offset_of!(AsciiManager, strings) < offset_of!(AsciiManager, num_strings));
+        assert!(offset_of!(AsciiManager, num_strings) < offset_of!(AsciiManager, color));
+        assert!(offset_of!(AsciiManager, color) < offset_of!(AsciiManager, scale));
+        assert!(offset_of!(AsciiManager, is_gui) < offset_of!(AsciiManager, is_selected));
+        assert!(offset_of!(AsciiManager, is_selected) < offset_of!(AsciiManager, next_score_popup));
+        assert!(offset_of!(AsciiManager, next_star_popup) < offset_of!(AsciiManager, unreferenced));
+        assert!(offset_of!(AsciiManager, unreferenced) < offset_of!(AsciiManager, game_menu));
+        assert!(offset_of!(AsciiManager, game_menu) < offset_of!(AsciiManager, retry_menu));
+        assert!(offset_of!(AsciiManager, retry_menu) < offset_of!(AsciiManager, popups));
+    }
+
+    #[cfg(target_pointer_width = "32")]
+    #[test]
+    fn original_sizes() {
+        assert_eq!(size_of::<AsciiManagerString>(), 0x60);
+        assert_eq!(size_of::<AsciiManagerPopup>(), 0x28);
+        assert_eq!(size_of::<StageMenu>(), 0x778);
+        assert_eq!(size_of::<AsciiManager>(), 0xc1ac);
+    }
+
+    #[test]
+    fn add_string_and_reset() {
+        let mut mgr = AsciiManager::new();
+        mgr.set_color(0xff010203);
+        mgr.set_scale(2.0, 3.0);
+        mgr.set_is_gui_mode(TRUE);
+        mgr.add_string(&D3DXVECTOR3::new(1.0, 2.0, 3.0), "Hi");
+        assert_eq!(mgr.num_strings, 1);
+        assert_eq!(mgr.strings[0].text[0], b'H' as c_char);
+        assert_eq!(mgr.strings[0].text[1], b'i' as c_char);
+        assert_eq!(mgr.strings[0].text[2], 0);
+        assert_eq!(mgr.strings[0].color, 0xff010203);
+        assert_eq!(mgr.strings[0].scale.x, 2.0);
+        assert_eq!(mgr.strings[0].is_gui, TRUE);
+        mgr.reset_strings();
+        assert_eq!(mgr.num_strings, 0);
+    }
+
+    #[test]
+    fn create_score_and_star_popups() {
+        let mut mgr = AsciiManager::new();
+        mgr.create_score_popup(&D3DXVECTOR3::new(4.0, 5.0, 0.0), 45, 0xffffff);
+        assert_eq!(mgr.popups[0].character_count, 2);
+        assert_eq!(mgr.popups[0].digits[0], 5);
+        assert_eq!(mgr.popups[0].in_use, 1);
+        assert_eq!(mgr.next_score_popup, 1);
+        mgr.create_star_popup(&D3DXVECTOR3::default(), -1, 0);
+        assert_eq!(
+            mgr.popups[ASCII_STAR_POPUPS_START].digits[0],
+            POWER_UP_DIGIT_HACK
+        );
+        assert_eq!(mgr.next_star_popup, 1);
+    }
+}

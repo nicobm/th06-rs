@@ -1,0 +1,26 @@
+//! Rust translation of the th06 decompilation (Touhou Koumakyou ~ the
+//! Embodiment of Scarlet Devil, version 1.02h).
+//!
+//! The source language is C++ (MSVC 7, DirectX 8). This crate keeps the
+//! original data layout, function names and control flow; Windows/DirectX
+//! types that the game relies on live in [`compat`].
+
+pub mod anm;
+pub mod assets;
+pub mod audio;
+pub mod audio_output;
+pub mod combat;
+pub mod compat;
+pub mod core;
+pub mod game;
+pub mod pbg3;
+#[cfg(feature = "vulkan")]
+pub mod platform;
+pub mod player;
+#[cfg(feature = "vulkan")]
+pub mod render_demo;
+pub mod replay;
+pub mod screens;
+pub mod sound;
+pub mod system;
+pub mod ui;
