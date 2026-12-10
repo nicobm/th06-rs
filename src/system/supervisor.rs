@@ -5,7 +5,7 @@
 //! `#[repr(C)]` with the original field order; Win32/DirectX/DirectInput and
 //! the not-yet-ported game objects are no-op shims from [`super::shims`].
 
-use std::ffi::{c_char, c_void, CStr};
+use std::ffi::{c_char, c_void};
 
 use crate::compat::{BOOL, D3DVIEWPORT8, D3DXMATRIX, DWORD, FALSE, HINSTANCE, HWND, TRUE};
 use crate::core::{
@@ -776,7 +776,7 @@ impl Supervisor {
     }
 
     /// `Supervisor::ReadMidiFile`, with the original inverted return value.
-    pub fn read_midi_file(&self, midi_file_idx: u32, path: *const c_char) -> BOOL {
+    pub fn read_midi_file(&self, midi_file_idx: u32, path: &str) -> BOOL {
         if MusicMode::from_raw(self.cfg.music_mode) == MusicMode::Midi {
             if !self.midi_output.is_null() {
                 // SAFETY: `midi_output` is owned by this supervisor.
@@ -799,7 +799,7 @@ impl Supervisor {
         TRUE
     }
 
-    pub fn setup_midi_playback(&self, _path: *const c_char) -> ZunResult {
+    pub fn setup_midi_playback(&self, _path: &str) -> ZunResult {
         match MusicMode::from_raw(self.cfg.music_mode) {
             MusicMode::Midi | MusicMode::Wav => ZunResult::ZunSuccess,
             MusicMode::Off => ZunResult::ZunError,
@@ -807,22 +807,13 @@ impl Supervisor {
     }
 
     /// `Supervisor::PlayAudio`; the original replaces the extension in-place.
-    pub fn play_audio(&self, path: *const c_char) -> ZunResult {
-        let path = if path.is_null() {
-            // SAFETY: caller guarantees a NUL-terminated string for non-null paths.
-            ""
-        } else {
-            // SAFETY: caller guarantees a NUL-terminated string at `path`.
-            unsafe { CStr::from_ptr(path) }.to_str().unwrap_or("")
-        };
+    pub fn play_audio(&self, path: &str) -> ZunResult {
         let (wav_path, pos_path) = shims::audio_paths(path);
         match MusicMode::from_raw(self.cfg.music_mode) {
             MusicMode::Midi => {
                 if !self.midi_output.is_null() {
-                    if let Some(c_path) = shims::to_c_string(path) {
-                        // SAFETY: `midi_output` is owned by this supervisor.
-                        unsafe { (*self.midi_output).load_and_play(c_path.as_ptr()) };
-                    }
+                    // SAFETY: `midi_output` is owned by this supervisor.
+                    unsafe { (*self.midi_output).load_and_play(path) };
                 }
                 ZunResult::ZunSuccess
             }

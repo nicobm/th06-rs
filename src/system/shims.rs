@@ -420,6 +420,11 @@ impl Default for D3dDeviceShim {
 impl D3dDeviceShim {
     /// TODO(port): `IDirect3DDevice8::ResourceManagerDiscardBytes`.
     pub fn resource_manager_discard_bytes(&mut self, _bytes: DWORD) {}
+    /// TODO(port): `IDirect3DDevice8::GetAvailableTextureMem`.
+    #[must_use]
+    pub fn get_available_texture_mem(&self) -> u32 {
+        0
+    }
     /// TODO(port): `IDirect3DDevice8::TestCooperativeLevel`.
     #[must_use]
     pub fn test_cooperative_level(&self) -> HRESULT {
@@ -896,13 +901,13 @@ pub struct MidiOutputShim {
 }
 
 impl MidiOutputShim {
-    pub fn read_file_data(&mut self, idx: u32, _path: *const c_char) {
+    pub fn read_file_data(&mut self, idx: u32, _path: &str) {
         self.last_file_idx = idx;
     }
     pub fn play_file(&mut self, idx: i32) {
         self.last_file_idx = idx as u32;
     }
-    pub fn load_and_play(&mut self, _path: *const c_char) {}
+    pub fn load_and_play(&mut self, _path: &str) {}
     pub fn stop_playback(&mut self) {}
     pub fn set_fade_out(&mut self, ms: f32) {
         self.fade_out_ms = ms;
@@ -1018,23 +1023,6 @@ impl Default for StageShim {
         }
     }
 }
-/// TODO(port): `EclManager` from `EclManager.hpp`.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default)]
-pub struct EclManagerShim {
-    pub loaded: BOOL,
-}
-
-impl EclManagerShim {
-    pub fn load(&mut self, _path: &str) -> ZunResult {
-        self.loaded = TRUE;
-        ZunResult::ZunSuccess
-    }
-    pub fn unload(&mut self) {
-        self.loaded = FALSE;
-    }
-}
-
 thread_local! {
     static ANM_MANAGER: std::cell::RefCell<AnmManagerShim> =
         std::cell::RefCell::new(AnmManagerShim::default());
@@ -1043,8 +1031,6 @@ thread_local! {
     static MIDI_OUTPUT: std::cell::RefCell<MidiOutputShim> =
         std::cell::RefCell::new(MidiOutputShim::default());
     static STAGE: std::cell::RefCell<StageShim> = std::cell::RefCell::new(StageShim::default());
-    static ECL_MANAGER: std::cell::RefCell<EclManagerShim> =
-        std::cell::RefCell::new(EclManagerShim::default());
 }
 
 // `LocalKey::with` cannot return a `RefMut`, so each accessor applies the
@@ -1062,8 +1048,10 @@ pub fn midi_output<R>(f: impl FnOnce(&mut MidiOutputShim) -> R) -> R {
 pub fn stage<R>(f: impl FnOnce(&mut StageShim) -> R) -> R {
     STAGE.with(|cell| f(&mut cell.borrow_mut()))
 }
-pub fn ecl_manager<R>(f: impl FnOnce(&mut EclManagerShim) -> R) -> R {
-    ECL_MANAGER.with(|cell| f(&mut cell.borrow_mut()))
+/// Delegates to the real `EclManager` in `src/combat/ecl_manager.rs` so the
+/// stage's enemy scripts and the enemy manager share one loaded ECL file.
+pub fn ecl_manager<R>(f: impl FnOnce(&mut crate::combat::ecl_manager::EclManager) -> R) -> R {
+    crate::combat::ecl_manager::ecl_manager(f)
 }
 
 // ---------------------------------------------------------------------------
@@ -1072,42 +1060,61 @@ pub fn ecl_manager<R>(f: impl FnOnce(&mut EclManagerShim) -> R) -> R {
 // ported (inert stand-ins, marked TODO(port)).
 // ---------------------------------------------------------------------------
 
-/// TODO(port): delegate to `MainMenu_RegisterChain` once `src/screens` is in `lib.rs`.
+/// Delegates to `MainMenu_RegisterChain` in `src/screens/main_menu.rs`.
 pub fn main_menu_register_chain(from_replay: BOOL) -> ZunResult {
     crate::screens::main_menu::main_menu_register_chain(from_replay)
 }
-/// TODO(port): delegate to `ResultScreen_RegisterChain` once `src/screens` is in `lib.rs`.
-pub fn result_screen_register_chain(_from_game: bool) -> ZunResult {
-    ZunResult::ZunSuccess
+/// Delegates to `ResultScreen_RegisterChain` in `src/screens/result_screen.rs`.
+pub fn result_screen_register_chain(from_game: bool) -> ZunResult {
+    crate::screens::result_screen::result_screen_register_chain(from_game as BOOL)
 }
-/// TODO(port): delegate to `Ending_RegisterChain` once `src/screens` is in `lib.rs`.
+/// Delegates to `Ending_RegisterChain` in `src/screens/ending.rs`.
 pub fn ending_register_chain() -> ZunResult {
-    ZunResult::ZunSuccess
+    crate::screens::ending::ending_register_chain()
 }
-/// TODO(port): delegate to `Stage_RegisterChain` once `src/screens` is in `lib.rs`.
-pub fn stage_register_chain(_stage: i32) -> ZunResult {
-    ZunResult::ZunSuccess
+/// Delegates to `Stage_RegisterChain` in `src/player/stage.rs`.
+pub fn stage_register_chain(stage: i32) -> ZunResult {
+    crate::player::stage::Stage_RegisterChain(stage as u32)
 }
-/// TODO(port): delegate to `Stage_CutChain` once `src/screens` is in `lib.rs`.
-pub fn stage_cut_chain() {}
-/// TODO(port): delegate to `Player_RegisterChain` once `src/player` is in `lib.rs`.
-pub fn player_register_chain(_unk: u8) -> ZunResult {
-    ZunResult::ZunSuccess
+/// Delegates to `Stage_CutChain` in `src/player/stage.rs`.
+pub fn stage_cut_chain() {
+    crate::player::stage::Stage_CutChain();
 }
-/// TODO(port): delegate to `Player_CutChain` once `src/player` is in `lib.rs`.
-pub fn player_cut_chain() {}
-/// TODO(port): delegate to `BulletManager_RegisterChain` once `src/combat` is in `lib.rs`.
-pub fn bullet_manager_register_chain(_anm_path: &str) -> ZunResult {
-    ZunResult::ZunSuccess
+/// Delegates to `Player_RegisterChain` in `src/player/player.rs`.
+pub fn player_register_chain(unk: u8) -> ZunResult {
+    crate::player::player::Player_RegisterChain(unk)
 }
-/// TODO(port): delegate to `BulletManager_CutChain` once `src/combat` is in `lib.rs`.
-pub fn bullet_manager_cut_chain() {}
-/// TODO(port): delegate to `EnemyManager_RegisterChain` once `src/combat` is in `lib.rs`.
-pub fn enemy_manager_register_chain(_anm1: &str, _anm2: &str) -> ZunResult {
-    ZunResult::ZunSuccess
+/// Delegates to `Player_CutChain` in `src/player/player.rs`.
+pub fn player_cut_chain() {
+    crate::player::player::Player_CutChain();
 }
-/// TODO(port): delegate to `EnemyManager_CutChain` once `src/combat` is in `lib.rs`.
-pub fn enemy_manager_cut_chain() {}
+/// Delegates to `BulletManager_RegisterChain` in `src/combat/bullet.rs`.
+///
+/// The C string must stay alive only for the duration of this call: the
+/// bullet manager stores the raw pointer but never dereferences it after
+/// registration (its `added_callback` runs synchronously here).
+pub fn bullet_manager_register_chain(anm_path: &str) -> ZunResult {
+    let path = to_c_string(anm_path).unwrap_or_default();
+    crate::combat::bullet::register_chain(path.as_ptr())
+}
+/// Delegates to `BulletManager_CutChain` in `src/combat/bullet.rs`.
+pub fn bullet_manager_cut_chain() {
+    crate::combat::bullet::cut_chain();
+}
+/// Delegates to `EnemyManager_RegisterChain` in `src/combat/enemy_manager.rs`.
+///
+/// The two paths are dereferenced only by the synchronous `added_callback`
+/// invoked from inside `register_chain`, so the `CString`s only need to live
+/// for the duration of this call.
+pub fn enemy_manager_register_chain(anm1: &str, anm2: &str) -> ZunResult {
+    let first = to_c_string(anm1).unwrap_or_default();
+    let second = to_c_string(anm2).unwrap_or_default();
+    crate::combat::enemy_manager::register_chain(first.as_ptr(), second.as_ptr())
+}
+/// Delegates to `EnemyManager_CutChain` in `src/combat/enemy_manager.rs`.
+pub fn enemy_manager_cut_chain() {
+    crate::combat::enemy_manager::cut_chain();
+}
 /// TODO(port): `TextHelper_CreateTextBuffer`.
 pub fn text_helper_create_text_buffer() {}
 /// TODO(port): `TextHelper_ReleaseTextBuffer`.

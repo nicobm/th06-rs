@@ -1040,7 +1040,7 @@ impl MainMenu {
                 options_vm,
                 OptionsCursor::Lifecount as i32,
                 i,
-                supervisor().cfg.life_count,
+                supervisor().cfg.life_count as i32,
             );
             options_vm += 1;
         }
@@ -1049,7 +1049,7 @@ impl MainMenu {
                 options_vm,
                 OptionsCursor::Bombcount as i32,
                 i,
-                supervisor().cfg.bomb_count,
+                supervisor().cfg.bomb_count as i32,
             );
             options_vm += 1;
         }
@@ -1076,7 +1076,7 @@ impl MainMenu {
                 MENU_VMS_SCREEN_MODE + 5 + i,
                 OptionsCursor::Musicmode as i32,
                 i as i32,
-                supervisor().cfg.music_mode,
+                supervisor().cfg.music_mode as i32,
             );
         }
         for i in 0..2 {
@@ -1120,8 +1120,8 @@ impl MainMenu {
                     sound_player().play_sound_id(SOUND_MOVE_CURSOR);
                     let sup = supervisor();
                     sup.stop_audio();
-                    if sup.cfg.music_mode <= MUSIC_MODE_OFF {
-                        sup.cfg.music_mode = MUSIC_MODE_MIDI + 1;
+                    if sup.cfg.music_mode as i32 <= MUSIC_MODE_OFF {
+                        sup.cfg.music_mode = (MUSIC_MODE_MIDI + 1) as u8;
                     }
                     sup.cfg.music_mode -= 1;
                     sup.setup_midi_playback("bgm/th06_01.mid");
@@ -1180,8 +1180,8 @@ impl MainMenu {
                     let sup = supervisor();
                     sup.stop_audio();
                     sup.cfg.music_mode += 1;
-                    if sup.cfg.music_mode >= MUSIC_MODE_MIDI + 1 {
-                        sup.cfg.music_mode = MUSIC_MODE_OFF;
+                    if sup.cfg.music_mode as i32 >= MUSIC_MODE_MIDI + 1 {
+                        sup.cfg.music_mode = MUSIC_MODE_OFF as u8;
                     }
                     sup.setup_midi_playback("bgm/th06_01.mid");
                     sup.play_audio("bgm/th06_01.mid");
@@ -1218,9 +1218,9 @@ impl MainMenu {
                 Some(OptionsCursor::Setdefault) => {
                     let sup = supervisor();
                     sup.stop_audio();
-                    sup.cfg.life_count = shims::DEFAULT_LIFE_COUNT;
-                    sup.cfg.bomb_count = shims::DEFAULT_BOMB_COUNT;
-                    sup.cfg.music_mode = shims::MUSIC_MODE_WAV;
+                    sup.cfg.life_count = shims::DEFAULT_LIFE_COUNT as u8;
+                    sup.cfg.bomb_count = shims::DEFAULT_BOMB_COUNT as u8;
+                    sup.cfg.music_mode = shims::MUSIC_MODE_WAV as u8;
                     sup.cfg.play_sounds = 1;
                     sup.cfg.default_difficulty = 1;
                     sup.cfg.windowed = 0;
@@ -1572,7 +1572,7 @@ fn difficulty_select_case(menu: &mut MainMenu) {
         set_all_interrupts(menu, 4);
         sound_player().play_sound_id(SOUND_MENU_CANCEL);
         if !extra {
-            supervisor().cfg.default_difficulty = menu.cursor;
+            supervisor().cfg.default_difficulty = menu.cursor as u8;
             menu.cursor = if game_manager().is_in_practice_mode == 0 {
                 TitleScreenCursor::Start as i32
             } else {
@@ -1605,7 +1605,7 @@ fn difficulty_select_case(menu: &mut MainMenu) {
                 };
         }
         let difficulty = game_manager().difficulty;
-        supervisor().cfg.default_difficulty = difficulty;
+        supervisor().cfg.default_difficulty = difficulty as u8;
         let mut vm_index = MENU_VMS_CHARACTER_SELECT;
         for i in 0..2 {
             if i as i32 != menu.cursor {
@@ -1681,7 +1681,7 @@ fn character_select_case(menu: &mut MainMenu) {
         menu.cursor = if extra {
             0
         } else {
-            supervisor().cfg.default_difficulty
+            supervisor().cfg.default_difficulty as i32
         };
         sound_player().play_sound_id(SOUND_MENU_CANCEL);
         return;
@@ -1926,7 +1926,7 @@ fn on_update(menu: &mut MainMenu) -> ChainCallbackResult {
                 menu.frames_active = 0;
                 if game_manager().difficulty < 4 {
                     set_all_interrupts(menu, 6);
-                    menu.cursor = supervisor().cfg.default_difficulty;
+                    menu.cursor = supervisor().cfg.default_difficulty as i32;
                 } else {
                     set_all_interrupts(menu, 18);
                     menu.cursor = 0;
@@ -2325,7 +2325,8 @@ fn added(menu: &mut MainMenu) -> ZunResult {
 }
 
 fn deleted(menu: &mut MainMenu) -> ZunResult {
-    supervisor().d3d_device.resource_manager_discard_bytes(0);
+    // SAFETY: `d3d_device` is owned by the supervisor and outlives this call.
+    unsafe { (*supervisor().d3d_device).resource_manager_discard_bytes(0) };
     let anm = anm_manager();
     for i in AnmFileIdx::AnmFileTitle01 as i32..=AnmFileIdx::AnmFileSelect01 as i32 {
         anm.unload_anm(i);
@@ -2374,7 +2375,8 @@ pub fn main_menu_register_chain(is_demo: BOOL) -> ZunResult {
     game_manager().is_in_game_menu = 0;
     crate::debug_print!(
         "VRAM = {}",
-        supervisor().d3d_device.get_available_texture_mem()
+        // SAFETY: `d3d_device` is owned by the supervisor and outlives this call.
+        unsafe { (*supervisor().d3d_device).get_available_texture_mem() }
     );
     menu.game_state = if is_demo != FALSE {
         MenuState::ReplayLoad as i32

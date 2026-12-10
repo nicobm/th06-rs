@@ -15,7 +15,7 @@ use crate::replay::file_format::{
     REPLAY_MAGIC, STAGE_COUNT,
 };
 use crate::replay::shims::*;
-use std::cell::{RefCell, UnsafeCell};
+use std::cell::UnsafeCell;
 use std::ffi::{c_char, CStr};
 use std::io::Write;
 
@@ -63,10 +63,14 @@ unsafe impl Sync for ManagerPtr {}
 
 static G_REPLAY_MANAGER: ManagerPtr = ManagerPtr(UnsafeCell::new(std::ptr::null_mut()));
 
-thread_local! {
-    pub static GAME_MANAGER: RefCell<GameManagerShim> = RefCell::new(GameManagerShim::default());
-    pub static SUPERVISOR: RefCell<SupervisorShim> = RefCell::new(SupervisorShim::default());
-    pub static GUI: RefCell<GuiShim> = RefCell::new(GuiShim::default());
+/// The real game manager; the replay manager records/plays back its state.
+fn game_manager() -> &'static mut crate::system::game_manager::GameManager {
+    crate::system::game_manager::game_manager()
+}
+/// The real supervisor; the replay manager reads its frame pacing for the
+/// slowdown estimate.
+fn supervisor() -> &'static mut crate::system::supervisor::Supervisor {
+    crate::system::supervisor::supervisor()
 }
 
 #[must_use]
@@ -187,7 +191,7 @@ extern "C" fn on_update_record(arg: *mut c_void) -> ChainCallbackResult {
     // SAFETY: the chain element's `arg` is the manager, see `register_chain`.
     unsafe {
         let mgr = &mut *(arg as *mut ReplayManager);
-        if GAME_MANAGER.with(|g| g.borrow().is_in_gameplay) == 0 {
+        if game_manager().is_in_gameplay == 0 {
             return ChainCallbackResult::Continue;
         }
         // `IS_PRESSED` is a bitmask expression in C++, not a boolean.
@@ -208,10 +212,10 @@ extern "C" fn on_update_playback_fast_forward(arg: *mut c_void) -> ChainCallback
     // SAFETY: see `on_update_record`.
     unsafe {
         let mgr = &mut *(arg as *mut ReplayManager);
-        if GAME_MANAGER.with(|g| g.borrow().is_in_gameplay) == 0 {
+        if game_manager().is_in_gameplay == 0 {
             return ChainCallbackResult::Continue;
         }
-        let gui = GUI.with(|g| *g.borrow());
+        let gui = crate::ui::gui::gui();
         if gui.is_msg_active() != 0 && gui.is_dialogue_skippable() != 0 && mgr.frame_num % 3 != 2 {
             return ChainCallbackResult::RestartFromFirstJob;
         }
@@ -223,7 +227,7 @@ extern "C" fn on_update_playback(arg: *mut c_void) -> ChainCallbackResult {
     // SAFETY: see `on_update_record`.
     unsafe {
         let mgr = &mut *(arg as *mut ReplayManager);
-        if GAME_MANAGER.with(|g| g.borrow().is_in_gameplay) == 0 {
+        if game_manager().is_in_gameplay == 0 {
             return ChainCallbackResult::Continue;
         }
         while !mgr.replay_inputs.is_null() && mgr.frame_num >= (*mgr.replay_inputs.add(1)).frame_num
@@ -265,7 +269,7 @@ extern "C" fn on_draw(_arg: *mut c_void) -> ChainCallbackResult {
 }
 
 fn stage_index_from_current() -> usize {
-    let stage = GAME_MANAGER.with(|g| g.borrow().current_stage);
+    let stage = game_manager().current_stage;
     stage_index(StageNumber::try_from(stage).unwrap_or(StageNumber::DummyStage))
 }
 
@@ -286,13 +290,13 @@ extern "C" fn added_callback_record(arg: *mut c_void) -> ZunResult {
                 b'R' as c_char,
                 b'P' as c_char,
             ]);
-            let (ch, shot) = GAME_MANAGER.with(|g| {
-                let g = g.borrow();
-                (g.character, g.shot_type)
-            });
+            let (ch, shot) = {
+                let g = game_manager();
+                (g.character as i32, g.shot_type as i32)
+            };
             data.shottype_id = shottype_id(ch, shot) as u8;
             data.version = crate::core::GAME_VERSION as u16;
-            data.difficulty = GAME_MANAGER.with(|g| g.borrow().difficulty) as u8;
+            data.difficulty = game_manager().difficulty as u8;
             data.name[0..4].copy_from_slice(&[
                 b'N' as c_char,
                 b'O' as c_char,
@@ -311,7 +315,7 @@ extern "C" fn added_callback_record(arg: *mut c_void) -> ZunResult {
             if old.is_null() {
                 return ZunResult::ZunError;
             }
-            (*old).score = GAME_MANAGER.with(|g| g.borrow().score);
+            (*old).score = game_manager().score as i32;
         }
         let stage = stage_index_from_current();
         if !(*mgr.replay_data).stage_replay_data[stage].is_null() {
@@ -322,15 +326,15 @@ extern "C" fn added_callback_record(arg: *mut c_void) -> ZunResult {
             return ZunResult::ZunError;
         }
         (*mgr.replay_data).stage_replay_data[stage] = buffer;
-        let mgr_state = GAME_MANAGER.with(|g| *g.borrow());
+        let mgr_state = game_manager();
         {
             let s = &mut *buffer;
             s.bombs_remaining = mgr_state.bombs_remaining;
             s.lives_remaining = mgr_state.lives_remaining;
-            s.power = mgr_state.current_power;
-            s.rank = mgr_state.rank;
-            s.point_items_collected = mgr_state.point_items_collected;
-            s.random_seed = mgr_state.random_seed;
+            s.power = mgr_state.current_power as u8;
+            s.rank = mgr_state.rank as u8;
+            s.point_items_collected = mgr_state.point_items_collected as i16;
+            s.random_seed = mgr_state.random_seed as i16;
             s.full_power_score_idx = mgr_state.full_power_score_idx;
             mgr.replay_inputs = s.replay_inputs.as_mut_ptr();
         }
@@ -378,25 +382,25 @@ extern "C" fn added_callback_playback(arg: *mut c_void) -> ZunResult {
         }
         let data = &*mgr.replay_data;
         let replay_data = &*data.stage_replay_data[stage];
-        GAME_MANAGER.with(|g| {
-            let mut g = g.borrow_mut();
-            g.character = data.shottype_id as i32 / 2;
-            g.shot_type = data.shottype_id as i32 % 2;
+        {
+            let g = game_manager();
+            g.character = (data.shottype_id as i32 / 2) as u8;
+            g.shot_type = (data.shottype_id as i32 % 2) as u8;
             g.difficulty = data.difficulty as i32;
-            g.point_items_collected = replay_data.point_items_collected;
-            g.random_seed = replay_data.random_seed;
-            g.rank = replay_data.rank;
+            g.point_items_collected = replay_data.point_items_collected as u16;
+            g.random_seed = replay_data.random_seed as u16;
+            g.rank = replay_data.rank as i32;
             g.lives_remaining = replay_data.lives_remaining;
             g.bombs_remaining = replay_data.bombs_remaining;
-            g.current_power = replay_data.power;
+            g.current_power = replay_data.power as u16;
             g.full_power_score_idx = replay_data.full_power_score_idx;
             if g.current_stage >= StageNumber::Stage2 as i32
                 && !data.stage_replay_data[stage.wrapping_sub(1)].is_null()
             {
-                g.score = (*data.stage_replay_data[stage - 1]).score;
+                g.score = (*data.stage_replay_data[stage - 1]).score as u32;
                 g.gui_score = g.score;
             }
-        });
+        }
         mgr.replay_inputs = replay_data.replay_inputs.as_ptr() as *mut ReplayInputData;
         crate::core::init_rng(replay_data.random_seed as u16);
     }
@@ -431,12 +435,11 @@ extern "C" fn deleted_callback(arg: *mut c_void) -> ZunResult {
 
 /// `ReplayManager_RegisterChain`
 pub fn register_chain(replay_mode: i32, replay_path: *const c_char) -> ZunResult {
-    let mut supervisor = SUPERVISOR.with(|s| *s.borrow());
-    if supervisor.framerate_multiplier < 0.99 && replay_mode == 0 {
+    let sup = supervisor();
+    if sup.framerate_multiplier < 0.99 && replay_mode == 0 {
         return ZunResult::ZunSuccess;
     }
-    supervisor.framerate_multiplier = 1.0;
-    SUPERVISOR.with(|s| *s.borrow_mut() = supervisor);
+    sup.framerate_multiplier = 1.0;
 
     if replay_manager().is_null() {
         let mgr = new_manager();
@@ -546,12 +549,11 @@ pub fn save_replay(replay_path: &str, replay_name: &str) {
                 stage_pos = stage_pos.wrapping_add(replay_stage_data_size(&*mgr, i) as u32);
             }
         }
-        let mgr_state = GAME_MANAGER.with(|g| *g.borrow());
-        copy.score = mgr_state.gui_score;
-        let supervisor = SUPERVISOR.with(|s| *s.borrow());
+        let mgr_state = game_manager();
+        copy.score = mgr_state.gui_score as i32;
+        let sup = supervisor();
         let mut slow_down =
-            (supervisor.effective_total_frame_time / supervisor.target_total_frame_time - 0.5)
-                * 2.0;
+            (sup.effective_total_frame_time / sup.target_total_frame_time - 0.5) * 2.0;
         slow_down = slow_down.clamp(0.0, 1.0);
         copy.slowdown_rate = (1.0 - slow_down) * 100.0;
         copy.slowdown_rate_2 = copy.slowdown_rate + 1.12;
@@ -559,7 +561,7 @@ pub fn save_replay(replay_path: &str, replay_name: &str) {
 
         let stage = stage_index_from_current();
         if !(*data).stage_replay_data[stage].is_null() {
-            (*(*data).stage_replay_data[stage]).score = mgr_state.score;
+            (*(*data).stage_replay_data[stage]).score = mgr_state.score as i32;
         }
         for (dst, src) in copy.name.iter_mut().zip(replay_name.as_bytes().iter()) {
             *dst = *src as c_char;

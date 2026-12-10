@@ -11,15 +11,13 @@ use std::ptr;
 use std::thread::LocalKey;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use crate::compat::{BOOL, D3DCOLOR, D3DVIEWPORT8, D3DXVECTOR3, FALSE, TRUE};
+use crate::compat::{BOOL, D3DCOLOR, D3DXVECTOR3, TRUE};
 use crate::core::{
     button, file_system, read_file_size, set_read_file_size, ControllerButton, ControllerMapping,
     FloatRect, ZunResult,
 };
 use crate::game::{AnmVm, AnmVmAnchor, ReplayData, ReplayStageData, DEFAULT_ANM_FONT_SIZE};
 use crate::replay::{validate_replay_data, ReplayFileHeader};
-
-use super::result_screen::{Catk, Clrd, Pscr};
 
 // ---------------------------------------------------------------------------
 // A single-threaded stand-in for a C++ process-wide global.
@@ -304,218 +302,15 @@ impl SoundPlayerShim {
     }
 }
 
-/// TODO(port): replace with `IDirect3DDevice8`.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default)]
-pub struct D3dDeviceShim;
-
-impl D3dDeviceShim {
-    /// TODO(port): real `ResourceManagerDiscardBytes`.
-    pub fn resource_manager_discard_bytes(&mut self, _bytes: u32) {}
-    /// TODO(port): real `GetAvailableTextureMem`.
-    #[must_use]
-    pub fn get_available_texture_mem(&self) -> u32 {
-        0
-    }
-    /// TODO(port): real `SetViewport`.
-    pub fn set_viewport(&mut self, _viewport: &D3DVIEWPORT8) {}
-}
-
-/// TODO(port): replace with `Config` from `Supervisor.hpp`.
-#[repr(C)]
-#[derive(Clone, Copy, Debug)]
-pub struct ConfigShim {
-    pub life_count: i32,
-    pub bomb_count: i32,
-    pub color_mode_16bit: u8,
-    pub music_mode: i32,
-    pub play_sounds: u8,
-    pub windowed: u8,
-    pub frameskip_config: u8,
-    pub default_difficulty: i32,
-    /// TODO(port): real `Config::controllerMapping`.
-    pub controller_mapping: ControllerMapping,
-}
-
-impl Default for ConfigShim {
-    fn default() -> Self {
-        Self {
-            life_count: DEFAULT_LIFE_COUNT,
-            bomb_count: DEFAULT_BOMB_COUNT,
-            color_mode_16bit: 0,
-            music_mode: MUSIC_MODE_WAV,
-            play_sounds: 1,
-            windowed: 0,
-            frameskip_config: 0,
-            default_difficulty: 1, // NORMAL
-            controller_mapping: ControllerMapping::default(),
-        }
-    }
-}
-
-/// TODO(port): replace with the real `Supervisor`.
-#[repr(C)]
-#[derive(Clone, Copy, Debug)]
-pub struct SupervisorShim {
-    pub cfg: ConfigShim,
-    pub d3d_device: D3dDeviceShim,
-    pub viewport: D3DVIEWPORT8,
-    pub cur_state: i32,
-    pub prev_state: i32,
-    pub startup_time_before_menu_music: u32,
-    pub framerate_multiplier: f32,
-    pub effective_total_frame_time: f32,
-    pub target_total_frame_time: f32,
-    pub is_in_ending: BOOL,
-    pub software_texturing: BOOL,
-    pub hardware_blending_disabled: BOOL,
-}
-
-impl Default for SupervisorShim {
-    fn default() -> Self {
-        Self {
-            cfg: ConfigShim::default(),
-            d3d_device: D3dDeviceShim,
-            viewport: D3DVIEWPORT8::default(),
-            cur_state: SUPERVISOR_STATE_INIT,
-            prev_state: SUPERVISOR_STATE_INIT,
-            startup_time_before_menu_music: 0,
-            framerate_multiplier: 1.0,
-            effective_total_frame_time: 16.666_666,
-            target_total_frame_time: 16.666_666,
-            is_in_ending: FALSE,
-            software_texturing: FALSE,
-            hardware_blending_disabled: FALSE,
-        }
-    }
-}
-
-impl SupervisorShim {
-    /// TODO(port): real `Supervisor::IsSoftwareTexturing`.
-    #[must_use]
-    pub fn is_software_texturing(&self) -> BOOL {
-        self.software_texturing
-    }
-    /// TODO(port): real `Supervisor::IsHardwareBlendingDisabled`.
-    #[must_use]
-    pub fn is_hardware_blending_disabled(&self) -> BOOL {
-        self.hardware_blending_disabled
-    }
-    /// TODO(port): real `Supervisor::PlayAudio`.
-    pub fn play_audio(&mut self, _path: &str) {}
-    /// TODO(port): real `Supervisor::SetupMidiPlayback`.
-    pub fn setup_midi_playback(&mut self, _path: &str) {}
-    /// TODO(port): real `Supervisor::StopAudio`.
-    pub fn stop_audio(&mut self) {}
-    /// TODO(port): real `Supervisor::FadeOutMusic`.
-    pub fn fade_out_music(&mut self, _frames: f32) {}
-    /// TODO(port): real `Supervisor::LoadPbg3`.
-    pub fn load_pbg3(&mut self, _index: i32, _path: &str) {}
-    /// TODO(port): real `Supervisor::ReleasePbg3`.
-    pub fn release_pbg3(&mut self, _index: i32) {}
-}
+// The `supervisor` / `game_manager` / `d3d_device` stand-ins have been removed:
+// `supervisor()` and `game_manager()` below now return the real singletons from
+// `crate::system`. The screen modules call them with the same field names.
 
 /// TODO(port): real `ScreenEffect_DrawRect`.
 pub fn screen_effect_draw_rect(_rect: &FloatRect, _color: D3DCOLOR) {}
 
 /// TODO(port): real `SCREEN_EFFECT_FADE_IN`.
 pub fn screen_effect_fade_in(_duration: i32, _color: D3DCOLOR) {}
-
-/// TODO(port): replace with the real `GameManager`.
-#[repr(C)]
-#[derive(Clone, Copy, Debug)]
-pub struct GameManagerShim {
-    pub gui_score: u32,
-    pub score: u32,
-    pub difficulty: i32,
-    pub graze_in_total: i32,
-    pub is_in_replay: BOOL,
-    pub deaths: i32,
-    pub bombs_used: i32,
-    pub spellcards_captured: i32,
-    pub catk: [Catk; CATK_COUNT],
-    pub clrd: [Clrd; 4],
-    pub pscr: [[[Pscr; PSCR_NUM_DIFFICULTIES]; PSCR_NUM_STAGES]; 4],
-    pub point_items_collected: u16,
-    pub continues_used: u8,
-    pub lives_remaining: i8,
-    pub bombs_remaining: i8,
-    pub character: u8,
-    pub shot_type: u8,
-    pub is_in_game_menu: u8,
-    pub is_game_completed: u8,
-    pub is_in_practice_mode: u8,
-    pub demo_mode: u8,
-    pub demo_frames: i32,
-    pub replay_path: [c_char; 256],
-    pub current_stage: i32,
-    pub menu_cursor_backup: u32,
-    pub gameplay_ticks: i32,
-}
-
-impl Default for GameManagerShim {
-    fn default() -> Self {
-        Self {
-            gui_score: 0,
-            score: 0,
-            difficulty: 1,
-            graze_in_total: 0,
-            is_in_replay: FALSE,
-            deaths: 0,
-            bombs_used: 0,
-            spellcards_captured: 0,
-            catk: std::array::from_fn(|_| Catk::default()),
-            clrd: std::array::from_fn(|_| Clrd::default()),
-            pscr: std::array::from_fn(|_| {
-                std::array::from_fn(|_| std::array::from_fn(|_| Pscr::default()))
-            }),
-            point_items_collected: 0,
-            continues_used: 0,
-            lives_remaining: 2,
-            bombs_remaining: 3,
-            character: 0,
-            shot_type: 0,
-            is_in_game_menu: 0,
-            is_game_completed: 0,
-            is_in_practice_mode: 0,
-            demo_mode: 0,
-            demo_frames: 0,
-            replay_path: [0; 256],
-            current_stage: 0,
-            menu_cursor_backup: 0,
-            gameplay_ticks: 0,
-        }
-    }
-}
-
-impl GameManagerShim {
-    /// `SHOTTYPE_ID(character, shottype)`
-    #[must_use]
-    pub const fn shottype_id(character: i32, shottype: i32) -> i32 {
-        character * 2 + shottype
-    }
-    /// `CURRENT_SHOTTYPE()`
-    #[must_use]
-    pub fn current_shottype(&self) -> i32 {
-        Self::shottype_id(self.character as i32, self.shot_type as i32)
-    }
-    /// Real `GameManager::HasExtraUnlocked`, kept as gameplay logic.
-    #[must_use]
-    pub fn has_extra_unlocked(&self, character: i32, shottype: i32) -> bool {
-        let clear = &self.clrd[Self::shottype_id(character, shottype) as usize];
-        let woc = clear.stages_cleared_without_continues;
-        woc[1] == ALL_CLEARED as u8 || woc[2] == ALL_CLEARED as u8 || woc[3] == ALL_CLEARED as u8
-    }
-    /// `strcpy(this->replayPath, path)`
-    pub fn set_replay_path(&mut self, path: &str) {
-        for (slot, byte) in self.replay_path.iter_mut().zip(path.as_bytes()) {
-            *slot = *byte as c_char;
-        }
-        if path.len() < self.replay_path.len() {
-            self.replay_path[path.len()] = 0;
-        }
-    }
-}
 
 /// TODO(port): replace with the real `AsciiManager`.
 #[repr(C)]
@@ -856,10 +651,6 @@ thread_local! {
     static ANM_MANAGER: Global<AnmManagerShim> = Global::new(AnmManagerShim::default());
     /// TODO(port): real `g_SoundPlayer`.
     static SOUND_PLAYER: Global<SoundPlayerShim> = Global::new(SoundPlayerShim::default());
-    /// TODO(port): real `g_Supervisor`.
-    static SUPERVISOR: Global<SupervisorShim> = Global::new(SupervisorShim::default());
-    /// TODO(port): real `g_GameManager`.
-    static GAME_MANAGER: Global<GameManagerShim> = Global::new(GameManagerShim::default());
     /// TODO(port): real `g_AsciiManager`.
     static ASCII_MANAGER: Global<AsciiManagerShim> = Global::new(AsciiManagerShim::default());
 }
@@ -872,13 +663,13 @@ pub fn anm_manager() -> &'static mut AnmManagerShim {
 pub fn sound_player() -> &'static mut SoundPlayerShim {
     global_mut(&SOUND_PLAYER)
 }
-/// TODO(port): real `g_Supervisor`.
-pub fn supervisor() -> &'static mut SupervisorShim {
-    global_mut(&SUPERVISOR)
+/// The real `g_Supervisor` from `crate::system::supervisor`.
+pub fn supervisor() -> &'static mut crate::system::supervisor::Supervisor {
+    crate::system::supervisor::supervisor()
 }
-/// TODO(port): real `g_GameManager`.
-pub fn game_manager() -> &'static mut GameManagerShim {
-    global_mut(&GAME_MANAGER)
+/// The real `g_GameManager` from `crate::system::game_manager`.
+pub fn game_manager() -> &'static mut crate::system::game_manager::GameManager {
+    crate::system::game_manager::game_manager()
 }
 /// TODO(port): real `g_AsciiManager`.
 pub fn ascii_manager() -> &'static mut AsciiManagerShim {
@@ -967,15 +758,17 @@ mod tests {
     }
 
     #[test]
-    fn shim_field_order() {
-        assert!(offset_of!(GameManagerShim, catk) < offset_of!(GameManagerShim, clrd));
-        assert!(offset_of!(GameManagerShim, clrd) < offset_of!(GameManagerShim, pscr));
-        assert!(offset_of!(SupervisorShim, cfg) < offset_of!(SupervisorShim, cur_state));
+    fn real_manager_field_order() {
+        use crate::system::game_manager::GameManager;
+        use crate::system::supervisor::Supervisor;
+        assert!(offset_of!(GameManager, catk) < offset_of!(GameManager, clrd));
+        assert!(offset_of!(GameManager, clrd) < offset_of!(GameManager, pscr));
+        assert!(offset_of!(Supervisor, cfg) < offset_of!(Supervisor, cur_state));
     }
 
     #[test]
     fn extra_unlock_logic() {
-        let mut gm = GameManagerShim::default();
+        let mut gm = crate::system::game_manager::GameManager::new();
         assert!(!gm.has_extra_unlocked(0, 0));
         for slot in gm.clrd[0].stages_cleared_without_continues.iter_mut() {
             *slot = ALL_CLEARED as u8;
@@ -986,7 +779,7 @@ mod tests {
 
     #[test]
     fn replay_path_copy() {
-        let mut gm = GameManagerShim::default();
+        let mut gm = crate::system::game_manager::GameManager::new();
         gm.set_replay_path("./replay/th6_01.rpy");
         assert_eq!(gm.replay_path[0], b'.' as c_char);
         assert_eq!(gm.replay_path[19], 0);

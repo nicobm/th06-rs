@@ -106,111 +106,11 @@ pub enum PowerLevels {
 const _: () = assert!((PowerLevels::MaxPower as i32) < PowerLevels::LevelUnreachable as i32);
 
 // ---------------------------------------------------------------------------
-// score.dat records (owned by ResultScreen in the original).
-// TODO(port): use the real `Catk`, `Clrd`, `Pscr` and `OpenScore` helpers when
-// `src/screens` is reachable from `src/lib.rs`.
+// score.dat records (owned by ResultScreen in the original). Re-exported here
+// so the game manager and the result screen share one canonical definition.
 // ---------------------------------------------------------------------------
 
-#[repr(C)]
-#[derive(Clone, Copy, Debug)]
-pub struct Th6k {
-    pub magic: u32,
-    pub length: u16,
-    pub unk_len: u16,
-    pub version: u8,
-    pub flag_9: u8,
-    pub alignment_padding: [u8; 2],
-}
-const _: () = assert!(std::mem::size_of::<Th6k>() == 0xc);
-
-#[repr(C)]
-#[derive(Clone, Copy, Debug)]
-pub struct Catk {
-    pub base: Th6k,
-    pub capture_score: i32,
-    pub idx: u16,
-    pub name_csum: u8,
-    pub recent_shot_types: [u8; 5],
-    pub name: [c_char; 34],
-    pub unreferenced: [u8; 2],
-    pub attempts: u16,
-    pub captures: u16,
-}
-const _: () = assert!(std::mem::size_of::<Catk>() == 0x40);
-
-#[repr(C)]
-#[derive(Clone, Copy, Debug)]
-pub struct Clrd {
-    pub base: Th6k,
-    pub stages_cleared_without_continues: [u8; 5],
-    pub stages_cleared: [u8; 5],
-    pub shottype_id: u8,
-    pub alignment_padding: [u8; 1],
-}
-const _: () = assert!(std::mem::size_of::<Clrd>() == 0x18);
-
-#[repr(C)]
-#[derive(Clone, Copy, Debug)]
-pub struct Pscr {
-    pub base: Th6k,
-    pub score: i32,
-    pub shottype_id: u8,
-    pub difficulty: u8,
-    pub stage: u8,
-    pub alignment_padding: [u8; 1],
-}
-const _: () = assert!(std::mem::size_of::<Pscr>() == 0x14);
-
-impl Th6k {
-    const fn zeroed() -> Self {
-        Self {
-            magic: 0,
-            length: 0,
-            unk_len: 0,
-            version: 0,
-            flag_9: 0,
-            alignment_padding: [0; 2],
-        }
-    }
-}
-impl Catk {
-    const fn zeroed() -> Self {
-        Self {
-            base: Th6k::zeroed(),
-            capture_score: 0,
-            idx: 0,
-            name_csum: 0,
-            recent_shot_types: [0; 5],
-            name: [0; 34],
-            unreferenced: [0; 2],
-            attempts: 0,
-            captures: 0,
-        }
-    }
-}
-impl Clrd {
-    const fn zeroed() -> Self {
-        Self {
-            base: Th6k::zeroed(),
-            stages_cleared_without_continues: [0; 5],
-            stages_cleared: [0; 5],
-            shottype_id: 0,
-            alignment_padding: [0; 1],
-        }
-    }
-}
-impl Pscr {
-    const fn zeroed() -> Self {
-        Self {
-            base: Th6k::zeroed(),
-            score: 0,
-            shottype_id: 0,
-            difficulty: 0,
-            stage: 0,
-            alignment_padding: [0; 1],
-        }
-    }
-}
+pub use crate::screens::result_screen::{Catk, Clrd, Pscr, Th6k};
 
 /// `struct DifficultyInfo` (three `u32`s).
 #[repr(C)]
@@ -358,9 +258,9 @@ impl GameManager {
             spellcards_captured: 0,
             is_time_stopped: 0,
             alignment_padding: [0; 3],
-            catk: [Catk::zeroed(); CATK_COUNT],
-            clrd: [Clrd::zeroed(); SHOTTYPE_COUNT],
-            pscr: [[[Pscr::zeroed(); PSCR_NUM_DIFFICULTIES]; PSCR_NUM_STAGES]; SHOTTYPE_COUNT],
+            catk: [Catk::new(); CATK_COUNT],
+            clrd: [Clrd::new(); SHOTTYPE_COUNT],
+            pscr: [[[Pscr::new(); PSCR_NUM_DIFFICULTIES]; PSCR_NUM_STAGES]; SHOTTYPE_COUNT],
             current_power: 0,
             unreferenced: [0; 2],
             point_items_collected_in_stage: 0,
@@ -408,12 +308,26 @@ impl GameManager {
     }
 
     #[must_use]
-    pub fn has_extra_unlocked(&self, character: i32, shottype: i32) -> BOOL {
+    pub fn has_extra_unlocked(&self, character: i32, shottype: i32) -> bool {
         let idx = crate::core::shottype_id(character, shottype) as usize;
         let cleared = &self.clrd[idx].stages_cleared_without_continues;
-        (cleared[Difficulty::Normal as usize] == ALL_CLEARED as u8
+        cleared[Difficulty::Normal as usize] == ALL_CLEARED as u8
             || cleared[Difficulty::Hard as usize] == ALL_CLEARED as u8
-            || cleared[Difficulty::Lunatic as usize] == ALL_CLEARED as u8) as BOOL
+            || cleared[Difficulty::Lunatic as usize] == ALL_CLEARED as u8
+    }
+    /// `CURRENT_SHOTTYPE()` — `SHOTTYPE_ID(character, shotType)`.
+    #[must_use]
+    pub const fn current_shottype(&self) -> i32 {
+        crate::core::shottype_id(self.character as i32, self.shot_type as i32)
+    }
+    /// `strcpy(this->replayPath, path)` (bounded here for safety).
+    pub fn set_replay_path(&mut self, path: &str) {
+        for (slot, byte) in self.replay_path.iter_mut().zip(path.as_bytes()) {
+            *slot = *byte as c_char;
+        }
+        if path.len() < self.replay_path.len() {
+            self.replay_path[path.len()] = 0;
+        }
     }
     #[must_use]
     pub const fn get_lives(&self) -> i32 {
@@ -871,7 +785,7 @@ pub extern "C" fn game_manager_added_callback(_arg: *mut c_void) -> ZunResult {
         return ZunResult::ZunError;
     }
     let ecl = ECL_FILES.get(stage).copied().unwrap_or("dummy");
-    if shims::ecl_manager(|manager| manager.load(ecl)).is_error() {
+    if shims::ecl_manager(|manager| manager.Load(ecl)).is_error() {
         log(shims::ERR_GAMEMANAGER_FAILED_TO_INITIALIZE_ECLMANAGER);
         return ZunResult::ZunError;
     }
@@ -891,10 +805,8 @@ pub extern "C" fn game_manager_added_callback(_arg: *mut c_void) -> ZunResult {
         shims::stage(|stage| {
             let song1 = stage.song_paths.get(1).copied().unwrap_or("");
             let song0 = stage.song_paths.get(0).copied().unwrap_or("");
-            if let (Some(a), Some(b)) = (shims::to_c_string(song1), shims::to_c_string(song0)) {
-                let _ = supervisor().read_midi_file(1, a.as_ptr());
-                let _ = supervisor().play_audio(b.as_ptr());
-            }
+            let _ = supervisor().read_midi_file(1, song1);
+            let _ = supervisor().play_audio(song0);
         });
     }
     mgr.is_in_retry_menu = 0;
@@ -942,7 +854,7 @@ pub extern "C" fn game_manager_deleted_callback(_arg: *mut c_void) -> ZunResult 
     shims::bullet_manager_cut_chain();
     shims::player_cut_chain();
     shims::enemy_manager_cut_chain();
-    shims::ecl_manager(|manager| manager.unload());
+    shims::ecl_manager(|manager| manager.Unload());
     shims::effect_manager_cut_chain();
     shims::gui_cut_chain();
     shims::save_replay("", "");
