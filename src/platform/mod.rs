@@ -869,6 +869,7 @@ fn fs_textured(input: VertexOutput) -> @location(0) vec4f {
 
     fn new(width: u32, height: u32, title: &str) -> Result<Self, String> {
         check_wayland_runtime_deps()?;
+        configure_wayland_csd_cjk_font(title);
         let owned_title = title.to_owned();
         let (tx, rx) = std::sync::mpsc::channel::<Result<Self, String>>();
 
@@ -1990,6 +1991,90 @@ pub fn draw_vertices_dump(vertices: &[u8], count: u32) {
     let Some(guard) = backend() else { return };
     if let Some(backend) = guard.as_ref() {
         backend.draw_legacy(0, Some((vertices, count)), true);
+    }
+}
+
+/// Pure-Rust Wayland CSD font selector for Japanese window titles.
+///
+/// Compositors without server-side decorations (such as GNOME / Mutter on
+/// Fedora Silverblue) draw window title bars via `winit`'s pure-Rust
+/// `sctk-adwaita` (`ab_glyph`), which queries `fc-match` for a single font
+/// without glyph fallback. When the default UI font (e.g. Adwaita Sans or
+/// Cantarell) lacks kanji glyphs, we verify a system CJK+Latin TrueType font
+/// using pure-Rust `ab_glyph` and point `FONTCONFIG_FILE` at a tiny temporary
+/// font directory containing only that font so `sctk-adwaita` renders both
+/// kanji and Latin characters cleanly.
+fn find_cjk_latin_ttf(sample_cjk: char) -> Option<std::path::PathBuf> {
+    use ab_glyph::{Font, FontRef, PxScale, ScaleFont};
+
+    const CANDIDATES: &[&str] = &[
+        "/usr/share/fonts/google-droid-sans-fonts/DroidSansFallbackFull.ttf",
+        "/usr/share/fonts/wqy-microhei-fonts/wqy-microhei.ttc",
+        "/usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf",
+        "/usr/share/fonts/droid/DroidSansFallbackFull.ttf",
+        "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc",
+        "/usr/share/fonts/wenquanyi/wqy-microhei/wqy-microhei.ttc",
+        "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
+        "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+    ];
+
+    let supports_both = |path: &std::path::Path| -> bool {
+        let Ok(bytes) = std::fs::read(path) else {
+            return false;
+        };
+        let Ok(font) = FontRef::try_from_slice(&bytes) else {
+            return false;
+        };
+        if font.glyph_id('A').0 == 0 || font.glyph_id(sample_cjk).0 == 0 {
+            return false;
+        }
+        let scaled = font.as_scaled(PxScale::from(16.0));
+        scaled.outline_glyph(scaled.scaled_glyph(sample_cjk)).is_some()
+    };
+
+    for &candidate in CANDIDATES {
+        let p = std::path::Path::new(candidate);
+        if p.is_file() && supports_both(p) {
+            return Some(p.to_path_buf());
+        }
+    }
+    None
+}
+
+fn configure_wayland_csd_cjk_font(title: &str) {
+    if std::env::var_os("FONTCONFIG_FILE").is_some() {
+        return;
+    }
+    let Some(sample_cjk) = title.chars().find(|c| !c.is_ascii() && !c.is_whitespace()) else {
+        return;
+    };
+    let Some(font_path) = find_cjk_latin_ttf(sample_cjk) else {
+        return;
+    };
+
+    let base = std::env::temp_dir().join(format!("th06-csd-font-{}", std::process::id()));
+    let font_dir = base.join("fonts");
+    if std::fs::create_dir_all(&font_dir).is_err() {
+        return;
+    }
+    let ext = font_path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("ttf");
+    let link_path = font_dir.join(format!("title.{ext}"));
+    let _ = std::fs::remove_file(&link_path);
+    #[cfg(unix)]
+    if std::os::unix::fs::symlink(&font_path, &link_path).is_err() {
+        return;
+    }
+
+    let conf_path = base.join("fonts.conf");
+    let conf = format!(
+        "<?xml version=\"1.0\"?>\n<fontconfig><dir>{}</dir></fontconfig>\n",
+        font_dir.display()
+    );
+    if std::fs::write(&conf_path, conf).is_ok() {
+        std::env::set_var("FONTCONFIG_FILE", &conf_path);
     }
 }
 
