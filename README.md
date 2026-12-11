@@ -1,6 +1,6 @@
 # th06-rs
 
-A **100% pure-Rust**, **100% offline** port of **Touhou 06 (`東方紅魔郷 ～ the Embodiment of Scarlet Devil`, version 1.02h)** based on the C++ decompilation by [GensokyoClub/th06](https://github.com/GensokyoClub/th06), modernized for native **64-bit Linux** with **Wayland** (`winit`), **Vulkan** (`wgpu`) and **OpenGL / Mesa Zink fallback**, an **800×600** window scaling the original 640×480 canvas, and a pure-Rust **`cpal` audio mixer** — with **no SDL, no X11, no C/C++ game code, and zero network access**.
+A **100% pure-Rust**, **100% offline** port of **Touhou 06 (`東方紅魔郷 ～ the Embodiment of Scarlet Devil`, version 1.02h)** based on the C++ decompilation by [GensokyoClub/th06](https://github.com/GensokyoClub/th06), modernized for native **64-bit Linux** with **Wayland** (`winit`), **Vulkan** (`wgpu`) and **OpenGL / Mesa Zink fallback**, an **800×600** window scaling the original 640×480 canvas, and a pure-Rust **`dlopen("libasound.so.2")` stereo audio mixer** — with **no SDL, no X11, no C/C++ game code, no `-devel` packages, and zero network access**.
 
 > **Important:** This repository contains **no game data or copyrighted assets**. You must legally own a copy of *Touhou Koumakyou ~ the Embodiment of Scarlet Devil* (v1.02h, original Japanese edition) by Team Shanghai Alice and supply your own game files.
 
@@ -39,14 +39,14 @@ Both Kanji (`紅魔郷IN.DAT`) and clean ASCII (`IN.DAT`) names are accepted aut
 
 ## System Dependencies (Linux)
 
-Cargo manages all Rust crates automatically. On Linux, `cpal` uses ALSA at build/link time, while `winit` and `wgpu` dynamically load Wayland and Vulkan/GL libraries at runtime:
+Cargo manages all Rust crates automatically, and **`th06-rs` requires zero C/C++ `-devel` packages (`alsa-lib-devel`, `libasound2-dev`, `pkg-config`, SDL, X11 headers)** to compile. Wayland (`libwayland-client.so`), Vulkan/OpenGL drivers, and ALSA audio (`libasound.so.2`) are all loaded dynamically at runtime via `dlopen`. On Fedora Workstation or inside a Silverblue `toolbox`, installing `cargo` (+ `gcc`/linker) is sufficient:
 
 | Distribution | Build-time Packages | Runtime & Optional Japanese Fonts |
 | :--- | :--- | :--- |
-| **Fedora / Workstation / Silverblue** | `cargo` `pkgconf-pkg-config` `alsa-lib-devel` `gcc` | `wayland-libs` `mesa-vulkan-drivers` `google-droid-sans-fonts` *(usually pre-installed)* |
-| **Debian / Ubuntu** | `cargo` `pkg-config` `libasound2-dev` `gcc` | `libwayland-client0` `mesa-vulkan-drivers` `fonts-droid-fallback` *(or `fonts-noto-cjk`)* |
-| **Arch Linux** | `rust` `pkgconf` `alsa-lib` `gcc` | `wayland` `vulkan-icd-loader` `noto-fonts-cjk` |
-| **Alpine Linux (`musl`)** | `rust` `cargo` `pkgconf` `alsa-lib-dev` `gcc` | `wayland-libs-client` `vulkan-loader` `mesa-vulkan-dri3` *(build dynamically; see below)* |
+| **Fedora / Workstation / Silverblue `toolbox`** | `cargo` `gcc` | `wayland-libs` `mesa-vulkan-drivers` `alsa-lib` `google-droid-sans-fonts` *(usually pre-installed)* |
+| **Debian / Ubuntu** | `cargo` `gcc` | `libwayland-client0` `mesa-vulkan-drivers` `libasound2t64` *(or `libasound2`)* `fonts-droid-fallback` |
+| **Arch Linux** | `rust` `gcc` | `wayland` `vulkan-icd-loader` `alsa-lib` `noto-fonts-cjk` |
+| **Alpine Linux (`musl`)** | `rust` `cargo` `gcc` `musl-dev` | `wayland-libs-client` `vulkan-loader` `mesa-vulkan-dri3` `alsa-lib` *(build dynamically; see below)* |
 
 > **Missing Japanese fonts?** Building **never fails** and the game **never crashes** if Japanese TrueType fonts (`DroidSansFallbackFull.ttf` / Noto CJK) are absent on a minimal system — `th06-rs` gracefully falls back to its built-in 5×7 ASCII bitmap font.
 
@@ -139,7 +139,7 @@ Both ergonomic **WASD + JKLI** and classic Touhou bindings are active simultaneo
   ```bash
   TH06_BACKEND=gl th06
   ```
-- **Audio**: Non-blocking pure-Rust `cpal` stereo mixer for WAV BGM tracks (with `.pos` loop points and fade-outs) and polyphonic sound effects (`TH06_NO_AUDIO=1` disables audio output).
+- **Audio**: Non-blocking pure-Rust runtime-ALSA (`dlopen("libasound.so.2")`) stereo mixer for WAV BGM tracks (with `.pos` loop points and fade-outs) and polyphonic sound effects (`TH06_NO_AUDIO=1` disables audio output).
 
 ---
 
@@ -157,7 +157,7 @@ th06-rs/
     ├── lib.rs             # Crate root exporting engine submodules
     ├── anm/               # Sprite animation scripts, texture atlas & text rendering
     ├── assets/            # Asset resolution & Kanji/ASCII archive discovery
-    ├── audio/             # DirectSound compat + pure-Rust cpal stereo mixer (`output.rs`)
+    ├── audio/             # DirectSound compat + runtime-ALSA (`libasound.so.2`) mixer (`output.rs`)
     ├── bin/               # `th06` CLI & game entrypoint
     ├── combat/            # Bullets, enemies, lasers, ECL VM
     ├── compat/            # Shift-JIS (CP932) decoder, D3D8/D3DX math & Win32 shims

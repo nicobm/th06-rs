@@ -334,14 +334,27 @@ fn load_system_fonts() -> &'static [Vec<u8>] {
                 "/usr/share/fonts/google-droid-sans-fonts/DroidSans.ttf",
                 "/usr/share/fonts/adwaita-sans-fonts/AdwaitaSans-Regular.ttf",
                 "/usr/share/fonts/abattis-cantarell-fonts/Cantarell-Regular.otf",
+                "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+                "/usr/share/fonts/TTF/DejaVuSans.ttf",
                 "/usr/share/fonts/adwaita-mono-fonts/AdwaitaMono-Regular.ttf",
             ];
             const CJK_CANDIDATES: &[&str] = &[
                 "/usr/share/fonts/google-droid-sans-fonts/DroidSansFallbackFull.ttf",
                 "/usr/share/fonts/google-droid-sans-fonts/DroidSansJapanese.ttf",
+                "/usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf",
+                "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+                "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
             ];
-            let mut loaded = Vec::with_capacity(2);
-            for candidates in [LATIN_CANDIDATES, CJK_CANDIDATES] {
+            const SYMBOL_CANDIDATES: &[&str] = &[
+                "/usr/share/fonts/gdouros-symbola/Symbola.ttf",
+                "/usr/share/fonts/dejavu-sans-fonts/DejaVuSans.ttf",
+                "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+                "/usr/share/fonts/TTF/DejaVuSans.ttf",
+                "/usr/share/fonts/google-noto/NotoSansSymbols-Regular.ttf",
+                "/usr/share/fonts/truetype/noto/NotoSansSymbols-Regular.ttf",
+            ];
+            let mut loaded = Vec::with_capacity(3);
+            for candidates in [LATIN_CANDIDATES, CJK_CANDIDATES, SYMBOL_CANDIDATES] {
                 for path in candidates {
                     if let Ok(bytes) = std::fs::read(path) {
                         loaded.push(bytes);
@@ -420,6 +433,7 @@ fn fallback_glyph_5x7(ch: char) -> [u8; 5] {
         '[' => [0x00, 0x7f, 0x41, 0x41, 0x00],
         ']' => [0x00, 0x41, 0x41, 0x7f, 0x00],
         '_' => [0x40, 0x40, 0x40, 0x40, 0x40],
+        '♪' => [0x30, 0x70, 0x3f, 0x02, 0x04],
         'a'..='z' => fallback_glyph_5x7((ch as u8 - b'a' + b'A') as char),
         _ => [0x7f, 0x41, 0x41, 0x41, 0x7f],
     }

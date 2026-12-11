@@ -1,49 +1,180 @@
-//! Real audio output via `cpal`. Pure Rust; on Linux it links ALSA
-//! dynamically (no compiler or build tools are needed).
+//! Real audio output via runtime `dlopen("libasound.so.2")`.
+//!
+//! 100% pure Rust with **zero** build-time ALSA `-devel` headers or `pkg-config`
+//! dependencies: `libasound.so.2` is loaded dynamically at runtime when
+//! available, matching `winit`'s `wayland-dlopen` design.
 //!
 //! Provides both the blocking `play_pcm_i16` / `play_asset_sfx` helpers used
-//! by `agent_tools/play_sfx.rs` and a real-time, non-blocking stereo mixer used
-//! by [`crate::sound::sound_player::SoundPlayer`] for BGM (`.wav` + `.pos` loop
+//! by `agent_tools/play_sfx.rs` and a real-time stereo mixer used by
+//! [`crate::sound::sound_player::SoundPlayer`] for BGM (`.wav` + `.pos` loop
 //! points and fade-out) and polyphonic SFX.
 
+use std::ffi::{c_char, c_int, c_long, c_uint, c_ulong, c_void, CString};
+use std::ptr;
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::Duration;
 
-use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-use cpal::{BufferSize, SampleFormat, StreamConfig};
+use libloading::Library;
 
 const MAX_SFX_SLOTS: usize = 32;
 const MAX_ACTIVE_SFX_VOICES: usize = 32;
+const MIXER_SAMPLE_RATE: u32 = 44_100;
+const CHUNK_FRAMES: usize = 512;
+
+// Exact constants from `<alsa/pcm.h>`.
+const SND_PCM_STREAM_PLAYBACK: c_int = 0;
+const SND_PCM_ACCESS_RW_INTERLEAVED: c_int = 3;
+const SND_PCM_FORMAT_S16_LE: c_int = 2;
+
+type SndPcmOpenFn = unsafe extern "C" fn(*mut *mut c_void, *const c_char, c_int, c_int) -> c_int;
+type SndPcmSetParamsFn =
+    unsafe extern "C" fn(*mut c_void, c_int, c_int, c_uint, c_uint, c_int, c_uint) -> c_int;
+type SndPcmWriteiFn = unsafe extern "C" fn(*mut c_void, *const c_void, c_ulong) -> c_long;
+type SndPcmRecoverFn = unsafe extern "C" fn(*mut c_void, c_int, c_int) -> c_int;
+type SndPcmDrainFn = unsafe extern "C" fn(*mut c_void) -> c_int;
+type SndPcmCloseFn = unsafe extern "C" fn(*mut c_void) -> c_int;
+
+struct AlsaLib {
+    _lib: Library,
+    open: SndPcmOpenFn,
+    set_params: SndPcmSetParamsFn,
+    writei: SndPcmWriteiFn,
+    recover: SndPcmRecoverFn,
+    drain: SndPcmDrainFn,
+    close: SndPcmCloseFn,
+}
+
+// SAFETY: loaded symbols live inside `_lib`, which is kept alive for the
+// lifetime of the process inside `ALSA_LIB`. All calls use thread-safe ALSA
+// handles owned by a single stream or guarded here.
+unsafe impl Send for AlsaLib {}
+unsafe impl Sync for AlsaLib {}
+
+impl AlsaLib {
+    fn load() -> Option<Self> {
+        // SAFETY: opening the standard Linux ALSA runtime shared library.
+        unsafe {
+            let lib = Library::new("libasound.so.2")
+                .or_else(|_| Library::new("libasound.so"))
+                .ok()?;
+            let open = *lib.get::<SndPcmOpenFn>(b"snd_pcm_open\0").ok()?;
+            let set_params = *lib.get::<SndPcmSetParamsFn>(b"snd_pcm_set_params\0").ok()?;
+            let writei = *lib.get::<SndPcmWriteiFn>(b"snd_pcm_writei\0").ok()?;
+            let recover = *lib.get::<SndPcmRecoverFn>(b"snd_pcm_recover\0").ok()?;
+            let drain = *lib.get::<SndPcmDrainFn>(b"snd_pcm_drain\0").ok()?;
+            let close = *lib.get::<SndPcmCloseFn>(b"snd_pcm_close\0").ok()?;
+            Some(Self {
+                _lib: lib,
+                open,
+                set_params,
+                writei,
+                recover,
+                drain,
+                close,
+            })
+        }
+    }
+}
+
+static ALSA_LIB: OnceLock<Option<AlsaLib>> = OnceLock::new();
+
+fn alsa() -> Option<&'static AlsaLib> {
+    ALSA_LIB.get_or_init(AlsaLib::load).as_ref()
+}
+
+struct AlsaPcm {
+    alsa: &'static AlsaLib,
+    handle: *mut c_void,
+}
+
+// SAFETY: an `AlsaPcm` owns its `snd_pcm_t*` handle exclusively and is only
+// driven from the thread that moves it.
+unsafe impl Send for AlsaPcm {}
+
+impl AlsaPcm {
+    fn open_default(sample_rate: u32, channels: u16, latency_us: u32) -> Result<Self, String> {
+        let alsa = alsa().ok_or_else(|| "libasound.so.2 not available".to_owned())?;
+        let name = CString::new("default").map_err(|e| e.to_string())?;
+        let mut handle: *mut c_void = ptr::null_mut();
+        // SAFETY: `handle` is an out-pointer and `name` is NUL-terminated.
+        let rc = unsafe { (alsa.open)(&mut handle, name.as_ptr(), SND_PCM_STREAM_PLAYBACK, 0) };
+        if rc < 0 || handle.is_null() {
+            return Err(format!("snd_pcm_open failed with error {rc}"));
+        }
+        // SAFETY: `handle` was just opened successfully.
+        let rc = unsafe {
+            (alsa.set_params)(
+                handle,
+                SND_PCM_FORMAT_S16_LE,
+                SND_PCM_ACCESS_RW_INTERLEAVED,
+                c_uint::from(channels),
+                sample_rate,
+                1,
+                latency_us,
+            )
+        };
+        if rc < 0 {
+            // SAFETY: close opened handle on configuration error.
+            unsafe { (alsa.close)(handle) };
+            return Err(format!("snd_pcm_set_params failed with error {rc}"));
+        }
+        Ok(Self { alsa, handle })
+    }
+
+    fn write_interleaved(&self, samples: &[i16], channels: usize) -> Result<(), c_int> {
+        if channels == 0 {
+            return Ok(());
+        }
+        let total_frames = samples.len() / channels;
+        let mut offset = 0usize;
+        while offset < total_frames {
+            let ptr = samples[offset * channels..].as_ptr().cast::<c_void>();
+            let remaining = (total_frames - offset) as c_ulong;
+            // SAFETY: `ptr` stays valid for `remaining * channels` samples.
+            let written = unsafe { (self.alsa.writei)(self.handle, ptr, remaining) };
+            if written > 0 {
+                offset += written as usize;
+            } else if written == 0 {
+                break;
+            } else {
+                // SAFETY: recover from underrun or suspend before retrying.
+                let rec = unsafe { (self.alsa.recover)(self.handle, written as c_int, 1) };
+                if rec < 0 {
+                    return Err(rec);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn drain(&self) {
+        // SAFETY: `self.handle` is live until `Drop`.
+        unsafe {
+            (self.alsa.drain)(self.handle);
+        }
+    }
+}
+
+impl Drop for AlsaPcm {
+    fn drop(&mut self) {
+        if !self.handle.is_null() {
+            // SAFETY: `self.handle` is owned exclusively by this struct.
+            unsafe {
+                (self.alsa.close)(self.handle);
+            }
+            self.handle = ptr::null_mut();
+        }
+    }
+}
 
 /// Plays interleaved 16-bit PCM and blocks until the buffer ends.
 pub fn play_pcm_i16(samples: &[i16], sample_rate: u32, channels: u16) -> Result<(), String> {
-    let device = cpal::default_host()
-        .default_output_device()
-        .ok_or_else(|| "no default output device".to_owned())?;
-    let config = StreamConfig {
-        channels,
-        sample_rate,
-        buffer_size: BufferSize::Default,
-    };
-    let seconds = samples.len() as f64 / (sample_rate as f64 * channels as f64);
-    let owned = samples.to_vec();
-    let mut cursor = owned.into_iter();
-    let stream = device
-        .build_output_stream(
-            config,
-            move |data: &mut [i16], _| {
-                for sample in data {
-                    *sample = cursor.next().unwrap_or(0);
-                }
-            },
-            |error| eprintln!("audio stream error: {error}"),
-            None,
-        )
-        .map_err(|error| format!("build output stream: {error}"))?;
-    stream
-        .play()
-        .map_err(|error| format!("start output stream: {error}"))?;
-    std::thread::sleep(Duration::from_secs_f64(seconds));
+    if samples.is_empty() || sample_rate == 0 || channels == 0 {
+        return Ok(());
+    }
+    let pcm = AlsaPcm::open_default(sample_rate, channels, 50_000)?;
+    pcm.write_interleaved(samples, usize::from(channels))
+        .map_err(|rc| format!("snd_pcm_writei failed with error {rc}"))?;
+    pcm.drain();
     Ok(())
 }
 
@@ -265,123 +396,47 @@ impl MixerState {
 
 struct AudioEngine {
     mixer: Arc<Mutex<MixerState>>,
-    _stream: Option<cpal::Stream>,
 }
 
-// SAFETY: `cpal::Stream` is kept alive inside `OnceLock`; all mutations happen
-// via `mixer: Arc<Mutex<MixerState>>`. On Linux/ALSA `Stream` is `!Send` on some
-// cpal versions, though in 0.18 it is `Send + Sync` — wrap defensively only if needed.
 static ENGINE: OnceLock<AudioEngine> = OnceLock::new();
 
-fn build_mixer_stream(mixer: Arc<Mutex<MixerState>>) -> Option<(u32, cpal::Stream)> {
+fn start_alsa_thread(mixer: Arc<Mutex<MixerState>>) {
     if cfg!(test) || std::env::var_os("TH06_NO_AUDIO").is_some() {
-        return None;
+        return;
     }
-    let device = cpal::default_host().default_output_device()?;
-    let supported = device.default_output_config().ok()?;
-    let channels = supported.channels();
-    let sample_rate = supported.sample_rate();
-    let sample_format = supported.sample_format();
-    let config = StreamConfig {
-        channels,
-        sample_rate,
-        buffer_size: BufferSize::Default,
+    let Ok(pcm) = AlsaPcm::open_default(MIXER_SAMPLE_RATE, 2, 40_000) else {
+        return;
     };
-    let ch = usize::from(channels.max(1));
-    let m_f32 = Arc::clone(&mixer);
-    let m_i16 = Arc::clone(&mixer);
-    let m_u16 = Arc::clone(&mixer);
-
-    let stream = match sample_format {
-        SampleFormat::F32 => device.build_output_stream(
-            config,
-            move |data: &mut [f32], _| {
-                if let Ok(mut guard) = m_f32.try_lock() {
-                    for frame in data.chunks_mut(ch) {
-                        let (l, r) = guard.mix_stereo_frame();
-                        frame[0] = l;
-                        if ch > 1 {
-                            frame[1] = r;
-                            for extra in &mut frame[2..] {
-                                *extra = 0.0;
-                            }
-                        }
-                    }
-                } else {
-                    data.fill(0.0);
-                }
-            },
-            |err| eprintln!("th06 audio error: {err}"),
-            None,
-        ),
-        SampleFormat::I16 => device.build_output_stream(
-            config,
-            move |data: &mut [i16], _| {
-                if let Ok(mut guard) = m_i16.try_lock() {
-                    for frame in data.chunks_mut(ch) {
+    let _ = std::thread::Builder::new()
+        .name("th06-audio".to_owned())
+        .spawn(move || {
+            let mut buf = [0i16; CHUNK_FRAMES * 2];
+            loop {
+                if let Ok(mut guard) = mixer.lock() {
+                    for frame in buf.chunks_exact_mut(2) {
                         let (l, r) = guard.mix_stereo_frame();
                         frame[0] = (l * 32767.0) as i16;
-                        if ch > 1 {
-                            frame[1] = (r * 32767.0) as i16;
-                            for extra in &mut frame[2..] {
-                                *extra = 0;
-                            }
-                        }
+                        frame[1] = (r * 32767.0) as i16;
                     }
                 } else {
-                    data.fill(0);
+                    buf.fill(0);
                 }
-            },
-            |err| eprintln!("th06 audio error: {err}"),
-            None,
-        ),
-        SampleFormat::U16 => device.build_output_stream(
-            config,
-            move |data: &mut [u16], _| {
-                if let Ok(mut guard) = m_u16.try_lock() {
-                    for frame in data.chunks_mut(ch) {
-                        let (l, r) = guard.mix_stereo_frame();
-                        frame[0] = ((l * 0.5 + 0.5) * 65535.0) as u16;
-                        if ch > 1 {
-                            frame[1] = ((r * 0.5 + 0.5) * 65535.0) as u16;
-                            for extra in &mut frame[2..] {
-                                *extra = 32768;
-                            }
-                        }
-                    }
-                } else {
-                    data.fill(32768);
+                if pcm.write_interleaved(&buf, 2).is_err() {
+                    break;
                 }
-            },
-            |err| eprintln!("th06 audio error: {err}"),
-            None,
-        ),
-        _ => return None,
-    }
-    .ok()?;
-    stream.play().ok()?;
-    Some((sample_rate, stream))
+            }
+        });
 }
 
 fn engine() -> &'static AudioEngine {
     ENGINE.get_or_init(|| {
-        let mixer = Arc::new(Mutex::new(MixerState::new(44100)));
-        let stream = if let Some((rate, s)) = build_mixer_stream(Arc::clone(&mixer)) {
-            if let Ok(mut guard) = mixer.lock() {
-                guard.output_rate = rate.max(8000);
-            }
-            Some(s)
-        } else {
-            None
-        };
-        AudioEngine {
-            mixer,
-            _stream: stream,
-        }
+        let mixer = Arc::new(Mutex::new(MixerState::new(MIXER_SAMPLE_RATE)));
+        start_alsa_thread(Arc::clone(&mixer));
+        AudioEngine { mixer }
     })
 }
 
-/// Starts the background non-blocking `cpal` mixer stream (idempotent).
+/// Starts the background non-blocking runtime-ALSA mixer thread (idempotent).
 pub fn init_mixer() {
     let _ = engine();
 }
@@ -511,4 +566,49 @@ pub fn play_asset_sfx(path: &str) -> Result<(), String> {
     let (rate, channels, samples) =
         parse_pcm_wav(&bytes).ok_or_else(|| format!("{path} is not 8/16-bit PCM"))?;
     play_pcm_i16(&samples, rate, channels)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn synthetic_pcm16_wav(samples: &[i16], rate: u32, channels: u16) -> Vec<u8> {
+        let data_len = (samples.len() * 2) as u32;
+        let riff_len = 36 + data_len;
+        let byte_rate = rate * u32::from(channels) * 2;
+        let block_align = channels * 2;
+        let mut out = Vec::with_capacity(44 + data_len as usize);
+        out.extend_from_slice(b"RIFF");
+        out.extend_from_slice(&riff_len.to_le_bytes());
+        out.extend_from_slice(b"WAVEfmt ");
+        out.extend_from_slice(&16u32.to_le_bytes());
+        out.extend_from_slice(&1u16.to_le_bytes());
+        out.extend_from_slice(&channels.to_le_bytes());
+        out.extend_from_slice(&rate.to_le_bytes());
+        out.extend_from_slice(&byte_rate.to_le_bytes());
+        out.extend_from_slice(&block_align.to_le_bytes());
+        out.extend_from_slice(&16u16.to_le_bytes());
+        out.extend_from_slice(b"data");
+        out.extend_from_slice(&data_len.to_le_bytes());
+        for s in samples {
+            out.extend_from_slice(&s.to_le_bytes());
+        }
+        out
+    }
+
+    #[test]
+    fn parses_pcm16_wav_and_mixes_stereo() {
+        let wav = synthetic_pcm16_wav(&[16_384, -16_384, 8_192, -8_192], 44_100, 2);
+        let clip = StereoClip::from_wav_bytes(&wav).unwrap();
+        assert_eq!(clip.sample_rate, 44_100);
+        assert_eq!(clip.frames, 2);
+
+        let mut mixer = MixerState::new(44_100);
+        mixer.bgm.clip = Some(clip);
+        mixer.bgm.playing = true;
+        mixer.bgm.loop_end = 2;
+        let (l, r) = mixer.mix_stereo_frame();
+        assert!((l - 0.5).abs() < 0.01);
+        assert!((r + 0.5).abs() < 0.01);
+    }
 }

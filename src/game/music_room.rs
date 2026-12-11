@@ -230,7 +230,7 @@ pub fn music_room_on_update(music_room: &mut MusicRoom) -> ChainCallbackResult {
     let old_input_setting = music_room.enable_input;
     loop {
         if music_room.enable_input == FALSE {
-            if check_input_enable(music_room) != ZunResult::ZunSuccess {
+            if check_input_enable(music_room) == ZunResult::ZunSuccess {
                 break;
             }
             continue;
@@ -484,6 +484,10 @@ pub fn music_room_added_callback(music_room: &mut MusicRoom) -> ZunResult {
     }
 
     // Two sprites are used for each line, with a split at the 32nd byte.
+    for (i, vm) in music_room.description_sprites.iter_mut().enumerate() {
+        let sprite = ANM_OFFSET_MUSIC02 + i as i32;
+        anm_manager(|m| m.set_new_sprite(vm, sprite));
+    }
     // SAFETY: the descriptor array has at least one entry when
     // `selectedSongIndex` is 0 (its initial value); otherwise skip the refresh.
     unsafe {
@@ -644,6 +648,30 @@ mod tests {
         assert_eq!(room.enable_input, FALSE);
         room.wait_frames_count = 8;
         let _ = check_input_enable(&mut room);
+        assert_eq!(room.enable_input, TRUE);
+    }
+
+    #[test]
+    fn music_room_on_update_makes_progress_without_hanging() {
+        let mut room = MusicRoom::default();
+        assert_eq!(
+            music_room_on_update(&mut room),
+            ChainCallbackResult::Continue
+        );
+        assert_eq!(room.enable_input, FALSE);
+        assert_eq!(room.wait_frames_count, 1);
+
+        for _ in 0..7 {
+            assert_eq!(
+                music_room_on_update(&mut room),
+                ChainCallbackResult::Continue
+            );
+        }
+        assert_eq!(room.wait_frames_count, 8);
+        assert_eq!(
+            music_room_on_update(&mut room),
+            ChainCallbackResult::Continue
+        );
         assert_eq!(room.enable_input, TRUE);
     }
 

@@ -1550,7 +1550,7 @@ impl AnmManager {
             });
         }
         #[cfg(feature = "vulkan")]
-        self.emit_2d_quad(vm);
+        self.emit_2d_quad(vm, round_vertices != FALSE);
         ZunResult::ZunSuccess
     }
 
@@ -1608,7 +1608,7 @@ impl AnmManager {
     }
 
     #[cfg(feature = "vulkan")]
-    fn emit_2d_quad(&self, vm: &AnmVm) {
+    fn emit_2d_quad(&self, vm: &AnmVm, add_half_pixel: bool) {
         let texture_id = if vm.sprite.is_null() {
             NO_TEXTURE
         } else {
@@ -1630,6 +1630,7 @@ impl AnmManager {
             && signed(self.current_z_write_disable) == AnmZWriteState::AnmZWriteStateOn as i32;
         let z_test = !depth_disabled && crate::platform::current_z_test();
         let viewport = crate::platform::current_viewport();
+        let half_px = if add_half_pixel { 0.5 } else { 0.0 };
 
         let vertices = draw_state(|state| {
             let mut out = [crate::platform::GpuVertex::default(); 4];
@@ -1639,8 +1640,8 @@ impl AnmManager {
             {
                 *dst = crate::platform::GpuVertex {
                     clip_pos: [
-                        src.position.x / 320.0 - 1.0,
-                        1.0 - src.position.y / 240.0,
+                        (src.position.x + half_px) / 320.0 - 1.0,
+                        1.0 - (src.position.y + half_px) / 240.0,
                         src.position.z.clamp(0.0, 1.0),
                         1.0,
                     ],

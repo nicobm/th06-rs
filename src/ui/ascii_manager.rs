@@ -351,6 +351,14 @@ impl StageMenu {
             let mut background = self.background;
             background.base.flags.set_z_write_disable(true);
             anm.draw_2d(&mut background);
+        } else if self.cur_state != UpdateGameMenuState::PauseOpening as u32 {
+            let rect = crate::core::FloatRect {
+                left: shims::GAME_REGION_POS_X,
+                top: shims::GAME_REGION_POS_Y,
+                right: shims::GAME_REGION_POS_X + shims::GAME_REGION_WIDTH,
+                bottom: shims::GAME_REGION_POS_Y + shims::GAME_REGION_HEIGHT,
+            };
+            crate::game::screen_effect::screen_effect_draw_rect(&rect, 0x8000_0000);
         }
         for vm in &mut self.vms {
             if vm.is_visible() != FALSE {
@@ -533,6 +541,14 @@ impl StageMenu {
             && (self.cur_state != RetryGameMenuState::Opening as u32 || self.state_timer > 2)
         {
             anm.draw_2d(&mut self.background);
+        } else if self.cur_state != RetryGameMenuState::Opening as u32 || self.state_timer > 2 {
+            let rect = crate::core::FloatRect {
+                left: shims::GAME_REGION_POS_X,
+                top: shims::GAME_REGION_POS_Y,
+                right: shims::GAME_REGION_POS_X + shims::GAME_REGION_WIDTH,
+                bottom: shims::GAME_REGION_POS_Y + shims::GAME_REGION_HEIGHT,
+            };
+            crate::game::screen_effect::screen_effect_draw_rect(&rect, 0x8000_0000);
         }
         if self.cur_state == RetryGameMenuState::CursorYes as u32
             || self.cur_state == RetryGameMenuState::CursorNo as u32

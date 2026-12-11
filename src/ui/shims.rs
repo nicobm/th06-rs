@@ -627,17 +627,18 @@ impl SupervisorShim {
         self.is_not_loading_next_stage != FALSE
     }
 
-    /// TODO(port): choose the real music backend.
     #[must_use]
-    pub fn play_midi_file(&mut self, _music_idx: i32) -> bool {
-        false
+    pub fn play_midi_file(&mut self, music_idx: i32) -> bool {
+        crate::system::supervisor::supervisor().play_midi_file(music_idx) != FALSE
     }
 
-    /// TODO(port): play the audio file.
-    pub fn play_audio(&mut self, _path: &str) {}
+    pub fn play_audio(&mut self, path: &str) {
+        let _ = crate::system::supervisor::supervisor().play_audio(path);
+    }
 
-    /// TODO(port): fade out the music.
-    pub fn fade_out_music(&mut self, _seconds: f32) {}
+    pub fn fade_out_music(&mut self, seconds: f32) {
+        let _ = crate::system::supervisor::supervisor().fade_out_music(seconds);
+    }
 
     #[must_use]
     pub const fn is_color_compositing_disabled(&self) -> bool {

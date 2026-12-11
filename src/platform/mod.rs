@@ -311,7 +311,8 @@ impl ApplicationHandler for WaylandHandler {
 
 struct CachedTexture {
     generation: u64,
-    bind_group: wgpu::BindGroup,
+    bind_group_repeat: wgpu::BindGroup,
+    bind_group_clamp: wgpu::BindGroup,
 }
 
 struct RenderFrameState {
@@ -351,6 +352,7 @@ struct Batch {
     texture: TextureKey,
     pipeline: PipelineKey,
     is_3d: bool,
+    clamp_uv: bool,
     viewport: [f32; 6],
     first_vertex: u32,
     vertex_count: u32,
@@ -367,7 +369,8 @@ struct VulkanBackend {
     legacy_pipeline: wgpu::RenderPipeline,
     legacy_textured_pipeline: wgpu::RenderPipeline,
     bind_group_layout: wgpu::BindGroupLayout,
-    sampler: wgpu::Sampler,
+    sampler_repeat: wgpu::Sampler,
+    sampler_clamp: wgpu::Sampler,
     textures: HashMap<TextureKey, CachedTexture>,
     input: Arc<InputState>,
     width: u32,
@@ -769,9 +772,17 @@ fn fs_textured(input: VertexOutput) -> @location(0) vec4f {
                         true,
                     );
 
-                    let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+                    let sampler_repeat = device.create_sampler(&wgpu::SamplerDescriptor {
                         address_mode_u: wgpu::AddressMode::Repeat,
                         address_mode_v: wgpu::AddressMode::Repeat,
+                        address_mode_w: wgpu::AddressMode::ClampToEdge,
+                        mag_filter: wgpu::FilterMode::Linear,
+                        min_filter: wgpu::FilterMode::Linear,
+                        ..Default::default()
+                    });
+                    let sampler_clamp = device.create_sampler(&wgpu::SamplerDescriptor {
+                        address_mode_u: wgpu::AddressMode::ClampToEdge,
+                        address_mode_v: wgpu::AddressMode::ClampToEdge,
                         address_mode_w: wgpu::AddressMode::ClampToEdge,
                         mag_filter: wgpu::FilterMode::Linear,
                         min_filter: wgpu::FilterMode::Linear,
@@ -791,7 +802,8 @@ fn fs_textured(input: VertexOutput) -> @location(0) vec4f {
                         legacy_pipeline,
                         legacy_textured_pipeline,
                         bind_group_layout,
-                        sampler,
+                        sampler_repeat,
+                        sampler_clamp,
                         textures: HashMap::new(),
                         input: Arc::new(InputState::new()),
                         width,
@@ -917,25 +929,30 @@ fn fs_textured(input: VertexOutput) -> @location(0) vec4f {
             },
         );
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-        let bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: None,
-            layout: &self.bind_group_layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: wgpu::BindingResource::TextureView(&view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::Sampler(&self.sampler),
-                },
-            ],
-        });
+        let make_bind_group = |sampler: &wgpu::Sampler| {
+            self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: None,
+                layout: &self.bind_group_layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: wgpu::BindingResource::TextureView(&view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::Sampler(sampler),
+                    },
+                ],
+            })
+        };
+        let bind_group_repeat = make_bind_group(&self.sampler_repeat);
+        let bind_group_clamp = make_bind_group(&self.sampler_clamp);
         self.textures.insert(
             key,
             CachedTexture {
                 generation,
-                bind_group,
+                bind_group_repeat,
+                bind_group_clamp,
             },
         );
     }
@@ -1067,7 +1084,12 @@ fn fs_textured(input: VertexOutput) -> @location(0) vec4f {
                     }
                 }
                 if let Some(tex) = self.textures.get(&batch.texture) {
-                    pass.set_bind_group(0, &tex.bind_group, &[]);
+                    let bg = if batch.clamp_uv {
+                        &tex.bind_group_clamp
+                    } else {
+                        &tex.bind_group_repeat
+                    };
+                    pass.set_bind_group(0, bg, &[]);
                 }
                 let [vx, vy, vw, vh, min_z, max_z] = batch.viewport;
                 let sc_x = ((vx * sx).round() as i64).clamp(0, self.width as i64) as u32;
@@ -1140,11 +1162,19 @@ fn fs_textured(input: VertexOutput) -> @location(0) vec4f {
             let first = all_vertices.len() as u32;
             let v = &quad.vertices;
             all_vertices.extend_from_slice(&[v[0], v[1], v[2], v[2], v[1], v[3]]);
+            let clamp_uv = !quad.is_3d
+                && quad.vertices.iter().all(|vert| {
+                    vert.uv[0] >= -0.001
+                        && vert.uv[0] <= 1.001
+                        && vert.uv[1] >= -0.001
+                        && vert.uv[1] <= 1.001
+                });
 
             let can_merge = batches.last().is_some_and(|b| {
                 b.texture == tex_key
                     && b.pipeline == quad.pipeline
                     && b.is_3d == quad.is_3d
+                    && b.clamp_uv == clamp_uv
                     && b.viewport == quad.viewport
             });
             if can_merge {
@@ -1156,6 +1186,7 @@ fn fs_textured(input: VertexOutput) -> @location(0) vec4f {
                     texture: tex_key,
                     pipeline: quad.pipeline,
                     is_3d: quad.is_3d,
+                    clamp_uv,
                     viewport: quad.viewport,
                     first_vertex: first,
                     vertex_count: 6,
@@ -1293,7 +1324,7 @@ fn fs_textured(input: VertexOutput) -> @location(0) vec4f {
                 },
                 wgpu::BindGroupEntry {
                     binding: 1,
-                    resource: wgpu::BindingResource::Sampler(&self.sampler),
+                    resource: wgpu::BindingResource::Sampler(&self.sampler_clamp),
                 },
             ],
         });

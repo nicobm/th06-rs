@@ -577,7 +577,7 @@ pub fn game_window_init_d3d_rendering() -> i32 {
     present_params.EnableAutoDepthStencil = TRUE;
     present_params.AutoDepthStencilFormat = shims::D3DFMT_D16;
     present_params.Flags = shims::D3DPRESENTFLAG_LOCKABLE_BACKBUFFER;
-    s.lockable_backbuffer = TRUE as u8;
+    s.lockable_backbuffer = FALSE as u8;
     s.present_parameters = present_params;
 
     'device: loop {
