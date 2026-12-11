@@ -9,85 +9,87 @@
 
 #![allow(non_snake_case)]
 
-use std::cell::RefCell;
+use std::cell::UnsafeCell;
 
 use crate::compat::{BOOL, D3DCOLOR, D3DXVECTOR3, FALSE, TRUE};
 use crate::core::{Float2, ZunResult, ZunTimer};
 use crate::game::AnmVm;
 
 // ---------------------------------------------------------------------------
-// Animation manager
+// Animation manager (delegated to `crate::anm::anm_manager`)
 // ---------------------------------------------------------------------------
 
-/// TODO(port): replace with the real `AnmManager` from `AnmManager.hpp`.
-/// No method touches the renderer or the sprite table; `sprite` pointers on
-/// `AnmVm` therefore stay null in this build.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
 pub struct AnmManager {
-    /// TODO(port): real fields.
     pub unused: u8,
 }
 
 impl AnmManager {
-    /// TODO(port): real `AnmManager::SetScript`.
     pub fn SetScript(&mut self, vm: &mut AnmVm, script: i32) {
-        vm.script_id = script as i16;
+        crate::anm::anm_manager(|m| m.set_script(vm, script));
     }
 
-    /// TODO(port): real `AnmManager::SetNewScript`.
     pub fn SetNewScript(&mut self, vm: &mut AnmVm, script: i32) {
-        vm.script_id = script as i16;
+        crate::anm::anm_manager(|m| m.set_new_script(vm, script));
     }
 
-    /// TODO(port): real `AnmManager::SetSprite`.
     pub fn SetSprite(&mut self, vm: &mut AnmVm, sprite: i32) {
-        vm.sprite_id = sprite as i16;
+        crate::anm::anm_manager(|m| {
+            let _ = m.set_sprite(vm, sprite);
+        });
     }
 
-    /// TODO(port): real `AnmManager::SetNewSprite`.
     pub fn SetNewSprite(&mut self, vm: &mut AnmVm, sprite: i32) {
-        vm.sprite_id = sprite as i16;
+        crate::anm::anm_manager(|m| m.set_new_sprite(vm, sprite));
     }
 
-    /// TODO(port): real `AnmManager::RunAnm`; the real manager returns a
-    /// finished status once the script ends. Returning `0` keeps scripts
-    /// "running" forever, which is the same behaviour as the game shim.
     #[must_use]
-    pub fn RunAnm(&mut self, _vm: &mut AnmVm) -> i32 {
-        SCRIPT_RUNNING
+    pub fn RunAnm(&mut self, vm: &mut AnmVm) -> i32 {
+        crate::anm::anm_manager(|m| m.run_anm(vm))
     }
 
-    /// TODO(port): real `AnmManager::Draw3D`.
-    pub fn Draw3D(&mut self, _vm: &AnmVm) {}
-
-    /// TODO(port): real `AnmManager::Draw2D`.
-    pub fn Draw2D(&mut self, _vm: &AnmVm) {}
-
-    /// TODO(port): real `AnmManager::Draw3DRotated`.
-    pub fn Draw3DRotated(&mut self, _vm: &AnmVm) {}
-
-    /// TODO(port): real `AnmManager::Draw2DRotated`.
-    pub fn Draw2DRotated(&mut self, _vm: &AnmVm) {}
-
-    /// TODO(port): real `AnmManager::LoadAnm`.
-    pub fn LoadAnm(&mut self, _file: i32, _path: &str, _offset: i32) -> ZunResult {
-        ZunResult::ZunSuccess
+    pub fn Draw3D(&mut self, vm: &AnmVm) {
+        crate::anm::anm_manager(|m| {
+            let _ = m.draw_3d(vm);
+        });
     }
 
-    /// TODO(port): real `AnmManager::UnloadAnm`.
-    pub fn UnloadAnm(&mut self, _file: i32) {}
+    pub fn Draw2D(&mut self, vm: &AnmVm) {
+        crate::anm::anm_manager(|m| {
+            let _ = m.draw_2d(vm);
+        });
+    }
+
+    pub fn Draw3DRotated(&mut self, vm: &AnmVm) {
+        crate::anm::anm_manager(|m| {
+            let _ = m.draw_3d_rotated(vm);
+        });
+    }
+
+    pub fn Draw2DRotated(&mut self, vm: &AnmVm) {
+        crate::anm::anm_manager(|m| {
+            let _ = m.draw_2d_rotated(vm);
+        });
+    }
+
+    pub fn LoadAnm(&mut self, file: i32, path: &str, offset: i32) -> ZunResult {
+        crate::anm::anm_manager(|m| m.load_anm(file, path, offset))
+    }
+
+    pub fn UnloadAnm(&mut self, file: i32) {
+        crate::anm::anm_manager(|m| m.unload_anm(file));
+    }
 }
 
 /// The only `RunAnm` status the ported managers distinguish.
 pub const SCRIPT_RUNNING: i32 = 0;
 
 // ---------------------------------------------------------------------------
-// Player
+// Player (unified with real `crate::player::player::Player`)
 // ---------------------------------------------------------------------------
 
-/// TODO(port): replace with the real `BombCallback` typedef.
-pub type BombCallback = Option<extern "C" fn(*mut Player)>;
+pub use crate::player::player::{BombCallback, BombInfo, Player, PlayerRect};
 
 pub const MAX_BOMB_PROJECTILES: usize = 8;
 pub const VMS_PER_BOMB_PROJECTILE: usize = 4;
@@ -97,128 +99,6 @@ pub const MARISA_A_BOMB_PROJECTILES: usize = 8;
 pub const MARISA_B_BOMB_PROJECTILES: usize = 4;
 pub const MAX_DAMAGE_REGION_COUNT: usize = 32;
 pub const MAX_CANCEL_REGION_COUNT: usize = 16;
-
-/// TODO(port): replace with the real `PlayerRect` from `Player.hpp`.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct PlayerRect {
-    pub pos: Float2,
-    pub size: Float2,
-}
-
-/// TODO(port): replace with the real `BombInfo` from `Player.hpp`.
-#[repr(C)]
-#[derive(Clone, Copy, Debug)]
-pub struct BombInfo {
-    pub is_active: BOOL,
-    pub duration: i32,
-    pub timer: ZunTimer,
-    pub calc: BombCallback,
-    pub draw: BombCallback,
-    pub projectile_state: [i32; MAX_BOMB_PROJECTILES],
-    pub projectile_custom: [f32; MAX_BOMB_PROJECTILES],
-    pub projectile_position: [D3DXVECTOR3; MAX_BOMB_PROJECTILES],
-    pub projectile_velocity: [D3DXVECTOR3; MAX_BOMB_PROJECTILES],
-    pub vms: [AnmVm; MAX_BOMB_PROJECTILES * VMS_PER_BOMB_PROJECTILE],
-}
-
-impl Default for BombInfo {
-    fn default() -> Self {
-        // SAFETY: every field is a POD scalar, a repr(C) struct/array, or an
-        // optional function pointer whose zero bit pattern is `None`.
-        unsafe { std::mem::zeroed() }
-    }
-}
-
-/// TODO(port): the parts of `Player` (`Player.hpp`) that the ported combat
-/// modules read and write. Field order follows the original struct where the
-/// field exists there; the damage/cancel region arrays are kept in full.
-#[repr(C)]
-#[derive(Clone, Copy, Debug)]
-pub struct Player {
-    pub vm: AnmVm,
-    pub position: D3DXVECTOR3,
-    pub hitbox_top_left: D3DXVECTOR3,
-    pub hitbox_bottom_right: D3DXVECTOR3,
-    pub hitbox_size: D3DXVECTOR3,
-    pub option_position: [D3DXVECTOR3; 2],
-    pub damage_region_position: [D3DXVECTOR3; MAX_DAMAGE_REGION_COUNT],
-    pub damage_region_size: [D3DXVECTOR3; MAX_DAMAGE_REGION_COUNT],
-    pub damage_region_damage: [i32; MAX_DAMAGE_REGION_COUNT],
-    pub damage_region_damage_dealt: [i32; MAX_DAMAGE_REGION_COUNT],
-    pub cancel_regions: [PlayerRect; MAX_CANCEL_REGION_COUNT],
-    pub shot_timer: [ZunTimer; 2],
-    pub speed_multiplier_during_bomb: Float2,
-    pub respawn_timer: i32,
-    pub bullet_grace_period: i32,
-    pub player_state: i8,
-    pub orb_state: i8,
-    pub is_focused: i8,
-    pub particle_timer: u8,
-    pub alignment_padding: [u8; 3],
-    pub position_of_last_enemy_hit: D3DXVECTOR3,
-    pub fire_bullet_timer: ZunTimer,
-    pub state_timer: ZunTimer,
-    pub bomb: BombInfo,
-}
-
-impl Default for Player {
-    fn default() -> Self {
-        // SAFETY: all fields are POD / repr(C) arrays, function pointers are
-        // optional and `None` is represented by a null pointer.
-        unsafe { std::mem::zeroed() }
-    }
-}
-
-impl Player {
-    /// TODO(port): real `Player::AngleToPlayer`.
-    #[must_use]
-    pub fn AngleToPlayer(&self, _position: &D3DXVECTOR3) -> f32 {
-        0.0
-    }
-
-    /// TODO(port): real `Player::AngleFromPlayer`.
-    #[must_use]
-    pub fn AngleFromPlayer(&self, _position: &D3DXVECTOR3) -> f32 {
-        0.0
-    }
-
-    /// TODO(port): real `Player::CheckGraze`.
-    #[must_use]
-    pub fn CheckGraze(&self, _position: &D3DXVECTOR3, _size: &D3DXVECTOR3) -> i32 {
-        COLLISION_NONE
-    }
-
-    /// TODO(port): real `Player::CheckCollision`.
-    #[must_use]
-    pub fn CheckCollision(&self, _position: &D3DXVECTOR3, _size: &D3DXVECTOR3) -> i32 {
-        COLLISION_NONE
-    }
-
-    /// TODO(port): real `Player::CalcLaserHitbox`.
-    #[must_use]
-    pub fn CalcLaserHitbox(
-        &self,
-        _laser_center: &D3DXVECTOR3,
-        _laser_size: &D3DXVECTOR3,
-        _laser_position: &D3DXVECTOR3,
-        _angle: f32,
-        _can_graze: BOOL,
-    ) -> i32 {
-        COLLISION_NONE
-    }
-
-    /// TODO(port): real `Player::CalcDamageToEnemy`.
-    #[must_use]
-    pub fn CalcDamageToEnemy(
-        &self,
-        _enemy_pos: &D3DXVECTOR3,
-        _enemy_size: &D3DXVECTOR3,
-        _hit_by_bomb: &mut BOOL,
-    ) -> i32 {
-        0
-    }
-}
 
 // ---------------------------------------------------------------------------
 // Game manager, GUI and the remaining manager shims
@@ -321,19 +201,19 @@ impl Default for GameManager {
 }
 
 impl GameManager {
-    /// TODO(port): real `GameManager::AddScore`.
     pub fn AddScore(&mut self, points: i32) {
         self.score = self.score.wrapping_add(points as u32);
+        crate::system::game_manager::game_manager().add_score(points);
     }
 
-    /// TODO(port): real `GameManager::IncreaseSubrank`.
     pub fn IncreaseSubrank(&mut self, amount: i32) {
         self.sub_rank += amount;
+        crate::system::game_manager::game_manager().increase_subrank(amount);
     }
 
-    /// TODO(port): real `GameManager::DecreaseSubrank`.
     pub fn DecreaseSubrank(&mut self, amount: i32) {
         self.sub_rank -= amount;
+        crate::system::game_manager::game_manager().decrease_subrank(amount);
     }
 
     #[must_use]
@@ -373,51 +253,60 @@ pub struct Gui {
 }
 
 impl Gui {
-    /// TODO(port): real `Gui::EndPlayerSpellcard`.
-    pub fn EndPlayerSpellcard(&mut self) {}
-    /// TODO(port): real `Gui::ShowBombNamePortrait`.
-    pub fn ShowBombNamePortrait(&mut self, _script: i32, _name: &str) {}
-    /// TODO(port): real `Gui::ShowBonusScore`.
-    pub fn ShowBonusScore(&mut self, _score: i32) {}
-    /// TODO(port): real `Gui::IsMsgActive`.
+    pub fn EndPlayerSpellcard(&mut self) {
+        crate::ui::gui::gui().end_player_spellcard();
+    }
+    pub fn ShowBombNamePortrait(&mut self, script: i32, name: &str) {
+        crate::ui::gui::gui().show_bomb_name_portrait(script as u32, name);
+    }
+    pub fn ShowBonusScore(&mut self, score: i32) {
+        crate::ui::gui::gui().show_bonus_score(score.max(0) as u32);
+    }
     #[must_use]
     pub fn IsMsgActive(&self) -> BOOL {
-        FALSE
+        crate::ui::gui::gui().is_msg_active()
     }
-    /// TODO(port): real `Gui::IsBossPresent`.
     #[must_use]
     pub fn IsBossPresent(&self) -> BOOL {
-        FALSE
+        crate::ui::gui::gui().boss_present as BOOL
     }
-    /// TODO(port): real `Gui::SetSpellcardSeconds`.
-    pub fn SetSpellcardSeconds(&mut self, _seconds: i32) {}
-    /// TODO(port): real `Gui::MsgRead`.
-    pub fn MsgRead(&mut self, _script: i32) {}
-    /// TODO(port): real `Gui::MsgWait`.
+    pub fn SetSpellcardSeconds(&mut self, seconds: i32) {
+        crate::ui::gui::gui().spellcard_seconds_remaining = seconds;
+    }
+    pub fn MsgRead(&mut self, script: i32) {
+        crate::ui::gui::gui().msg_read(script);
+    }
     #[must_use]
     pub fn MsgWait(&mut self) -> BOOL {
-        FALSE
+        crate::ui::gui::gui().msg_wait()
     }
-    /// TODO(port): real `Gui::SetBossPresent`.
-    pub fn SetBossPresent(&mut self, _present: BOOL) {}
-    /// TODO(port): real `Gui::SetBossHealthBar`.
-    pub fn SetBossHealthBar(&mut self, _percent: f32) {}
-    /// TODO(port): real `Gui::ShowSpellcard`.
-    pub fn ShowSpellcard(&mut self, _sprite: i32, _name: &[u8]) {}
-    /// TODO(port): real `Gui::EndEnemySpellcard`.
-    pub fn EndEnemySpellcard(&mut self) {}
-    /// TODO(port): real `Gui::SpellcardSecondsRemaining`.
+    pub fn SetBossPresent(&mut self, present: BOOL) {
+        crate::ui::gui::gui().boss_present = present != FALSE;
+    }
+    pub fn SetBossHealthBar(&mut self, percent: f32) {
+        self.boss_health_bar_value = percent;
+        crate::ui::gui::gui().boss_health_bar_value = percent;
+    }
+    pub fn ShowSpellcard(&mut self, sprite: i32, name: &[u8]) {
+        let len = name.iter().position(|&b| b == 0).unwrap_or(name.len());
+        let s = crate::compat::decode_shift_jis(&name[..len]);
+        crate::ui::gui::gui().show_spellcard(sprite, &s);
+    }
+    pub fn EndEnemySpellcard(&mut self) {
+        crate::ui::gui::gui().end_enemy_spellcard();
+    }
     #[must_use]
     pub fn SpellcardSecondsRemaining(&self) -> i32 {
-        0
+        crate::ui::gui::gui().spellcard_seconds_remaining
     }
-    /// TODO(port): real `Gui::ShowSpellcardBonus`.
-    pub fn ShowSpellcardBonus(&mut self, _score: i32) {}
-    /// TODO(port): real `Gui::SetLives`.
-    pub fn SetLives(&mut self, _lives: i32) {}
+    pub fn ShowSpellcardBonus(&mut self, score: i32) {
+        crate::ui::gui::gui().show_spellcard_bonus(score.max(0) as u32);
+    }
+    pub fn SetLives(&mut self, lives: i32) {
+        crate::ui::gui::gui().boss_life_count = lives;
+    }
 }
 
-/// TODO(port): replace with the real `ItemManager` from `ItemManager.hpp`.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
 pub struct ItemManager {
@@ -426,25 +315,28 @@ pub struct ItemManager {
 }
 
 impl ItemManager {
-    /// TODO(port): real `ItemManager::SpawnItem`.
-    pub fn SpawnItem(&mut self, _position: &D3DXVECTOR3, _item_type: i32, _state: i32) {}
-    /// TODO(port): real `ItemManager::OnUpdate`.
-    pub fn OnUpdate(&mut self) {}
-    /// TODO(port): real `ItemManager::OnDraw`.
-    pub fn OnDraw(&mut self) {}
-    /// TODO(port): real `ItemManager::MagnetAllItems`.
-    pub fn MagnetAllItems(&mut self) {}
+    pub fn SpawnItem(&mut self, position: &D3DXVECTOR3, item_type: i32, state: i32) {
+        crate::game::item_manager::item_manager(|m| m.spawn_item(position, item_type, state));
+    }
+    pub fn OnUpdate(&mut self) {
+        crate::game::item_manager::item_manager(|m| m.on_update());
+    }
+    pub fn OnDraw(&mut self) {
+        crate::game::item_manager::item_manager(|m| m.on_draw());
+    }
+    pub fn MagnetAllItems(&mut self) {
+        crate::game::item_manager::item_manager(|m| m.magnet_all_items());
+    }
 
-    /// Mirrors `ZERO_MEMORY(&g_ItemManager)`.
     pub fn Reset(&mut self) {
         self.next_index = 0;
         self.item_count = 0;
+        crate::game::item_manager::item_manager(|m| {
+            *m = crate::game::item_manager::ItemManager::default();
+        });
     }
 }
 
-/// TODO(port): replace with the real `EffectManager` from `EffectManager.hpp`.
-/// A fixed slot array lets `SpawnParticles` hand out a stable `*mut Effect`,
-/// matching the C++ return type.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct EffectManager {
@@ -466,40 +358,33 @@ impl Default for EffectManager {
 }
 
 impl EffectManager {
-    /// TODO(port): real `EffectManager::SpawnParticles`; the slot and the
-    /// effect's animation are not initialized yet, but its position and tint
-    /// are so callers can keep mutating the returned effect like the C++ does.
     #[must_use]
     pub fn SpawnParticles(
         &mut self,
-        _effect_id: i32,
+        effect_id: i32,
         pos: &D3DXVECTOR3,
-        _count: i32,
-        _tint: D3DCOLOR,
+        count: i32,
+        tint: D3DCOLOR,
     ) -> *mut crate::game::Effect {
-        let idx = (self.next_index as usize) % self.effects.len();
-        self.next_index = self.next_index.wrapping_add(1);
-        self.effects[idx].position = *pos;
-        &mut self.effects[idx] as *mut crate::game::Effect
+        crate::game::effect_manager::effect_manager(|m| {
+            m.spawn_particles(effect_id, pos, count, tint)
+        })
     }
 }
 
-/// TODO(port): replace with the real `SoundPlayer` from `SoundPlayer.hpp`.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
 pub struct SoundPlayer {
-    /// Last id requested, kept so tests can inspect the call sequence.
     pub last_sound_id: i32,
 }
 
 impl SoundPlayer {
-    /// TODO(port): real `SoundPlayer::PlaySoundId`.
     pub fn PlaySoundId(&mut self, id: i32) {
         self.last_sound_id = id;
+        crate::sound::sound_player::with_sound_player(|p| p.PlaySoundId(id, 0));
     }
 }
 
-/// TODO(port): replace with the real `Stage` from `Stage.hpp`.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Stage {
@@ -508,7 +393,6 @@ pub struct Stage {
     pub unpause_flag: i32,
 }
 
-/// TODO(port): replace with the real `AsciiManager` from `AsciiManager.hpp`.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
 pub struct AsciiManager {
@@ -516,16 +400,12 @@ pub struct AsciiManager {
 }
 
 impl AsciiManager {
-    /// TODO(port): real `AsciiManager::CreateScorePopup`.
-    pub fn CreateScorePopup(&mut self, _pos: &D3DXVECTOR3, _score: i32, color: D3DCOLOR) {
+    pub fn CreateScorePopup(&mut self, pos: &D3DXVECTOR3, score: i32, color: D3DCOLOR) {
         self.last_color = color;
+        crate::ui::ascii_manager::ascii_manager().create_score_popup(pos, score, color);
     }
 }
 
-/// TODO(port): a documented no-op stand-in for `IDirect3DDevice8`.
-///
-/// Draw calls keep the original call sequence but change no render state;
-/// gameplay logic never reads the result.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
 pub struct D3dDeviceShim {
@@ -534,10 +414,10 @@ pub struct D3dDeviceShim {
 }
 
 impl D3dDeviceShim {
-    /// TODO(port): real `IDirect3DDevice8::SetRenderState`.
     pub fn SetRenderState(&mut self, state: u32, value: u32) {
         self.last_render_state = state;
         self.last_render_value = value;
+        crate::system::shims::d3d_device_mut().set_render_state(state, value);
     }
 }
 
@@ -577,59 +457,175 @@ pub struct ScreenEffectShim {
 // ---------------------------------------------------------------------------
 
 thread_local! {
-    /// TODO(port): real `g_Player`.
-    pub static PLAYER: RefCell<Player> = RefCell::new(Player::default());
-    /// TODO(port): real `g_GameManager`.
-    pub static GAME_MANAGER: RefCell<GameManager> = RefCell::new(GameManager::default());
-    /// TODO(port): real `g_Gui`.
-    pub static GUI: RefCell<Gui> = RefCell::new(Gui::default());
-    /// TODO(port): real `g_AnmManager`.
-    pub static ANM_MANAGER: RefCell<AnmManager> = RefCell::new(AnmManager::default());
-    /// TODO(port): real `g_ItemManager`.
-    pub static ITEM_MANAGER: RefCell<ItemManager> = RefCell::new(ItemManager::default());
-    /// TODO(port): real `g_EffectManager`.
-    pub static EFFECT_MANAGER: RefCell<EffectManager> = RefCell::new(EffectManager::default());
-    /// TODO(port): real `g_SoundPlayer`.
-    pub static SOUND_PLAYER: RefCell<SoundPlayer> = RefCell::new(SoundPlayer::default());
-    /// TODO(port): real `g_Stage`.
-    pub static STAGE: RefCell<Stage> = RefCell::new(Stage::default());
-    /// TODO(port): real `g_Supervisor`.
-    pub static SUPERVISOR: RefCell<SupervisorShim> = RefCell::new(SupervisorShim::default());
-    /// TODO(port): real `g_AsciiManager`.
-    pub static ASCII_MANAGER: RefCell<AsciiManager> = RefCell::new(AsciiManager::default());
-    /// Active `g_EffectsColor` table (0 = with texture blending).
-    pub static EFFECTS_COLOR_TABLE: RefCell<usize> = const { RefCell::new(0) };
+    pub static GAME_MANAGER: UnsafeCell<GameManager> = UnsafeCell::new(GameManager::default());
+    pub static GUI: UnsafeCell<Gui> = const { UnsafeCell::new(Gui { boss_health_bar_value: 0.0 }) };
+    pub static ANM_MANAGER: UnsafeCell<AnmManager> = const { UnsafeCell::new(AnmManager { unused: 0 }) };
+    pub static ITEM_MANAGER: UnsafeCell<ItemManager> =
+        const { UnsafeCell::new(ItemManager { next_index: 0, item_count: 0 }) };
+    pub static EFFECT_MANAGER: UnsafeCell<EffectManager> = UnsafeCell::new(EffectManager::default());
+    pub static SOUND_PLAYER: UnsafeCell<SoundPlayer> =
+        const { UnsafeCell::new(SoundPlayer { last_sound_id: 0 }) };
+    pub static STAGE: UnsafeCell<Stage> =
+        const { UnsafeCell::new(Stage { spellcard_state: 0, spellcard_ticks: 0, unpause_flag: 0 }) };
+    pub static SUPERVISOR: UnsafeCell<SupervisorShim> = UnsafeCell::new(SupervisorShim::default());
+    pub static ASCII_MANAGER: UnsafeCell<AsciiManager> =
+        const { UnsafeCell::new(AsciiManager { last_color: 0 }) };
+    pub static EFFECTS_COLOR_TABLE: UnsafeCell<usize> = const { UnsafeCell::new(0) };
+}
+
+fn copy_catk_to_shim(src: &crate::system::game_manager::Catk, dst: &mut Catk) {
+    dst.base[..4].copy_from_slice(&src.base.magic.to_le_bytes());
+    dst.base[4..6].copy_from_slice(&src.base.unk_len.to_le_bytes());
+    dst.base[6..8].copy_from_slice(&src.base.length.to_le_bytes());
+    dst.base[8] = src.base.version;
+    dst.capture_score = src.capture_score;
+    dst.idx = src.idx;
+    dst.name_csum = src.name_csum;
+    dst.recent_shot_types = src.recent_shot_types;
+    for (d, &s) in dst.name.iter_mut().zip(src.name.iter()) {
+        *d = s as u8;
+    }
+    dst.unreferenced = src.unreferenced;
+    dst.attempts = src.attempts;
+    dst.captures = src.captures;
+}
+
+fn copy_catk_from_shim(src: &Catk, dst: &mut crate::system::game_manager::Catk) {
+    dst.base.magic = u32::from_le_bytes([src.base[0], src.base[1], src.base[2], src.base[3]]);
+    dst.base.unk_len = u16::from_le_bytes([src.base[4], src.base[5]]);
+    dst.base.length = u16::from_le_bytes([src.base[6], src.base[7]]);
+    dst.base.version = src.base[8];
+    dst.capture_score = src.capture_score;
+    dst.idx = src.idx;
+    dst.name_csum = src.name_csum;
+    dst.recent_shot_types = src.recent_shot_types;
+    for (d, &s) in dst.name.iter_mut().zip(src.name.iter()) {
+        *d = s as std::ffi::c_char;
+    }
+    dst.unreferenced = src.unreferenced;
+    dst.attempts = src.attempts;
+    dst.captures = src.captures;
 }
 
 pub fn player<R>(f: impl FnOnce(&mut Player) -> R) -> R {
-    PLAYER.with(|cell| f(&mut cell.borrow_mut()))
+    f(crate::player::player::g_Player())
 }
 pub fn game_manager<R>(f: impl FnOnce(&mut GameManager) -> R) -> R {
-    GAME_MANAGER.with(|cell| f(&mut cell.borrow_mut()))
+    let real = crate::system::game_manager::game_manager();
+    GAME_MANAGER.with(|cell| {
+        // SAFETY: single-threaded runtime; UnsafeCell prevents re-entrant RefCell panics.
+        let g = unsafe { &mut *cell.get() };
+        g.score = real.score;
+        g.difficulty = real.difficulty;
+        g.graze_in_stage = real.graze_in_stage;
+        g.graze_in_total = real.graze_in_total;
+        g.is_in_replay = real.is_in_replay;
+        g.deaths = real.deaths;
+        g.bombs_used = real.bombs_used;
+        g.spellcards_captured = real.spellcards_captured;
+        g.is_time_stopped = real.is_time_stopped as BOOL;
+        for (dst, src) in g.catk.iter_mut().zip(real.catk.iter()) {
+            copy_catk_to_shim(src, dst);
+        }
+        g.current_power = i32::from(real.current_power);
+        g.point_items_collected_in_stage = i32::from(real.point_items_collected_in_stage);
+        g.point_items_collected = i32::from(real.point_items_collected);
+        g.lives_remaining = i32::from(real.lives_remaining);
+        g.bombs_remaining = i32::from(real.bombs_remaining);
+        g.character = i32::from(real.character);
+        g.shot_type = i32::from(real.shot_type);
+        g.gameplay_ticks = real.gameplay_ticks;
+        g.current_stage = real.current_stage;
+        g.game_region_position = real.game_region_position;
+        g.game_region_size = real.game_region_size;
+        g.player_movement_area_size = real.player_movement_area_size;
+        g.rank = real.rank;
+        g.sub_rank = real.sub_rank;
+
+        let res = f(g);
+
+        real.score = g.score;
+        real.difficulty = g.difficulty;
+        real.graze_in_stage = g.graze_in_stage;
+        real.graze_in_total = g.graze_in_total;
+        real.deaths = g.deaths;
+        real.bombs_used = g.bombs_used;
+        real.spellcards_captured = g.spellcards_captured;
+        real.is_time_stopped = (g.is_time_stopped != FALSE) as i8;
+        for (src, dst) in g.catk.iter().zip(real.catk.iter_mut()) {
+            copy_catk_from_shim(src, dst);
+        }
+        real.current_power = g.current_power.clamp(0, i32::from(u16::MAX)) as u16;
+        real.point_items_collected_in_stage = g
+            .point_items_collected_in_stage
+            .clamp(0, i32::from(u16::MAX)) as u16;
+        real.point_items_collected = g.point_items_collected.clamp(0, i32::from(u16::MAX)) as u16;
+        real.lives_remaining = g.lives_remaining.clamp(-128, 127) as i8;
+        real.bombs_remaining = g.bombs_remaining.clamp(-128, 127) as i8;
+        real.rank = g.rank;
+        real.sub_rank = g.sub_rank;
+        res
+    })
 }
 pub fn gui<R>(f: impl FnOnce(&mut Gui) -> R) -> R {
-    GUI.with(|cell| f(&mut cell.borrow_mut()))
+    let real = crate::ui::gui::gui();
+    GUI.with(|cell| {
+        // SAFETY: single-threaded runtime.
+        let g = unsafe { &mut *cell.get() };
+        g.boss_health_bar_value = real.boss_health_bar_value;
+        let res = f(g);
+        real.boss_health_bar_value = g.boss_health_bar_value;
+        res
+    })
 }
 pub fn anm_manager<R>(f: impl FnOnce(&mut AnmManager) -> R) -> R {
-    ANM_MANAGER.with(|cell| f(&mut cell.borrow_mut()))
+    // SAFETY: single-threaded runtime.
+    ANM_MANAGER.with(|cell| f(unsafe { &mut *cell.get() }))
 }
 pub fn item_manager<R>(f: impl FnOnce(&mut ItemManager) -> R) -> R {
-    ITEM_MANAGER.with(|cell| f(&mut cell.borrow_mut()))
+    // SAFETY: single-threaded runtime.
+    ITEM_MANAGER.with(|cell| f(unsafe { &mut *cell.get() }))
 }
 pub fn effect_manager<R>(f: impl FnOnce(&mut EffectManager) -> R) -> R {
-    EFFECT_MANAGER.with(|cell| f(&mut cell.borrow_mut()))
+    // SAFETY: single-threaded runtime.
+    EFFECT_MANAGER.with(|cell| f(unsafe { &mut *cell.get() }))
 }
 pub fn sound_player<R>(f: impl FnOnce(&mut SoundPlayer) -> R) -> R {
-    SOUND_PLAYER.with(|cell| f(&mut cell.borrow_mut()))
+    // SAFETY: single-threaded runtime.
+    SOUND_PLAYER.with(|cell| f(unsafe { &mut *cell.get() }))
 }
 pub fn stage<R>(f: impl FnOnce(&mut Stage) -> R) -> R {
-    STAGE.with(|cell| f(&mut cell.borrow_mut()))
+    let real = crate::player::stage::g_Stage();
+    STAGE.with(|cell| {
+        // SAFETY: single-threaded runtime.
+        let s = unsafe { &mut *cell.get() };
+        s.spellcard_state = real.spellcard_state;
+        s.spellcard_ticks = real.spellcard_ticks;
+        s.unpause_flag = real.unpause_flag as i32;
+        let res = f(s);
+        real.spellcard_state = s.spellcard_state;
+        real.spellcard_ticks = s.spellcard_ticks;
+        real.unpause_flag = s.unpause_flag as u8;
+        res
+    })
 }
 pub fn supervisor<R>(f: impl FnOnce(&mut SupervisorShim) -> R) -> R {
-    SUPERVISOR.with(|cell| f(&mut cell.borrow_mut()))
+    let real = crate::system::supervisor::supervisor();
+    SUPERVISOR.with(|cell| {
+        // SAFETY: single-threaded runtime.
+        let s = unsafe { &mut *cell.get() };
+        s.game_speed = if real.game_speed == 0.0 {
+            1.0
+        } else {
+            real.game_speed
+        };
+        s.has_d3d_hardware_vertex_processing = real.has_d3d_hardware_vertex_processing as BOOL;
+        f(s)
+    })
 }
 pub fn ascii_manager<R>(f: impl FnOnce(&mut AsciiManager) -> R) -> R {
-    ASCII_MANAGER.with(|cell| f(&mut cell.borrow_mut()))
+    // SAFETY: single-threaded runtime.
+    ASCII_MANAGER.with(|cell| f(unsafe { &mut *cell.get() }))
 }
 
 // ---------------------------------------------------------------------------
@@ -815,28 +811,26 @@ pub const SCREEN_EFFECT_FADE_IN: i32 = 0;
 pub const SCREEN_EFFECT_SHAKE: i32 = 1;
 pub const SCREEN_EFFECT_FADE_OUT: i32 = 2;
 
-/// TODO(port): real `ScreenEffect_RegisterChain`.
 #[must_use]
 pub fn ScreenEffect_RegisterChain(
     effect_type: i32,
     duration: u32,
     effect_param1: u32,
     effect_param2: u32,
-    _unused_effect_param: u32,
-) -> *mut ScreenEffectShim {
-    // The caller never dereferences this pointer in the ported code; a real
-    // implementation will own one effect per registered chain element.
-    Box::into_raw(Box::new(ScreenEffectShim {
+    unused_effect_param: u32,
+) -> *mut crate::game::screen_effect::ScreenEffect {
+    crate::game::screen_effect::screen_effect_register_chain(
         effect_type,
         duration,
-        generic_param: effect_param1,
-        shakiness_param: effect_param2,
-        timer: ZunTimer::default(),
-    }))
+        effect_param1,
+        effect_param2,
+        unused_effect_param,
+    )
 }
 
-/// TODO(port): real `ScreenEffect_DrawRect`.
-pub fn ScreenEffect_DrawRect(_rect: &crate::core::FloatRect, _color: D3DCOLOR) {}
+pub fn ScreenEffect_DrawRect(rect: &crate::core::FloatRect, color: D3DCOLOR) {
+    crate::game::screen_effect::screen_effect_draw_rect(rect, color);
+}
 
 /// TODO(port): from `Stage.hpp`.
 pub const SPELL_STATE_NOT_ACTIVE: i32 = 0;
@@ -902,28 +896,29 @@ pub const PLAYER_STATE_INVULNERABLE: i8 = 3;
 /// TODO(port): from `Global.hpp` / `AnmManager.hpp`.
 pub const TH_ERR_ECLMANAGER_ENEMY_DATA_CORRUPT: &str = "eclmanager: enemy data corrupt";
 
-/// TODO(port): from `Director.hpp`.
 #[must_use]
-pub const fn IsNotLoadingNextStage() -> bool {
-    true
+pub fn IsNotLoadingNextStage() -> bool {
+    crate::system::supervisor::supervisor().is_not_loading_next_stage() != FALSE
 }
 
-/// TODO(port): from `Supervisor.hpp` (stubbed: hardware vertex processing off).
 #[must_use]
-pub const fn HasD3dHardwareVertexProcessing() -> bool {
-    false
+pub fn HasD3dHardwareVertexProcessing() -> bool {
+    i32::from(crate::system::supervisor::supervisor().has_d3d_hardware_vertex_processing) != FALSE
 }
 
-/// TODO(port): from `Supervisor.hpp` (stubbed: blending enabled).
 #[must_use]
-pub const fn IsHardwareBlendingDisabled() -> bool {
-    false
+pub fn IsHardwareBlendingDisabled() -> bool {
+    crate::system::supervisor::supervisor().is_hardware_blending_disabled() != FALSE
 }
 
-/// TODO(port): from `Supervisor.hpp` (`g_Supervisor.gameSpeed`).
 #[must_use]
-pub const fn game_speed() -> f32 {
-    1.0
+pub fn game_speed() -> f32 {
+    let gs = crate::system::supervisor::supervisor().game_speed;
+    if gs == 0.0 {
+        1.0
+    } else {
+        gs
+    }
 }
 
 #[cfg(test)]

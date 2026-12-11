@@ -17,7 +17,7 @@
 //! `Pbg3ArchiveShim` with the real types once those modules are ported. This
 //! file deliberately does not touch `src/game/shims.rs` (another agent owns it).
 
-use std::cell::RefCell;
+use std::cell::{RefCell, UnsafeCell};
 use std::ffi::{c_char, c_void, CStr};
 use std::ptr;
 use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
@@ -709,25 +709,29 @@ pub struct Pbg3ArchiveShim {
 }
 
 thread_local! {
-    /// TODO(port): `g_Supervisor`.
-    pub static SOUND_SUPERVISOR: RefCell<SupervisorShim> = RefCell::new(SupervisorShim::default());
-    /// TODO(port): `g_GameManager`.
-    pub static SOUND_GAME_MANAGER: RefCell<GameManagerShim> = RefCell::new(GameManagerShim::default());
-    /// TODO(port): `g_TextBufferSurface`.
+    pub static SOUND_SUPERVISOR: UnsafeCell<SupervisorShim> = UnsafeCell::new(SupervisorShim::default());
+    pub static SOUND_GAME_MANAGER: UnsafeCell<GameManagerShim> = UnsafeCell::new(GameManagerShim::default());
     pub static TEXT_BUFFER_SURFACE: RefCell<*mut Direct3DSurface8> = const { RefCell::new(ptr::null_mut()) };
 }
 
-// `LocalKey::with` cannot hand a `RefMut` out of its closure, so callers pass a
-// closure that runs while the borrow is alive.
-
-/// TODO(port): apply `f` to the `Supervisor` stand-in.
+/// Syncs `SOUND_SUPERVISOR` config from the real `Supervisor` once initialized.
 pub fn supervisor<R>(f: impl FnOnce(&mut SupervisorShim) -> R) -> R {
-    SOUND_SUPERVISOR.with(|cell| f(&mut cell.borrow_mut()))
+    let real = crate::system::supervisor::supervisor();
+    SOUND_SUPERVISOR.with(|cell| {
+        // SAFETY: single-threaded runtime; UnsafeCell avoids nested RefCell borrows.
+        let s = unsafe { &mut *cell.get() };
+        if !real.d3d_device.is_null() {
+            s.hwnd_game_window = real.hwnd_game_window;
+            s.cfg.music_mode = real.cfg.music_mode;
+            s.cfg.play_sounds = real.cfg.play_sounds;
+        }
+        f(s)
+    })
 }
 
-/// TODO(port): apply `f` to the `GameManager` stand-in.
 pub fn game_manager<R>(f: impl FnOnce(&mut GameManagerShim) -> R) -> R {
-    SOUND_GAME_MANAGER.with(|cell| f(&mut cell.borrow_mut()))
+    // SAFETY: single-threaded runtime.
+    SOUND_GAME_MANAGER.with(|cell| f(unsafe { &mut *cell.get() }))
 }
 
 /// TODO(port): apply `f` to the global text-buffer surface (or `None`).

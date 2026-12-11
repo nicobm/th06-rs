@@ -246,50 +246,10 @@ impl Default for CharacterData {
     }
 }
 
-/// `struct ShtEntry` (0x24 bytes).
-#[repr(C)]
-#[derive(Clone, Copy, Debug)]
-pub struct ShtEntry {
-    pub fire_rate: i16,
-    pub delay: i16,
-    pub offset: Float2,
-    pub size: Float2,
-    pub angle: f32,
-    pub speed: f32,
-    pub damage: u16,
-    pub spawn_position_idx: u8,
-    pub bullet_type: u8,
-    pub anm_script: i16,
-    pub shoot_sfx: i16,
-}
-
-impl Default for ShtEntry {
-    fn default() -> Self {
-        // SAFETY: every field is an integer or float.
-        unsafe { std::mem::zeroed() }
-    }
-}
-
-/// `struct PowerData` (0xc bytes). `entries` is read-only in the port, so a
-/// const pointer has the same layout as the C++ `ShtEntry *`.
-#[repr(C)]
-#[derive(Clone, Copy, Debug)]
-pub struct PowerData {
-    pub num_entries: i32,
-    pub next_power_threshold: i32,
-    pub entries: *const ShtEntry,
-}
-
-impl Default for PowerData {
-    fn default() -> Self {
-        // SAFETY: integers and a null pointer are all-zero valid.
-        unsafe { std::mem::zeroed() }
-    }
-}
-
-// SAFETY: `entries` points at static, immutable `ShtEntry` tables; no thread
-// ever writes through it. The original global power tables are shared too.
-unsafe impl Sync for PowerData {}
+pub use crate::combat::bullet_data::{
+    PowerData, ShtEntry, G_POWER_DATA_MARISA_A, G_POWER_DATA_MARISA_B, G_POWER_DATA_REIMU_A,
+    G_POWER_DATA_REIMU_B,
+};
 
 /// `struct Player` (0x98f0 bytes).
 #[repr(C)]
@@ -930,8 +890,8 @@ impl Player {
         });
         game_manager(|g| g.add_score(500));
         game_manager(|g| g.increase_subrank(6));
-        gui(|g| g.redraw_frames.graze_counter = 2);
-        sound_player(|s| s.play_sound_id(SOUND_GRAZE));
+        gui(|g| g.redraw_frames.set_graze_counter(2));
+        sound_player(|s| s.PlaySoundId(SOUND_GRAZE, 0));
     }
 
     /// `void Die()` (Player.cpp:684).
@@ -955,7 +915,7 @@ impl Player {
         });
         self.player_state = PlayerState::PLAYER_STATE_DEAD as i8;
         self.state_timer.set_current(0);
-        sound_player(|s| s.play_sound_id(SOUND_PICHUN));
+        sound_player(|s| s.PlaySoundId(SOUND_PICHUN, 0));
         game_manager(|g| {
             g.deaths += 1;
         });
@@ -1067,64 +1027,7 @@ pub fn movement_speeds(direction: i32, focus: bool, data: &CharacterData) -> (f3
 // ---------------------------------------------------------------------------
 
 /// TODO(port): replace with the real `BombData` implementations from
-/// `BombData.cpp`. The stub callbacks keep the bomb chain alive.
-extern "C" fn bomb_no_op_calc(_player: *mut Player) {}
-extern "C" fn bomb_no_op_draw(_player: *mut Player) {}
-
-#[repr(C)]
-#[derive(Clone, Copy, Debug)]
-pub struct BombData {
-    pub calc: BombCallback,
-    pub draw: BombCallback,
-}
-
-pub static G_BOMB_DATA: [BombData; 4] = [
-    BombData {
-        calc: Some(bomb_no_op_calc),
-        draw: Some(bomb_no_op_draw),
-    },
-    BombData {
-        calc: Some(bomb_no_op_calc),
-        draw: Some(bomb_no_op_draw),
-    },
-    BombData {
-        calc: Some(bomb_no_op_calc),
-        draw: Some(bomb_no_op_draw),
-    },
-    BombData {
-        calc: Some(bomb_no_op_calc),
-        draw: Some(bomb_no_op_draw),
-    },
-];
-
-/// TODO(port): `g_PowerDataReimuA/B`, `g_PowerDataMarisaA/B` come from
-/// `BulletData.cpp`. One benign entry stands in until that data is ported;
-/// the final threshold is `LEVEL_UNREACHABLE` so `FireSingleBullet`'s
-/// power-level walk terminates exactly as it does in the original.
-static STUB_SHT_ENTRY: ShtEntry = ShtEntry {
-    fire_rate: 8,
-    delay: 0,
-    offset: Float2 { x: 0.0, y: 0.0 },
-    size: Float2 { x: 8.0, y: 8.0 },
-    angle: 0.0,
-    speed: 4.0,
-    damage: 1,
-    spawn_position_idx: 0,
-    bullet_type: PlayerBulletType::PLAYER_BULLET_DEFAULT as u8,
-    anm_script: 0,
-    shoot_sfx: NO_SOUND as i16,
-};
-
-static STUB_POWER_DATA: [PowerData; 1] = [PowerData {
-    num_entries: 1,
-    next_power_threshold: LEVEL_UNREACHABLE,
-    entries: &STUB_SHT_ENTRY,
-}];
-
-pub static G_POWER_DATA_REIMU_A: &[PowerData] = &STUB_POWER_DATA;
-pub static G_POWER_DATA_REIMU_B: &[PowerData] = &STUB_POWER_DATA;
-pub static G_POWER_DATA_MARISA_A: &[PowerData] = &STUB_POWER_DATA;
-pub static G_POWER_DATA_MARISA_B: &[PowerData] = &STUB_POWER_DATA;
+pub use crate::combat::bomb_data::{BombData, BOMB_DATA as G_BOMB_DATA};
 
 // ---------------------------------------------------------------------------
 // Bullet spawning / updating (static functions in Player.cpp)
@@ -1199,7 +1102,7 @@ pub fn FireSingleBullet(
         bullet.bullet_type = sht_entry.bullet_type as i16;
         bullet.damage = sht_entry.damage as i16;
         if is_valid_sfx(sht_entry.shoot_sfx) {
-            sound_player(|s| s.play_sound_id(sht_entry.shoot_sfx as i32));
+            sound_player(|s| s.PlaySoundId(sht_entry.shoot_sfx as i32, 0));
         }
         return (entry_idx >= level.num_entries - 1) as FireBulletResult;
     }
@@ -1224,7 +1127,7 @@ extern "C" fn FireBulletReimuA(
             &mut *bullet,
             entry_idx,
             fire_timer,
-            G_POWER_DATA_REIMU_A,
+            &G_POWER_DATA_REIMU_A,
         )
     }
 }
@@ -1242,7 +1145,7 @@ extern "C" fn FireBulletReimuB(
             &mut *bullet,
             entry_idx,
             fire_timer,
-            G_POWER_DATA_REIMU_B,
+            &G_POWER_DATA_REIMU_B,
         )
     }
 }
@@ -1260,7 +1163,7 @@ extern "C" fn FireBulletMarisaA(
             &mut *bullet,
             entry_idx,
             fire_timer,
-            G_POWER_DATA_MARISA_A,
+            &G_POWER_DATA_MARISA_A,
         )
     }
 }
@@ -1278,7 +1181,7 @@ extern "C" fn FireBulletMarisaB(
             &mut *bullet,
             entry_idx,
             fire_timer,
-            G_POWER_DATA_MARISA_B,
+            &G_POWER_DATA_MARISA_B,
         )
     }
 }
@@ -1481,7 +1384,7 @@ pub fn DrawBullets(player: &mut Player) {
         if bullet.vm.auto_rotate != AnmAutoRotate::AnmAutoRotateOff as i16 {
             bullet.vm.rotation.z = radians(90.0) - reduce_angle_add(bullet.angle, radians(180.0));
         }
-        anm_manager(|m| m.draw_3d(&bullet.vm));
+        anm_manager(|m| m.draw_3d(&mut bullet.vm));
     }
 }
 
@@ -1496,7 +1399,7 @@ pub fn DrawBulletExplosions(player: &mut Player) {
             bullet.vm.rotation.z = radians(90.0) - reduce_angle_add(bullet.angle, radians(180.0));
         }
         bullet.vm.pos.z = 0.4;
-        anm_manager(|m| m.draw_3d(&bullet.vm));
+        anm_manager(|m| m.draw_3d(&mut bullet.vm));
     }
 }
 
@@ -1534,7 +1437,7 @@ pub fn StartFireBulletTimer(player: &mut Player) {
 
 /// `static ChainCallbackResult Player_OnUpdate(Player *player)`.
 pub fn Player_OnUpdate(player: &mut Player) -> ChainCallbackResult {
-    if game_manager(|g| g.is_time_stopped) != FALSE {
+    if game_manager(|g| g.is_time_stopped) != 0 {
         return ChainCallbackResult::Continue;
     }
     for region in &mut player.damage_region_size {
@@ -1560,7 +1463,7 @@ pub fn Player_OnUpdate(player: &mut Player) -> ChainCallbackResult {
             g.bombs_used += 1;
             g.bombs_remaining -= 1;
         });
-        gui(|g| g.redraw_frames.bomb_icons = 2);
+        gui(|g| g.redraw_frames.set_bomb_icons(2));
         player.bomb.is_active = TRUE;
         player.bomb.timer.set_current(0);
         player.bomb.duration = 999;
@@ -1600,7 +1503,7 @@ pub fn Player_OnUpdate(player: &mut Player) -> ChainCallbackResult {
                             g.current_power -= POWER_PER_LEVEL as u16;
                         }
                     });
-                    gui(|g| g.redraw_frames.power_gauge = 2);
+                    gui(|g| g.redraw_frames.set_power_gauge(2));
                 } else {
                     let pos = player.position;
                     item_manager(|m| {
@@ -1613,7 +1516,7 @@ pub fn Player_OnUpdate(player: &mut Player) -> ChainCallbackResult {
                         // Disable earning lives from score after a continue.
                         g.lives_earned = -1;
                     });
-                    gui(|g| g.redraw_frames.power_gauge = 2);
+                    gui(|g| g.redraw_frames.set_power_gauge(2));
                 }
                 game_manager(|g| g.decrease_subrank(1600));
             }
@@ -1642,13 +1545,13 @@ pub fn Player_OnUpdate(player: &mut Player) -> ChainCallbackResult {
                 });
                 let lives = game_manager(|g| g.lives_remaining);
                 if lives <= 0 {
-                    game_manager(|g| g.is_in_retry_menu = TRUE);
+                    game_manager(|g| g.is_in_retry_menu = 1);
                 } else {
                     let bombs = supervisor(|s| {
                         let gm = game_manager(|g| {
                             (g.difficulty, g.is_in_practice_mode, g.bombs_remaining)
                         });
-                        if gm.0 < EXTRA && gm.1 == FALSE {
+                        if gm.0 < EXTRA && gm.1 == 0 {
                             s.default_config.bomb_count as i8
                         } else {
                             DEFAULT_BOMB_COUNT as i8
@@ -1659,8 +1562,8 @@ pub fn Player_OnUpdate(player: &mut Player) -> ChainCallbackResult {
                         g.bombs_remaining = bombs;
                     });
                     gui(|g| {
-                        g.redraw_frames.life_icons = 2;
-                        g.redraw_frames.bomb_icons = 2;
+                        g.redraw_frames.set_life_icons(2);
+                        g.redraw_frames.set_bomb_icons(2);
                     });
                     player.spawning_step(); // `goto spawning`
                 }
@@ -1672,7 +1575,7 @@ pub fn Player_OnUpdate(player: &mut Player) -> ChainCallbackResult {
 
     if player.bullet_grace_period != 0 {
         player.bullet_grace_period -= 1;
-        bullet_manager(|m| m.despawn_bullets(BULLET_CLEAR));
+        bullet_manager(|m| m.DespawnBullets(BULLET_CLEAR));
     }
     if player.player_state == PlayerState::PLAYER_STATE_INVULNERABLE as i8 {
         player.state_timer.decrement(1);
@@ -1723,8 +1626,8 @@ pub fn Player_OnDraw(player: &mut Player) -> ChainCallbackResult {
     player.vm.pos.x = region_pos.x + player.position.x;
     player.vm.pos.y = region_pos.y + player.position.y;
     player.vm.pos.z = 0.49;
-    if game_manager(|g| g.is_in_retry_menu) == FALSE {
-        anm_manager(|m| m.draw_2d(&player.vm));
+    if game_manager(|g| g.is_in_retry_menu) == 0 {
+        anm_manager(|m| m.draw_2d(&mut player.vm));
         if player.orb_state != OptionState::OPTION_HIDDEN as i8
             && (player.player_state == PlayerState::PLAYER_STATE_ALIVE as i8
                 || player.player_state == PlayerState::PLAYER_STATE_INVULNERABLE as i8)
@@ -1738,8 +1641,8 @@ pub fn Player_OnDraw(player: &mut Player) -> ChainCallbackResult {
             player.option_vms[0].pos.z = 0.491;
             player.option_vms[1].pos.z = 0.491;
             anm_manager(|m| {
-                m.draw_2d_rotated(&player.option_vms[0]);
-                m.draw_2d_rotated(&player.option_vms[1]);
+                m.draw_2d_rotated(&mut player.option_vms[0]);
+                m.draw_2d_rotated(&mut player.option_vms[1]);
             });
         }
     }
@@ -2079,8 +1982,16 @@ mod tests {
 
     #[test]
     fn added_callback_initializes_player() {
+        let prev_state = supervisor(|s| {
+            let prev = s.cur_state;
+            // Skip loading `data/player00.anm` when unit tests run without assets.
+            s.cur_state = crate::system::supervisor::SupervisorState::NextStage as i32;
+            prev
+        });
         let player = g_Player();
-        assert_eq!(Player_AddedCallback(&mut *player), ZunResult::ZunSuccess);
+        let res = Player_AddedCallback(&mut *player);
+        supervisor(|s| s.cur_state = prev_state);
+        assert_eq!(res, ZunResult::ZunSuccess);
         assert_eq!(
             player.player_state,
             PlayerState::PLAYER_STATE_SPAWNING as i8
@@ -2101,7 +2012,7 @@ mod tests {
         let player = g_Player();
         let _ = Player_AddedCallback(&mut *player);
         let mut bullet = PlayerBullet::default();
-        let result = FireSingleBullet(&mut *player, &mut bullet, 0, 0, G_POWER_DATA_REIMU_A);
+        let result = FireSingleBullet(&mut *player, &mut bullet, 0, 0, &G_POWER_DATA_REIMU_A);
         assert_eq!(result, 1);
         assert_eq!(
             bullet.bullet_type,

@@ -147,40 +147,7 @@ impl Default for AnmManagerShim {
 }
 
 fn with_real_anm<R>(f: impl FnOnce(&mut crate::anm::AnmManager) -> R) -> R {
-    crate::anm::G_ANM_MANAGER.with(|cell| f(&mut cell.borrow_mut()))
-}
-
-/// Draws one VM through the real `AnmManager` and the Vulkan textured pipeline.
-fn draw_vm(vm: &mut AnmVm) {
-    with_real_anm(|manager| {
-        let _ = manager.draw_2d(vm);
-        let Some(texture_id) = crate::anm::sprite_texture_id(vm) else {
-            return;
-        };
-        let Some((width, height, pixels)) = manager.texture_rgba(texture_id) else {
-            return;
-        };
-        #[cfg(feature = "vulkan")]
-        {
-            let mut vertices = crate::anm::current_draw_vertices();
-            // ANM positions are 640x480 screen coordinates; map them to clip space.
-            for vertex in vertices.chunks_exact_mut(24) {
-                let x = f32::from_le_bytes(vertex[0..4].try_into().unwrap_or([0; 4]));
-                let y = f32::from_le_bytes(vertex[4..8].try_into().unwrap_or([0; 4]));
-                vertex[0..4].copy_from_slice(&(x / 320.0 - 1.0).to_le_bytes());
-                vertex[4..8].copy_from_slice(&(1.0 - y / 240.0).to_le_bytes());
-            }
-            crate::platform::queue_sprite(crate::platform::SpriteQuad {
-                vertices,
-                count: 4,
-                rgba: pixels.to_vec(),
-                width,
-                height,
-            });
-        }
-        #[cfg(not(feature = "vulkan"))]
-        let _ = (width, height, pixels);
-    });
+    crate::anm::anm_manager(f)
 }
 
 impl AnmManagerShim {
@@ -201,30 +168,36 @@ impl AnmManagerShim {
         with_real_anm(|m| m.run_anm(vm))
     }
     #[must_use]
-    pub fn should_draw(&self, _vm: &AnmVm) -> BOOL {
-        self.should_draw_result
+    pub fn should_draw(&self, vm: &AnmVm) -> BOOL {
+        with_real_anm(|m| m.should_draw(vm))
     }
     pub fn draw_2d(&mut self, vm: &mut AnmVm) {
-        draw_vm(vm)
+        let _ = with_real_anm(|m| m.draw_2d(vm));
     }
     pub fn draw_2d_rotated(&mut self, vm: &mut AnmVm) {
-        draw_vm(vm)
+        let _ = with_real_anm(|m| m.draw_2d_rotated(vm));
     }
     pub fn draw_text_to_texture_center(
         &mut self,
-        _vm: &mut AnmVm,
-        _text_color: D3DCOLOR,
-        _shadow_color: D3DCOLOR,
-        _text: &[u8],
+        vm: &mut AnmVm,
+        text_color: D3DCOLOR,
+        shadow_color: D3DCOLOR,
+        text: &[u8],
     ) {
+        let end = text.iter().position(|&b| b == 0).unwrap_or(text.len());
+        let text_str = crate::compat::decode_shift_jis(&text[..end]);
+        with_real_anm(|m| m.draw_text_to_texture_center(vm, text_color, shadow_color, &text_str));
     }
     pub fn draw_text_to_texture_left(
         &mut self,
-        _vm: &mut AnmVm,
-        _text_color: D3DCOLOR,
-        _shadow_color: D3DCOLOR,
-        _text: &[u8],
+        vm: &mut AnmVm,
+        text_color: D3DCOLOR,
+        shadow_color: D3DCOLOR,
+        text: &[u8],
     ) {
+        let end = text.iter().position(|&b| b == 0).unwrap_or(text.len());
+        let text_str = crate::compat::decode_shift_jis(&text[..end]);
+        with_real_anm(|m| m.draw_text_to_texture_left(vm, text_color, shadow_color, &text_str));
     }
     pub fn load_surface(&mut self, surface: i32, path: &str) -> ZunResult {
         with_real_anm(|m| m.load_surface(surface, path))
@@ -296,9 +269,9 @@ pub struct SoundPlayerShim {
 }
 
 impl SoundPlayerShim {
-    /// TODO(port): real `SoundPlayer::PlaySoundId`.
     pub fn play_sound_id(&mut self, id: i32) {
         self.last_sound_id = id;
+        crate::sound::sound_player::with_sound_player(|p| p.PlaySoundId(id, 0));
     }
 }
 
@@ -306,11 +279,15 @@ impl SoundPlayerShim {
 // `supervisor()` and `game_manager()` below now return the real singletons from
 // `crate::system`. The screen modules call them with the same field names.
 
-/// TODO(port): real `ScreenEffect_DrawRect`.
-pub fn screen_effect_draw_rect(_rect: &FloatRect, _color: D3DCOLOR) {}
+/// `ScreenEffect_DrawRect`.
+pub fn screen_effect_draw_rect(rect: &FloatRect, color: D3DCOLOR) {
+    crate::game::screen_effect::screen_effect_draw_rect(rect, color);
+}
 
-/// TODO(port): real `SCREEN_EFFECT_FADE_IN`.
-pub fn screen_effect_fade_in(_duration: i32, _color: D3DCOLOR) {}
+/// `SCREEN_EFFECT_FADE_IN`.
+pub fn screen_effect_fade_in(duration: i32, color: D3DCOLOR) {
+    let _ = crate::game::screen_effect::screen_effect_fade_in(duration.max(0) as u32, color);
+}
 
 /// TODO(port): replace with the real `AsciiManager`.
 #[repr(C)]
@@ -358,26 +335,23 @@ impl FormatArg {
                     .unwrap_or(2);
                 format!("{v:.*}", precision)
             }
-            Self::Str(bytes) => String::from_utf8_lossy(bytes).into_owned(),
+            Self::Str(bytes) => crate::compat::decode_shift_jis(bytes),
         }
     }
 }
 
 impl AsciiManagerShim {
-    /// TODO(port): real `AsciiManager::SetColor`.
     pub fn set_color(&mut self, color: D3DCOLOR) {
         self.color = color;
+        crate::ui::ascii_manager::ascii_manager().set_color(color);
     }
-    /// TODO(port): real `AsciiManager::AddString`.
     pub fn add_string(&mut self, pos: &D3DXVECTOR3, text: &[u8]) {
-        self.rendered.push(format!(
-            "@({:.0},{:.0}) {}",
-            pos.x,
-            pos.y,
-            String::from_utf8_lossy(text)
-        ));
+        let end = text.iter().position(|&b| b == 0).unwrap_or(text.len());
+        let text_str = crate::compat::decode_shift_jis(&text[..end]);
+        self.rendered
+            .push(format!("@({:.0},{:.0}) {}", pos.x, pos.y, text_str));
+        crate::ui::ascii_manager::ascii_manager().add_string(pos, &text_str);
     }
-    /// TODO(port): real variadic `AsciiManager::AddFormatText`.
     pub fn add_format_text(&mut self, pos: &D3DXVECTOR3, fmt: &str, args: &[FormatArg]) {
         let mut out = String::new();
         let mut chars = fmt.chars().peekable();
@@ -407,15 +381,16 @@ impl AsciiManagerShim {
         }
         self.rendered
             .push(format!("@({:.0},{:.0}) {}", pos.x, pos.y, out));
+        crate::ui::ascii_manager::ascii_manager().add_string(pos, &out);
     }
-    /// TODO(port): real `AsciiManager::SetScale`.
     pub fn set_scale(&mut self, x: f32, y: f32) {
         self.scale_x = x;
         self.scale_y = y;
+        crate::ui::ascii_manager::ascii_manager().set_scale(x, y);
     }
-    /// TODO(port): real `AsciiManager::SetIsSelected`.
     pub fn set_is_selected(&mut self, value: BOOL) {
         self.is_selected = value;
+        crate::ui::ascii_manager::ascii_manager().set_is_selected(value);
     }
 }
 

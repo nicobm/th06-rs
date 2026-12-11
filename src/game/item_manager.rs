@@ -1,8 +1,6 @@
 //! `ItemManager.hpp` / `ItemManager.cpp` — dropped items, their movement and
 //! pick-up effects.
 
-use std::cell::RefCell;
-
 use crate::compat::{BOOL, D3DXVECTOR3, FALSE, TRUE};
 use crate::core::{color_set_alpha, ramp_up, sincosmul, ZunTimer};
 
@@ -477,16 +475,18 @@ impl ItemManager {
 // `ItemManager g_ItemManager`, `ChainElem g_ItemManagerCalcChain; // unused`
 // and `ChainElem g_ItemMgrOnDrawElem; // unused`
 thread_local! {
-    pub static G_ITEM_MANAGER: RefCell<ItemManager> = RefCell::new(ItemManager::default());
-    static ITEM_MANAGER_CALC_CHAIN: RefCell<crate::core::ChainElem> =
-        RefCell::new(crate::core::ChainElem::new());
-    static ITEM_MGR_ON_DRAW_ELEM: RefCell<crate::core::ChainElem> =
-        RefCell::new(crate::core::ChainElem::new());
+    pub static G_ITEM_MANAGER: std::cell::UnsafeCell<ItemManager> =
+        std::cell::UnsafeCell::new(ItemManager::default());
+    static ITEM_MANAGER_CALC_CHAIN: std::cell::UnsafeCell<crate::core::ChainElem> =
+        std::cell::UnsafeCell::new(crate::core::ChainElem::new());
+    static ITEM_MGR_ON_DRAW_ELEM: std::cell::UnsafeCell<crate::core::ChainElem> =
+        std::cell::UnsafeCell::new(crate::core::ChainElem::new());
 }
 
-/// TODO(port): apply `f` to the global `ItemManager` stand-in.
+/// Applies `f` to the global `ItemManager`.
 pub fn item_manager<R>(f: impl FnOnce(&mut ItemManager) -> R) -> R {
-    G_ITEM_MANAGER.with(|x| f(&mut x.borrow_mut()))
+    // SAFETY: single-threaded game session; allows re-entrant manager access.
+    G_ITEM_MANAGER.with(|x| f(unsafe { &mut *x.get() }))
 }
 
 // `i32 g_PowerItemScore[]`

@@ -802,12 +802,10 @@ pub extern "C" fn game_manager_added_callback(_arg: *mut c_void) -> ZunResult {
         let _ = shims::replay_register_chain(0, replay_path.as_ptr());
     }
     if mgr.demo_mode == 0 {
-        shims::stage(|stage| {
-            let song1 = stage.song_paths.get(1).copied().unwrap_or("");
-            let song0 = stage.song_paths.get(0).copied().unwrap_or("");
-            let _ = supervisor().read_midi_file(1, song1);
-            let _ = supervisor().play_audio(song0);
-        });
+        let song1 = shims::stage_song_path(1);
+        let song0 = shims::stage_song_path(0);
+        let _ = supervisor().read_midi_file(1, &song1);
+        let _ = supervisor().play_audio(&song0);
     }
     mgr.is_in_retry_menu = 0;
     mgr.is_in_gameplay = 1;

@@ -1,8 +1,6 @@
 //! `EffectManager.hpp` / `EffectManager.cpp` — the fixed particle pool and
 //! its update/draw chain jobs.
 
-use std::cell::RefCell;
-
 use crate::compat::{c_void, D3DCOLOR, D3DXMATRIX, D3DXVECTOR3};
 use crate::compat::{d3dx_vec3_length_sq, d3dx_vec3_normalize, d3dx_vec3_transform_coord};
 use crate::core::{
@@ -153,14 +151,18 @@ impl EffectManager {
 // `EffectManager g_EffectManager`, `ChainElem g_EffectManagerExecChain` and
 // `ChainElem g_EffectManagerDrawChain`
 thread_local! {
-    pub static G_EFFECT_MANAGER: RefCell<EffectManager> = RefCell::new(EffectManager::default());
-    static EFFECT_MANAGER_EXEC_CHAIN: RefCell<ChainElem> = RefCell::new(ChainElem::new());
-    static EFFECT_MANAGER_DRAW_CHAIN: RefCell<ChainElem> = RefCell::new(ChainElem::new());
+    pub static G_EFFECT_MANAGER: std::cell::UnsafeCell<EffectManager> =
+        std::cell::UnsafeCell::new(EffectManager::default());
+    static EFFECT_MANAGER_EXEC_CHAIN: std::cell::UnsafeCell<ChainElem> =
+        std::cell::UnsafeCell::new(ChainElem::new());
+    static EFFECT_MANAGER_DRAW_CHAIN: std::cell::UnsafeCell<ChainElem> =
+        std::cell::UnsafeCell::new(ChainElem::new());
 }
 
-/// TODO(port): apply `f` to the global `EffectManager` stand-in.
+/// Applies `f` to the global `EffectManager`.
 pub fn effect_manager<R>(f: impl FnOnce(&mut EffectManager) -> R) -> R {
-    G_EFFECT_MANAGER.with(|x| f(&mut x.borrow_mut()))
+    // SAFETY: single-threaded game session; allows re-entrant manager access.
+    G_EFFECT_MANAGER.with(|x| f(unsafe { &mut *x.get() }))
 }
 
 /// `EffectCallbackResult Effect_RandomSpray(Effect *effect)`
@@ -524,9 +526,9 @@ extern "C" fn effect_manager_deleted_callback_chain(_arg: *mut c_void) -> ZunRes
 pub fn effect_manager_register_chain() -> ZunResult {
     effect_manager(|m| m.reset());
 
-    let mgr_ptr = G_EFFECT_MANAGER.with(|m| &mut *m.borrow_mut() as *mut EffectManager);
-    let exec_ptr = EFFECT_MANAGER_EXEC_CHAIN.with(|e| &mut *e.borrow_mut() as *mut ChainElem);
-    let draw_ptr = EFFECT_MANAGER_DRAW_CHAIN.with(|e| &mut *e.borrow_mut() as *mut ChainElem);
+    let mgr_ptr = G_EFFECT_MANAGER.with(|m| m.get());
+    let exec_ptr = EFFECT_MANAGER_EXEC_CHAIN.with(|e| e.get());
+    let draw_ptr = EFFECT_MANAGER_DRAW_CHAIN.with(|e| e.get());
 
     // SAFETY: these are thread-local statics that outlive every chain job;
     // the chain never takes ownership of them (`is_heap_allocated == 0`).
@@ -555,8 +557,8 @@ pub fn effect_manager_register_chain() -> ZunResult {
 
 /// `void EffectManager_CutChain()`
 pub fn effect_manager_cut_chain() {
-    let exec_ptr = EFFECT_MANAGER_EXEC_CHAIN.with(|e| &mut *e.borrow_mut() as *mut ChainElem);
-    let draw_ptr = EFFECT_MANAGER_DRAW_CHAIN.with(|e| &mut *e.borrow_mut() as *mut ChainElem);
+    let exec_ptr = EFFECT_MANAGER_EXEC_CHAIN.with(|e| e.get());
+    let draw_ptr = EFFECT_MANAGER_DRAW_CHAIN.with(|e| e.get());
     let chain = func_chain();
     chain.cut(exec_ptr);
     chain.cut(draw_ptr);

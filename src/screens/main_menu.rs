@@ -472,9 +472,14 @@ impl MainMenu {
             return ZunResult::ZunError;
         }
         if supervisor().startup_time_before_menu_music > 0 {
-            let mut time = time_get_time();
-            while time.wrapping_sub(supervisor().startup_time_before_menu_music) < 3000 {
-                time = time_get_time();
+            let skip_splash_wait = std::env::var_os("TH06_FAST_BOOT").is_some()
+                || std::env::var_os("TH06_EXIT_AFTER_FRAMES").is_some();
+            if !skip_splash_wait {
+                let mut time = time_get_time();
+                while time.wrapping_sub(supervisor().startup_time_before_menu_music) < 3000 {
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                    time = time_get_time();
+                }
             }
             supervisor().startup_time_before_menu_music = 0;
             supervisor().play_audio("bgm/th06_01.mid");
@@ -1789,7 +1794,9 @@ fn shot_select_case(menu: &mut MainMenu) -> ChainCallbackResult {
         let gm = game_manager();
         gm.shot_type = menu.cursor as u8;
         if gm.is_in_practice_mode == 0 {
-            gm.current_stage = if gm.difficulty < 4 { 1 } else { 7 };
+            // `currentStage` is a 0-based index: `GameManager::AddedCallback`
+            // increments it before `STAGE_INDEX`-style indexing.
+            gm.current_stage = if gm.difficulty < 4 { 0 } else { 6 };
             // `goto something:` in C++.
             return start_gameplay(menu);
         }
@@ -1999,7 +2006,8 @@ fn start_demo_replay() {
     gm.demo_frames = 0;
     supervisor().framerate_multiplier = 1.0;
     gm.set_replay_path("data/demo/demo00.rpy");
-    gm.current_stage = 4;
+    // `STAGE_INDEX(Stage4)`; `AddedCallback` increments this to stage 4.
+    gm.current_stage = 3;
     gm.difficulty = 3;
     supervisor().cur_state = SUPERVISOR_STATE_GAMEMANAGER;
 }

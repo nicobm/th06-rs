@@ -148,23 +148,45 @@ pub const D3DFVF_XYZRHW: u32 = 0x0004;
 pub const D3DFVF_DIFFUSE: u32 = 0x0040;
 pub const D3DPT_TRIANGLESTRIP: u32 = 5;
 
-/// Stand-in for `IDirect3DDevice8`. TODO(port): drive a real device.
+/// Stand-in for `IDirect3DDevice8` forwarding to `crate::platform`.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct D3dDeviceShim;
 
 impl D3dDeviceShim {
     #[allow(clippy::too_many_arguments)]
-    pub fn set_render_state(&mut self, _state: u32, _value: u32) {}
-    pub fn set_viewport(&mut self, _viewport: &D3DVIEWPORT8) {}
+    pub fn set_render_state(&mut self, state: u32, value: u32) {
+        #[cfg(feature = "vulkan")]
+        match state {
+            D3DRS_ZFUNC => crate::platform::set_z_test(value != D3DCMP_ALWAYS),
+            D3DRS_ZWRITEENABLE => crate::platform::set_z_write(value != 0),
+            _ => {}
+        }
+        #[cfg(not(feature = "vulkan"))]
+        let _ = (state, value);
+    }
+    pub fn set_viewport(&mut self, viewport: &D3DVIEWPORT8) {
+        #[cfg(feature = "vulkan")]
+        crate::platform::set_viewport(
+            viewport.x,
+            viewport.y,
+            viewport.width,
+            viewport.height,
+            viewport.minZ,
+            viewport.maxZ,
+        );
+        #[cfg(not(feature = "vulkan"))]
+        let _ = viewport;
+    }
     pub fn set_texture_stage_state(&mut self, _stage: u32, _state: u32, _value: u32) {}
     pub fn set_vertex_shader(&mut self, _fvf: u32) {}
     pub fn draw_primitive_up(
         &mut self,
-        _primitive_type: u32,
-        _count: u32,
-        _vertices: *const c_void,
-        _stride: usize,
+        primitive_type: u32,
+        count: u32,
+        vertices: *const c_void,
+        stride: usize,
     ) {
+        crate::system::shims::queue_d3d_primitive_up(primitive_type, count, vertices, stride);
     }
 }
 
@@ -323,112 +345,141 @@ impl AnmManagerShim {
         }
     }
 
-    pub fn load_anm(&mut self, _idx: i32, _path: &str, _offset: i32) -> ZunResult {
-        // TODO(port): load the archive and unpack its scripts/sprites.
-        ZunResult::ZunSuccess
+    pub fn load_anm(&mut self, idx: i32, path: &str, offset: i32) -> ZunResult {
+        crate::anm::anm_manager(|m| m.load_anm(idx, path, offset))
     }
 
-    pub fn unload_anm(&mut self, _idx: i32) {
-        // TODO(port): unload the archive.
+    pub fn unload_anm(&mut self, idx: i32) {
+        crate::anm::anm_manager(|m| m.unload_anm(idx));
     }
 
     pub fn set_script(&mut self, vm: *mut AnmVm, script: i32) {
         self.last_script = script;
-        // SAFETY: caller passes a live `AnmVm` owned by a GUI/AsciiManager.
-        unsafe {
-            if !vm.is_null() {
-                (*vm).script_id = script as i16;
-            }
+        if !vm.is_null() {
+            // SAFETY: caller passes a live `AnmVm`.
+            crate::anm::anm_manager(|m| m.set_script(unsafe { &mut *vm }, script));
         }
     }
 
     pub fn set_sprite(&mut self, vm: *mut AnmVm, sprite: i32) {
         self.last_sprite = sprite;
-        // SAFETY: caller passes a live `AnmVm` owned by a GUI/AsciiManager.
-        unsafe {
-            if !vm.is_null() {
-                (*vm).sprite_id = sprite as i16;
-            }
+        if !vm.is_null() {
+            // SAFETY: caller passes a live `AnmVm`.
+            let _ = crate::anm::anm_manager(|m| m.set_sprite(unsafe { &mut *vm }, sprite));
         }
     }
 
     pub fn set_new_sprite(&mut self, vm: *mut AnmVm, sprite: i32) {
-        self.set_sprite(vm, sprite);
+        self.last_sprite = sprite;
+        if !vm.is_null() {
+            // SAFETY: caller passes a live `AnmVm`.
+            crate::anm::anm_manager(|m| m.set_new_sprite(unsafe { &mut *vm }, sprite));
+        }
     }
 
     #[must_use]
     pub fn get_sprite(&mut self, sprite: i32) -> *mut AnmLoadedSprite {
-        // TODO(port): resolve the sprite through the loaded ANM archives.
         self.last_sprite = sprite;
-        std::ptr::null_mut()
+        crate::anm::anm_manager(|m| m.get_sprite(sprite))
     }
 
-    pub fn run_anm(&mut self, _vm: *mut AnmVm) -> i32 {
-        self.run_anm_result
+    pub fn run_anm(&mut self, vm: *mut AnmVm) -> i32 {
+        if vm.is_null() {
+            return self.run_anm_result;
+        }
+        // SAFETY: caller passes a live `AnmVm`.
+        crate::anm::anm_manager(|m| m.run_anm(unsafe { &mut *vm }))
     }
 
-    pub fn draw_2d(&mut self, _vm: *mut AnmVm) -> ZunResult {
-        // TODO(port): render the VM.
-        ZunResult::ZunSuccess
+    pub fn draw_2d(&mut self, vm: *mut AnmVm) -> ZunResult {
+        if vm.is_null() {
+            return ZunResult::ZunSuccess;
+        }
+        // SAFETY: caller passes a live `AnmVm`.
+        crate::anm::anm_manager(|m| m.draw_2d(unsafe { &*vm }))
     }
-    pub fn draw_2d_rotated(&mut self, _vm: *mut AnmVm) -> ZunResult {
-        // TODO(port): render the rotated VM.
-        ZunResult::ZunSuccess
+    pub fn draw_2d_rotated(&mut self, vm: *mut AnmVm) -> ZunResult {
+        if vm.is_null() {
+            return ZunResult::ZunSuccess;
+        }
+        // SAFETY: caller passes a live `AnmVm`.
+        crate::anm::anm_manager(|m| m.draw_2d_rotated(unsafe { &*vm }))
     }
-    pub fn draw_3d(&mut self, _vm: *mut AnmVm) -> ZunResult {
-        // TODO(port): render the VM in 3D.
-        ZunResult::ZunSuccess
+    pub fn draw_3d(&mut self, vm: *mut AnmVm) -> ZunResult {
+        if vm.is_null() {
+            return ZunResult::ZunSuccess;
+        }
+        // SAFETY: caller passes a live `AnmVm`.
+        crate::anm::anm_manager(|m| m.draw_3d(unsafe { &*vm }))
     }
 
     pub fn draw_text_to_texture_left(
         &mut self,
         vm: *mut AnmVm,
-        _text_color: D3DCOLOR,
-        _shadow_color: D3DCOLOR,
-        _fmt: &str,
-        _args: &[FormatArg<'_>],
+        text_color: D3DCOLOR,
+        shadow_color: D3DCOLOR,
+        fmt: &str,
+        args: &[FormatArg<'_>],
     ) {
-        // TODO(port): rasterize the text into the VM's texture.
-        let _ = vm;
+        if !vm.is_null() {
+            let text = format_text(fmt, args);
+            // SAFETY: caller passes a live `AnmVm`.
+            crate::anm::anm_manager(|m| {
+                m.draw_text_to_texture_left(unsafe { &mut *vm }, text_color, shadow_color, &text)
+            });
+        }
     }
     pub fn draw_text_to_texture_center(
         &mut self,
         vm: *mut AnmVm,
-        _text_color: D3DCOLOR,
-        _shadow_color: D3DCOLOR,
-        _fmt: &str,
-        _args: &[FormatArg<'_>],
+        text_color: D3DCOLOR,
+        shadow_color: D3DCOLOR,
+        fmt: &str,
+        args: &[FormatArg<'_>],
     ) {
-        // TODO(port): rasterize the text into the VM's texture.
-        let _ = vm;
+        if !vm.is_null() {
+            let text = format_text(fmt, args);
+            // SAFETY: caller passes a live `AnmVm`.
+            crate::anm::anm_manager(|m| {
+                m.draw_text_to_texture_center(unsafe { &mut *vm }, text_color, shadow_color, &text)
+            });
+        }
     }
     pub fn draw_text_to_texture_right(
         &mut self,
         vm: *mut AnmVm,
-        _text_color: D3DCOLOR,
-        _shadow_color: D3DCOLOR,
-        _fmt: &str,
-        _args: &[FormatArg<'_>],
+        text_color: D3DCOLOR,
+        shadow_color: D3DCOLOR,
+        fmt: &str,
+        args: &[FormatArg<'_>],
     ) {
-        // TODO(port): rasterize the text into the VM's texture.
-        let _ = vm;
+        if !vm.is_null() {
+            let text = format_text(fmt, args);
+            // SAFETY: caller passes a live `AnmVm`.
+            crate::anm::anm_manager(|m| {
+                m.draw_text_to_texture_right(unsafe { &mut *vm }, text_color, shadow_color, &text)
+            });
+        }
     }
 
-    pub fn request_back_buffer_copy(
-        &mut self,
-        _file: i32,
-        _x: f32,
-        _y: f32,
-        _width: f32,
-        _height: f32,
-    ) {
-        // TODO(port): capture the back buffer.
+    pub fn request_back_buffer_copy(&mut self, file: i32, x: f32, y: f32, width: f32, height: f32) {
+        crate::anm::anm_manager(|m| {
+            m.request_back_buffer_copy(file, x as i32, y as i32, width as i32, height as i32)
+        });
     }
 
-    pub fn clear_vertex_shader(&mut self) {}
-    pub fn clear_color_op(&mut self) {}
-    pub fn clear_blend_mode(&mut self) {}
-    pub fn clear_z_write(&mut self) {}
+    pub fn clear_vertex_shader(&mut self) {
+        crate::anm::anm_manager(|m| m.clear_vertex_shader());
+    }
+    pub fn clear_color_op(&mut self) {
+        crate::anm::anm_manager(|m| m.clear_color_op());
+    }
+    pub fn clear_blend_mode(&mut self) {
+        crate::anm::anm_manager(|m| m.clear_blend_mode());
+    }
+    pub fn clear_z_write(&mut self) {
+        crate::anm::anm_manager(|m| m.clear_z_write());
+    }
 }
 
 impl Default for AnmManagerShim {
@@ -634,8 +685,8 @@ impl SoundPlayerShim {
         Self
     }
 
-    pub fn play_sound_id(&mut self, _sound: i32) {
-        // TODO(port): play the sound effect.
+    pub fn play_sound_id(&mut self, sound: i32) {
+        crate::sound::sound_player::with_sound_player(|sp| sp.PlaySoundId(sound, 0));
     }
 }
 
@@ -704,26 +755,62 @@ impl<T> Global<T> {
 }
 
 static G_ANM_MANAGER: Global<AnmManagerShim> = Global::new(AnmManagerShim::new());
-static G_GAME_MANAGER: Global<GameManagerShim> = Global::new(GameManagerShim::new());
-static G_SUPERVISOR: Global<SupervisorShim> = Global::new(SupervisorShim::new());
-static G_STAGE: Global<StageShim> = Global::new(StageShim::new());
 static G_SOUND_PLAYER: Global<SoundPlayerShim> = Global::new(SoundPlayerShim::new());
+
+fn read_stage_cstr(bytes: &[u8]) -> String {
+    let len = bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len());
+    crate::compat::decode_shift_jis(&bytes[..len])
+}
+
+fn read_stage_ascii_cstr(bytes: &[u8]) -> String {
+    let len = bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len());
+    String::from_utf8_lossy(&bytes[..len]).into_owned()
+}
 
 #[must_use]
 pub fn anm_manager() -> &'static mut AnmManagerShim {
     G_ANM_MANAGER.get()
 }
 #[must_use]
-pub fn game_manager() -> &'static mut GameManagerShim {
-    G_GAME_MANAGER.get()
+pub fn game_manager() -> &'static mut crate::system::game_manager::GameManager {
+    crate::system::game_manager::game_manager()
 }
 #[must_use]
-pub fn supervisor() -> &'static mut SupervisorShim {
-    G_SUPERVISOR.get()
+pub fn supervisor() -> &'static mut crate::system::supervisor::Supervisor {
+    crate::system::supervisor::supervisor()
 }
 #[must_use]
-pub fn stage() -> &'static mut StageShim {
-    G_STAGE.get()
+pub fn d3d_device() -> &'static mut crate::system::shims::D3dDeviceShim {
+    crate::system::shims::d3d_device_mut()
+}
+#[must_use]
+pub fn stage_name() -> String {
+    let st = crate::player::stage::g_Stage();
+    if st.std_file.is_null() {
+        return String::new();
+    }
+    // SAFETY: `std_file` points to the live `StdRawHeader`.
+    read_stage_cstr(unsafe { &(*st.std_file).stage_name })
+}
+#[must_use]
+pub fn stage_song_name(idx: usize) -> Option<String> {
+    let st = crate::player::stage::g_Stage();
+    if st.std_file.is_null() {
+        return None;
+    }
+    // SAFETY: `std_file` points to the live `StdRawHeader`.
+    let names = unsafe { &(*st.std_file).song_names };
+    names.get(idx).map(|b| read_stage_cstr(b))
+}
+#[must_use]
+pub fn stage_song_path(idx: usize) -> Option<String> {
+    let st = crate::player::stage::g_Stage();
+    if st.std_file.is_null() {
+        return None;
+    }
+    // SAFETY: `std_file` points to the live `StdRawHeader`.
+    let paths = unsafe { &(*st.std_file).song_paths };
+    paths.get(idx).map(|b| read_stage_ascii_cstr(b))
 }
 #[must_use]
 pub fn sound_player() -> &'static mut SoundPlayerShim {
@@ -754,9 +841,8 @@ pub const fn empty_chain_elem() -> crate::core::ChainElem {
 #[must_use]
 pub unsafe fn c_string_arg(ptr: *const u8) -> String {
     // SAFETY: caller guarantees a valid NUL-terminated string at `ptr`.
-    unsafe { CStr::from_ptr(ptr as *const c_char) }
-        .to_string_lossy()
-        .into_owned()
+    let bytes = unsafe { CStr::from_ptr(ptr as *const c_char) }.to_bytes();
+    crate::compat::decode_shift_jis(bytes)
 }
 
 /// COLOR_RGB(COLOR_GUI_1) style helper, kept here so both UI modules agree.

@@ -222,12 +222,11 @@ pub struct GameConfiguration {
     pub frameskip_config: u8,
     pub pad_x_axis: i16,
     pub pad_y_axis: i16,
-    /// Original `unreferenced_fields(0x10)` (pointer-array padding).
-    pub unreferenced: [*mut c_void; 4],
+    /// Original `unreferenced_fields(0x10)` (fixed 16-byte padding on 32-bit x86).
+    pub unreferenced: [u32; 4],
     pub opts: GameConfigOpts,
 }
 
-#[cfg(target_pointer_width = "32")]
 const _: () = assert!(std::mem::size_of::<GameConfiguration>() == 0x38);
 
 impl GameConfiguration {
@@ -256,7 +255,7 @@ impl GameConfiguration {
             frameskip_config: 0,
             pad_x_axis: 0,
             pad_y_axis: 0,
-            unreferenced: [std::ptr::null_mut(); 4],
+            unreferenced: [0; 4],
             opts: GameConfigOpts { bits: 0 },
         }
     }
@@ -685,7 +684,7 @@ impl Supervisor {
         self.cfg = GameConfiguration::zeroed();
         self.cfg.opts.set(OPT_USE_SW_TEXTURE_BLENDING, TRUE);
 
-        let has_wav = std::fs::metadata("bgm/th06_01.wav").is_ok();
+        let has_wav = crate::assets::resolve_path("bgm/th06_01.wav").is_some();
         let fallback_music = if has_wav {
             MusicMode::Wav
         } else {
@@ -794,6 +793,10 @@ impl Supervisor {
                 // SAFETY: `midi_output` is owned by this supervisor.
                 unsafe { (*self.midi_output).play_file(midi_file_idx) };
             }
+            // Fall back to WAV stage/boss tracks when WAV assets are present on disk.
+            if crate::assets::resolve_path("bgm/th06_01.wav").is_some() {
+                return TRUE;
+            }
             return FALSE;
         }
         TRUE
@@ -814,6 +817,16 @@ impl Supervisor {
                 if !self.midi_output.is_null() {
                     // SAFETY: `midi_output` is owned by this supervisor.
                     unsafe { (*self.midi_output).load_and_play(path) };
+                }
+                if crate::assets::resolve_path(&wav_path).is_some() {
+                    shims::sound_player(|player| {
+                        player.load_wav(&wav_path);
+                        if player.load_pos(&pos_path) < ZunResult::ZunSuccess as i32 {
+                            player.play_bgm(FALSE);
+                        } else {
+                            player.play_bgm(TRUE);
+                        }
+                    });
                 }
                 ZunResult::ZunSuccess
             }

@@ -306,8 +306,31 @@ pub fn d3dx_vec3_project(
     let world_view = d3dx_matrix_multiply(world, view);
     let world_view_proj = d3dx_matrix_multiply(&world_view, projection);
     let mut out = d3dx_vec3_transform_coord(v, &world_view_proj);
-    out.x = out.x * (viewport.width as f32 * 0.5) + viewport.x as f32;
-    out.y = out.y * (-(viewport.height as f32) * 0.5) + viewport.y as f32;
+    out.x = (out.x + 1.0) * (viewport.width as f32 * 0.5) + viewport.x as f32;
+    out.y = (1.0 - out.y) * (viewport.height as f32 * 0.5) + viewport.y as f32;
     out.z = out.z * (viewport.maxZ - viewport.minZ) + viewport.minZ;
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn vec3_project_centers_ndc_origin_in_viewport() {
+        let viewport = D3DVIEWPORT8 {
+            x: 32,
+            y: 16,
+            width: 384,
+            height: 448,
+            minZ: 0.5,
+            maxZ: 1.0,
+        };
+        let id = D3DXMATRIX::identity();
+        let projected =
+            d3dx_vec3_project(&D3DXVECTOR3::new(0.0, 0.0, 0.0), &viewport, &id, &id, &id);
+        assert_eq!(projected.x, 224.0);
+        assert_eq!(projected.y, 240.0);
+        assert_eq!(projected.z, 0.5);
+    }
 }

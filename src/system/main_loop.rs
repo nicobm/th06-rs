@@ -249,11 +249,9 @@ fn finish_frame() {
 /// `GameWindow::Render` — the central frame limiter and chain dispatch.
 pub fn game_window_render(window: &mut GameWindow) -> RenderResult {
     #[cfg(feature = "vulkan")]
-    {
-        crate::platform::sync_input();
-        if crate::platform::is_closing() {
-            window.is_app_closing = TRUE;
-        }
+    if crate::platform::is_closing() {
+        window.is_app_closing = TRUE;
+        return RenderResult::ExitSuccess;
     }
     if window.is_app_active == FALSE {
         return RenderResult::KeepRunning;
@@ -294,7 +292,17 @@ pub fn game_window_render(window: &mut GameWindow) -> RenderResult {
                     unsafe { (*s.d3d_device).begin_scene() };
                 }
                 #[cfg(feature = "vulkan")]
-                crate::platform::begin_frame();
+                {
+                    if crate::system::game_manager::game_manager().is_in_gameplay != 0
+                        && s.should_force_backbuffer_clear() == FALSE
+                    {
+                        crate::platform::clear(
+                            shims::D3DCLEAR_TARGET,
+                            shims::stage(|stage| stage.sky_fog_color),
+                        );
+                    }
+                    crate::platform::begin_frame();
+                }
                 let res = func_chain().run_draw_chain();
                 #[cfg(feature = "vulkan")]
                 crate::platform::end_frame();
@@ -329,9 +337,19 @@ pub fn game_window_render(window: &mut GameWindow) -> RenderResult {
         }
 
         let mut action = FrameAction::None;
+        let wayland_live = {
+            #[cfg(feature = "vulkan")]
+            {
+                crate::platform::is_initialized()
+            }
+            #[cfg(not(feature = "vulkan"))]
+            {
+                false
+            }
+        };
         {
             let s = supervisor();
-            if s.is_windowed() != FALSE || s.should_run_at_60fps() != FALSE {
+            if wayland_live || s.is_windowed() != FALSE || s.should_run_at_60fps() != FALSE {
                 if window.cur_frame_ticks != 0 {
                     s.framerate_multiplier = 1.0;
                     shims::time_begin_period(1);
@@ -349,6 +367,11 @@ pub fn game_window_render(window: &mut GameWindow) -> RenderResult {
                         } else {
                             FrameAction::SkipFrame
                         };
+                    } else if wayland_live
+                        && std::env::var_os("TH06_FAST_BOOT").is_none()
+                        && std::env::var_os("TH06_EXIT_AFTER_FRAMES").is_none()
+                    {
+                        std::thread::sleep(std::time::Duration::from_millis(1));
                     }
                 }
             }
@@ -363,7 +386,7 @@ pub fn game_window_render(window: &mut GameWindow) -> RenderResult {
         }
 
         let s = supervisor();
-        if s.is_windowed() == FALSE && s.should_run_at_60fps() == FALSE {
+        if !wayland_live && s.is_windowed() == FALSE && s.should_run_at_60fps() == FALSE {
             if s.cfg.frameskip_config >= window.cur_frame_ticks {
                 game_window_present();
                 continue 'frame;
@@ -570,8 +593,8 @@ pub fn game_window_init_d3d_rendering() -> i32 {
             }
             fatal(shims::ERR_D3D_INIT_FAILED);
             if !s.d3d_iface.is_null() {
-                // SAFETY: the interface was allocated by `Direct3DCreate8` shim.
-                unsafe { drop(Box::from_raw(s.d3d_iface)) };
+                // The D3D shim hands out a process-wide static interface, so it
+                // must not be freed here.
                 s.d3d_iface = std::ptr::null_mut();
             }
             return 1;
@@ -639,8 +662,8 @@ pub fn game_window_init_d3d_rendering() -> i32 {
         }
         fatal(shims::ERR_D3D_INIT_FAILED);
         if !s.d3d_iface.is_null() {
-            // SAFETY: the interface was allocated by `Direct3DCreate8` shim.
-            unsafe { drop(Box::from_raw(s.d3d_iface)) };
+            // The D3D shim hands out a process-wide static interface, so it
+            // must not be freed here.
             s.d3d_iface = std::ptr::null_mut();
         }
         return 1;
@@ -947,20 +970,6 @@ pub fn win_main(
         // thread-local default object and needs no allocation here.
 
         if supervisor_register_chain().is_success() {
-            // TODO(port): most managers still register through no-op shims, so
-            // the original chain would be empty and `RunCalcChain` would return
-            // 0 ("exit game"). Keep one benign callback alive so the loop runs.
-            extern "C" fn keep_alive(_arg: *mut c_void) -> crate::core::ChainCallbackResult {
-                crate::core::ChainCallbackResult::Continue
-            }
-            let keep_alive = func_chain().create_elem(keep_alive);
-            let _ = func_chain().add_to_calc_chain(keep_alive, i32::MIN);
-
-            #[cfg(feature = "vulkan")]
-            if let Err(error) = crate::audio_output::start_bgm() {
-                crate::debug_print!("BGM: {error}");
-            }
-
             if supervisor().is_windowed() == FALSE {
                 let _ = shims::show_cursor(FALSE);
             }
@@ -1069,8 +1078,8 @@ pub fn win_main(
         {
             let s = supervisor();
             if !s.d3d_iface.is_null() {
-                // SAFETY: the interface was allocated by the D3D shim.
-                unsafe { drop(Box::from_raw(s.d3d_iface)) };
+                // The D3D shim hands out a process-wide static interface, so
+                // it must not be freed here.
                 s.d3d_iface = std::ptr::null_mut();
             }
         }

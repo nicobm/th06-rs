@@ -741,7 +741,7 @@ pub fn Stage_OnUpdate(stage: &mut Stage) -> ChainCallbackResult {
     if stage.std_file.is_null() {
         return ChainCallbackResult::Continue;
     }
-    if game_manager(|g| g.is_time_stopped) != FALSE {
+    if game_manager(|g| g.is_time_stopped) != 0 {
         // Sakuya's time stop darkens the spellcard background.
         let color = &mut stage.spellcard_background.color;
         set_color_byte(color, crate::core::COLOR_ALPHA_BYTE_IDX, 0x60);
@@ -798,11 +798,9 @@ pub fn Stage_OnUpdate(stage: &mut Stage) -> ChainCallbackResult {
                         let fog_color = stage.sky.fog_color;
                         let near_bits = stage.sky.near_plane.to_bits();
                         let far_bits = stage.sky.far_plane.to_bits();
-                        supervisor(|sup| {
-                            sup.d3d_device.set_render_state(D3DRS_FOGCOLOR, fog_color);
-                            sup.d3d_device.set_render_state(D3DRS_FOGSTART, near_bits);
-                            sup.d3d_device.set_render_state(D3DRS_FOGEND, far_bits);
-                        });
+                        d3d_set_render_state(D3DRS_FOGCOLOR, fog_color);
+                        d3d_set_render_state(D3DRS_FOGSTART, near_bits);
+                        d3d_set_render_state(D3DRS_FOGEND, far_bits);
                     }
                     stage.instruction_index += 1;
                     stage.sky_interp_final = stage.sky;
@@ -901,11 +899,9 @@ pub fn Stage_OnUpdate(stage: &mut Stage) -> ChainCallbackResult {
             let fog_color = stage.sky.fog_color;
             let near_bits = stage.sky.near_plane.to_bits();
             let far_bits = stage.sky.far_plane.to_bits();
-            supervisor(|sup| {
-                sup.d3d_device.set_render_state(D3DRS_FOGCOLOR, fog_color);
-                sup.d3d_device.set_render_state(D3DRS_FOGSTART, near_bits);
-                sup.d3d_device.set_render_state(D3DRS_FOGEND, far_bits);
-            });
+            d3d_set_render_state(D3DRS_FOGCOLOR, fog_color);
+            d3d_set_render_state(D3DRS_FOGSTART, near_bits);
+            d3d_set_render_state(D3DRS_FOGEND, far_bits);
             if stage.sky_interp_time >= stage.sky_interp_duration {
                 stage.sky_interp_duration = 0;
             }
@@ -930,14 +926,12 @@ pub fn Stage_OnDrawHighPrio(stage: &mut Stage) -> ChainCallbackResult {
     let fog_color = stage.sky.fog_color;
     let near_bits = stage.sky.near_plane.to_bits();
     let far_bits = stage.sky.far_plane.to_bits();
-    supervisor(|sup| {
-        if stage.sky_needs_setup != 0 {
-            stage.sky_needs_setup = 0;
-            sup.d3d_device.set_render_state(D3DRS_FOGCOLOR, fog_color);
-        }
-        sup.d3d_device.set_render_state(D3DRS_FOGSTART, near_bits);
-        sup.d3d_device.set_render_state(D3DRS_FOGEND, far_bits);
-    });
+    if stage.sky_needs_setup != 0 {
+        stage.sky_needs_setup = 0;
+        d3d_set_render_state(D3DRS_FOGCOLOR, fog_color);
+    }
+    d3d_set_render_state(D3DRS_FOGSTART, near_bits);
+    d3d_set_render_state(D3DRS_FOGEND, far_bits);
 
     // Stop drawing the background after the spell background has faded in.
     if stage.spellcard_state <= SpellcardState::SPELL_STATE_FADING_IN as i32
@@ -980,25 +974,19 @@ pub fn Stage_OnDrawLowPrio(stage: &mut Stage) -> ChainCallbackResult {
                 )
             });
         }
-        anm_manager(|m| m.draw_2d_rotated(&stage.spellcard_background));
+        anm_manager(|m| m.draw_2d_rotated(&mut stage.spellcard_background));
     }
     supervisor(|sup| {
         sup.viewport.minZ = 0.0;
         sup.viewport.maxZ = 0.5;
     });
     setup_camera_stage_background(0.0);
-    supervisor(|sup| {
-        let viewport = sup.viewport;
-        sup.d3d_device.set_viewport(&viewport);
-    });
-    supervisor(|sup| {
-        let mut plane = 1000.0f32;
-        sup.d3d_device
-            .set_render_state(D3DRS_FOGSTART, plane.to_bits());
-        plane = 2000.0;
-        sup.d3d_device
-            .set_render_state(D3DRS_FOGEND, plane.to_bits());
-    });
+    let viewport = supervisor(|sup| sup.viewport);
+    d3d_set_viewport(&viewport);
+    let mut plane = 1000.0f32;
+    d3d_set_render_state(D3DRS_FOGSTART, plane.to_bits());
+    plane = 2000.0;
+    d3d_set_render_state(D3DRS_FOGEND, plane.to_bits());
     ChainCallbackResult::Continue
 }
 
@@ -1038,11 +1026,9 @@ pub fn Stage_AddedCallback(stage: &mut Stage) -> ZunResult {
     let fog_color = stage.sky.fog_color;
     let near_bits = stage.sky.near_plane.to_bits();
     let far_bits = stage.sky.far_plane.to_bits();
-    supervisor(|sup| {
-        sup.d3d_device.set_render_state(D3DRS_FOGCOLOR, fog_color);
-        sup.d3d_device.set_render_state(D3DRS_FOGSTART, near_bits);
-        sup.d3d_device.set_render_state(D3DRS_FOGEND, far_bits);
-    });
+    d3d_set_render_state(D3DRS_FOGCOLOR, fog_color);
+    d3d_set_render_state(D3DRS_FOGSTART, near_bits);
+    d3d_set_render_state(D3DRS_FOGEND, far_bits);
     ZunResult::ZunSuccess
 }
 

@@ -176,7 +176,7 @@ impl StageMenu {
                 }
                 self.cur_state += 1;
                 self.state_timer = 0;
-                if supervisor().lockable_backbuffer != FALSE {
+                if i32::from(supervisor().lockable_backbuffer) != FALSE {
                     anm.request_back_buffer_copy(
                         AnmFileIdx::AnmFileCapture as i32,
                         shims::GAME_REGION_POS_X,
@@ -200,7 +200,7 @@ impl StageMenu {
             state if state == UpdateGameMenuState::PauseSelectedUnpause as i32 => {
                 if self.state_timer >= 20 {
                     self.cur_state = UpdateGameMenuState::PauseOpening as u32;
-                    game_manager().is_in_game_menu = FALSE;
+                    game_manager().is_in_game_menu = 0;
                     for vm in &mut self.vms {
                         vm.set_invisible();
                     }
@@ -215,8 +215,8 @@ impl StageMenu {
             state if state == UpdateGameMenuState::QuitSelectedYes as i32 => {
                 if self.state_timer >= 20 {
                     self.cur_state = UpdateGameMenuState::PauseOpening as u32;
-                    game_manager().is_in_game_menu = FALSE;
-                    supervisor().cur_state = SupervisorState::MainMenu;
+                    game_manager().is_in_game_menu = 0;
+                    supervisor().cur_state = SupervisorState::MainMenu as i32;
                     for vm in &mut self.vms {
                         vm.set_invisible();
                     }
@@ -228,7 +228,7 @@ impl StageMenu {
         for vm in &mut self.vms {
             anm.run_anm(vm);
         }
-        if supervisor().lockable_backbuffer != FALSE {
+        if i32::from(supervisor().lockable_backbuffer) != FALSE {
             anm.run_anm(&mut self.background);
         }
         self.state_timer += 1;
@@ -335,7 +335,7 @@ impl StageMenu {
     }
 
     pub fn on_draw_game_menu(&mut self) {
-        if game_manager().is_in_game_menu == FALSE {
+        if game_manager().is_in_game_menu == 0 {
             return;
         }
         let sup = supervisor();
@@ -343,9 +343,9 @@ impl StageMenu {
         sup.viewport.y = game_manager().game_region_position.y as u32;
         sup.viewport.width = game_manager().game_region_size.x as u32;
         sup.viewport.height = game_manager().game_region_size.y as u32;
-        sup.d3d_device.set_viewport(&sup.viewport);
+        shims::d3d_device().set_viewport(&sup.viewport);
         let anm = anm_manager();
-        if sup.lockable_backbuffer != FALSE
+        if i32::from(sup.lockable_backbuffer) != FALSE
             && self.cur_state != UpdateGameMenuState::PauseOpening as u32
         {
             let mut background = self.background;
@@ -362,23 +362,23 @@ impl StageMenu {
     /// `StageMenu::OnUpdateRetryMenu()`.
     pub fn on_update_retry_menu(&mut self) -> i32 {
         let gm = game_manager();
-        if gm.is_in_practice_mode != FALSE {
-            gm.is_in_retry_menu = FALSE;
+        if gm.is_in_practice_mode != 0 {
+            gm.is_in_retry_menu = 0;
             gm.gui_score = gm.score;
-            supervisor().cur_state = SupervisorState::ResultScreenFromGame;
+            supervisor().cur_state = SupervisorState::ResultScreenFromGame as i32;
             return 1;
         }
         if gm.is_in_replay != FALSE {
-            gm.is_in_retry_menu = FALSE;
-            supervisor().cur_state = SupervisorState::MainMenuReplay;
+            gm.is_in_retry_menu = 0;
+            supervisor().cur_state = SupervisorState::MainMenuReplay as i32;
             gm.gui_score = gm.score;
             return 1;
         }
         if gm.continues_used as i32 >= shims::MAX_CONTINUE_CREDITS
             || gm.difficulty >= Difficulty::Extra as i32
         {
-            gm.is_in_retry_menu = FALSE;
-            supervisor().cur_state = SupervisorState::ResultScreenFromGame;
+            gm.is_in_retry_menu = 0;
+            supervisor().cur_state = SupervisorState::ResultScreenFromGame as i32;
             gm.gui_score = gm.score;
             return 1;
         }
@@ -394,7 +394,7 @@ impl StageMenu {
                         }
                         self.vms[i].pending_interrupt = 1;
                     }
-                    if supervisor().lockable_backbuffer != FALSE {
+                    if i32::from(supervisor().lockable_backbuffer) != FALSE {
                         anm.request_back_buffer_copy(
                             AnmFileIdx::AnmFileCapture as i32,
                             shims::GAME_REGION_POS_X,
@@ -426,8 +426,8 @@ impl StageMenu {
                 if self.state_timer >= 20 {
                     self.cur_state = RetryGameMenuState::Opening as u32;
                     self.state_timer = 0;
-                    game_manager().is_in_retry_menu = FALSE;
-                    supervisor().cur_state = SupervisorState::ResultScreenFromGame;
+                    game_manager().is_in_retry_menu = 0;
+                    supervisor().cur_state = SupervisorState::ResultScreenFromGame as i32;
                     for i in RETRY_MENU_SPRITES_START..RETRY_MENU_SPRITES_END {
                         self.vms[i].set_invisible();
                     }
@@ -439,7 +439,7 @@ impl StageMenu {
                 if self.state_timer >= 30 {
                     self.cur_state = RetryGameMenuState::Opening as u32;
                     self.state_timer = 0;
-                    game_manager().is_in_retry_menu = FALSE;
+                    game_manager().is_in_retry_menu = 0;
                     for i in RETRY_MENU_SPRITES_START..RETRY_MENU_SPRITES_END {
                         self.vms[i].set_invisible();
                     }
@@ -448,8 +448,8 @@ impl StageMenu {
                     gm.gui_score = gm.continues_used as u32;
                     gm.next_score_increment = 0;
                     gm.score = gm.gui_score;
-                    gm.lives_remaining = supervisor().life_count as i8;
-                    gm.bombs_remaining = supervisor().bomb_count as i8;
+                    gm.lives_remaining = supervisor().cfg.life_count as i8;
+                    gm.bombs_remaining = supervisor().cfg.bomb_count as i8;
                     gm.graze_in_stage = 0;
                     gm.point_items_collected_in_stage = 0;
                     gm.current_power = 0;
@@ -464,7 +464,7 @@ impl StageMenu {
         for i in RETRY_MENU_SPRITES_START..RETRY_MENU_SPRITES_END {
             anm.run_anm(&mut self.vms[i]);
         }
-        if supervisor().lockable_backbuffer != FALSE {
+        if i32::from(supervisor().lockable_backbuffer) != FALSE {
             anm.run_anm(&mut self.background);
         }
         self.state_timer += 1;
@@ -519,7 +519,7 @@ impl StageMenu {
     }
 
     pub fn on_draw_retry_menu(&mut self) {
-        if game_manager().is_in_retry_menu == FALSE {
+        if game_manager().is_in_retry_menu == 0 {
             return;
         }
         let sup = supervisor();
@@ -527,9 +527,9 @@ impl StageMenu {
         sup.viewport.y = game_manager().game_region_position.y as u32;
         sup.viewport.width = game_manager().game_region_size.x as u32;
         sup.viewport.height = game_manager().game_region_size.y as u32;
-        sup.d3d_device.set_viewport(&sup.viewport);
+        shims::d3d_device().set_viewport(&sup.viewport);
         let anm = anm_manager();
-        if sup.lockable_backbuffer != FALSE
+        if i32::from(sup.lockable_backbuffer) != FALSE
             && (self.cur_state != RetryGameMenuState::Opening as u32 || self.state_timer > 2)
         {
             anm.draw_2d(&mut self.background);
@@ -626,7 +626,7 @@ impl AsciiManager {
         cur_string.scale.x = self.scale.x;
         cur_string.scale.y = self.scale.y;
         cur_string.is_gui = self.is_gui;
-        if supervisor().is_software_texturing() {
+        if supervisor().is_software_texturing() != FALSE {
             cur_string.is_selected = self.is_selected;
         } else {
             cur_string.is_selected = FALSE;
@@ -662,14 +662,14 @@ impl AsciiManager {
                     sup.viewport.y = game_manager().game_region_position.y as u32;
                     sup.viewport.width = game_manager().game_region_size.x as u32;
                     sup.viewport.height = game_manager().game_region_size.y as u32;
-                    sup.d3d_device.set_viewport(&sup.viewport);
+                    shims::d3d_device().set_viewport(&sup.viewport);
                 } else {
                     let sup = supervisor();
                     sup.viewport.x = 0;
                     sup.viewport.y = 0;
                     sup.viewport.width = shims::GAME_WINDOW_WIDTH as u32;
                     sup.viewport.height = shims::GAME_WINDOW_HEIGHT as u32;
-                    sup.d3d_device.set_viewport(&sup.viewport);
+                    shims::d3d_device().set_viewport(&sup.viewport);
                 }
             }
             for raw in string.text {
@@ -684,11 +684,11 @@ impl AsciiManager {
                     self.font_vm.pos.x += char_width;
                 } else {
                     if string.is_selected == FALSE {
-                        let sprite = anm_sprite_ascii_font_sprite(i32::from(byte));
+                        let sprite = i32::from(byte) + anm_sprite_ascii_font_sprite(' ' as i32);
                         self.font_vm.sprite = anm.get_sprite(sprite);
                         self.font_vm.color = string.color;
                     } else {
-                        let sprite = anm_sprite_asciis_font_sprite(i32::from(byte));
+                        let sprite = i32::from(byte) + anm_sprite_asciis_font_sprite(' ' as i32);
                         self.font_vm.sprite = anm.get_sprite(sprite);
                         self.font_vm.color = COLOR_WHITE;
                     }
@@ -762,6 +762,10 @@ impl AsciiManager {
         self.next_star_popup += 1;
     }
 
+    pub fn create_power_up_popup(&mut self, position: &D3DXVECTOR3, color: D3DCOLOR) {
+        self.create_score_popup(position, -1, color);
+    }
+
     pub fn reset_strings(&mut self) {
         self.num_strings = 0;
     }
@@ -785,7 +789,7 @@ impl AsciiManager {
         sup.viewport.y = game_manager().game_region_position.y as u32;
         sup.viewport.width = game_manager().game_region_size.x as u32;
         sup.viewport.height = game_manager().game_region_size.y as u32;
-        sup.d3d_device.set_viewport(&sup.viewport);
+        shims::d3d_device().set_viewport(&sup.viewport);
         let anm = anm_manager();
         for index in 0..ASCII_TOTAL_POPUPS_COUNT {
             let popup = &self.popups[index];
@@ -846,7 +850,7 @@ pub extern "C" fn AsciiManager_OnUpdate(arg: *mut c_void) -> ChainCallbackResult
     // SAFETY: `arg` was set to `&g_AsciiManager` by `AsciiManager_RegisterChain`.
     let mgr = unsafe { &mut *(arg as *mut AsciiManager) };
     let gm = game_manager();
-    if gm.is_in_game_menu == FALSE && gm.is_in_retry_menu == FALSE {
+    if gm.is_in_game_menu == 0 && gm.is_in_retry_menu == 0 {
         for popup in &mut mgr.popups {
             if popup.in_use == 0 {
                 continue;
@@ -857,10 +861,10 @@ pub extern "C" fn AsciiManager_OnUpdate(arg: *mut c_void) -> ChainCallbackResult
                 popup.in_use = 0;
             }
         }
-    } else if gm.is_in_game_menu != FALSE {
+    } else if gm.is_in_game_menu != 0 {
         mgr.game_menu.on_update_game_menu();
     }
-    if gm.is_in_retry_menu != FALSE {
+    if gm.is_in_retry_menu != 0 {
         mgr.retry_menu.on_update_retry_menu();
     }
     ChainCallbackResult::Continue
@@ -883,7 +887,7 @@ pub extern "C" fn AsciiManager_OnDrawMenus(arg: *mut c_void) -> ChainCallbackRes
 pub extern "C" fn AsciiManager_OnDrawPopups(arg: *mut c_void) -> ChainCallbackResult {
     // SAFETY: `arg` was set to `&g_AsciiManager` by `AsciiManager_RegisterChain`.
     let mgr = unsafe { &mut *(arg as *mut AsciiManager) };
-    if supervisor().has_d3d_hardware_vertex_processing != FALSE {
+    if i32::from(supervisor().has_d3d_hardware_vertex_processing) != FALSE {
         mgr.draw_popups_with_hw_vertex_processing();
     } else {
         mgr.draw_popups_without_hw_vertex_processing();

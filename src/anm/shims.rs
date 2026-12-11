@@ -1,19 +1,20 @@
-//! Placeholders for the Windows/DirectX and game singletons that
-//! `AnmManager` talks to but which have not been ported yet.
+//! DirectX/system bridge for [`super::anm_manager`].
 //!
-//! Nothing in here draws or decodes an image: the calls only preserve the
-//! original call sequence and, where useful, record the last value so the
-//! translated control flow can be tested. Every inert item is marked
-//! `TODO(port)` so it is obvious what a real renderer must replace.
+//! Keeps the D3D8 constants, handle wrappers and unit-test counters while
+//! reading live configuration/camera state from `crate::system::supervisor`
+//! and rasterizing text into ANM RGBA buffers.
 
 use std::cell::RefCell;
 use std::ffi::c_void;
+use std::sync::OnceLock;
+
+use ab_glyph::{Font, FontRef, GlyphId, PxScale, ScaleFont};
 
 use crate::compat::{BOOL, D3DCOLOR, D3DXMATRIX, FALSE, HRESULT, S_OK};
 use crate::core::Float2;
 
 // ---------------------------------------------------------------------------
-// D3D8 constants used by AnmManager.cpp (TODO(port): take from a real d3d8.h).
+// D3D8 constants used by AnmManager.cpp.
 // ---------------------------------------------------------------------------
 
 pub const D3DFMT_UNKNOWN: u32 = 0;
@@ -45,38 +46,34 @@ pub const D3DTS_WORLD: u32 = 0;
 pub const D3DTS_TEXTURE0: u32 = 16;
 
 // ---------------------------------------------------------------------------
-// Opaque D3D resource handles. These are real Rust objects so that null checks
-// in the ported manager keep working, but they contain no GPU data.
+// Opaque D3D resource handles backed by CPU RGBA8 pixel buffers.
 // ---------------------------------------------------------------------------
 
-/// TODO(port): replace with `IDirect3DTexture8`.
 #[repr(C)]
 #[derive(Clone, Debug, Default)]
 pub struct D3dTexture8Shim {
     pub format: u32,
     pub width: u32,
     pub height: u32,
-    /// TODO(port): decoded image pixels; only the size is mirrored for now.
     pub data: Vec<u8>,
+    pub generation: u64,
 }
 
-/// TODO(port): replace with `IDirect3DSurface8`.
 #[repr(C)]
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct D3dSurface8Shim {
     pub width: u32,
     pub height: u32,
+    pub data: Vec<u8>,
+    pub generation: u64,
 }
 
-/// TODO(port): replace with `IDirect3DVertexBuffer8`.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
 pub struct D3dVertexBuffer8Shim {
     pub stride: u32,
 }
 
-/// Allocates one of the opaque handles above. Returns null on allocation
-/// failure, like the D3D creation functions the C++ code checks.
 fn alloc_shim<T: Default>() -> *mut T {
     Box::into_raw(Box::new(T::default()))
 }
@@ -94,8 +91,7 @@ pub unsafe fn release_shim<T>(ptr: &mut *mut T) {
     }
 }
 
-/// `D3DXIMAGE_INFO` (TODO(port): from d3dx8.h); seven `UINT`s / enums, 0x1c
-/// bytes on the original 32-bit build.
+/// `D3DXIMAGE_INFO`; seven `UINT`s / enums, 0x1c bytes on 32-bit builds.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct D3dxImageInfo {
@@ -104,18 +100,14 @@ pub struct D3dxImageInfo {
     pub depth: u32,
     pub mip_levels: u32,
     pub format: u32,
-    /// `D3DRESOURCETYPE`
     pub resource_type: u32,
-    /// `D3DXIMAGE_FILEFORMAT`
     pub image_file_format: u32,
 }
 
 // ---------------------------------------------------------------------------
-// Device shim. Every method is a documented no-op; a few values are recorded
-// so tests can assert that the manager changed D3D state in the right order.
+// Device & supervisor bridge.
 // ---------------------------------------------------------------------------
 
-/// A stand-in for `IDirect3DDevice8` (TODO(port): real D3D8 calls).
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
 pub struct D3dDeviceShim {
@@ -132,7 +124,6 @@ pub struct D3dDeviceShim {
 }
 
 impl D3dDeviceShim {
-    /// TODO(port): `IDirect3DDevice8::CreateVertexBuffer`.
     pub fn create_vertex_buffer(
         &mut self,
         _size: u32,
@@ -144,15 +135,12 @@ impl D3dDeviceShim {
         alloc_shim::<D3dVertexBuffer8Shim>()
     }
 
-    /// TODO(port): `IDirect3DVertexBuffer8::Lock`.
     pub fn lock_vertex_buffer(&mut self, _buffer: *mut D3dVertexBuffer8Shim) -> *mut c_void {
         std::ptr::null_mut()
     }
 
-    /// TODO(port): `IDirect3DVertexBuffer8::Unlock`.
     pub fn unlock_vertex_buffer(&mut self, _buffer: *mut D3dVertexBuffer8Shim) {}
 
-    /// TODO(port): `IDirect3DDevice8::SetStreamSource`.
     pub fn set_stream_source(
         &mut self,
         _stream: u32,
@@ -161,37 +149,30 @@ impl D3dDeviceShim {
     ) {
     }
 
-    /// TODO(port): `IDirect3DDevice8::SetRenderState`.
     pub fn set_render_state(&mut self, state: u32, value: u32) {
         let idx = (self.render_state_count as usize) % self.last_render_state.len();
         self.last_render_state[idx] = (state, value);
         self.render_state_count += 1;
     }
 
-    /// TODO(port): `IDirect3DDevice8::SetTextureStageState`.
     pub fn set_texture_stage_state(&mut self, stage: u32, state: u32, value: u32) {
         let idx = (self.texture_stage_count as usize) % self.last_texture_stage_state.len();
         self.last_texture_stage_state[idx] = (stage, state, value);
         self.texture_stage_count += 1;
     }
 
-    /// TODO(port): `IDirect3DDevice8::SetVertexShader`.
     pub fn set_vertex_shader(&mut self, fvf: u32) {
         self.last_vertex_shader = fvf;
     }
 
-    /// TODO(port): `IDirect3DDevice8::SetTexture`.
     pub fn set_texture(&mut self, _stage: u32, _texture: *mut D3dTexture8Shim) {}
 
-    /// TODO(port): `IDirect3DDevice8::SetTransform`.
     pub fn set_transform(&mut self, _transform_type: u32, _matrix: &D3DXMATRIX) {}
 
-    /// TODO(port): `IDirect3DDevice8::DrawPrimitive`.
     pub fn draw_primitive(&mut self, _primitive_type: u32, _start: u32, _count: u32) {
         self.draw_calls += 1;
     }
 
-    /// TODO(port): `IDirect3DDevice8::DrawPrimitiveUP`.
     pub fn draw_primitive_up(
         &mut self,
         _primitive_type: u32,
@@ -202,7 +183,6 @@ impl D3dDeviceShim {
         self.draw_primitive_up_calls += 1;
     }
 
-    /// TODO(port): `IDirect3DDevice8::CreateImageSurface`.
     pub fn create_image_surface(&mut self, width: u32, height: u32) -> *mut D3dSurface8Shim {
         self.create_surface_calls += 1;
         let surface = alloc_shim::<D3dSurface8Shim>();
@@ -216,7 +196,6 @@ impl D3dDeviceShim {
         surface
     }
 
-    /// TODO(port): `IDirect3DDevice8::CreateRenderTarget`.
     pub fn create_render_target(&mut self, width: u32, height: u32) -> *mut D3dSurface8Shim {
         self.create_surface_calls += 1;
         let surface = alloc_shim::<D3dSurface8Shim>();
@@ -230,12 +209,10 @@ impl D3dDeviceShim {
         surface
     }
 
-    /// TODO(port): `IDirect3DDevice8::GetBackBuffer`.
     pub fn get_back_buffer(&mut self) -> *mut D3dSurface8Shim {
         alloc_shim::<D3dSurface8Shim>()
     }
 
-    /// TODO(port): `IDirect3DDevice8::CopyRects`.
     pub fn copy_rects(
         &mut self,
         _src: *mut D3dSurface8Shim,
@@ -245,20 +222,14 @@ impl D3dDeviceShim {
     ) -> HRESULT {
         S_OK
     }
-
-    // TODO(port): `IDirect3DDevice8::Clear` / `Present` / `Reset` are not
-    // needed by the ANM manager, so they are intentionally omitted here.
 }
 
-/// TODO(port): replace with `D3DPRESENT_PARAMETERS`.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
 pub struct D3dPresentParametersShim {
-    /// TODO(port): real fields; only the format is read by `AnmManager`.
     pub back_buffer_format: u32,
 }
 
-/// TODO(port): replace with the real `Supervisor` from `Supervisor.hpp`.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct SupervisorShim {
@@ -288,73 +259,58 @@ impl Default for SupervisorShim {
 }
 
 impl SupervisorShim {
-    /// TODO(port): real `Supervisor::IsVertexBufferDisabled`.
     #[must_use]
     pub fn is_vertex_buffer_disabled(&self) -> BOOL {
         self.vertex_buffer_disabled
+            | crate::system::supervisor::supervisor().is_vertex_buffer_disabled()
     }
-    /// TODO(port): real `Supervisor::Is16bitColorMode`.
     #[must_use]
     pub fn is_16bit_color_mode(&self) -> BOOL {
-        self.sixteen_bit_color_mode
+        self.sixteen_bit_color_mode | crate::system::supervisor::supervisor().is_16bit_color_mode()
     }
-    /// TODO(port): real `Supervisor::IsHardwareBlendingDisabled`.
     #[must_use]
     pub fn is_hardware_blending_disabled(&self) -> BOOL {
         self.hardware_blending_disabled
+            | crate::system::supervisor::supervisor().is_hardware_blending_disabled()
     }
-    /// TODO(port): real `Supervisor::IsColorCompositingDisabled`.
     #[must_use]
     pub fn is_color_compositing_disabled(&self) -> BOOL {
         self.color_compositing_disabled
+            | crate::system::supervisor::supervisor().is_color_compositing_disabled()
     }
-    /// TODO(port): real `Supervisor::IsDepthTestDisabled`.
     #[must_use]
     pub fn is_depth_test_disabled(&self) -> BOOL {
-        self.depth_test_disabled
+        self.depth_test_disabled | crate::system::supervisor::supervisor().is_depth_test_disabled()
     }
 }
 
-// TODO(port): `g_Supervisor`. A thread-local stand-in keeps tests isolated.
 thread_local! {
     pub static SUPERVISOR: RefCell<SupervisorShim> = RefCell::new(SupervisorShim::default());
 }
 
-/// Applies `f` to the `g_Supervisor` stand-in. The `RefMut` is never returned
-/// from `with`, matching the pattern used by the other ported modules.
 pub fn supervisor<R>(f: impl FnOnce(&mut SupervisorShim) -> R) -> R {
-    SUPERVISOR.with(|cell| f(&mut cell.borrow_mut()))
+    SUPERVISOR.with(|cell| {
+        let mut shim = cell.borrow_mut();
+        let real_gs = crate::system::supervisor::supervisor().game_speed;
+        if real_gs != 0.0 {
+            shim.game_speed = real_gs;
+        }
+        f(&mut shim)
+    })
 }
 
-// ---------------------------------------------------------------------------
-// Other globals mentioned by the header/source, not used by ANM logic itself.
-// ---------------------------------------------------------------------------
-
-/// TODO(port): replace with the real `SoundPlayer` from `SoundPlayer.hpp`.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default)]
-pub struct SoundPlayer {
-    pub last_sound_id: i32,
+/// Returns the live `(view_matrix, projection_matrix, fog_disabled)` from `g_Supervisor`.
+#[must_use]
+pub fn view_projection_and_fog() -> (D3DXMATRIX, D3DXMATRIX, bool) {
+    let s = crate::system::supervisor::supervisor();
+    (
+        s.view_matrix,
+        s.projection_matrix,
+        s.is_fog_disabled() != FALSE,
+    )
 }
 
-/// TODO(port): replace with the real `Gui` from `Gui.hpp`.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default)]
-pub struct Gui {
-    pub redraw_frames: i32,
-}
-
-/// TODO(port): `Sprite` from `Sprite.hpp`. `AnmManager` only stores
-/// `AnmLoadedSprite` (see `crate::game::AnmLoadedSprite`); this alias exists so
-/// callers can name the still-unported type.
 pub type Sprite = crate::game::shims::Sprite;
-
-thread_local! {
-    /// TODO(port): real `g_SoundPlayer` global.
-    pub static SOUND_PLAYER: RefCell<SoundPlayer> = RefCell::new(SoundPlayer::default());
-    /// TODO(port): real `g_Gui` global.
-    pub static GUI: RefCell<Gui> = RefCell::new(Gui::default());
-}
 
 // ---------------------------------------------------------------------------
 // Error codes and text rendering.
@@ -370,24 +326,328 @@ pub fn fatal(message: &str) {
     crate::core::GAME_ERROR_CONTEXT.with(|ctx| ctx.borrow_mut().fatal(message));
 }
 
-/// `TextHelper_RenderTextToTexture` (TODO(port): real text rendering). The
-/// arguments are kept so the alignment math in `AnmManager` stays testable.
-pub fn text_helper_render_text_to_texture(
-    _x_pos: i32,
-    _y_pos: i32,
-    _sprite_width: i32,
-    _sprite_height: i32,
-    _font_width: i32,
-    _font_height: i32,
-    _text_color: D3DCOLOR,
-    _shadow_color: D3DCOLOR,
-    _text: &str,
-    _texture: *mut D3dTexture8Shim,
-) {
+fn load_system_fonts() -> &'static [Vec<u8>] {
+    static FONTS: OnceLock<Vec<Vec<u8>>> = OnceLock::new();
+    FONTS
+        .get_or_init(|| {
+            const LATIN_CANDIDATES: &[&str] = &[
+                "/usr/share/fonts/google-droid-sans-fonts/DroidSans.ttf",
+                "/usr/share/fonts/adwaita-sans-fonts/AdwaitaSans-Regular.ttf",
+                "/usr/share/fonts/abattis-cantarell-fonts/Cantarell-Regular.otf",
+                "/usr/share/fonts/adwaita-mono-fonts/AdwaitaMono-Regular.ttf",
+            ];
+            const CJK_CANDIDATES: &[&str] = &[
+                "/usr/share/fonts/google-droid-sans-fonts/DroidSansFallbackFull.ttf",
+                "/usr/share/fonts/google-droid-sans-fonts/DroidSansJapanese.ttf",
+            ];
+            let mut loaded = Vec::with_capacity(2);
+            for candidates in [LATIN_CANDIDATES, CJK_CANDIDATES] {
+                for path in candidates {
+                    if let Ok(bytes) = std::fs::read(path) {
+                        loaded.push(bytes);
+                        break;
+                    }
+                }
+            }
+            loaded
+        })
+        .as_slice()
 }
 
-// Kept so the module reads like the C++ source where these types appear in
-// signatures even though the calls are shimmed.
+/// Tiny 5x7 ASCII bitmap glyphs (columns LSB=top) as a fallback when no TTF is
+/// available on the host.
+fn fallback_glyph_5x7(ch: char) -> [u8; 5] {
+    match ch {
+        ' ' => [0x00, 0x00, 0x00, 0x00, 0x00],
+        '!' => [0x00, 0x00, 0x5f, 0x00, 0x00],
+        '"' => [0x00, 0x07, 0x00, 0x07, 0x00],
+        '#' => [0x14, 0x7f, 0x14, 0x7f, 0x14],
+        '$' => [0x24, 0x2a, 0x7f, 0x2a, 0x12],
+        '%' => [0x23, 0x13, 0x08, 0x64, 0x62],
+        '&' => [0x36, 0x49, 0x55, 0x22, 0x50],
+        '\'' => [0x00, 0x05, 0x03, 0x00, 0x00],
+        '(' => [0x00, 0x1c, 0x22, 0x41, 0x00],
+        ')' => [0x00, 0x41, 0x22, 0x1c, 0x00],
+        '*' => [0x14, 0x08, 0x3e, 0x08, 0x14],
+        '+' => [0x08, 0x08, 0x3e, 0x08, 0x08],
+        ',' => [0x00, 0x50, 0x30, 0x00, 0x00],
+        '-' => [0x08, 0x08, 0x08, 0x08, 0x08],
+        '.' => [0x00, 0x60, 0x60, 0x00, 0x00],
+        '/' => [0x20, 0x10, 0x08, 0x04, 0x02],
+        '0' => [0x3e, 0x51, 0x49, 0x45, 0x3e],
+        '1' => [0x00, 0x42, 0x7f, 0x40, 0x00],
+        '2' => [0x42, 0x61, 0x51, 0x49, 0x46],
+        '3' => [0x21, 0x41, 0x45, 0x4b, 0x31],
+        '4' => [0x18, 0x14, 0x12, 0x7f, 0x10],
+        '5' => [0x27, 0x45, 0x45, 0x45, 0x39],
+        '6' => [0x3c, 0x4a, 0x49, 0x49, 0x30],
+        '7' => [0x01, 0x71, 0x09, 0x05, 0x03],
+        '8' => [0x36, 0x49, 0x49, 0x49, 0x36],
+        '9' => [0x06, 0x49, 0x49, 0x29, 0x1e],
+        ':' => [0x00, 0x36, 0x36, 0x00, 0x00],
+        ';' => [0x00, 0x56, 0x36, 0x00, 0x00],
+        '<' => [0x08, 0x14, 0x22, 0x41, 0x00],
+        '=' => [0x14, 0x14, 0x14, 0x14, 0x14],
+        '>' => [0x00, 0x41, 0x22, 0x14, 0x08],
+        '?' => [0x02, 0x01, 0x51, 0x09, 0x06],
+        '@' => [0x32, 0x49, 0x79, 0x41, 0x3e],
+        'A' => [0x7e, 0x11, 0x11, 0x11, 0x7e],
+        'B' => [0x7f, 0x49, 0x49, 0x49, 0x36],
+        'C' => [0x3e, 0x41, 0x41, 0x41, 0x22],
+        'D' => [0x7f, 0x41, 0x41, 0x22, 0x1c],
+        'E' => [0x7f, 0x49, 0x49, 0x49, 0x41],
+        'F' => [0x7f, 0x09, 0x09, 0x09, 0x01],
+        'G' => [0x3e, 0x41, 0x49, 0x49, 0x7a],
+        'H' => [0x7f, 0x08, 0x08, 0x08, 0x7f],
+        'I' => [0x00, 0x41, 0x7f, 0x41, 0x00],
+        'J' => [0x20, 0x40, 0x41, 0x3f, 0x01],
+        'K' => [0x7f, 0x08, 0x14, 0x22, 0x41],
+        'L' => [0x7f, 0x40, 0x40, 0x40, 0x40],
+        'M' => [0x7f, 0x02, 0x0c, 0x02, 0x7f],
+        'N' => [0x7f, 0x04, 0x08, 0x10, 0x7f],
+        'O' => [0x3e, 0x41, 0x41, 0x41, 0x3e],
+        'P' => [0x7f, 0x09, 0x09, 0x09, 0x06],
+        'Q' => [0x3e, 0x41, 0x51, 0x21, 0x5e],
+        'R' => [0x7f, 0x09, 0x19, 0x29, 0x46],
+        'S' => [0x46, 0x49, 0x49, 0x49, 0x31],
+        'T' => [0x01, 0x01, 0x7f, 0x01, 0x01],
+        'U' => [0x3f, 0x40, 0x40, 0x40, 0x3f],
+        'V' => [0x1f, 0x20, 0x40, 0x20, 0x1f],
+        'W' => [0x3f, 0x40, 0x38, 0x40, 0x3f],
+        'X' => [0x63, 0x14, 0x08, 0x14, 0x63],
+        'Y' => [0x07, 0x08, 0x70, 0x08, 0x07],
+        'Z' => [0x61, 0x51, 0x49, 0x45, 0x43],
+        '[' => [0x00, 0x7f, 0x41, 0x41, 0x00],
+        ']' => [0x00, 0x41, 0x41, 0x7f, 0x00],
+        '_' => [0x40, 0x40, 0x40, 0x40, 0x40],
+        'a'..='z' => fallback_glyph_5x7((ch as u8 - b'a' + b'A') as char),
+        _ => [0x7f, 0x41, 0x41, 0x41, 0x7f],
+    }
+}
+
+fn blend_pixel(buf: &mut [u8], tex_w: usize, tex_h: usize, x: i32, y: i32, rgb: [u8; 3], cov: u8) {
+    if cov == 0 || x < 0 || y < 0 || x >= tex_w as i32 || y >= tex_h as i32 {
+        return;
+    }
+    let idx = (y as usize * tex_w + x as usize) * 4;
+    if idx + 3 >= buf.len() {
+        return;
+    }
+    let src_a = f32::from(cov) / 255.0;
+    let dst_a = f32::from(buf[idx + 3]) / 255.0;
+    let out_a = src_a + dst_a * (1.0 - src_a);
+    if out_a <= 0.0 {
+        return;
+    }
+    for c in 0..3 {
+        let s = f32::from(rgb[c]) * src_a;
+        let d = f32::from(buf[idx + c]) * dst_a * (1.0 - src_a);
+        buf[idx + c] = ((s + d) / out_a).round().clamp(0.0, 255.0) as u8;
+    }
+    buf[idx + 3] = (out_a * 255.0).round().clamp(0.0, 255.0) as u8;
+}
+
+fn colorref_rgb(color: D3DCOLOR) -> [u8; 3] {
+    [
+        (color & 0xff) as u8,
+        ((color >> 8) & 0xff) as u8,
+        ((color >> 16) & 0xff) as u8,
+    ]
+}
+
+fn draw_string_with_ab_glyph(
+    fonts: &[FontRef<'_>],
+    buf: &mut [u8],
+    tex_w: usize,
+    tex_h: usize,
+    x_start: f32,
+    y_start: f32,
+    px_height: f32,
+    rgb: [u8; 3],
+    text: &str,
+) {
+    let scale = PxScale::from(px_height);
+    let mut caret_x = x_start;
+    let base_ascent = fonts[0].as_scaled(scale).ascent();
+    let baseline = y_start + base_ascent;
+    let mut prev_glyph: Option<(usize, GlyphId)> = None;
+    for ch in text.chars() {
+        let (font_idx, gid) = fonts
+            .iter()
+            .enumerate()
+            .find_map(|(idx, f)| {
+                let g = f.glyph_id(ch);
+                (g != GlyphId(0)).then_some((idx, g))
+            })
+            .unwrap_or_else(|| (0, fonts[0].glyph_id(ch)));
+        let font = &fonts[font_idx];
+        let scaled = font.as_scaled(scale);
+        if let Some((prev_idx, prev)) = prev_glyph {
+            if prev_idx == font_idx {
+                caret_x += scaled.kern(prev, gid);
+            }
+        }
+        let glyph = gid.with_scale_and_position(scale, ab_glyph::point(caret_x, baseline));
+        if let Some(outlined) = font.outline_glyph(glyph) {
+            let bounds = outlined.px_bounds();
+            outlined.draw(|gx, gy, cov| {
+                let alpha = (cov * 255.0).round().clamp(0.0, 255.0) as u8;
+                blend_pixel(
+                    buf,
+                    tex_w,
+                    tex_h,
+                    bounds.min.x as i32 + gx as i32,
+                    bounds.min.y as i32 + gy as i32,
+                    rgb,
+                    alpha,
+                );
+            });
+        }
+        caret_x += scaled.h_advance(gid);
+        prev_glyph = Some((font_idx, gid));
+    }
+}
+
+fn draw_string_fallback(
+    buf: &mut [u8],
+    tex_w: usize,
+    tex_h: usize,
+    x_start: i32,
+    y_start: i32,
+    font_h: i32,
+    rgb: [u8; 3],
+    text: &str,
+) {
+    let scale = (font_h / 8).max(1);
+    let mut pen_x = x_start;
+    for ch in text.chars() {
+        let cols = fallback_glyph_5x7(ch);
+        for (cx, col) in cols.iter().enumerate() {
+            for cy in 0..7 {
+                if (col >> cy) & 1 != 0 {
+                    for sy in 0..scale {
+                        for sx in 0..scale {
+                            blend_pixel(
+                                buf,
+                                tex_w,
+                                tex_h,
+                                pen_x + cx as i32 * scale + sx,
+                                y_start + cy * scale + sy,
+                                rgb,
+                                255,
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        pen_x += 6 * scale;
+    }
+}
+
+/// `TextHelper_RenderTextToTexture`: clears the target band and rasterizes
+/// shadowed text into the RGBA8 buffer of `texture`.
+pub fn text_helper_render_text_to_texture(
+    x_pos: i32,
+    y_pos: i32,
+    sprite_width: i32,
+    _sprite_height: i32,
+    _font_width: i32,
+    font_height: i32,
+    text_color: D3DCOLOR,
+    shadow_color: D3DCOLOR,
+    text: &str,
+    texture: *mut D3dTexture8Shim,
+) {
+    if texture.is_null() {
+        return;
+    }
+    // SAFETY: `texture` belongs to `AnmManager::textures` and is non-null.
+    let tex = unsafe { &mut *texture };
+    let tex_w = tex.width as usize;
+    let tex_h = tex.height as usize;
+    if tex_w == 0 || tex_h == 0 {
+        return;
+    }
+    let expected = tex_w * tex_h * 4;
+    if tex.data.len() < expected {
+        tex.data.resize(expected, 0);
+    }
+
+    let clear_h = font_height.max(16) as usize;
+    let clear_w = (sprite_width.max(0) as usize).min(tex_w);
+    let y0 = (y_pos.max(0) as usize).min(tex_h);
+    let y1 = y0.saturating_add(clear_h).min(tex_h);
+    for row in y0..y1 {
+        let start = row * tex_w * 4;
+        tex.data[start..start + clear_w * 4].fill(0);
+    }
+
+    let clean_text = text.trim_end_matches('\0');
+    if !clean_text.trim().is_empty() {
+        let px_h = (font_height.max(10) as f32).min(24.0);
+        let draw_shadow = (shadow_color & 0x00ff_ffff) != 0x00ff_ffff;
+        let shadow_rgb = colorref_rgb(shadow_color);
+        let text_rgb = colorref_rgb(text_color);
+
+        let fonts: Vec<FontRef<'_>> = load_system_fonts()
+            .iter()
+            .filter_map(|b| FontRef::try_from_slice(b).ok())
+            .collect();
+        if !fonts.is_empty() {
+            if draw_shadow {
+                draw_string_with_ab_glyph(
+                    &fonts,
+                    &mut tex.data,
+                    tex_w,
+                    tex_h,
+                    x_pos as f32 + 1.5,
+                    y_pos as f32 + 1.0,
+                    px_h,
+                    shadow_rgb,
+                    clean_text,
+                );
+            }
+            draw_string_with_ab_glyph(
+                &fonts,
+                &mut tex.data,
+                tex_w,
+                tex_h,
+                x_pos as f32,
+                y_pos as f32,
+                px_h,
+                text_rgb,
+                clean_text,
+            );
+        } else {
+            if draw_shadow {
+                draw_string_fallback(
+                    &mut tex.data,
+                    tex_w,
+                    tex_h,
+                    x_pos + 1,
+                    y_pos + 1,
+                    font_height,
+                    shadow_rgb,
+                    clean_text,
+                );
+            }
+            draw_string_fallback(
+                &mut tex.data,
+                tex_w,
+                tex_h,
+                x_pos,
+                y_pos,
+                font_height,
+                text_rgb,
+                clean_text,
+            );
+        }
+    }
+
+    tex.generation = tex.generation.wrapping_add(1);
+}
+
 #[allow(dead_code)]
 #[must_use]
 pub const fn unused_float2() -> Float2 {

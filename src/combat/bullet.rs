@@ -7,7 +7,6 @@
 
 #![allow(non_snake_case)]
 
-use std::cell::RefCell;
 use std::ffi::c_char;
 use std::ptr::null_mut;
 
@@ -501,17 +500,20 @@ pub const BULLET_SPAWN_EFFECTS_8_COLORS: [i32; 8] = [
 
 thread_local! {
     /// `g_BulletManager`. Boxed because the original object is ~1 MiB.
-    pub static BULLET_MANAGER: RefCell<Box<BulletManager>> = RefCell::new(Box::new(BulletManager::default()));
+    pub static BULLET_MANAGER: std::cell::UnsafeCell<Box<BulletManager>> =
+        std::cell::UnsafeCell::new(Box::new(BulletManager::default()));
     /// `g_BulletManagerCalcChainElem`.
-    static CALC_CHAIN_ELEM: RefCell<ChainElem> = RefCell::new(ChainElem::new());
+    static CALC_CHAIN_ELEM: std::cell::UnsafeCell<ChainElem> =
+        std::cell::UnsafeCell::new(ChainElem::new());
     /// `g_BulletManagerDrawChainElem`.
-    static DRAW_CHAIN_ELEM: RefCell<ChainElem> = RefCell::new(ChainElem::new());
+    static DRAW_CHAIN_ELEM: std::cell::UnsafeCell<ChainElem> =
+        std::cell::UnsafeCell::new(ChainElem::new());
 }
 
-/// Applies `f` to `g_BulletManager` while the borrow is alive; never hands the
-/// `RefMut` out of the closure.
+/// Applies `f` to `g_BulletManager`.
 pub fn bullet_manager<R>(f: impl FnOnce(&mut BulletManager) -> R) -> R {
-    BULLET_MANAGER.with(|cell| f(&mut cell.borrow_mut()))
+    // SAFETY: single-threaded game session.
+    BULLET_MANAGER.with(|cell| f(unsafe { (&mut *cell.get()).as_mut() }))
 }
 
 /// `g_EffectsColor` — selects one of the two tint tables.
@@ -519,7 +521,9 @@ pub fn bullet_manager<R>(f: impl FnOnce(&mut BulletManager) -> R) -> R {
 pub fn effects_color(index: usize) -> D3DCOLOR {
     let idx = index.min(27);
     EFFECTS_COLOR_TABLE.with(|table| {
-        if *table.borrow() == 0 {
+        // SAFETY: single-threaded game runtime.
+        let active = unsafe { *table.get() };
+        if active == 0 {
             EFFECTS_COLOR_WITH_TEXTURE_BLENDING[idx]
         } else {
             EFFECTS_COLOR_WITHOUT_TEXTURE_BLENDING[idx]
@@ -529,7 +533,8 @@ pub fn effects_color(index: usize) -> D3DCOLOR {
 
 fn set_effects_color_table(with_texture_blending: bool) {
     EFFECTS_COLOR_TABLE.with(|table| {
-        *table.borrow_mut() = if with_texture_blending { 0 } else { 1 };
+        // SAFETY: single-threaded game runtime.
+        unsafe { *table.get() = if with_texture_blending { 0 } else { 1 } };
     });
 }
 
@@ -989,7 +994,7 @@ impl BulletManager {
                 }
 
                 if cur.is_grazed == 0 {
-                    let check = player(|p| p.CheckGraze(&cur.pos, &cur.graze_size));
+                    let check = player(|p| p.CheckGraze(&cur.pos, &cur.graze_size)) as i32;
                     if check == GRAZE_TRUE {
                         cur.is_grazed = TRUE as u8;
                     } else if check == CANCELED_BY_BOMB {
@@ -998,7 +1003,7 @@ impl BulletManager {
                     }
                 }
                 if cur.is_grazed != 0 {
-                    let check = player(|p| p.CheckCollision(&cur.pos, &cur.graze_size));
+                    let check = player(|p| p.CheckCollision(&cur.pos, &cur.graze_size)) as i32;
                     if check != COLLISION_NONE {
                         cur.state = BulletState::Despawning;
                         if check == COLLISION_GRAZE {
@@ -1636,7 +1641,9 @@ const ANM_OFFSET_BULLET4_VALUE: i32 = 0x29a;
 /// `ZunResult BulletManager_RegisterChain(const char *bulletAnmPath)`.
 pub fn register_chain(bullet_anm_path: *const c_char) -> ZunResult {
     set_effects_color_table(!IsHardwareBlendingDisabled());
-    let mgr_ptr = BULLET_MANAGER.with(|cell| cell.borrow_mut().as_mut() as *mut BulletManager);
+    // SAFETY: single-threaded game session; `BULLET_MANAGER` outlives every chain callback.
+    let mgr_ptr =
+        BULLET_MANAGER.with(|cell| unsafe { (&mut *cell.get()).as_mut() as *mut BulletManager });
     // SAFETY: the boxed `g_BulletManager` outlives every chain callback.
     unsafe {
         (*mgr_ptr).Reset();
@@ -1644,28 +1651,24 @@ pub fn register_chain(bullet_anm_path: *const c_char) -> ZunResult {
     }
 
     let result = CALC_CHAIN_ELEM.with(|cell| {
-        let mut elem = cell.borrow_mut();
+        // SAFETY: single-threaded chain registration.
+        let elem = unsafe { &mut *cell.get() };
         elem.set_callback(on_update);
         elem.added_callback = Some(added_callback);
         elem.deleted_callback = Some(deleted_callback);
         elem.arg = mgr_ptr as *mut c_void;
-        func_chain().add_to_calc_chain(
-            &mut *elem as *mut ChainElem,
-            TH_CHAIN_PRIO_CALC_BULLETMANAGER,
-        )
+        func_chain().add_to_calc_chain(elem as *mut ChainElem, TH_CHAIN_PRIO_CALC_BULLETMANAGER)
     });
     if result != ZunResult::ZunSuccess {
         return result;
     }
 
     DRAW_CHAIN_ELEM.with(|cell| {
-        let mut elem = cell.borrow_mut();
+        // SAFETY: single-threaded chain registration.
+        let elem = unsafe { &mut *cell.get() };
         elem.set_callback(on_draw);
         elem.arg = mgr_ptr as *mut c_void;
-        func_chain().add_to_draw_chain(
-            &mut *elem as *mut ChainElem,
-            TH_CHAIN_PRIO_DRAW_BULLETMANAGER,
-        )
+        func_chain().add_to_draw_chain(elem as *mut ChainElem, TH_CHAIN_PRIO_DRAW_BULLETMANAGER)
     });
     ZunResult::ZunSuccess
 }
@@ -1673,11 +1676,13 @@ pub fn register_chain(bullet_anm_path: *const c_char) -> ZunResult {
 /// `void BulletManager_CutChain()`.
 pub fn cut_chain() {
     CALC_CHAIN_ELEM.with(|cell| {
-        let ptr = &mut *cell.borrow_mut() as *mut ChainElem;
+        // SAFETY: single-threaded chain teardown.
+        let ptr = unsafe { &mut *cell.get() as *mut ChainElem };
         func_chain().cut(ptr);
     });
     DRAW_CHAIN_ELEM.with(|cell| {
-        let ptr = &mut *cell.borrow_mut() as *mut ChainElem;
+        // SAFETY: single-threaded chain teardown.
+        let ptr = unsafe { &mut *cell.get() as *mut ChainElem };
         func_chain().cut(ptr);
     });
 }

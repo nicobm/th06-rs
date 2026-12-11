@@ -1,7 +1,6 @@
 //! `MusicRoom.hpp` / `MusicRoom.cpp` — the music room menu and the
 //! `data/musiccmt.txt` parser.
 
-use std::cell::RefCell;
 use std::ptr;
 
 use crate::compat::{BOOL, FALSE, TRUE};
@@ -111,7 +110,8 @@ impl Default for MusicRoom {
 
 // `static MusicRoom g_MusicRoom;`
 thread_local! {
-    static G_MUSIC_ROOM: RefCell<MusicRoom> = RefCell::new(MusicRoom::default());
+    static G_MUSIC_ROOM: std::cell::UnsafeCell<MusicRoom> =
+        std::cell::UnsafeCell::new(MusicRoom::default());
 }
 
 /// `ZunResult MusicRoom::CheckInputEnable()`
@@ -544,7 +544,7 @@ extern "C" fn music_room_deleted_callback_chain(arg: *mut crate::compat::c_void)
 /// `ZunResult MusicRoom_RegisterChain()`
 #[must_use]
 pub fn music_room_register_chain() -> ZunResult {
-    let room_ptr = G_MUSIC_ROOM.with(|m| &mut *m.borrow_mut() as *mut MusicRoom);
+    let room_ptr = G_MUSIC_ROOM.with(|m| m.get());
 
     // `ZERO_MEMORY(musicRoom)` before creating the chain elements.
     // SAFETY: `room_ptr` points at a thread-local static that outlives the

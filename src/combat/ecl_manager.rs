@@ -929,13 +929,18 @@ impl Default for EclManager {
 }
 
 thread_local! {
-    static ECL_MANAGER: RefCell<EclManager> = RefCell::new(EclManager::default());
+    static ECL_MANAGER: std::cell::UnsafeCell<EclManager> =
+        std::cell::UnsafeCell::new(EclManager::default());
     /// Owns the bytes that `EclManager::ecl_file` points into.
     static ECL_FILE_STORAGE: RefCell<Option<Box<[u8]>>> = const { RefCell::new(None) };
+    /// Owns the relocated 64-bit sub-routine pointer table (`EclManager::sub_table`).
+    static ECL_SUB_TABLE_STORAGE: RefCell<Option<Box<[*mut EclRawInstr]>>> =
+        const { RefCell::new(None) };
 }
 
 pub fn ecl_manager<R>(f: impl FnOnce(&mut EclManager) -> R) -> R {
-    ECL_MANAGER.with(|cell| f(&mut cell.borrow_mut()))
+    // SAFETY: single-threaded game session.
+    ECL_MANAGER.with(|cell| f(unsafe { &mut *cell.get() }))
 }
 
 /// `g_SpellcardScore` — 1.02h values (64 spellcards).
@@ -973,7 +978,7 @@ pub static ECL_EX_INSN: [ExInsn; 17] = [
 impl EclManager {
     /// `ZunResult EclManager::Load(const char *ecl)`.
     pub fn Load(&mut self, ecl_path: &str) -> ZunResult {
-        let bytes = match file_system::open_path(ecl_path, FALSE) {
+        let mut bytes = match file_system::open_path(ecl_path, FALSE) {
             Some(bytes) => bytes.into_boxed_slice(),
             None => {
                 crate::core::GAME_ERROR_CONTEXT
@@ -981,25 +986,56 @@ impl EclManager {
                 return ZunResult::ZunError;
             }
         };
-        // SAFETY: the box is moved into `ECL_FILE_STORAGE` without being
-        // reallocated; `base` stays valid until `Unload` clears that cell.
-        unsafe {
-            let mut bytes = bytes;
-            let base = bytes.as_mut_ptr();
-            ECL_FILE_STORAGE.with(|storage| *storage.borrow_mut() = Some(bytes));
-            let header = base as *mut EclRawHeader;
-            let timeline =
-                (base as usize + (*header).timeline_offsets[0] as usize) as *mut TimelineInstr;
-            (*header).timeline_offsets[0] = timeline;
-            let sub_table = std::ptr::addr_of_mut!((*header).sub_offsets) as *mut *mut EclRawInstr;
-            for i in 0..(*header).sub_count as usize {
-                let offset = *sub_table.add(i) as usize;
-                *sub_table.add(i) = (base as usize + offset) as *mut EclRawInstr;
-            }
-            self.ecl_file = header;
-            self.sub_table = sub_table;
-            self.timeline = timeline;
+        if bytes.len() < 0x10 {
+            return ZunResult::ZunError;
         }
+        let sub_count_raw = i16::from_le_bytes([bytes[0], bytes[1]]);
+        if sub_count_raw < 0 {
+            return ZunResult::ZunError;
+        }
+        let sub_count = sub_count_raw as usize;
+        let Some(sub_table_end) = 0x10usize.checked_add(sub_count * 4) else {
+            return ZunResult::ZunError;
+        };
+        if sub_table_end > bytes.len() {
+            return ZunResult::ZunError;
+        }
+        let timeline_off = u32::from_le_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]) as usize;
+        let len = bytes.len();
+        // SAFETY: moving a `Box<[u8]>` into `ECL_FILE_STORAGE` preserves the
+        // heap allocation address `base` until `Unload` clears that cell.
+        let (base, sub_table, timeline) = unsafe {
+            let base = bytes.as_mut_ptr();
+            let mut subs = Vec::with_capacity(sub_count);
+            for i in 0..sub_count {
+                let pos = 0x10 + i * 4;
+                let off = u32::from_le_bytes([
+                    bytes[pos],
+                    bytes[pos + 1],
+                    bytes[pos + 2],
+                    bytes[pos + 3],
+                ]) as usize;
+                let ptr = if off == 0 || off >= len {
+                    null_mut()
+                } else {
+                    base.add(off) as *mut EclRawInstr
+                };
+                subs.push(ptr);
+            }
+            let mut subs_box = subs.into_boxed_slice();
+            let sub_table = subs_box.as_mut_ptr();
+            let timeline = if timeline_off == 0 || timeline_off >= len {
+                null_mut()
+            } else {
+                base.add(timeline_off) as *mut TimelineInstr
+            };
+            ECL_FILE_STORAGE.with(|storage| *storage.borrow_mut() = Some(bytes));
+            ECL_SUB_TABLE_STORAGE.with(|storage| *storage.borrow_mut() = Some(subs_box));
+            (base, sub_table, timeline)
+        };
+        self.ecl_file = base as *mut EclRawHeader;
+        self.sub_table = sub_table;
+        self.timeline = timeline;
         ZunResult::ZunSuccess
     }
 
@@ -1009,6 +1045,7 @@ impl EclManager {
         self.sub_table = null_mut();
         self.timeline = null_mut();
         ECL_FILE_STORAGE.with(|storage| *storage.borrow_mut() = None);
+        ECL_SUB_TABLE_STORAGE.with(|storage| *storage.borrow_mut() = None);
     }
 
     /// `ZunResult EclManager::SetContextSub(EclContext *, i16)`.

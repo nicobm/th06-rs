@@ -44,6 +44,12 @@ pub struct ReplayManager {
     pub calc_chain: *mut ChainElem,
     pub draw_chain: *mut ChainElem,
     pub calc_chain_playback_skip_dialog: *mut ChainElem,
+    /// Raw file image backing the stage pointers during playback. Not part of
+    /// the original layout: on a 64-bit host the in-memory `ReplayData` header
+    /// is larger than the 0x50-byte on-disk one, so the stage records must
+    /// live in a separate allocation.
+    pub replay_file_image: *mut u8,
+    pub replay_file_image_len: usize,
 }
 
 #[cfg(target_pointer_width = "32")]
@@ -100,6 +106,8 @@ fn new_manager() -> *mut ReplayManager {
         calc_chain: std::ptr::null_mut(),
         draw_chain: std::ptr::null_mut(),
         calc_chain_playback_skip_dialog: std::ptr::null_mut(),
+        replay_file_image: std::ptr::null_mut(),
+        replay_file_image_len: 0,
     });
     Box::into_raw(mgr)
 }
@@ -356,25 +364,69 @@ extern "C" fn added_callback_playback(arg: *mut c_void) -> ZunResult {
                 Some(bytes) => bytes,
                 None => return ZunResult::ZunError,
             };
-            let file_size = bytes.len() as i32;
-            let layout = std::alloc::Layout::from_size_align_unchecked(bytes.len(), 4);
-            let ptr = std::alloc::alloc_zeroed(layout) as *mut ReplayData;
-            if ptr.is_null() {
+            let file_size = bytes.len();
+            if file_size < REPLAY_HEADER_SIZE {
                 return ZunResult::ZunError;
             }
-            std::ptr::copy_nonoverlapping(bytes.as_ptr(), ptr as *mut u8, bytes.len());
-            crate::core::set_read_file_size(file_size);
-            mgr.replay_data = ptr;
-            if validate_replay_data(ptr, file_size) != ZunResult::ZunSuccess {
+            // Keep the raw (de-obfuscated) file image in its own allocation:
+            // the 32-bit `.rpy` layout stores stage records at u32 offsets,
+            // while the host `ReplayData` header is larger than 0x50 bytes.
+            let image_layout = std::alloc::Layout::from_size_align_unchecked(file_size, 4);
+            let image = std::alloc::alloc_zeroed(image_layout);
+            if image.is_null() {
+                return ZunResult::ZunError;
+            }
+            std::ptr::copy_nonoverlapping(bytes.as_ptr(), image, file_size);
+            crate::core::set_read_file_size(file_size as i32);
+            if validate_replay_data(image as *mut ReplayData, file_size as i32)
+                != ZunResult::ZunSuccess
+            {
+                std::alloc::dealloc(image, image_layout);
+                return ZunResult::ZunError;
+            }
+            let file = std::slice::from_raw_parts(image, file_size);
+            let header = match ReplayFileHeader::from_bytes(file) {
+                Some(header) => header,
+                None => {
+                    std::alloc::dealloc(image, image_layout);
+                    return ZunResult::ZunError;
+                }
+            };
+            let ptr = alloc_replay_data();
+            if ptr.is_null() {
+                std::alloc::dealloc(image, image_layout);
                 return ZunResult::ZunError;
             }
             let data = &mut *ptr;
-            let base = ptr as usize;
-            for slot in data.stage_replay_data.iter_mut() {
-                if !slot.is_null() {
-                    *slot = ((*slot) as usize + base) as *mut ReplayStageData;
-                }
+            data.magic = header.magic.map(|b| b as c_char);
+            data.version = header.version;
+            data.shottype_id = header.shottype_id;
+            data.difficulty = header.difficulty;
+            data.checksum = header.checksum;
+            data.rng_value_1 = header.rng_value_1;
+            data.rng_value_2 = header.rng_value_2;
+            data.key = header.key as i8;
+            data.rng_value_3 = header.rng_value_3 as i8;
+            data.date = header.date.map(|b| b as c_char);
+            data.name = header.name.map(|b| b as c_char);
+            data.score = header.score;
+            data.slowdown_rate_2 = header.slowdown_rate_2;
+            data.slowdown_rate = header.slowdown_rate;
+            data.slowdown_rate_3 = header.slowdown_rate_3;
+            let base = image as usize;
+            for (slot, offset) in header.stage_replay_data.iter().enumerate() {
+                let start = *offset as usize;
+                data.stage_replay_data[slot] = if start == 0
+                    || start.saturating_add(ReplayStageData::HEADER_SIZE) > file_size
+                {
+                    std::ptr::null_mut()
+                } else {
+                    (base + start) as *mut ReplayStageData
+                };
             }
+            mgr.replay_data = ptr;
+            mgr.replay_file_image = image;
+            mgr.replay_file_image_len = file_size;
         }
         let stage = stage_index_from_current();
         if stage >= STAGE_COUNT || (*mgr.replay_data).stage_replay_data[stage].is_null() {
@@ -425,6 +477,13 @@ extern "C" fn deleted_callback(arg: *mut c_void) -> ZunResult {
                     std::alloc::Layout::new::<ReplayData>(),
                 );
                 (*old).replay_data = std::ptr::null_mut();
+            }
+            if !(*old).replay_file_image.is_null() {
+                let image_layout =
+                    std::alloc::Layout::from_size_align_unchecked((*old).replay_file_image_len, 4);
+                std::alloc::dealloc((*old).replay_file_image, image_layout);
+                (*old).replay_file_image = std::ptr::null_mut();
+                (*old).replay_file_image_len = 0;
             }
             drop(Box::from_raw(old));
             set_replay_manager(std::ptr::null_mut());
@@ -569,7 +628,7 @@ pub fn save_replay(replay_path: &str, replay_name: &str) {
         // TODO(port): `_strdate` needs a local-time formatter; keep the
         // original date bytes until one is available.
         crate::core::with_rng(|rng| {
-            copy.key = rng.get_random_u16_in_range(128) as i8 + 64;
+            copy.key = (rng.get_random_u16_in_range(128) as i8).wrapping_add(64);
             copy.rng_value_3 = rng.get_random_u16_in_range(256) as i8;
             copy.rng_value_1 = rng.get_random_u16_in_range(256) as u8;
             copy.rng_value_2 = rng.get_random_u16_in_range(256) as u8;

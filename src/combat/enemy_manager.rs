@@ -7,7 +7,6 @@
 
 #![allow(non_snake_case)]
 
-use std::cell::RefCell;
 use std::ffi::c_char;
 use std::ptr::null_mut;
 
@@ -420,6 +419,9 @@ impl EnemyManager {
             } else if self.timeline_time.current < instr.time as i32 {
                 break;
             }
+            if instr.size <= 0 {
+                break;
+            }
             // SAFETY: raw ECL pointers and thread-local globals stay live for
             // the duration of this call; see the module-level notes above.
             self.timeline_instr = unsafe { timeline_advance(self.timeline_instr, instr.size) };
@@ -437,21 +439,26 @@ pub fn new() -> EnemyManager {
 
 thread_local! {
     /// `g_EnemyManager`, boxed because it is ~0xee5ec bytes.
-    pub static ENEMY_MANAGER: RefCell<Box<EnemyManager>> = RefCell::new(Box::new(EnemyManager::new()));
+    pub static ENEMY_MANAGER: std::cell::UnsafeCell<Box<EnemyManager>> =
+        std::cell::UnsafeCell::new(Box::new(EnemyManager::new()));
     /// `g_EnemyManagerCalcChain`.
-    static CALC_CHAIN: RefCell<ChainElem> = RefCell::new(ChainElem::new());
+    static CALC_CHAIN: std::cell::UnsafeCell<ChainElem> =
+        std::cell::UnsafeCell::new(ChainElem::new());
     /// `g_EnemyDrawChain`.
-    static DRAW_CHAIN: RefCell<ChainElem> = RefCell::new(ChainElem::new());
+    static DRAW_CHAIN: std::cell::UnsafeCell<ChainElem> =
+        std::cell::UnsafeCell::new(ChainElem::new());
 }
 
 pub fn enemy_manager<R>(f: impl FnOnce(&mut EnemyManager) -> R) -> R {
-    ENEMY_MANAGER.with(|cell| f(&mut cell.borrow_mut()))
+    // SAFETY: single-threaded game session.
+    ENEMY_MANAGER.with(|cell| f(unsafe { (&mut *cell.get()).as_mut() }))
 }
 
 /// Returns a stable raw pointer to the global manager, as the C++ callbacks
 /// receive via `ChainElem::arg`.
 fn manager_ptr() -> *mut EnemyManager {
-    ENEMY_MANAGER.with(|cell| cell.borrow_mut().as_mut() as *mut EnemyManager)
+    // SAFETY: single-threaded game session; `ENEMY_MANAGER` outlives callbacks.
+    ENEMY_MANAGER.with(|cell| unsafe { (&mut *cell.get()).as_mut() as *mut EnemyManager })
 }
 
 // ---------------------------------------------------------------------------
@@ -605,7 +612,7 @@ fn update_impl(mgr: &mut EnemyManager) -> ChainCallbackResult {
             let enemy_life_before_dmg = cur.life;
             if cur.flags.has_contact_hitbox() && cur.flags.is_interactable() {
                 let hitbox = cur.hitbox_size / 1.5;
-                if player(|p| p.CheckCollision(&cur.position, &hitbox)) == COLLISION_HIT
+                if player(|p| p.CheckCollision(&cur.position, &hitbox)) as i32 == COLLISION_HIT
                     && cur.flags.is_interactable()
                     && !cur.flags.is_boss()
                 {
@@ -888,28 +895,24 @@ pub fn register_chain(stg_enm1: *const c_char, stg_enm2: *const c_char) -> ZunRe
         (*ptr).stg_enm2_anm_filename = stg_enm2;
     }
     let result = CALC_CHAIN.with(|cell| {
-        let mut elem = cell.borrow_mut();
+        // SAFETY: single-threaded chain registration.
+        let elem = unsafe { &mut *cell.get() };
         elem.set_callback(on_update);
         elem.added_callback = Some(added_callback);
         elem.deleted_callback = Some(deleted_callback);
         elem.arg = ptr as *mut c_void;
-        func_chain().add_to_calc_chain(
-            &mut *elem as *mut ChainElem,
-            TH_CHAIN_PRIO_CALC_ENEMYMANAGER,
-        )
+        func_chain().add_to_calc_chain(elem as *mut ChainElem, TH_CHAIN_PRIO_CALC_ENEMYMANAGER)
     });
     if result != ZunResult::ZunSuccess {
         return result;
     }
 
     DRAW_CHAIN.with(|cell| {
-        let mut elem = cell.borrow_mut();
+        // SAFETY: single-threaded chain registration.
+        let elem = unsafe { &mut *cell.get() };
         elem.set_callback(on_draw);
         elem.arg = ptr as *mut c_void;
-        func_chain().add_to_draw_chain(
-            &mut *elem as *mut ChainElem,
-            TH_CHAIN_PRIO_DRAW_ENEMYMANAGER,
-        )
+        func_chain().add_to_draw_chain(elem as *mut ChainElem, TH_CHAIN_PRIO_DRAW_ENEMYMANAGER)
     });
     ZunResult::ZunSuccess
 }
@@ -917,11 +920,13 @@ pub fn register_chain(stg_enm1: *const c_char, stg_enm2: *const c_char) -> ZunRe
 /// `void EnemyManager_CutChain()`.
 pub fn cut_chain() {
     CALC_CHAIN.with(|cell| {
-        let ptr = &mut *cell.borrow_mut() as *mut ChainElem;
+        // SAFETY: single-threaded chain teardown.
+        let ptr = unsafe { &mut *cell.get() as *mut ChainElem };
         func_chain().cut(ptr);
     });
     DRAW_CHAIN.with(|cell| {
-        let ptr = &mut *cell.borrow_mut() as *mut ChainElem;
+        // SAFETY: single-threaded chain teardown.
+        let ptr = unsafe { &mut *cell.get() as *mut ChainElem };
         func_chain().cut(ptr);
     });
 }

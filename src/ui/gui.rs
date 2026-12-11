@@ -11,6 +11,7 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ffi::c_void;
+#[cfg(all(test, target_pointer_width = "32"))]
 use std::mem::size_of;
 
 use crate::compat::{BOOL, D3DCOLOR, D3DXVECTOR3, FALSE, TRUE};
@@ -31,7 +32,7 @@ use crate::game::{
 };
 use crate::ui::ascii_manager::ascii_manager;
 use crate::ui::shims::{
-    self, c_string_arg, sound_player, stage, supervisor, Character, Difficulty, FormatArg, Global,
+    self, c_string_arg, sound_player, supervisor, Character, Difficulty, FormatArg, Global,
     SoundIdx, StageNumber, VertexDiffuseXyzrwh, D3DCMP_ALWAYS, D3DCMP_LESSEQUAL, D3DFVF_DIFFUSE,
     D3DFVF_XYZRHW, D3DPT_TRIANGLESTRIP, D3DRS_ZFUNC, D3DRS_ZWRITEENABLE, D3DTA_DIFFUSE,
     D3DTA_TEXTURE, D3DTOP_MODULATE, D3DTOP_SELECTARG1, D3DTSS_ALPHAARG1, D3DTSS_ALPHAOP,
@@ -326,6 +327,9 @@ impl Gui {
 
     #[must_use]
     pub fn is_stage_finished(&self) -> BOOL {
+        if self.r#impl.is_null() {
+            return FALSE;
+        }
         // SAFETY: see `imp()`; the pointer is live while the GUI is registered.
         let imp = unsafe { &*self.r#impl };
         (is_valid_sprite_id(imp.stage_result_screen.sprite_id as i32)
@@ -333,21 +337,33 @@ impl Gui {
     }
 
     pub fn end_player_spellcard(&mut self) {
+        if self.r#impl.is_null() {
+            return;
+        }
         self.imp().bomb_spellcard_name.pending_interrupt = 1;
     }
 
     pub fn end_enemy_spellcard(&mut self) {
+        if self.r#impl.is_null() {
+            return;
+        }
         self.imp().enemy_spellcard_name.pending_interrupt = 1;
     }
 
     #[must_use]
     pub fn is_dialogue_skippable(&self) -> BOOL {
+        if self.r#impl.is_null() {
+            return FALSE;
+        }
         // SAFETY: see `imp()`.
         let imp = unsafe { &*self.r#impl };
         i32::from(imp.msg.dialogue_skippable)
     }
 
     pub fn show_bonus_score(&mut self, bonus_score: u32) {
+        if self.r#impl.is_null() {
+            return;
+        }
         let text = &mut self.imp().bonus_score;
         text.pos = D3DXVECTOR3::new(416.0, 32.0, 0.0);
         text.is_shown = TRUE;
@@ -356,6 +372,9 @@ impl Gui {
     }
 
     pub fn show_full_power_mode(&mut self, fmt_arg: i32) {
+        if self.r#impl.is_null() {
+            return;
+        }
         let text = &mut self.imp().full_power_mode;
         text.pos = D3DXVECTOR3::new(416.0, 232.0, 0.0);
         text.is_shown = TRUE;
@@ -364,6 +383,9 @@ impl Gui {
     }
 
     pub fn show_spellcard_bonus(&mut self, spellcard_score: u32) {
+        if self.r#impl.is_null() {
+            return;
+        }
         let text = &mut self.imp().spell_card_bonus;
         text.pos = D3DXVECTOR3::new(224.0, 16.0, 0.0);
         text.is_shown = TRUE;
@@ -372,6 +394,9 @@ impl Gui {
     }
 
     pub fn show_bomb_name_portrait(&mut self, sprite: u32, bomb_name: &str) {
+        if self.r#impl.is_null() {
+            return;
+        }
         let anm = shims::anm_manager();
         let imp = self.imp();
         anm.set_script(
@@ -399,6 +424,9 @@ impl Gui {
     }
 
     pub fn show_spellcard(&mut self, spellcard_sprite: i32, spellcard_name: &str) {
+        if self.r#impl.is_null() {
+            return;
+        }
         let anm = shims::anm_manager();
         let imp = self.imp();
         anm.set_script(
@@ -430,7 +458,7 @@ impl Gui {
         let sup = supervisor();
         let anm = shims::anm_manager();
         let gm = shims::game_manager();
-        if sup.is_not_loading_next_stage() {
+        if sup.is_not_loading_next_stage() != FALSE {
             self.ensure_impl();
             // SAFETY: `r#impl` points to a live `GuiImpl` allocated above; the
             // struct has no `Drop` glue, so zeroing it matches ZERO_MEMORY.
@@ -675,7 +703,7 @@ impl Gui {
             }
         }
 
-        if sup.is_not_loading_next_stage() {
+        if sup.is_not_loading_next_stage() != FALSE {
             for (i, vm) in self.imp().vms.iter_mut().enumerate() {
                 anm.set_script(vm, ANM_SCRIPT_FRONT_START + i as i32);
             }
@@ -735,17 +763,18 @@ impl Gui {
                 &mut imp.stage_name_sprite,
                 color_rgb(crate::core::COLOR_LIGHTCYAN),
                 color_rgb(COLOR_BLACK),
-                stage().std_file.stage_name,
+                &shims::stage_name(),
                 &[],
             );
             imp.song_name_sprite.font_width = DEFAULT_ANM_FONT_SIZE as u8 + 1;
             imp.song_name_sprite.font_height = DEFAULT_ANM_FONT_SIZE as u8 + 1;
+            let song0 = shims::stage_song_name(0).unwrap_or_default();
             anm.draw_text_to_texture_right(
                 &mut imp.song_name_sprite,
                 color_rgb(crate::core::COLOR_LIGHTCYAN),
                 color_rgb(COLOR_BLACK),
                 shims::TH_SONG_NAME,
-                &[FormatArg::Str(stage().std_file.song_names[0])],
+                &[FormatArg::Str(&song0)],
             );
             imp.msg.current_msg_id = NO_SCRIPT;
             imp.finished_stage = FALSE;
@@ -776,29 +805,32 @@ impl Gui {
         if bytes.len() < MsgRawInstr::HEADER_SIZE {
             return ZunResult::ZunError;
         }
-        let msg_file = bytes.as_ptr() as *mut MsgRawHeader;
-        // SAFETY: the buffer starts with the little-endian `numInstrs` field.
-        let num_instrs = unsafe { std::ptr::read_unaligned(msg_file as *const i32) };
+        // On disk, a MSG file stores `i32 num_instrs` followed by `num_instrs`
+        // 4-byte file offsets. Keep the relocated 64-bit pointer table in
+        // `MSG_FILE_BUFFERS` so we don't overwrite file bytes on 64-bit hosts.
+        let num_instrs = i32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
         if num_instrs < 0
-            || bytes.len()
-                < MsgRawInstr::HEADER_SIZE + num_instrs as usize * size_of::<*mut MsgRawInstr>()
+            || MsgRawInstr::HEADER_SIZE.saturating_add(num_instrs as usize * 4) > bytes.len()
         {
             return ZunResult::ZunError;
         }
-        let base = msg_file as usize;
+        let boxed = bytes.into_boxed_slice();
+        let base = boxed.as_ptr() as usize;
+        let msg_file = base as *mut MsgRawHeader;
+        let mut instrs = Vec::with_capacity(num_instrs as usize);
         for i in 0..num_instrs as usize {
-            // SAFETY: the instruction-pointer array follows the 4-byte header
-            // and the length was checked above; unaligned access is explicit.
-            unsafe {
-                let slot = (base + MsgRawInstr::HEADER_SIZE + i * size_of::<*mut MsgRawInstr>())
-                    as *mut *mut MsgRawInstr;
-                let offset = std::ptr::read_unaligned(slot as *const i32);
-                let relocated = (base as isize + offset as isize) as *mut MsgRawInstr;
-                std::ptr::write_unaligned(slot, relocated);
-            }
+            let pos = MsgRawInstr::HEADER_SIZE + i * 4;
+            let offset =
+                i32::from_le_bytes([boxed[pos], boxed[pos + 1], boxed[pos + 2], boxed[pos + 3]]);
+            let ptr = if offset >= 0 && (offset as usize) < boxed.len() {
+                (base + offset as usize) as *mut MsgRawInstr
+            } else {
+                std::ptr::null_mut()
+            };
+            instrs.push(ptr);
         }
         MSG_FILE_BUFFERS.with(|map| {
-            map.borrow_mut().insert(base, bytes);
+            map.borrow_mut().insert(base, (boxed, instrs));
         });
         {
             let imp = self.ensure_impl_then_imp();
@@ -830,6 +862,9 @@ impl Gui {
     }
 
     pub fn msg_read(&mut self, msg_id: i32) {
+        if self.r#impl.is_null() {
+            return;
+        }
         self.imp().msg_read(msg_id);
         if crate::core::built_since(crate::core::BUILD_ORDER_102G) {
             supervisor().force_redraw_frames = 3;
@@ -838,6 +873,9 @@ impl Gui {
 
     #[must_use]
     pub fn msg_wait(&self) -> BOOL {
+        if self.r#impl.is_null() {
+            return FALSE;
+        }
         // SAFETY: see `imp()`; the pointer is live while the GUI is registered.
         let imp = unsafe { &*self.r#impl };
         if imp.msg.ignore_wait_counter > 0 {
@@ -848,6 +886,9 @@ impl Gui {
 
     #[must_use]
     pub fn is_msg_active(&self) -> BOOL {
+        if self.r#impl.is_null() {
+            return FALSE;
+        }
         // SAFETY: see `imp()`.
         let imp = unsafe { &*self.r#impl };
         (is_valid_script_id(imp.msg.current_msg_id)) as BOOL
@@ -959,7 +1000,7 @@ impl Gui {
                 gm.get_lives(),
                 gm.get_bombs(),
                 gm.difficulty,
-                supervisor().life_count,
+                supervisor().cfg.life_count,
             );
             imp.stage_score = stage_score as u32;
             gm.add_score(stage_score);
@@ -974,7 +1015,7 @@ impl Gui {
         let gm = shims::game_manager();
         if imp.stage_name_sprite.is_visible() != FALSE {
             let mut stage_text_pos = D3DXVECTOR3::new(168.0, 198.0, 0.0);
-            if gm.demo_mode == FALSE {
+            if gm.demo_mode == 0 {
                 anm.draw_3d(&mut imp.stage_name_sprite);
                 ascii_manager().set_color(color_combine_alpha(
                     COLOR_SUNSHINEYELLOW,
@@ -1004,7 +1045,7 @@ impl Gui {
             }
             ascii_manager().set_color(COLOR_WHITE);
         }
-        if imp.song_name_sprite.is_visible() != FALSE && gm.demo_mode == FALSE {
+        if imp.song_name_sprite.is_visible() != FALSE && gm.demo_mode == 0 {
             anm.draw_3d(&mut imp.song_name_sprite);
         }
         if imp.player_spellcard_portrait.is_visible() != FALSE {
@@ -1035,7 +1076,7 @@ impl Gui {
             sup.viewport.y = gm.game_region_position.y as u32;
             sup.viewport.width = gm.game_region_size.x as u32;
             sup.viewport.height = gm.game_region_size.y as u32;
-            sup.d3d_device.set_viewport(&sup.viewport);
+            shims::d3d_device().set_viewport(&sup.viewport);
             anm.draw_2d(&mut imp.stage_result_screen);
         }
     }
@@ -1096,14 +1137,12 @@ impl Gui {
             sup.viewport.y = 0;
             sup.viewport.width = shims::GAME_WINDOW_WIDTH as u32;
             sup.viewport.height = shims::GAME_WINDOW_HEIGHT as u32;
-            sup.d3d_device.set_viewport(&sup.viewport);
+            shims::d3d_device().set_viewport(&sup.viewport);
         }
         let sup = supervisor();
         let vm6 = &mut imp.vms[6];
-        if !sup.is_minimum_graphics_mode()
-            && (!vm6.current_instruction.is_null()
-                || sup.force_redraw_frames != 0
-                || sup.should_force_backbuffer_clear())
+        if sup.is_minimum_graphics_mode() == FALSE
+            && (!vm6.current_instruction.is_null() || sup.force_redraw_frames != 0)
         {
             let mut y_pos = 0.0f32;
             while y_pos < 464.0 {
@@ -1146,7 +1185,7 @@ impl Gui {
             }
             self.redraw_frames.initialize();
         }
-        if !sup.is_minimum_graphics_mode() {
+        if sup.is_minimum_graphics_mode() == FALSE {
             let vm = &mut imp.vms[22];
             let x_pos = 496.0f32;
             vm.pos = D3DXVECTOR3::new(x_pos, 58.0, 0.49);
@@ -1178,7 +1217,7 @@ impl Gui {
             vm.pos = D3DXVECTOR3::new(0.0, 464.0, 0.49);
             anm.draw_2d(vm);
         }
-        if self.redraw_frames.life_icons() != 0 || sup.is_minimum_graphics_mode() {
+        if self.redraw_frames.life_icons() != 0 || sup.is_minimum_graphics_mode() != FALSE {
             let vm = &mut imp.vms[16];
             let mut x_pos = 496.0f32;
             for _ in 0..gm.get_lives() {
@@ -1187,7 +1226,7 @@ impl Gui {
                 x_pos += 16.0;
             }
         }
-        if self.redraw_frames.bomb_icons() != 0 || sup.is_minimum_graphics_mode() {
+        if self.redraw_frames.bomb_icons() != 0 || sup.is_minimum_graphics_mode() != FALSE {
             let vm = &mut imp.vms[17];
             let mut x_pos = 496.0f32;
             for _ in 0..gm.get_bombs() {
@@ -1196,7 +1235,7 @@ impl Gui {
                 x_pos += 16.0;
             }
         }
-        if self.redraw_frames.power_gauge() != 0 || sup.is_minimum_graphics_mode() {
+        if self.redraw_frames.power_gauge() != 0 || sup.is_minimum_graphics_mode() != FALSE {
             let mut vertices = [VertexDiffuseXyzrwh::default(); 4];
             if gm.current_power > 0 {
                 vertices[0].position = D3DXVECTOR3::new(496.0, 186.0, 0.1);
@@ -1212,24 +1251,19 @@ impl Gui {
                 for vertex in &mut vertices {
                     vertex.position_w = 1.0;
                 }
-                if !sup.is_color_compositing_disabled() {
-                    sup.d3d_device
-                        .set_texture_stage_state(0, D3DTSS_ALPHAOP, D3DTOP_SELECTARG1);
-                    sup.d3d_device
-                        .set_texture_stage_state(0, D3DTSS_COLOROP, D3DTOP_SELECTARG1);
+                let d3d = shims::d3d_device();
+                if sup.is_color_compositing_disabled() == FALSE {
+                    d3d.set_texture_stage_state(0, D3DTSS_ALPHAOP, D3DTOP_SELECTARG1);
+                    d3d.set_texture_stage_state(0, D3DTSS_COLOROP, D3DTOP_SELECTARG1);
                 }
-                sup.d3d_device
-                    .set_texture_stage_state(0, D3DTSS_ALPHAARG1, D3DTA_DIFFUSE);
-                sup.d3d_device
-                    .set_texture_stage_state(0, D3DTSS_COLORARG1, D3DTA_DIFFUSE);
-                if !sup.is_depth_test_disabled() {
-                    sup.d3d_device.set_render_state(D3DRS_ZFUNC, D3DCMP_ALWAYS);
-                    sup.d3d_device
-                        .set_render_state(D3DRS_ZWRITEENABLE, FALSE as u32);
+                d3d.set_texture_stage_state(0, D3DTSS_ALPHAARG1, D3DTA_DIFFUSE);
+                d3d.set_texture_stage_state(0, D3DTSS_COLORARG1, D3DTA_DIFFUSE);
+                if sup.is_depth_test_disabled() == FALSE {
+                    d3d.set_render_state(D3DRS_ZFUNC, D3DCMP_ALWAYS);
+                    d3d.set_render_state(D3DRS_ZWRITEENABLE, FALSE as u32);
                 }
-                sup.d3d_device
-                    .set_vertex_shader(D3DFVF_DIFFUSE | D3DFVF_XYZRHW);
-                sup.d3d_device.draw_primitive_up(
+                d3d.set_vertex_shader(D3DFVF_DIFFUSE | D3DFVF_XYZRHW);
+                d3d.draw_primitive_up(
                     D3DPT_TRIANGLESTRIP,
                     2,
                     vertices.as_ptr() as *const c_void,
@@ -1239,16 +1273,12 @@ impl Gui {
                 anm.clear_color_op();
                 anm.clear_blend_mode();
                 anm.clear_z_write();
-                if !sup.is_color_compositing_disabled() {
-                    sup.d3d_device
-                        .set_texture_stage_state(0, D3DTSS_ALPHAOP, D3DTOP_MODULATE);
-                    sup.d3d_device
-                        .set_texture_stage_state(0, D3DTSS_COLOROP, D3DTOP_MODULATE);
+                if sup.is_color_compositing_disabled() == FALSE {
+                    d3d.set_texture_stage_state(0, D3DTSS_ALPHAOP, D3DTOP_MODULATE);
+                    d3d.set_texture_stage_state(0, D3DTSS_COLOROP, D3DTOP_MODULATE);
                 }
-                sup.d3d_device
-                    .set_texture_stage_state(0, D3DTSS_ALPHAARG1, D3DTA_TEXTURE);
-                sup.d3d_device
-                    .set_texture_stage_state(0, D3DTSS_COLORARG1, D3DTA_TEXTURE);
+                d3d.set_texture_stage_state(0, D3DTSS_ALPHAARG1, D3DTA_TEXTURE);
+                d3d.set_texture_stage_state(0, D3DTSS_COLORARG1, D3DTA_TEXTURE);
                 if gm.current_power >= shims::MAX_POWER as u16 {
                     let vm = &mut imp.vms[18];
                     vm.pos = D3DXVECTOR3::new(496.0, 186.0, 0.0);
@@ -1276,7 +1306,7 @@ impl Gui {
                 "%.9d",
                 &[FormatArg::from(gm.high_score as i32)],
             );
-            if self.redraw_frames.graze_counter() != 0 || sup.is_minimum_graphics_mode() {
+            if self.redraw_frames.graze_counter() != 0 || sup.is_minimum_graphics_mode() != FALSE {
                 elem_pos = D3DXVECTOR3::new(496.0, 206.0, 0.0);
                 ascii_manager().add_format_text(
                     &elem_pos,
@@ -1284,7 +1314,9 @@ impl Gui {
                     &[FormatArg::from(gm.graze_in_stage)],
                 );
             }
-            if self.redraw_frames.point_item_counter() != 0 || sup.is_minimum_graphics_mode() {
+            if self.redraw_frames.point_item_counter() != 0
+                || sup.is_minimum_graphics_mode() != FALSE
+            {
                 elem_pos = D3DXVECTOR3::new(496.0, 226.0, 0.0);
                 ascii_manager().add_format_text(
                     &elem_pos,
@@ -1377,9 +1409,10 @@ pub fn calculate_stage_score(
 }
 
 thread_local! {
-    /// Owns the byte buffers behind `MsgVm::msg_file` (TODO(port): use the
-    /// real file/PBG3 allocator instead of this side table).
-    static MSG_FILE_BUFFERS: RefCell<HashMap<usize, Vec<u8>>> = RefCell::new(HashMap::new());
+    /// Owns the byte buffers and relocated 64-bit instruction tables behind
+    /// `MsgVm::msg_file`.
+    static MSG_FILE_BUFFERS: RefCell<HashMap<usize, (Box<[u8]>, Vec<*mut MsgRawInstr>)>> =
+        RefCell::new(HashMap::new());
 }
 
 // ---------------------------------------------------------------------------
@@ -1419,8 +1452,12 @@ impl GuiImpl {
         unsafe { std::ptr::write_bytes(&mut self.msg as *mut MsgVm, 0, 1) };
         self.msg.current_msg_id = msg_id;
         self.msg.msg_file = msg_file;
-        // SAFETY: `msg_id` was checked against the header above.
-        self.msg.current_instr = unsafe { (*msg_file).instrs.as_ptr().add(msg_id as usize).read() };
+        self.msg.current_instr = MSG_FILE_BUFFERS.with(|map| {
+            map.borrow()
+                .get(&(msg_file as usize))
+                .and_then(|(_, table)| table.get(msg_id as usize).copied())
+                .unwrap_or(std::ptr::null_mut())
+        });
         self.msg.dialogue_lines[0].script_id = NO_SCRIPT as i16;
         self.msg.dialogue_lines[1].script_id = NO_SCRIPT as i16;
         self.msg.font_size = DEFAULT_ANM_FONT_SIZE as u32;
@@ -1600,17 +1637,18 @@ impl GuiImpl {
                     song.font_width = DEFAULT_ANM_FONT_SIZE as u8 + 1;
                     song.font_height = DEFAULT_ANM_FONT_SIZE as u8 + 1;
                     let idx = music_idx as usize;
-                    if idx < shims::stage().std_file.song_names.len() {
-                        let song_name = shims::stage().std_file.song_names[idx];
+                    if let Some(song_name) = shims::stage_song_name(idx) {
                         anm.draw_text_to_texture_right(
                             song,
                             color_rgb(crate::core::COLOR_LIGHTCYAN),
                             color_rgb(COLOR_BLACK),
                             shims::TH_SONG_NAME,
-                            &[FormatArg::Str(song_name)],
+                            &[FormatArg::Str(&song_name)],
                         );
-                        if supervisor().play_midi_file(music_idx) {
-                            supervisor().play_audio(shims::stage().std_file.song_paths[idx]);
+                        if supervisor().play_midi_file(music_idx) != FALSE {
+                            if let Some(song_path) = shims::stage_song_path(idx) {
+                                supervisor().play_audio(&song_path);
+                            }
                         }
                     }
                 }
@@ -1657,9 +1695,10 @@ impl GuiImpl {
                 }
                 Some(MsgOpcode::StageEnd) => {
                     gm.gui_score = gm.score;
-                    if gm.is_in_practice_mode != FALSE {
+                    if gm.is_in_practice_mode != 0 {
                         gm.gui_score = gm.score;
-                        supervisor().cur_state = shims::SupervisorState::ResultScreenFromGame;
+                        supervisor().cur_state =
+                            shims::SupervisorState::ResultScreenFromGame as i32;
                         skip_time = true;
                         break 'msg_loop;
                     }
@@ -1667,19 +1706,20 @@ impl GuiImpl {
                         || (gm.difficulty != Difficulty::Easy as i32
                             && gm.current_stage == StageNumber::Stage5 as i32)
                     {
-                        supervisor().cur_state = shims::SupervisorState::NextStage;
+                        supervisor().cur_state = shims::SupervisorState::NextStage as i32;
                     } else if gm.is_in_replay == FALSE {
                         if gm.difficulty == Difficulty::Extra as i32 {
-                            gm.is_game_completed = TRUE;
+                            gm.is_game_completed = 1;
                             gm.gui_score = gm.score;
-                            supervisor().cur_state = shims::SupervisorState::ResultScreenFromGame;
+                            supervisor().cur_state =
+                                shims::SupervisorState::ResultScreenFromGame as i32;
                             skip_time = true;
                             break 'msg_loop;
                         } else {
-                            supervisor().cur_state = shims::SupervisorState::Ending;
+                            supervisor().cur_state = shims::SupervisorState::Ending as i32;
                         }
                     } else {
-                        supervisor().cur_state = shims::SupervisorState::MainMenuReplay;
+                        supervisor().cur_state = shims::SupervisorState::MainMenuReplay as i32;
                     }
                     skip_time = true;
                     break 'msg_loop;
@@ -1749,23 +1789,18 @@ impl GuiImpl {
         anm.draw_2d(&mut self.msg.portraits[0]);
         anm.draw_2d(&mut self.msg.portraits[1]);
         let sup = supervisor();
-        if !sup.is_color_compositing_disabled() {
-            sup.d3d_device
-                .set_texture_stage_state(0, D3DTSS_ALPHAOP, D3DTOP_SELECTARG1);
-            sup.d3d_device
-                .set_texture_stage_state(0, D3DTSS_COLOROP, D3DTOP_SELECTARG1);
+        let d3d = shims::d3d_device();
+        if sup.is_color_compositing_disabled() == FALSE {
+            d3d.set_texture_stage_state(0, D3DTSS_ALPHAOP, D3DTOP_SELECTARG1);
+            d3d.set_texture_stage_state(0, D3DTSS_COLOROP, D3DTOP_SELECTARG1);
         }
-        sup.d3d_device
-            .set_texture_stage_state(0, D3DTSS_ALPHAARG1, D3DTA_DIFFUSE);
-        sup.d3d_device
-            .set_texture_stage_state(0, D3DTSS_COLORARG1, D3DTA_DIFFUSE);
-        if !sup.is_depth_test_disabled() {
-            sup.d3d_device
-                .set_render_state(D3DRS_ZWRITEENABLE, FALSE as u32);
+        d3d.set_texture_stage_state(0, D3DTSS_ALPHAARG1, D3DTA_DIFFUSE);
+        d3d.set_texture_stage_state(0, D3DTSS_COLORARG1, D3DTA_DIFFUSE);
+        if sup.is_depth_test_disabled() == FALSE {
+            d3d.set_render_state(D3DRS_ZWRITEENABLE, FALSE as u32);
         }
-        sup.d3d_device
-            .set_vertex_shader(D3DFVF_DIFFUSE | D3DFVF_XYZRHW);
-        sup.d3d_device.draw_primitive_up(
+        d3d.set_vertex_shader(D3DFVF_DIFFUSE | D3DFVF_XYZRHW);
+        d3d.draw_primitive_up(
             D3DPT_TRIANGLESTRIP,
             2,
             vertices.as_ptr() as *const c_void,
@@ -1775,16 +1810,12 @@ impl GuiImpl {
         anm.clear_color_op();
         anm.clear_blend_mode();
         anm.clear_z_write();
-        if !sup.is_color_compositing_disabled() {
-            sup.d3d_device
-                .set_texture_stage_state(0, D3DTSS_ALPHAOP, D3DTOP_MODULATE);
-            sup.d3d_device
-                .set_texture_stage_state(0, D3DTSS_COLOROP, D3DTOP_MODULATE);
+        if sup.is_color_compositing_disabled() == FALSE {
+            d3d.set_texture_stage_state(0, D3DTSS_ALPHAOP, D3DTOP_MODULATE);
+            d3d.set_texture_stage_state(0, D3DTSS_COLOROP, D3DTOP_MODULATE);
         }
-        sup.d3d_device
-            .set_texture_stage_state(0, D3DTSS_ALPHAARG1, D3DTA_TEXTURE);
-        sup.d3d_device
-            .set_texture_stage_state(0, D3DTSS_COLORARG1, D3DTA_TEXTURE);
+        d3d.set_texture_stage_state(0, D3DTSS_ALPHAARG1, D3DTA_TEXTURE);
+        d3d.set_texture_stage_state(0, D3DTSS_COLORARG1, D3DTA_TEXTURE);
         anm.draw_2d(&mut self.msg.dialogue_lines[0]);
         anm.draw_2d(&mut self.msg.dialogue_lines[1]);
         anm.draw_2d(&mut self.msg.intro_lines[0]);
@@ -1798,7 +1829,7 @@ impl GuiImpl {
 pub extern "C" fn Gui_OnUpdate(arg: *mut c_void) -> ChainCallbackResult {
     // SAFETY: `arg` was set to `&g_Gui` by `Gui_RegisterChain`.
     let gui = unsafe { &mut *(arg as *mut Gui) };
-    if shims::game_manager().is_time_stopped != FALSE {
+    if shims::game_manager().is_time_stopped != 0 {
         return ChainCallbackResult::Continue;
     }
     gui.update_stage_elements();
@@ -1811,9 +1842,7 @@ pub extern "C" fn Gui_OnUpdate(arg: *mut c_void) -> ChainCallbackResult {
 pub extern "C" fn Gui_OnDraw(arg: *mut c_void) -> ChainCallbackResult {
     // SAFETY: `arg` was set to `&g_Gui` by `Gui_RegisterChain`.
     let gui = unsafe { &mut *(arg as *mut Gui) };
-    supervisor()
-        .d3d_device
-        .set_render_state(D3DRS_ZFUNC, D3DCMP_ALWAYS);
+    shims::d3d_device().set_render_state(D3DRS_ZFUNC, D3DCMP_ALWAYS);
     let finished = { gui.imp().finished_stage };
     if finished != FALSE {
         let gm = shims::game_manager();
@@ -1883,8 +1912,8 @@ pub extern "C" fn Gui_OnDraw(arg: *mut c_void) -> ChainCallbackResult {
         ascii_manager().set_color(COLOR_LIGHT_RED);
         ascii_manager().add_format_text(&string_pos, rank_text, &[]);
         string_pos.y += 16.0;
-        if gm.difficulty < Difficulty::Extra as i32 && gm.is_in_practice_mode == FALSE {
-            let penalty = match supervisor().life_count {
+        if gm.difficulty < Difficulty::Extra as i32 && gm.is_in_practice_mode == 0 {
+            let penalty = match supervisor().cfg.life_count {
                 3 => Some("Player Penalty * 0.5\n"),
                 4 => Some("Player Penalty * 0.2\n"),
                 _ => None,
@@ -1948,9 +1977,7 @@ pub extern "C" fn Gui_OnDraw(arg: *mut c_void) -> ChainCallbackResult {
         }
     }
     ascii_manager().set_is_gui_mode(FALSE);
-    supervisor()
-        .d3d_device
-        .set_render_state(D3DRS_ZFUNC, D3DCMP_LESSEQUAL);
+    shims::d3d_device().set_render_state(D3DRS_ZFUNC, D3DCMP_LESSEQUAL);
     ChainCallbackResult::Continue
 }
 
@@ -1972,7 +1999,7 @@ pub extern "C" fn Gui_DeletedCallback(arg: *mut c_void) -> ZunResult {
     // SAFETY: `arg` was set to `&g_Gui` by `Gui_RegisterChain`.
     let gui = unsafe { &mut *(arg as *mut Gui) };
     gui.free_msg_file();
-    if supervisor().is_not_loading_next_stage() {
+    if supervisor().is_not_loading_next_stage() != FALSE {
         anm.unload_anm(AnmFileIdx::AnmFileFront as i32);
         anm.unload_anm(AnmFileIdx::AnmFileLoading as i32);
         anm.unload_anm(AnmFileIdx::AnmFileFaceCharaA as i32);
@@ -2008,10 +2035,10 @@ pub fn gui_draw_chain() -> &'static mut ChainElem {
 #[must_use]
 pub fn gui_register_chain() -> ZunResult {
     let gui_ptr = gui() as *mut Gui;
-    if supervisor().is_not_loading_next_stage() {
-        // SAFETY: `gui_ptr` points at the static `g_Gui`; zeroing matches
-        // ZERO_MEMORY(gui) in the C++ registration code.
-        unsafe { std::ptr::write_bytes(gui_ptr, 0, size_of::<Gui>()) };
+    if supervisor().is_not_loading_next_stage() != FALSE {
+        // SAFETY: `gui_ptr` points at the static `g_Gui`; zeroing 1 struct
+        // matches ZERO_MEMORY(gui) in the C++ registration code.
+        unsafe { std::ptr::write_bytes(gui_ptr, 0, 1) };
         // SAFETY: the allocated `GuiImpl` is owned by the chain callbacks.
         unsafe {
             (*gui_ptr).r#impl = Box::into_raw(Box::new(GuiImpl::default()));

@@ -81,8 +81,10 @@ impl Default for ChainElem {
 
 impl Drop for ChainElem {
     fn drop(&mut self) {
-        if let Some(deleted) = self.deleted_callback {
-            let _ = deleted(self.arg);
+        if self.is_heap_allocated != 0 {
+            if let Some(deleted) = self.deleted_callback {
+                let _ = deleted(self.arg);
+            }
         }
         self.reset();
     }
@@ -275,6 +277,7 @@ impl Chain {
                 }
             } else {
                 (*to_remove).callback = None;
+                (*to_remove).deleted_callback = None;
             }
         }
     }

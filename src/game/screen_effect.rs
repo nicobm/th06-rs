@@ -85,13 +85,13 @@ const D3DTA_TEXTURE: u32 = 0x0000_0002;
 const D3DTA_DIFFUSE: u32 = 0x0000_0010;
 const D3DRS_ZWRITEENABLE: u32 = 14;
 const D3DRS_DESTBLEND: u32 = 19;
-const D3DRS_ZFUNC: u32 = 199;
-const D3DCMP_LESSEQUAL: u32 = 3;
+const D3DRS_ZFUNC: u32 = 23;
+const D3DCMP_LESSEQUAL: u32 = 4;
 const D3DCMP_ALWAYS: u32 = 8;
 const D3DBLEND_INVSRCALPHA: u32 = 6;
 const D3DFVF_XYZRHW: u32 = 0x0000_0004;
 const D3DFVF_DIFFUSE: u32 = 0x0000_0040;
-const D3DPT_TRIANGLESTRIP: u32 = 3;
+const D3DPT_TRIANGLESTRIP: u32 = 5;
 
 /// `struct VertexDiffuseXyzrwh` from `AnmManager.hpp` (0x14 bytes).
 #[repr(C)]

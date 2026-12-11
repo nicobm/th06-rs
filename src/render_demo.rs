@@ -23,7 +23,8 @@ thread_local! {
 
 fn prepare() -> Option<Demo> {
     G_ANM_MANAGER.with(|cell| {
-        let mut manager = cell.borrow_mut();
+        // SAFETY: single-threaded demo setup.
+        let manager = unsafe { &mut *cell.get() };
         if manager
             .load_anm(0, "data/title01.anm", ANM_OFFSET_TITLE01)
             .is_error()

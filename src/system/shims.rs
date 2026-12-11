@@ -446,38 +446,141 @@ impl D3dDeviceShim {
     pub fn get_viewport(&self, out: &mut crate::compat::D3DVIEWPORT8) {
         *out = self.viewport;
     }
-    /// TODO(port): `IDirect3DDevice8::SetViewport`.
+    /// `IDirect3DDevice8::SetViewport`.
     pub fn set_viewport(&mut self, viewport: &crate::compat::D3DVIEWPORT8) {
         self.viewport = *viewport;
+        #[cfg(feature = "vulkan")]
+        crate::platform::set_viewport(
+            viewport.x,
+            viewport.y,
+            viewport.width,
+            viewport.height,
+            viewport.minZ,
+            viewport.maxZ,
+        );
     }
-    /// TODO(port): `IDirect3DDevice8::GetDeviceCaps`.
-    pub fn get_device_caps(&self, _caps: &mut D3dCaps) {}
-    /// TODO(port): `IDirect3DDevice8::SetTransform`.
+    /// `IDirect3DDevice8::GetDeviceCaps`.
+    pub fn get_device_caps(&self, caps: &mut D3dCaps) {
+        *caps = D3dCaps::default();
+    }
+    /// `IDirect3DDevice8::SetTransform`.
     pub fn set_transform(&mut self, _state: u32, _matrix: &crate::compat::D3DXMATRIX) {}
-    /// TODO(port): `IDirect3DDevice8::Clear`.
+    /// `IDirect3DDevice8::Clear`.
     #[expect(clippy::too_many_arguments, reason = "mirrors the D3D8 call")]
     pub fn clear(
         &mut self,
         _count: DWORD,
         _rects: *const c_void,
-        _flags: DWORD,
-        _color: crate::compat::D3DCOLOR,
+        flags: DWORD,
+        color: crate::compat::D3DCOLOR,
         _z: f32,
         _stencil: DWORD,
     ) {
         #[cfg(feature = "vulkan")]
-        crate::platform::clear(_color);
+        crate::platform::clear(flags, color);
+        #[cfg(not(feature = "vulkan"))]
+        let _ = (flags, color);
     }
-    /// TODO(port): `IDirect3DDevice8::BeginScene`.
+    /// `IDirect3DDevice8::BeginScene`.
     pub fn begin_scene(&mut self) {}
-    /// TODO(port): `IDirect3DDevice8::EndScene`.
+    /// `IDirect3DDevice8::EndScene`.
     pub fn end_scene(&mut self) {}
-    /// TODO(port): `IDirect3DDevice8::SetTexture`.
+    /// `IDirect3DDevice8::SetTexture`.
     pub fn set_texture(&mut self, _stage: DWORD, _texture: *mut c_void) {}
-    /// TODO(port): `IDirect3DDevice8::SetRenderState`.
-    pub fn set_render_state(&mut self, _state: u32, _value: DWORD) {}
+    /// `IDirect3DDevice8::SetRenderState`.
+    pub fn set_render_state(&mut self, state: u32, value: DWORD) {
+        #[cfg(feature = "vulkan")]
+        match state {
+            D3DRS_FOGENABLE => crate::platform::set_fog(Some(value != 0), None, None, None),
+            D3DRS_FOGCOLOR => crate::platform::set_fog(None, Some(value), None, None),
+            D3DRS_FOGSTART => {
+                crate::platform::set_fog(None, None, Some(f32::from_bits(value)), None)
+            }
+            D3DRS_FOGEND => crate::platform::set_fog(None, None, None, Some(f32::from_bits(value))),
+            D3DRS_ZFUNC => crate::platform::set_z_test(value != D3DCMP_ALWAYS),
+            D3DRS_ZWRITEENABLE => crate::platform::set_z_write(value != 0),
+            _ => {}
+        }
+        #[cfg(not(feature = "vulkan"))]
+        let _ = (state, value);
+    }
     /// TODO(port): `IDirect3DDevice8::SetTextureStageState`.
     pub fn set_texture_stage_state(&mut self, _stage: DWORD, _state: u32, _value: DWORD) {}
+    /// `IDirect3DDevice8::SetVertexShader`.
+    pub fn set_vertex_shader(&mut self, _shader: u32) {}
+    /// `IDirect3DDevice8::DrawPrimitiveUP`.
+    pub fn draw_primitive_up(
+        &mut self,
+        primitive_type: u32,
+        count: u32,
+        vertices: *const c_void,
+        stride: usize,
+    ) {
+        queue_d3d_primitive_up(primitive_type, count, vertices, stride);
+    }
+}
+
+#[cfg(feature = "vulkan")]
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct RawVertexDiffuseXyzrwh {
+    x: f32,
+    y: f32,
+    z: f32,
+    w: f32,
+    diffuse: crate::compat::D3DCOLOR,
+}
+
+#[cfg(feature = "vulkan")]
+const D3DPT_TRIANGLESTRIP_RAW: u32 = 5;
+
+/// Shared helper used by UI/game/system D3D shims to queue 2D untextured
+/// `VertexDiffuseXyzrwh` triangle-strip quads onto the Vulkan/GL renderer.
+pub fn queue_d3d_primitive_up(
+    primitive_type: u32,
+    count: u32,
+    vertices: *const c_void,
+    stride: usize,
+) {
+    #[cfg(feature = "vulkan")]
+    if primitive_type == D3DPT_TRIANGLESTRIP_RAW
+        && count == 2
+        && !vertices.is_null()
+        && stride == std::mem::size_of::<RawVertexDiffuseXyzrwh>()
+    {
+        // SAFETY: callers pass 4 contiguous `VertexDiffuseXyzrwh` records (stride 20).
+        let raw =
+            unsafe { std::slice::from_raw_parts(vertices as *const RawVertexDiffuseXyzrwh, 4) };
+        let quad = [
+            (raw[0].x, raw[0].y, raw[0].z, raw[0].diffuse),
+            (raw[1].x, raw[1].y, raw[1].z, raw[1].diffuse),
+            (raw[2].x, raw[2].y, raw[2].z, raw[2].diffuse),
+            (raw[3].x, raw[3].y, raw[3].z, raw[3].diffuse),
+        ];
+        crate::platform::queue_colored_rect_xyzrwh(&quad, false);
+    }
+    #[cfg(not(feature = "vulkan"))]
+    let _ = (primitive_type, count, vertices, stride);
+}
+
+thread_local! {
+    static FALLBACK_D3D_DEVICE: std::cell::UnsafeCell<D3dDeviceShim> =
+        std::cell::UnsafeCell::new(D3dDeviceShim::default());
+}
+
+/// Mutable reference to the live `D3dDeviceShim` (or a thread-local fallback
+/// in asset-less unit tests).
+#[must_use]
+pub fn d3d_device_mut() -> &'static mut D3dDeviceShim {
+    let ptr = crate::system::supervisor::supervisor().d3d_device;
+    if !ptr.is_null() {
+        // SAFETY: single-threaded runtime owns `Supervisor::d3d_device`.
+        return unsafe { &mut *ptr };
+    }
+    FALLBACK_D3D_DEVICE.with(|cell| {
+        // SAFETY: single-threaded thread-local access.
+        unsafe { &mut *cell.get() }
+    })
 }
 
 /// TODO(port): `IDirect3D8`.
@@ -707,8 +810,10 @@ pub fn get_window_long(_window: HWND, _index: i32) -> isize {
 // the original frame loop without a display or a timer.
 // ---------------------------------------------------------------------------
 
+static MONOTONIC_START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+
 thread_local! {
-    static WIN32_TIME: Cell<DWORD> = const { Cell::new(0) };
+    static WIN32_TIME: Cell<Option<DWORD>> = const { Cell::new(None) };
     static WIN32_LAST_ERROR: Cell<DWORD> = const { Cell::new(0) };
     static WIN32_MUTEX: Cell<HANDLE> = const { Cell::new(std::ptr::null_mut()) };
     static D3D_IFACE: Cell<*mut D3dInterfaceShim> = const { Cell::new(std::ptr::null_mut()) };
@@ -723,14 +828,23 @@ static DUMMY_INTERFACE: D3dInterfaceShim = D3dInterfaceShim {
 };
 static DUMMY_WINDOW: u8 = 0;
 
-/// TODO(port): `timeGetTime`.
+/// Monotonic millisecond clock (`timeGetTime`), with an optional test override.
 #[must_use]
 pub fn time_get_time() -> DWORD {
-    WIN32_TIME.with(|c| c.get())
+    if let Some(overridden) = WIN32_TIME.with(|c| c.get()) {
+        return overridden;
+    }
+    // Offset by 1000ms so `startup_time_before_menu_music > 0` matches Win32.
+    1000u32.wrapping_add(
+        MONOTONIC_START
+            .get_or_init(std::time::Instant::now)
+            .elapsed()
+            .as_millis() as DWORD,
+    )
 }
 /// Sets the fake millisecond clock used by [`time_get_time`].
 pub fn set_time_get_time(value: DWORD) {
-    WIN32_TIME.with(|c| c.set(value));
+    WIN32_TIME.with(|c| c.set(Some(value)));
 }
 /// TODO(port): `timeBeginPeriod`.
 pub fn time_begin_period(_period: UINT) {}
@@ -872,10 +986,15 @@ pub fn set_d3d_interface(ptr: *mut D3dInterfaceShim) {
     D3D_IFACE.with(|c| c.set(ptr));
 }
 
-/// TODO(port): `Controller::GetInput`.
+/// Reads live Wayland keyboard bits (or the test override when set).
 #[must_use]
 pub fn controller_get_input() -> u16 {
-    CONTROLLER_INPUT.with(|c| c.get())
+    let overridden = CONTROLLER_INPUT.with(|c| c.get());
+    #[cfg(feature = "vulkan")]
+    if overridden == 0 && crate::platform::is_initialized() {
+        return crate::platform::raw_input_bits();
+    }
+    overridden
 }
 /// Sets the fake button mask returned by [`controller_get_input`].
 pub fn set_controller_input(value: u16) {
@@ -926,30 +1045,48 @@ pub struct SoundPlayerShim {
 }
 
 impl SoundPlayerShim {
-    pub fn update_fades(&mut self) {}
-    pub fn init_sound_buffers(&mut self) {}
-    pub fn initialize_dsound(&mut self, _window: HWND) {}
-    pub fn release(&mut self) {}
-    pub fn load_wav(&mut self, _path: &str) -> BOOL {
-        self.wav_loaded = TRUE;
-        TRUE
+    pub fn update_fades(&mut self) {
+        crate::sound::sound_player::with_sound_player(|p| p.UpdateFades());
     }
-    pub fn load_pos(&mut self, _path: &str) -> i32 {
-        self.pos_loaded = TRUE;
-        0
+    pub fn init_sound_buffers(&mut self) {
+        let _ = crate::sound::sound_player::with_sound_player(|p| p.InitSoundBuffers());
     }
-    pub fn play_bgm(&mut self, _use_pos: BOOL) {}
-    pub fn stop_bgm(&mut self) {}
+    pub fn initialize_dsound(&mut self, window: HWND) {
+        let _ = crate::sound::sound_player::with_sound_player(|p| p.InitializeDSound(window));
+    }
+    pub fn release(&mut self) {
+        let _ = crate::sound::sound_player::with_sound_player(|p| p.Release());
+    }
+    pub fn load_wav(&mut self, path: &str) -> BOOL {
+        let res = crate::sound::sound_player::with_sound_player(|p| p.LoadWav(path));
+        self.wav_loaded = if res.is_success() { TRUE } else { FALSE };
+        self.wav_loaded
+    }
+    pub fn load_pos(&mut self, path: &str) -> i32 {
+        let res = crate::sound::sound_player::with_sound_player(|p| p.LoadPos(path));
+        self.pos_loaded = if res.is_success() { TRUE } else { FALSE };
+        res as i32
+    }
+    pub fn play_bgm(&mut self, is_looping: BOOL) {
+        let _ = crate::sound::sound_player::with_sound_player(|p| p.PlayBGM(is_looping));
+    }
+    pub fn stop_bgm(&mut self) {
+        crate::sound::sound_player::with_sound_player(|p| p.StopBGM());
+    }
     pub fn fade_out(&mut self, seconds: f32) {
         self.bgm_fade_seconds = seconds;
+        crate::sound::sound_player::with_sound_player(|p| p.FadeOut(seconds));
     }
     pub fn play_sound_id(&mut self, id: i32) {
         self.last_sound_id = id;
+        crate::sound::sound_player::with_sound_player(|p| p.PlaySoundId(id, 0));
     }
-    pub fn play_sounds(&mut self) {}
+    pub fn play_sounds(&mut self) {
+        crate::sound::sound_player::with_sound_player(|p| p.PlaySounds());
+    }
 }
 
-/// TODO(port): `AnmManager` from `AnmManager.hpp`.
+/// Bridge to the real `AnmManager` in `crate::anm`.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
 pub struct AnmManagerShim {
@@ -957,33 +1094,60 @@ pub struct AnmManagerShim {
 }
 
 impl AnmManagerShim {
-    pub fn clear_vertex_shader(&mut self) {}
-    pub fn clear_sprite(&mut self) {}
-    pub fn clear_texture(&mut self) {}
-    pub fn clear_color_op(&mut self) {}
-    pub fn clear_blend_mode(&mut self) {}
-    pub fn clear_z_write(&mut self) {}
-    pub fn setup_vertex_buffer(&mut self) {}
-    pub fn release_vertex_buffer(&mut self) {}
-    pub fn release_current_surfaces(&mut self) {}
-    pub fn back_buffer_effects(&mut self) {}
-    pub fn load_anm(&mut self, idx: i32, _path: &str, _offset: i32) -> ZunResult {
+    pub fn clear_vertex_shader(&mut self) {
+        crate::anm::anm_manager(|m| m.clear_vertex_shader());
+    }
+    pub fn clear_sprite(&mut self) {
+        crate::anm::anm_manager(|m| m.clear_sprite());
+    }
+    pub fn clear_texture(&mut self) {
+        crate::anm::anm_manager(|m| m.clear_texture());
+    }
+    pub fn clear_color_op(&mut self) {
+        crate::anm::anm_manager(|m| m.clear_color_op());
+    }
+    pub fn clear_blend_mode(&mut self) {
+        crate::anm::anm_manager(|m| m.clear_blend_mode());
+    }
+    pub fn clear_z_write(&mut self) {
+        crate::anm::anm_manager(|m| m.clear_z_write());
+    }
+    pub fn setup_vertex_buffer(&mut self) {
+        crate::anm::anm_manager(|m| m.setup_vertex_buffer());
+    }
+    pub fn release_vertex_buffer(&mut self) {
+        crate::anm::anm_manager(|m| m.release_vertex_buffer());
+    }
+    pub fn release_current_surfaces(&mut self) {
+        crate::anm::anm_manager(|m| m.release_current_surfaces());
+    }
+    pub fn back_buffer_effects(&mut self) {
+        crate::anm::anm_manager(|m| m.back_buffer_effects());
+    }
+    pub fn load_anm(&mut self, idx: i32, path: &str, offset: i32) -> ZunResult {
         self.last_anm = idx;
-        ZunResult::ZunSuccess
+        crate::anm::anm_manager(|m| m.load_anm(idx, path, offset))
     }
-    pub fn unload_anm(&mut self, _idx: i32) {}
-    pub fn load_surface(&mut self, _surface: i32, _path: &str) -> ZunResult {
-        ZunResult::ZunSuccess
+    pub fn unload_anm(&mut self, idx: i32) {
+        crate::anm::anm_manager(|m| m.unload_anm(idx));
     }
-    pub fn unload_surface(&mut self, _surface: i32) {}
+    pub fn load_surface(&mut self, surface: i32, path: &str) -> ZunResult {
+        crate::anm::anm_manager(|m| m.load_surface(surface, path))
+    }
+    pub fn unload_surface(&mut self, surface: i32) {
+        crate::anm::anm_manager(|m| m.unload_surface(surface));
+    }
     pub fn copy_surface_to_back_buffer(
         &mut self,
-        _file: i32,
-        _src_x: i32,
-        _src_y: i32,
-        _dst_x: i32,
-        _dst_y: i32,
+        file: i32,
+        src_x: i32,
+        src_y: i32,
+        dst_x: i32,
+        dst_y: i32,
     ) {
+        crate::anm::anm_manager(|m| {
+            m.copy_surface_to_back_buffer(file, src_x, src_y, dst_x, dst_y)
+        });
     }
 }
 
@@ -1005,7 +1169,7 @@ pub struct BulletManagerShim {
 pub struct GuiShim {
     pub unused: u8,
 }
-/// TODO(port): `Stage` from `Stage.hpp`.
+/// Bridge to the real `Stage` in `crate::player::stage`.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct StageShim {
@@ -1033,9 +1197,6 @@ thread_local! {
     static STAGE: std::cell::RefCell<StageShim> = std::cell::RefCell::new(StageShim::default());
 }
 
-// `LocalKey::with` cannot return a `RefMut`, so each accessor applies the
-// caller's closure while the borrow is alive.
-
 pub fn anm_manager<R>(f: impl FnOnce(&mut AnmManagerShim) -> R) -> R {
     ANM_MANAGER.with(|cell| f(&mut cell.borrow_mut()))
 }
@@ -1046,7 +1207,31 @@ pub fn midi_output<R>(f: impl FnOnce(&mut MidiOutputShim) -> R) -> R {
     MIDI_OUTPUT.with(|cell| f(&mut cell.borrow_mut()))
 }
 pub fn stage<R>(f: impl FnOnce(&mut StageShim) -> R) -> R {
-    STAGE.with(|cell| f(&mut cell.borrow_mut()))
+    let real = crate::player::stage::g_Stage();
+    STAGE.with(|cell| {
+        let mut shim = cell.borrow_mut();
+        shim.sky_fog_color = real.sky.fog_color;
+        shim.sky_needs_setup = real.sky_needs_setup as BOOL;
+        let result = f(&mut shim);
+        real.sky_needs_setup = (shim.sky_needs_setup != FALSE) as i8;
+        result
+    })
+}
+
+/// Reads `std_file->songPaths[idx]` from the live `Stage`.
+#[must_use]
+pub fn stage_song_path(idx: usize) -> String {
+    let real = crate::player::stage::g_Stage();
+    if real.std_file.is_null() {
+        return String::new();
+    }
+    // SAFETY: `std_file` points to a loaded `StdRawHeader` inside `Stage`.
+    let paths = unsafe { &(*real.std_file).song_paths };
+    let Some(bytes) = paths.get(idx) else {
+        return String::new();
+    };
+    let len = bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len());
+    String::from_utf8_lossy(&bytes[..len]).into_owned()
 }
 /// Delegates to the real `EclManager` in `src/combat/ecl_manager.rs` so the
 /// stage's enemy scripts and the enemy manager share one loaded ECL file.

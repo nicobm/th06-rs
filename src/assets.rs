@@ -47,7 +47,14 @@ impl AssetIndex {
         self.root = root.to_path_buf();
         self.archives.clear();
         for name in ARCHIVES {
-            let path = root.join(name);
+            let mut path = root.join(name);
+            if !path.exists() {
+                let eng_name = format!("th06e_{name}");
+                let eng_path = root.join(&eng_name);
+                if eng_path.exists() {
+                    path = eng_path;
+                }
+            }
             let Ok(c_path) = CString::new(path.to_string_lossy().as_bytes()) else {
                 continue;
             };
@@ -153,9 +160,13 @@ pub fn resolve_path(path: &str) -> Option<PathBuf> {
     })
 }
 
-/// Initializes asset lookup from the current working directory.
+/// Initializes asset lookup from `TH06_ASSETS_DIR` (when set) or the current
+/// working directory.
 pub fn init_from_current_dir() {
-    with_assets(|assets| assets.load(Path::new(".")));
+    let root = std::env::var_os("TH06_ASSETS_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("."));
+    with_assets(|assets| assets.load(&root));
 }
 
 #[cfg(test)]

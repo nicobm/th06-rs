@@ -11,7 +11,6 @@
 //! changes and texture decoding are `TODO(port)`.
 
 use std::alloc::Layout;
-use std::cell::RefCell;
 use std::ffi::c_void;
 use std::ptr;
 
@@ -316,52 +315,121 @@ impl AnmDrawState {
 }
 
 thread_local! {
-    static ANM_DRAW_STATE: RefCell<AnmDrawState> = RefCell::new(AnmDrawState::new());
-    /// `g_AnmManager` stand-in. A closure accessor avoids leaking a `RefMut`
-    /// out of `LocalKey::with`.
-    pub static G_ANM_MANAGER: RefCell<Box<AnmManager>> =
-        RefCell::new(AnmManager::new());
+    static ANM_DRAW_STATE: std::cell::UnsafeCell<AnmDrawState> =
+        std::cell::UnsafeCell::new(AnmDrawState::new());
+    /// `g_AnmManager` singleton (thread-local so tests stay isolated and
+    /// re-entrant callbacks never hit `RefCell` borrow panics).
+    pub static G_ANM_MANAGER: std::cell::UnsafeCell<Box<AnmManager>> =
+        std::cell::UnsafeCell::new(AnmManager::new());
 }
 
 fn draw_state<R>(f: impl FnOnce(&mut AnmDrawState) -> R) -> R {
-    ANM_DRAW_STATE.with(|cell| f(&mut cell.borrow_mut()))
+    // SAFETY: th06 runs on one thread per session and `draw_state` closures
+    // never call back into `draw_state`.
+    ANM_DRAW_STATE.with(|cell| f(unsafe { &mut *cell.get() }))
 }
 
 fn init_draw_state() {
     draw_state(|state| *state = AnmDrawState::new());
 }
 
-/// Decodes the PNG textures shipped inside ANM archives into RGBA8 pixels.
-fn decode_png_rgba(data: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
-    let mut decoder = png::Decoder::new(std::io::Cursor::new(data.to_vec()));
-    decoder.set_transformations(png::Transformations::EXPAND);
-    let mut reader = decoder.read_info().ok()?;
-    let (width, height, color, depth, output_size) = {
-        let info = reader.info();
-        (
-            info.width,
-            info.height,
-            info.color_type,
-            info.bit_depth,
-            reader.output_buffer_size()?,
-        )
-    };
-    let mut buf = vec![0u8; output_size];
-    reader.next_frame(&mut buf).ok()?;
+static NEXT_TEXTURE_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
-    let rgba = match (color, depth) {
-        (png::ColorType::Rgba, png::BitDepth::Eight) => buf,
-        (png::ColorType::Rgb, png::BitDepth::Eight) => {
-            let mut out = Vec::with_capacity(width as usize * height as usize * 4);
-            for pixel in buf.chunks_exact(3) {
-                out.extend_from_slice(pixel);
-                out.push(0xff);
+fn next_texture_gen() -> u64 {
+    NEXT_TEXTURE_GEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Decodes PNG or JPEG textures shipped inside ANM/PBG3 archives into RGBA8 pixels.
+fn decode_image_rgba(data: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
+    if data.starts_with(b"\x89PNG\r\n\x1a\n") {
+        let mut decoder = png::Decoder::new(std::io::Cursor::new(data));
+        decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::ALPHA);
+        let mut reader = decoder.read_info().ok()?;
+        let (width, height, color, depth, output_size) = {
+            let info = reader.info();
+            let (out_color, out_depth) = reader.output_color_type();
+            (
+                info.width,
+                info.height,
+                out_color,
+                out_depth,
+                reader.output_buffer_size()?,
+            )
+        };
+        let mut buf = vec![0u8; output_size];
+        reader.next_frame(&mut buf).ok()?;
+
+        let rgba = match (color, depth) {
+            (png::ColorType::Rgba, png::BitDepth::Eight) => buf,
+            (png::ColorType::Rgb, png::BitDepth::Eight) => {
+                let mut out = Vec::with_capacity(width as usize * height as usize * 4);
+                for pixel in buf.chunks_exact(3) {
+                    out.extend_from_slice(pixel);
+                    out.push(0xff);
+                }
+                out
             }
-            out
-        }
-        _ => return None,
-    };
-    Some((width, height, rgba))
+            (png::ColorType::Grayscale, png::BitDepth::Eight) => {
+                let mut out = Vec::with_capacity(width as usize * height as usize * 4);
+                for &g in &buf {
+                    out.extend_from_slice(&[g, g, g, 0xff]);
+                }
+                out
+            }
+            (png::ColorType::GrayscaleAlpha, png::BitDepth::Eight) => {
+                let mut out = Vec::with_capacity(width as usize * height as usize * 4);
+                for ga in buf.chunks_exact(2) {
+                    out.extend_from_slice(&[ga[0], ga[0], ga[0], ga[1]]);
+                }
+                out
+            }
+            _ => return None,
+        };
+        return Some((width, height, rgba));
+    }
+
+    if data.starts_with(&[0xff, 0xd8]) {
+        let mut decoder = jpeg_decoder::Decoder::new(std::io::Cursor::new(data));
+        let pixels = decoder.decode().ok()?;
+        let info = decoder.info()?;
+        let width = u32::from(info.width);
+        let height = u32::from(info.height);
+        let rgba = match info.pixel_format {
+            jpeg_decoder::PixelFormat::RGB24 => {
+                let mut out = Vec::with_capacity(width as usize * height as usize * 4);
+                for px in pixels.chunks_exact(3) {
+                    out.extend_from_slice(px);
+                    out.push(0xff);
+                }
+                out
+            }
+            jpeg_decoder::PixelFormat::L8 => {
+                let mut out = Vec::with_capacity(width as usize * height as usize * 4);
+                for &g in &pixels {
+                    out.extend_from_slice(&[g, g, g, 0xff]);
+                }
+                out
+            }
+            jpeg_decoder::PixelFormat::CMYK32 => {
+                let mut out = Vec::with_capacity(width as usize * height as usize * 4);
+                for px in pixels.chunks_exact(4) {
+                    let c = f32::from(px[0]) / 255.0;
+                    let m = f32::from(px[1]) / 255.0;
+                    let y = f32::from(px[2]) / 255.0;
+                    let k = f32::from(px[3]) / 255.0;
+                    let r = ((1.0 - c) * (1.0 - k) * 255.0).round() as u8;
+                    let g = ((1.0 - m) * (1.0 - k) * 255.0).round() as u8;
+                    let b = ((1.0 - y) * (1.0 - k) * 255.0).round() as u8;
+                    out.extend_from_slice(&[r, g, b, 0xff]);
+                }
+                out
+            }
+            _ => return None,
+        };
+        return Some((width, height, rgba));
+    }
+
+    None
 }
 
 /// Texture slot referenced by an animation VM's current sprite.
@@ -392,9 +460,10 @@ pub fn current_draw_vertices() -> Vec<u8> {
     })
 }
 
-/// Applies `f` to the `g_AnmManager` stand-in.
+/// Applies `f` to `g_AnmManager`.
 pub fn anm_manager<R>(f: impl FnOnce(&mut AnmManager) -> R) -> R {
-    G_ANM_MANAGER.with(|cell| f(&mut cell.borrow_mut()))
+    // SAFETY: single-threaded game session; allows re-entrant manager access.
+    G_ANM_MANAGER.with(|cell| f(unsafe { (&mut *cell.get()).as_mut() }))
 }
 
 /// Size header in front of every ANM archive buffer, mirroring the original
@@ -465,10 +534,6 @@ fn read_u32_at(entry: *const AnmRawEntry, offset: u32) -> Option<u32> {
     let ptr = archive_ptr::<u32>(entry, offset, std::mem::size_of::<u32>())?;
     // SAFETY: `ptr` points to four initialized bytes inside the archive.
     Some(unsafe { ptr.read_unaligned() })
-}
-
-fn read_i32_at(entry: *const AnmRawEntry, offset: u32) -> Option<i32> {
-    read_u32_at(entry, offset).map(|v| v as i32)
 }
 
 fn read_cstr_at(entry: *const AnmRawEntry, offset: u32) -> Option<String> {
@@ -918,13 +983,20 @@ impl AnmManager {
             Some(idx) => idx,
             None => return ZunResult::ZunError,
         };
-        // TODO(port): real D3DXCreateTexture.
+        self.unload_texture(texture_id);
         supervisor(|s| s.d3d_device.create_texture_calls += 1);
+        let data = vec![
+            0u8;
+            (width as usize)
+                .saturating_mul(height as usize)
+                .saturating_mul(4)
+        ];
         self.textures[index] = Box::into_raw(Box::new(D3dTexture8Shim {
             format: texture_format_d3d8_mapping(texture_format),
             width,
             height,
-            data: Vec::new(),
+            data,
+            generation: next_texture_gen(),
         }));
         ZunResult::ZunSuccess
     }
@@ -967,19 +1039,30 @@ impl AnmManager {
             }
         }
 
-        // TODO(port): real D3DXCreateTextureFromFileInMemoryEx, including
-        // color-key handling. The shim records the request instead.
         supervisor(|s| {
             s.d3d_device.create_texture_calls += 1;
-            let _ = color_key;
         });
-        let (pixel_width, pixel_height, pixels) =
-            decode_png_rgba(&data).unwrap_or((0, 0, Vec::new()));
+        let (pixel_width, pixel_height, mut pixels) =
+            decode_image_rgba(&data).unwrap_or((0, 0, Vec::new()));
+        if color_key != 0 {
+            let kr = ((color_key >> 16) & 0xff) as u8;
+            let kg = ((color_key >> 8) & 0xff) as u8;
+            let kb = (color_key & 0xff) as u8;
+            for px in pixels.chunks_exact_mut(4) {
+                if px[0] == kr && px[1] == kg && px[2] == kb {
+                    px[0] = 0;
+                    px[1] = 0;
+                    px[2] = 0;
+                    px[3] = 0;
+                }
+            }
+        }
         self.textures[index] = Box::into_raw(Box::new(D3dTexture8Shim {
             format: texture_format_d3d8_mapping(format),
             width: pixel_width,
             height: pixel_height,
             data: pixels,
+            generation: next_texture_gen(),
         }));
         ZunResult::ZunSuccess
     }
@@ -1009,10 +1092,23 @@ impl AnmManager {
             fatal(TH_ERR_ANMMANAGER_UNK_TEX_FORMAT);
             return ZunResult::ZunError;
         }
-        // TODO(port): decode `data` with D3DX, lock both rects and copy the
-        // alpha channel byte-for-byte (see the switch on D3DFORMAT in the
-        // original). The D3D surface data is entirely shimmed for now.
         supervisor(|s| s.d3d_device.create_texture_calls += 1);
+        if let Some((alpha_w, alpha_h, alpha_pixels)) = decode_image_rgba(&data) {
+            // SAFETY: checked non-null above; exclusive `&mut self` prevents aliasing.
+            let dst = unsafe { &mut *self.textures[index] };
+            let copy_w = (dst.width.min(alpha_w)) as usize;
+            let copy_h = (dst.height.min(alpha_h)) as usize;
+            for y in 0..copy_h {
+                for x in 0..copy_w {
+                    let dst_idx = (y * dst.width as usize + x) * 4;
+                    let src_idx = (y * alpha_w as usize + x) * 4;
+                    if dst_idx + 3 < dst.data.len() && src_idx + 2 < alpha_pixels.len() {
+                        dst.data[dst_idx + 3] = alpha_pixels[src_idx + 2];
+                    }
+                }
+            }
+            dst.generation = next_texture_gen();
+        }
         ZunResult::ZunSuccess
     }
 
@@ -1021,6 +1117,8 @@ impl AnmManager {
             Some(idx) => idx,
             None => return,
         };
+        #[cfg(feature = "vulkan")]
+        crate::platform::unload_texture(crate::platform::TextureKey::Anm(texture_id));
         // SAFETY: pointer was allocated by this manager's texture creators.
         unsafe { release_shim(&mut self.textures[index]) };
         if !self.texture_files[index].is_null() {
@@ -1054,8 +1152,8 @@ impl AnmManager {
         self.anm_files[slot] = entry;
 
         // SAFETY: `entry` owns at least `size_of::<AnmRawEntry>()` bytes.
-        let header = unsafe { *entry };
         unsafe { (*entry).texture_id = anm_slot as u32 };
+        let header = unsafe { *entry };
 
         let texture_path = read_cstr_at(entry, header.texture_path_offset).unwrap_or_default();
         if texture_path.as_bytes().first() == Some(&b'@') {
@@ -1181,14 +1279,11 @@ impl AnmManager {
         }
 
         for i in 0..num_scripts as usize {
-            let offset = match sprite_offset(entry, num_sprites as usize + i * 2) {
-                Some(v) => v,
+            let script_id = match sprite_offset(entry, num_sprites as usize + i * 2) {
+                Some(v) => v as i32,
                 None => break,
             };
-            let id = match read_i32_at(entry, offset) {
-                Some(v) => v + id_offset,
-                None => break,
-            };
+            let id = script_id + id_offset;
             if let Some(index) = valid_script_index(id) {
                 self.scripts[index] = ptr::null_mut();
                 self.id_offsets_by_script[index] = 0;
@@ -1321,7 +1416,7 @@ impl AnmManager {
     }
 
     /// `DrawSprite`, with the two original vertex-rounding modes.
-    pub fn draw_sprite(&mut self, vm: &mut AnmVm, round_vertices: BOOL) -> ZunResult {
+    pub fn draw_sprite(&mut self, vm: &AnmVm, round_vertices: BOOL) -> ZunResult {
         if round_vertices != FALSE {
             draw_state(|state| {
                 let v = &mut state.primitives_to_draw_vertex_buf;
@@ -1454,7 +1549,262 @@ impl AnmManager {
                 );
             });
         }
+        #[cfg(feature = "vulkan")]
+        self.emit_2d_quad(vm);
         ZunResult::ZunSuccess
+    }
+
+    #[cfg(feature = "vulkan")]
+    fn sync_anm_texture(&self, texture_id: i32) -> crate::platform::TextureKey {
+        if let Some(index) = valid_texture_index(texture_id) {
+            let ptr = self.textures[index];
+            if !ptr.is_null() {
+                // SAFETY: `ptr` points into this manager's owned texture table.
+                let tex = unsafe { &*ptr };
+                if tex.width > 0 && tex.height > 0 && !tex.data.is_empty() {
+                    let key = crate::platform::TextureKey::Anm(texture_id);
+                    if !crate::platform::has_texture_gen(key, tex.generation) {
+                        crate::platform::sync_texture(
+                            key,
+                            tex.generation,
+                            tex.width,
+                            tex.height,
+                            &tex.data,
+                        );
+                    }
+                    return key;
+                }
+            }
+        }
+        crate::platform::TextureKey::SolidWhite
+    }
+
+    #[cfg(feature = "vulkan")]
+    fn sync_surface_texture(
+        &self,
+        surface_idx: i32,
+    ) -> Option<(u32, u32, crate::platform::TextureKey)> {
+        let index = valid_surface_index(surface_idx)?;
+        let ptr = self.surfaces[index];
+        if ptr.is_null() {
+            return None;
+        }
+        // SAFETY: `ptr` points into this manager's owned surface table.
+        let surf = unsafe { &*ptr };
+        if surf.width == 0 || surf.height == 0 || surf.data.is_empty() {
+            return None;
+        }
+        let key = crate::platform::TextureKey::Surface(surface_idx);
+        if !crate::platform::has_texture_gen(key, surf.generation) {
+            crate::platform::sync_texture(
+                key,
+                surf.generation,
+                surf.width,
+                surf.height,
+                &surf.data,
+            );
+        }
+        Some((surf.width, surf.height, key))
+    }
+
+    #[cfg(feature = "vulkan")]
+    fn emit_2d_quad(&self, vm: &AnmVm) {
+        let texture_id = if vm.sprite.is_null() {
+            NO_TEXTURE
+        } else {
+            // SAFETY: `vm.sprite` points into this manager's sprite table.
+            unsafe { (*vm.sprite).texture_id }
+        };
+        let texture = self.sync_anm_texture(texture_id);
+        let color = crate::platform::decode_argb(vm.color);
+        let color_op_add =
+            if signed(self.current_color_op) == crate::game::AnmColorOp::AnmColorOpAdd as i32 {
+                1.0
+            } else {
+                0.0
+            };
+        let additive = signed(self.current_blend_mode)
+            == crate::game::AnmBlendMode::AnmBlendModeAdditive as i32;
+        let depth_disabled = supervisor(|s| s.is_depth_test_disabled()) != FALSE;
+        let z_write = !depth_disabled
+            && signed(self.current_z_write_disable) == AnmZWriteState::AnmZWriteStateOn as i32;
+        let z_test = !depth_disabled && crate::platform::current_z_test();
+        let viewport = crate::platform::current_viewport();
+
+        let vertices = draw_state(|state| {
+            let mut out = [crate::platform::GpuVertex::default(); 4];
+            for (dst, src) in out
+                .iter_mut()
+                .zip(state.primitives_to_draw_vertex_buf.iter())
+            {
+                *dst = crate::platform::GpuVertex {
+                    clip_pos: [
+                        src.position.x / 320.0 - 1.0,
+                        1.0 - src.position.y / 240.0,
+                        src.position.z.clamp(0.0, 1.0),
+                        1.0,
+                    ],
+                    uv: [src.texture_u, src.texture_v],
+                    color,
+                    fog_color_op: [0.0, 0.0, 0.0, color_op_add],
+                    fog_factor: 1.0,
+                    _pad: 0.0,
+                };
+            }
+            out
+        });
+
+        crate::platform::queue_quad(crate::platform::DrawQuad {
+            vertices,
+            texture,
+            pipeline: crate::platform::PipelineKey {
+                additive,
+                z_write,
+                z_test,
+            },
+            is_3d: false,
+            viewport,
+        });
+    }
+
+    #[cfg(feature = "vulkan")]
+    fn emit_3d_quad(&self, vm: &AnmVm, world: &D3DXMATRIX) {
+        let texture_id = if vm.sprite.is_null() {
+            NO_TEXTURE
+        } else {
+            // SAFETY: `vm.sprite` points into this manager's sprite table.
+            unsafe { (*vm.sprite).texture_id }
+        };
+        let texture = self.sync_anm_texture(texture_id);
+        let tex_mat = if vm.sprite.is_null() {
+            vm.matrix
+        } else {
+            let mut m = vm.matrix;
+            // SAFETY: `vm.sprite` belongs to this manager's sprite table.
+            unsafe {
+                m.m[2][0] = (*vm.sprite).uv.left + vm.uv_scroll.x;
+                m.m[2][1] = (*vm.sprite).uv.top + vm.uv_scroll.y;
+            }
+            m
+        };
+        let (view, proj, fog_disabled) = view_projection_and_fog();
+        let world_view = crate::compat::d3dx_matrix_multiply(world, &view);
+        let (fog_enabled, fog_color, fog_start, fog_end) = crate::platform::current_fog();
+        let apply_fog = fog_enabled && !fog_disabled && fog_end > fog_start;
+        let color = crate::platform::decode_argb(vm.color);
+        let color_op_add =
+            if signed(self.current_color_op) == crate::game::AnmColorOp::AnmColorOpAdd as i32 {
+                1.0
+            } else {
+                0.0
+            };
+        let additive = signed(self.current_blend_mode)
+            == crate::game::AnmBlendMode::AnmBlendModeAdditive as i32;
+        let depth_disabled = supervisor(|s| s.is_depth_test_disabled()) != FALSE;
+        let z_write = !depth_disabled
+            && signed(self.current_z_write_disable) == AnmZWriteState::AnmZWriteStateOn as i32;
+        let z_test = !depth_disabled && crate::platform::current_z_test();
+        let viewport = crate::platform::current_viewport();
+
+        let mul_vec4 = |v: [f32; 4], m: &D3DXMATRIX| -> [f32; 4] {
+            [
+                v[0] * m.m[0][0] + v[1] * m.m[1][0] + v[2] * m.m[2][0] + v[3] * m.m[3][0],
+                v[0] * m.m[0][1] + v[1] * m.m[1][1] + v[2] * m.m[2][1] + v[3] * m.m[3][1],
+                v[0] * m.m[0][2] + v[1] * m.m[1][2] + v[2] * m.m[2][2] + v[3] * m.m[3][2],
+                v[0] * m.m[0][3] + v[1] * m.m[1][3] + v[2] * m.m[2][3] + v[3] * m.m[3][3],
+            ]
+        };
+
+        let mut vertices = [crate::platform::GpuVertex::default(); 4];
+        for (dst, src) in vertices.iter_mut().zip(self.vertex_buffer_contents.iter()) {
+            let view_pos = mul_vec4(
+                [src.position.x, src.position.y, src.position.z, 1.0],
+                &world_view,
+            );
+            let clip_pos = mul_vec4(view_pos, &proj);
+            let u =
+                src.texture_u * tex_mat.m[0][0] + src.texture_v * tex_mat.m[1][0] + tex_mat.m[2][0];
+            let v =
+                src.texture_u * tex_mat.m[0][1] + src.texture_v * tex_mat.m[1][1] + tex_mat.m[2][1];
+            let fog_factor = if apply_fog {
+                ((fog_end - view_pos[2]) / (fog_end - fog_start)).clamp(0.0, 1.0)
+            } else {
+                1.0
+            };
+            *dst = crate::platform::GpuVertex {
+                clip_pos,
+                uv: [u, v],
+                color,
+                fog_color_op: [fog_color[0], fog_color[1], fog_color[2], color_op_add],
+                fog_factor,
+                _pad: 0.0,
+            };
+        }
+
+        crate::platform::queue_quad(crate::platform::DrawQuad {
+            vertices,
+            texture,
+            pipeline: crate::platform::PipelineKey {
+                additive,
+                z_write,
+                z_test,
+            },
+            is_3d: true,
+            viewport,
+        });
+    }
+
+    #[cfg(feature = "vulkan")]
+    fn emit_surface_quad(
+        &self,
+        surface_idx: i32,
+        src_x: i32,
+        src_y: i32,
+        width: i32,
+        height: i32,
+        dst_x: i32,
+        dst_y: i32,
+    ) {
+        let Some((tex_w, tex_h, texture)) = self.sync_surface_texture(surface_idx) else {
+            return;
+        };
+        let w = width.max(0) as f32;
+        let h = height.max(0) as f32;
+        if w <= 0.0 || h <= 0.0 {
+            return;
+        }
+        let u0 = src_x as f32 / tex_w as f32;
+        let v0 = src_y as f32 / tex_h as f32;
+        let u1 = (src_x as f32 + w) / tex_w as f32;
+        let v1 = (src_y as f32 + h) / tex_h as f32;
+        let x0 = dst_x as f32 / 320.0 - 1.0;
+        let x1 = (dst_x as f32 + w) / 320.0 - 1.0;
+        let y0 = 1.0 - dst_y as f32 / 240.0;
+        let y1 = 1.0 - (dst_y as f32 + h) / 240.0;
+        let make_v = |x: f32, y: f32, u: f32, v: f32| crate::platform::GpuVertex {
+            clip_pos: [x, y, 0.0, 1.0],
+            uv: [u, v],
+            color: [1.0, 1.0, 1.0, 1.0],
+            fog_color_op: [0.0, 0.0, 0.0, 0.0],
+            fog_factor: 1.0,
+            _pad: 0.0,
+        };
+        crate::platform::queue_quad(crate::platform::DrawQuad {
+            vertices: [
+                make_v(x0, y0, u0, v0),
+                make_v(x1, y0, u1, v0),
+                make_v(x0, y1, u0, v1),
+                make_v(x1, y1, u1, v1),
+            ],
+            texture,
+            pipeline: crate::platform::PipelineKey {
+                additive: false,
+                z_write: false,
+                z_test: false,
+            },
+            is_3d: false,
+            viewport: crate::platform::current_viewport(),
+        });
     }
 
     fn draw_visibility_checks(&self, vm: &AnmVm) -> ZunResult {
@@ -1468,7 +1818,7 @@ impl AnmManager {
         ZunResult::ZunSuccess
     }
 
-    pub fn draw_2d(&mut self, vm: &mut AnmVm) -> ZunResult {
+    pub fn draw_2d(&mut self, vm: &AnmVm) -> ZunResult {
         if self.draw_visibility_checks(vm).is_error() {
             return ZunResult::ZunError;
         }
@@ -1509,7 +1859,7 @@ impl AnmManager {
         coord.y = -x * sine + y * cosine + y_offset;
     }
 
-    pub fn draw_2d_rotated(&mut self, vm: &mut AnmVm) -> ZunResult {
+    pub fn draw_2d_rotated(&mut self, vm: &AnmVm) -> ZunResult {
         if vm.rotation.z == 0.0 {
             return self.draw_2d(vm);
         }
@@ -1555,7 +1905,7 @@ impl AnmManager {
         self.draw_sprite(vm, RENDER_VERTICES_DEFAULT)
     }
 
-    pub fn draw_2d_smooth(&mut self, vm: &mut AnmVm) -> ZunResult {
+    pub fn draw_2d_smooth(&mut self, vm: &AnmVm) -> ZunResult {
         if self.draw_visibility_checks(vm).is_error() {
             return ZunResult::ZunError;
         }
@@ -1654,7 +2004,7 @@ impl AnmManager {
         }
     }
 
-    pub fn draw_3d_rotated(&mut self, vm: &mut AnmVm) -> ZunResult {
+    pub fn draw_3d_rotated(&mut self, vm: &AnmVm) -> ZunResult {
         if self.draw_visibility_checks(vm).is_error() {
             return ZunResult::ZunError;
         }
@@ -1702,10 +2052,12 @@ impl AnmManager {
         self.set_render_vertex_info_shader();
         self.set_render_state_for_vm(vm);
         self.draw_3d_primitive();
+        #[cfg(feature = "vulkan")]
+        self.emit_3d_quad(vm, &world);
         ZunResult::ZunSuccess
     }
 
-    pub fn draw_3d(&mut self, vm: &mut AnmVm) -> ZunResult {
+    pub fn draw_3d(&mut self, vm: &AnmVm) -> ZunResult {
         if self.draw_visibility_checks(vm).is_error() {
             return ZunResult::ZunError;
         }
@@ -1739,6 +2091,8 @@ impl AnmManager {
         }
         self.set_render_state_for_vm(vm);
         self.draw_3d_primitive();
+        #[cfg(feature = "vulkan")]
+        self.emit_3d_quad(vm, &world);
         ZunResult::ZunSuccess
     }
 
@@ -2211,15 +2565,22 @@ impl AnmManager {
             }
         };
         set_read_file_size(data.len() as i32);
-        // TODO(port): real CreateImageSurface / D3DXLoadSurfaceFromFileInMemory.
-        let mut surface = supervisor(|s| s.d3d_device.create_image_surface(640, 1024));
-        if surface.is_null() {
-            return ZunResult::ZunError;
-        }
-        // SAFETY: `surface` came from the device shim's creator and has not
-        // been released.
-        let width = unsafe { (*surface).width };
-        let height = unsafe { (*surface).height };
+        let (width, height, pixels) = match decode_image_rgba(&data) {
+            Some(decoded) => decoded,
+            None => {
+                let fallback = supervisor(|s| s.d3d_device.create_image_surface(640, 1024));
+                if fallback.is_null() {
+                    return ZunResult::ZunError;
+                }
+                // SAFETY: `fallback` was allocated by `create_image_surface`.
+                let (w, h) = unsafe { ((*fallback).width, (*fallback).height) };
+                let mut f = fallback;
+                // SAFETY: `f` came from `create_image_surface`.
+                unsafe { release_shim(&mut f) };
+                (w, h, Vec::new())
+            }
+        };
+        let gen = next_texture_gen();
         self.surface_info[index] = D3dxImageInfo {
             width,
             height,
@@ -2233,21 +2594,20 @@ impl AnmManager {
             current
         };
         if stored.is_null() {
-            // SAFETY: `surface` came from the device shim's creator.
-            unsafe { release_shim(&mut surface) };
             return ZunResult::ZunError;
         }
         self.current_surfaces[index] = stored;
         let copy = supervisor(|s| s.d3d_device.create_image_surface(width, height));
         if copy.is_null() {
-            // SAFETY: see above.
-            unsafe { release_shim(&mut surface) };
             self.unload_surface(surface_idx);
             return ZunResult::ZunError;
         }
+        // SAFETY: `copy` was just allocated by `create_image_surface` and is unaliased.
+        unsafe {
+            (*copy).data = pixels;
+            (*copy).generation = gen;
+        }
         self.surfaces[index] = copy;
-        // SAFETY: both surfaces came from the device shim.
-        unsafe { release_shim(&mut surface) };
         ZunResult::ZunSuccess
     }
 
@@ -2256,6 +2616,8 @@ impl AnmManager {
             Some(idx) => idx,
             None => return,
         };
+        #[cfg(feature = "vulkan")]
+        crate::platform::unload_texture(crate::platform::TextureKey::Surface(surface_idx));
         // SAFETY: pointers come from the device shim's surface creators.
         unsafe {
             release_shim(&mut self.current_surfaces[index]);
@@ -2300,12 +2662,21 @@ impl AnmManager {
             x: dst_x as crate::compat::LONG,
             y: dst_y as crate::compat::LONG,
         };
-        // TODO(port): real CopyRects.
         supervisor(|s| {
             let _ = s
                 .d3d_device
                 .copy_rects(self.current_surfaces[index], &src, back_buffer, &dst);
         });
+        #[cfg(feature = "vulkan")]
+        self.emit_surface_quad(
+            surface_idx,
+            src_x,
+            src_y,
+            width - src_x,
+            height - src_y,
+            dst_x,
+            dst_y,
+        );
         // SAFETY: `back_buffer` came from the device shim and has not been freed.
         unsafe { release_shim(&mut back_buffer) };
     }
@@ -2347,12 +2718,13 @@ impl AnmManager {
             x: dst_x as crate::compat::LONG,
             y: dst_y as crate::compat::LONG,
         };
-        // TODO(port): real CopyRects.
         supervisor(|s| {
             let _ = s
                 .d3d_device
                 .copy_rects(self.current_surfaces[index], &src, back_buffer, &dst);
         });
+        #[cfg(feature = "vulkan")]
+        self.emit_surface_quad(surface_idx, src_x, src_y, width, height, dst_x, dst_y);
         // SAFETY: `back_buffer` came from the device shim and has not been freed.
         unsafe { release_shim(&mut back_buffer) };
     }
@@ -2481,13 +2853,15 @@ fn text_font_width(vm: &AnmVm) -> i32 {
 
 /// `bounds.left + textureWidth - ANM_TEXT_SIZE(text, fontWidth + 1) / 2.0f`
 fn right_text_start_x(left: f32, width: i32, text: &str, font_width: i32) -> i32 {
-    (left + width as f32 - crate::game::anm_text_size(text, font_width as f32 + 1.0) / 2.0) as i32
+    ((left + width as f32 - crate::game::anm_text_size(text, font_width as f32 + 1.0) / 2.0) as i32)
+        .max(left as i32)
 }
 
 /// `bounds.left + textureWidth / 2.0f - ANM_TEXT_SIZE(text, fontWidth + 1) / 4.0f`
 fn center_text_start_x(left: f32, width: i32, text: &str, font_width: i32) -> i32 {
-    (left + width as f32 / 2.0 - crate::game::anm_text_size(text, font_width as f32 + 1.0) / 4.0)
-        as i32
+    ((left + width as f32 / 2.0 - crate::game::anm_text_size(text, font_width as f32 + 1.0) / 4.0)
+        as i32)
+        .max(left as i32)
 }
 
 impl Default for AnmManager {
