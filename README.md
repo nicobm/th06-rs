@@ -1,18 +1,18 @@
 # th06-rs
 
-A **100% pure-Rust**, **100% offline** port of **Touhou 06 (`東方紅魔郷 ～ the Embodiment of Scarlet Devil`, version 1.02h)** based on the C++ decompilation by [GensokyoClub/th06](https://github.com/GensokyoClub/th06), modernized for native **64-bit Linux** with **Wayland** (`winit`), **Vulkan** (`wgpu`) and **OpenGL / Mesa Zink fallback**, an **800×600** window scaling the original 640×480 canvas, and a pure-Rust **`dlopen("libasound.so.2")` stereo audio mixer** — with **no SDL, no X11, no C/C++ game code, no `-devel` packages, and zero network access**.
+A **complete, 100% pure-Rust translation** of [GensokyoClub/th06](https://github.com/GensokyoClub/th06)'s **100% byte-matching C++ decompilation** of **Touhou 06 (`東方紅魔郷 ～ the Embodiment of Scarlet Devil`, version 1.02h)** — **not a static recompilation**. Technically, this project is a faithful source-level translation of that byte-matching decompilation, designed to match its gameplay accuracy, physics, RNG, and data-format compatibility while running natively on **64-bit Linux** with **Wayland** (`winit`), **Vulkan** (`wgpu`) + **OpenGL / Mesa Zink fallback**, an **800×600** window scaling the original 640×480 canvas, and a pure-Rust **`dlopen("libasound.so.2")` stereo audio mixer** — completely offline with **no SDL, no X11, no C/C++ game code, and no `-devel` build packages**.
 
 > **Important:** This repository contains **no game data or copyrighted assets**. You must legally own a copy of *Touhou Koumakyou ~ the Embodiment of Scarlet Devil* (v1.02h, original Japanese edition) by Team Shanghai Alice and supply your own game files.
 
 ---
 
-## Byte-Matching Philosophy vs. Linux Porting
+## Byte-Matching Decompilation Translation vs. Linux Porting
 
-- **[GensokyoClub/th06](https://github.com/GensokyoClub/th06)** targets **32-bit Windows MSVC `.exe` machine-code byte-matching** so every compiled function matches the original 2002 binary instruction for instruction.
-- **`th06-rs`** compiles as a **native 64-bit Linux (`x86_64`)** executable in Rust (using explicit 64-bit runtime pointer tables where the original engine stored in-place 32-bit offsets), while preserving:
+- **[GensokyoClub/th06](https://github.com/GensokyoClub/th06)** is a **100% byte-matching C++ decompilation** targeting the 32-bit Windows MSVC 7.0 executable instruction for instruction.
+- **`th06-rs`** translates that complete decompilation into native **64-bit Linux (`x86_64`)** Rust (not a static recompilation of the `.exe`), preserving:
   - **Byte-exact 2002 on-disk binary formats**: PBG3 + LZSS archives, `.ANM` / `.STD` / `.ECL` / `.MSG` parsers, the fixed `0x50`-byte 32-bit-field `.rpy` replay header + obfuscation + checksums (so original `.rpy` replays stay 100% compatible), `score.dat` records, `.cfg` settings, and RIFF/WAVE headers (verified by [`agent_tools/byte_exact.rs`](agent_tools/byte_exact.rs)).
-  - **Exact 1.02h gameplay logic, deterministic PRNG, physics, frame timings, and ZUN quirks** translated directly from the C++ decompilation.
-  - **Clean Linux-native architecture** on top: Wayland input/windowing, Vulkan + OpenGL/Mesa Zink rendering, Shift-JIS (CP932) text decoding with system font fallback, `cpal` stereo BGM/SFX mixing, and ergonomic **WASD + JKLI** keyboard bindings alongside classic controls.
+  - **Exact 1.02h gameplay logic, deterministic PRNG, physics, frame timings, and ZUN quirks** matching the byte-matching C++ decompilation.
+  - **Clean Linux-native architecture** on top: Wayland input/windowing, Vulkan + OpenGL/Mesa Zink rendering, Shift-JIS (CP932) text decoding with system font fallback, runtime-ALSA (`libasound.so.2`) stereo BGM/SFX mixing, and ergonomic **WASD + JKL** keyboard bindings alongside classic controls.
 
 ---
 
@@ -162,6 +162,7 @@ Both ergonomic **WASD + JKL** and classic Touhou bindings are active simultaneou
 
 ```text
 th06-rs/
+├── build.rs               # Pure-Rust Linux runtime dependency detector & distro hints
 ├── Cargo.toml             # Crate manifest (kept at repo root for standard Cargo/IDE tooling)
 ├── Cargo.lock             # Pinned pure-Rust dependency lockfile
 ├── LICENSE.md             # MIT License + GensokyoClub/th06 attribution

@@ -629,6 +629,10 @@ struct VulkanBackend {
     sampler_repeat: wgpu::Sampler,
     sampler_clamp: wgpu::Sampler,
     textures: HashMap<TextureKey, CachedTexture>,
+    vertex_buffer: Option<wgpu::Buffer>,
+    vertex_buffer_capacity: usize,
+    scratch_vertices: Vec<GpuVertex>,
+    scratch_batches: Vec<Batch>,
     input: Arc<InputState>,
     width: u32,
     height: u32,
@@ -1067,6 +1071,10 @@ fn fs_textured(input: VertexOutput) -> @location(0) vec4f {
                             sampler_repeat,
                             sampler_clamp,
                             textures: HashMap::new(),
+                            vertex_buffer: None,
+                            vertex_buffer_capacity: 0,
+                            scratch_vertices: Vec::with_capacity(4096),
+                            scratch_batches: Vec::with_capacity(64),
                             input: Arc::new(InputState::new()),
                             width,
                             height,
@@ -1433,9 +1441,12 @@ fn fs_textured(input: VertexOutput) -> @location(0) vec4f {
             wgpu::Color::BLACK
         };
 
-        // Expand triangle-strip quads into triangle-list batches sharing state.
-        let mut all_vertices: Vec<GpuVertex> = Vec::with_capacity(quads.len() * 6 + 6);
-        let mut batches: Vec<Batch> = Vec::with_capacity(33);
+        // Reuse scratch buffers across frames so bullet-heavy spell cards
+        // perform zero per-frame heap or GPU buffer allocations.
+        let mut all_vertices = std::mem::take(&mut self.scratch_vertices);
+        let mut batches = std::mem::take(&mut self.scratch_batches);
+        all_vertices.clear();
+        batches.clear();
 
         // When pillarboxed/letterboxed and a stage clears with a non-black fog
         // color, fill only the 4:3 canvas so the sidebars stay pure black.
@@ -1517,17 +1528,26 @@ fn fs_textured(input: VertexOutput) -> @location(0) vec4f {
             }
         }
 
+        if !all_vertices.is_empty() {
+            let bytes = vertices_as_bytes(&all_vertices);
+            if bytes.len() > self.vertex_buffer_capacity {
+                let next_cap = bytes.len().max(256 * 1024).next_power_of_two();
+                self.vertex_buffer = Some(self.device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("th06-frame-vertices"),
+                    size: next_cap as u64,
+                    usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                }));
+                self.vertex_buffer_capacity = next_cap;
+            }
+            if let Some(buf) = self.vertex_buffer.as_ref() {
+                self.queue.write_buffer(buf, 0, bytes);
+            }
+        }
         let vertex_buffer = if all_vertices.is_empty() {
             None
         } else {
-            Some(
-                self.device
-                    .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                        label: Some("th06-frame-vertices"),
-                        contents: vertices_as_bytes(&all_vertices),
-                        usage: wgpu::BufferUsages::VERTEX,
-                    }),
-            )
+            self.vertex_buffer.as_ref()
         };
 
         let view = frame
@@ -1536,7 +1556,7 @@ fn fs_textured(input: VertexOutput) -> @location(0) vec4f {
         let mut encoder = self
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-        self.encode_batches(&mut encoder, &view, clear, vertex_buffer.as_ref(), &batches);
+        self.encode_batches(&mut encoder, &view, clear, vertex_buffer, &batches);
         self.queue.submit(std::iter::once(encoder.finish()));
 
         let frame_no = self.frames.fetch_add(1, Ordering::Relaxed);
@@ -1567,13 +1587,15 @@ fn fs_textured(input: VertexOutput) -> @location(0) vec4f {
                     &mut off_encoder,
                     &offscreen_view,
                     clear,
-                    vertex_buffer.as_ref(),
+                    vertex_buffer,
                     &batches,
                 );
                 self.queue.submit(std::iter::once(off_encoder.finish()));
                 self.dump_frame(&offscreen);
             }
         }
+        self.scratch_vertices = all_vertices;
+        self.scratch_batches = batches;
         self.queue.present(frame);
         if let Some(limit) = self.exit_after_frames {
             if frame_no + 1 >= limit {

@@ -321,6 +321,14 @@ thread_local! {
     /// re-entrant callbacks never hit `RefCell` borrow panics).
     pub static G_ANM_MANAGER: std::cell::UnsafeCell<Box<AnmManager>> =
         std::cell::UnsafeCell::new(AnmManager::new());
+    /// Fast thread-local cache of texture/surface generations already uploaded
+    /// to the GPU backend, avoiding per-quad `Mutex` locks during dense patterns.
+    #[cfg(feature = "vulkan")]
+    static UPLOADED_ANM_GENS: std::cell::RefCell<[u64; MAX_TEXTURE_FILES]> =
+        const { std::cell::RefCell::new([0; MAX_TEXTURE_FILES]) };
+    #[cfg(feature = "vulkan")]
+    static UPLOADED_SURF_GENS: std::cell::RefCell<[u64; MAX_SURFACES]> =
+        const { std::cell::RefCell::new([0; MAX_SURFACES]) };
 }
 
 fn draw_state<R>(f: impl FnOnce(&mut AnmDrawState) -> R) -> R {
@@ -1118,7 +1126,10 @@ impl AnmManager {
             None => return,
         };
         #[cfg(feature = "vulkan")]
-        crate::platform::unload_texture(crate::platform::TextureKey::Anm(texture_id));
+        {
+            UPLOADED_ANM_GENS.with(|cell| cell.borrow_mut()[index] = 0);
+            crate::platform::unload_texture(crate::platform::TextureKey::Anm(texture_id));
+        }
         // SAFETY: pointer was allocated by this manager's texture creators.
         unsafe { release_shim(&mut self.textures[index]) };
         if !self.texture_files[index].is_null() {
@@ -1563,14 +1574,18 @@ impl AnmManager {
                 let tex = unsafe { &*ptr };
                 if tex.width > 0 && tex.height > 0 && !tex.data.is_empty() {
                     let key = crate::platform::TextureKey::Anm(texture_id);
-                    if !crate::platform::has_texture_gen(key, tex.generation) {
-                        crate::platform::sync_texture(
-                            key,
-                            tex.generation,
-                            tex.width,
-                            tex.height,
-                            &tex.data,
-                        );
+                    let cached_gen = UPLOADED_ANM_GENS.with(|cell| cell.borrow()[index]);
+                    if cached_gen != tex.generation {
+                        if !crate::platform::has_texture_gen(key, tex.generation) {
+                            crate::platform::sync_texture(
+                                key,
+                                tex.generation,
+                                tex.width,
+                                tex.height,
+                                &tex.data,
+                            );
+                        }
+                        UPLOADED_ANM_GENS.with(|cell| cell.borrow_mut()[index] = tex.generation);
                     }
                     return key;
                 }
@@ -1595,14 +1610,18 @@ impl AnmManager {
             return None;
         }
         let key = crate::platform::TextureKey::Surface(surface_idx);
-        if !crate::platform::has_texture_gen(key, surf.generation) {
-            crate::platform::sync_texture(
-                key,
-                surf.generation,
-                surf.width,
-                surf.height,
-                &surf.data,
-            );
+        let cached_gen = UPLOADED_SURF_GENS.with(|cell| cell.borrow()[index]);
+        if cached_gen != surf.generation {
+            if !crate::platform::has_texture_gen(key, surf.generation) {
+                crate::platform::sync_texture(
+                    key,
+                    surf.generation,
+                    surf.width,
+                    surf.height,
+                    &surf.data,
+                );
+            }
+            UPLOADED_SURF_GENS.with(|cell| cell.borrow_mut()[index] = surf.generation);
         }
         Some((surf.width, surf.height, key))
     }
@@ -2618,7 +2637,10 @@ impl AnmManager {
             None => return,
         };
         #[cfg(feature = "vulkan")]
-        crate::platform::unload_texture(crate::platform::TextureKey::Surface(surface_idx));
+        {
+            UPLOADED_SURF_GENS.with(|cell| cell.borrow_mut()[index] = 0);
+            crate::platform::unload_texture(crate::platform::TextureKey::Surface(surface_idx));
+        }
         // SAFETY: pointers come from the device shim's surface creators.
         unsafe {
             release_shim(&mut self.current_surfaces[index]);
