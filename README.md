@@ -1,76 +1,197 @@
 # th06-rs
 
-A Rust translation of the Touhou 06 (東方紅魔郷 ～ the Embodiment of Scarlet Devil, version 1.02h) decompilation published by [GensokyoClub/th06](https://github.com/GensokyoClub/th06).
+A **100% pure-Rust**, **100% offline** port of **Touhou 06 (`東方紅魔郷 ～ the Embodiment of Scarlet Devil`, version 1.02h)** based on the C++ decompilation by [GensokyoClub/th06](https://github.com/GensokyoClub/th06), modernized for native **64-bit Linux** with **Wayland** (`winit`), **Vulkan** (`wgpu`) and **OpenGL / Mesa Zink fallback**, an **800×600** window scaling the original 640×480 canvas, and a pure-Rust **`cpal` audio mixer** — with **no SDL, no X11, no C/C++ game code, and zero network access**.
 
-The goal is a **100% Rust** reimplementation of the game logic, data layouts and file formats that can run with the assets from a legally owned copy of the original CD-ROM, using modern Linux desktop technology: **Wayland** (via `winit`) and **Vulkan** (via `wgpu`). Vulkan is the primary rendering backend; the target design also includes an **OpenGL fallback through Mesa's Zink driver** (an OpenGL implementation layered on Vulkan), reachable via `wgpu`'s GL backend so the same Vulkan-backed graphics stack is available on systems where that is the supported path. There is **no SDL, no X11 backend and no native C/C++ toolchain** in this repository.
+> **Important:** This repository contains **no game data or copyrighted assets**. You must legally own a copy of *Touhou Koumakyou ~ the Embodiment of Scarlet Devil* (v1.02h, original Japanese edition) by Team Shanghai Alice and supply your own game files.
 
-> This repository contains no game data. The original game and its assets are the property of Team Shanghai Alice. You must own a legitimate copy of the game and provide the assets yourself.
+---
 
-## What is ported
+## Byte-Matching Philosophy vs. Linux Porting
 
-The whole C++ source tree of the decomp has been translated into Rust modules:
+- **[GensokyoClub/th06](https://github.com/GensokyoClub/th06)** targets **32-bit Windows MSVC `.exe` machine-code byte-matching** so every compiled function matches the original 2002 binary instruction for instruction.
+- **`th06-rs`** compiles as a **native 64-bit Linux (`x86_64`)** executable in Rust (using explicit 64-bit runtime pointer tables where the original engine stored in-place 32-bit offsets), while preserving:
+  - **Byte-exact 2002 on-disk binary formats**: PBG3 + LZSS archives, `.ANM` / `.STD` / `.ECL` / `.MSG` parsers, the fixed `0x50`-byte 32-bit-field `.rpy` replay header + obfuscation + checksums (so original `.rpy` replays stay 100% compatible), `score.dat` records, `.cfg` settings, and RIFF/WAVE headers (verified by [`agent_tools/byte_exact.rs`](agent_tools/byte_exact.rs)).
+  - **Exact 1.02h gameplay logic, deterministic PRNG, physics, frame timings, and ZUN quirks** translated directly from the C++ decompilation.
+  - **Clean Linux-native architecture** on top: Wayland input/windowing, Vulkan + OpenGL/Mesa Zink rendering, Shift-JIS (CP932) text decoding with system font fallback, `cpal` stereo BGM/SFX mixing, and ergonomic **WASD + JKLI** keyboard bindings alongside classic controls.
 
-- `src/core/` — shared types: `ZunResult`, `ZunTimer`, `ZunMath`, `ZunColor`, `Chain`, RNG, input/config globals, MIDI structures.
-- `src/compat/` — Win32/DirectX 8 compatible types and D3DX math in pure Rust.
-- `src/pbg3/` — PBG3 archive reader/writer and LZSS compression.
-- `src/assets.rs` — loads the game's `.DAT` archives and maps the code's internal paths to the names used on the CD.
-- `src/anm/`, `src/game/`, `src/ui/`, `src/player/`, `src/combat/`, `src/screens/`, `src/system/`, `src/sound/`, `src/audio/`, `src/replay/` — the game managers, menus, player, bullets/enemies, ECL/ANM interpreters, sound/MIDI and replay logic.
-- `src/platform/` — the Wayland window, Vulkan device, keyboard mapping and textured sprite renderer.
-- `src/audio_output.rs` — real sound output through `cpal` (ALSA on Linux).
-- `src/replay/file_format.rs` — fixed 32-bit on-disk replay layout.
+---
 
-Windows/DirectX/DirectSound/GDI calls that represent devices are represented by documented shims (`TODO(port)`). Those are the remaining integration points, not missing translated logic.
+## Required Game Assets & Verification (v1.02h Japanese)
 
-## Building and testing
+The authentic v1.02h release of Touhou 06 is **100% in Japanese** (encoded in Shift-JIS). No official English translation ever existed; English versions circulate only as community fan patches (`th06e_*` or `thpatch`/`thcrap`).
+
+To help verify you are using an unmodified v1.02h Japanese dump, compare your files against the official **SHA-256** checksums (matching [GensokyoClub/th06](https://github.com/GensokyoClub/th06)):
+
+| Canonical File (Kanji) | ASCII Alias | Role | Official v1.02h SHA-256 |
+| :--- | :--- | :--- | :--- |
+| `東方紅魔郷.exe` | *(optional reference)* | Original v1.02h executable (version check only; never executed) | `9f76483c46256804792399296619c1274363c31cd8f1775fafb55106fb852245` |
+| `紅魔郷IN.DAT` | `IN.DAT` | Shared menus, sprites, shots, SFX, fonts | `65d7ee9c4303bcb39f5f08a0ceaf7004e47fccc8242fd73db54b31a911f41af0` |
+| `紅魔郷MD.DAT` | `MD.DAT` | MIDI music tracks | `8f8db1918842857a63eb7c76e7f971fb931203a6239c26828304fa3ce12da911` |
+| `紅魔郷ST.DAT` | `ST.DAT` | Stage backgrounds, enemies, ECL scripts, MSG dialogues | `0f834a35aef2d73b05cffecc830c017dacbcc6f11b9a0611a9da2f3970a112e7` |
+| `紅魔郷CM.DAT` | `CM.DAT` | Player & bomb/bullet resources | `a899853d04e214ae4df8090bad7fd42698527027aa9dfccb4650fbb1d7828a0a` |
+| `紅魔郷ED.DAT` | `ED.DAT` | Ending screens & staff roll | `3fbb51f00785c98d6b4141a7a5a303f5955df3d181d2f220c2c6e81d717e9fee` |
+| `紅魔郷TL.DAT` | `TL.DAT` | Title screen & menu backgrounds | `c05f4fa755602f9369d7cebd5689cf3655ec81bb746f5b269ee0faf3d5f0a020` |
+| `bgm/th06_*.wav` (+ `.pos`) | `bgm/th06_*.wav` | 17 stereo PCM soundtrack tracks + loop point files | *(varies by CD/rip)* |
+
+Both Kanji (`紅魔郷IN.DAT`) and clean ASCII (`IN.DAT`) names are accepted automatically, and clean dumps are prioritized over `th06e_*` patched archives if both exist in the same folder.
+
+---
+
+## System Dependencies (Linux)
+
+Cargo manages all Rust crates automatically. On Linux, `cpal` uses ALSA at build/link time, while `winit` and `wgpu` dynamically load Wayland and Vulkan/GL libraries at runtime:
+
+| Distribution | Build-time Packages | Runtime & Optional Japanese Fonts |
+| :--- | :--- | :--- |
+| **Fedora / Workstation / Silverblue** | `cargo` `pkgconf-pkg-config` `alsa-lib-devel` `gcc` | `wayland-libs` `mesa-vulkan-drivers` `google-droid-sans-fonts` *(usually pre-installed)* |
+| **Debian / Ubuntu** | `cargo` `pkg-config` `libasound2-dev` `gcc` | `libwayland-client0` `mesa-vulkan-drivers` `fonts-droid-fallback` *(or `fonts-noto-cjk`)* |
+| **Arch Linux** | `rust` `pkgconf` `alsa-lib` `gcc` | `wayland` `vulkan-icd-loader` `noto-fonts-cjk` |
+| **Alpine Linux (`musl`)** | `rust` `cargo` `pkgconf` `alsa-lib-dev` `gcc` | `wayland-libs-client` `vulkan-loader` `mesa-vulkan-dri3` *(build dynamically; see below)* |
+
+> **Missing Japanese fonts?** Building **never fails** and the game **never crashes** if Japanese TrueType fonts (`DroidSansFallbackFull.ttf` / Noto CJK) are absent on a minimal system — `th06-rs` gracefully falls back to its built-in 5×7 ASCII bitmap font.
+
+### Alpine Linux (`musl`) Note
+
+Because `winit` and `wgpu` load `libwayland-client.so` and `libvulkan.so` dynamically via `dlopen`, compile dynamically on `musl` targets:
 
 ```bash
-export PATH="$HOME/.cargo/bin:$PATH"
-cargo test --offline                       # default: Wayland + Vulkan backend compiled
-cargo test --offline --no-default-features # headless / shim-only build
+RUSTFLAGS="-C target-feature=-crt-static" cargo build --release --bin th06
 ```
 
-Current status: **200 unit tests + 6 byte-exact tests pass**, `cargo fmt --check` is clean and the build has no warnings. Dependencies are pure Rust (Wayland is loaded via `dlopen`, Vulkan is loaded at runtime, ALSA is linked dynamically); no C compiler or CMake is required.
+---
 
-## Running
+## Building, Verifying & Installing (User-Local, No `sudo`)
 
-The game reads loose files and `.DAT` archives from the current working directory. Provide a folder containing the assets from the CD, for example:
-
-```
-IN.DAT  MD.DAT  ST.DAT  CM.DAT  ED.DAT  TL.DAT
-cfg.cfg  score.dat  bgm/th06_01.wav ...
-```
-
-Then run from that folder:
+### 1. Build `th06`
 
 ```bash
-/home/vm/Proyectos/th06-rs/target/debug/th06
+cargo build --release --bin th06
 ```
 
-The default window size is **800x600**; the original 640x480 backbuffer is scaled to fill it. On startup the executable opens a Wayland window, loops `bgm/th06_01.wav` through `cpal`, and renders the title menu from the real `title01.anm` asset through Vulkan.
+### 2. Verify your game folder or `.zip` archive
 
-Useful examples (run from the asset folder; sources live in `agent_tools/`):
+Point `verify` at either a **directory** (any nesting depth is scanned recursively) or a **`.zip` archive**:
 
 ```bash
-cargo run --offline --example verify_assets  # checks the 101 expected assets
-cargo run --offline --example check_anm       # loads real ANM files with AnmManager
-cargo run --offline --example list_assets -- IN.DAT
-cargo run --offline --example play_sfx        # plays plst00.wav from IN.DAT
-cargo run --offline --example preview_anm     # renders title01.anm with Vulkan
+cargo run --release -- verify "/path/to/Touhou 6 - The Embodiment of Scarlet Devil.zip"
+# or with an extracted folder:
+cargo run --release -- verify "/path/to/touhou6_folder"
 ```
 
-`TH06_DUMP_FRAME=/path/frame.rgba` dumps one rendered frame for verification; `TH06_DEBUG_KEYS=down` injects a held key (useful for testing input without a compositor focus).
+### 3. Install cleanly into `~/.local` + Desktop Entry
 
-## Byte-exact formats
+`install` accepts either a **folder (any directory tree)** or a **`.zip` archive**, validates all 6 `.DAT` archives, installs without root privileges, and creates an application menu entry with the `TH06` icon:
 
-The port does not attempt to reproduce the original MSVC binary byte for byte — that is what the C++ decomp and `reccmp` are for. What is byte-exact here are the **data formats and layouts**: fixed 32-bit replay header (0x50 bytes), checksum/obfuscation, PBG3 entries, score.dat records, WAV headers and `#[repr(C)]` struct field order. Golden-vector tests live in `agent_tools/byte_exact.rs`.
+```bash
+cargo run --release -- install "/path/to/Touhou 6 - The Embodiment of Scarlet Devil.zip"
+```
 
-## Current limitations
+What gets installed:
+- Binary: `~/.local/bin/th06`
+- Game data, saves (`score.dat`, `cfg.cfg`), and `replay/`: `~/.local/share/th06-rs/`
+- Application icon: `~/.local/share/icons/hicolor/scalable/apps/th06-rs.svg`
+- Desktop launcher: `~/.local/share/applications/th06-rs.desktop`
 
-- The executable renders the real title menu and plays background music, but most game managers still route draws through shims; the menu cursor does not respond to keyboard input correctly yet. WASD and arrow keys are mapped to the game's button bits.
-- The renderer currently uses `Backends::VULKAN` only; the OpenGL/Zink fallback described above is a planned path, not yet enabled in the build.
-- Sound effects are wired through `cpal`; MIDI music uses the ported parser but no synthesizer yet.
-- Full gameplay (stages, bullets, scoring) is translated but has not been validated end to end with assets.
+After installing, launch **Touhou 06: Embodiment of Scarlet Devil (th06-rs)** from your desktop menu or run:
+
+```bash
+th06
+```
+
+*(If you run `th06` before supplying assets, it prints terminal instructions explaining which v1.02h assets are required and how to pass them via `install` or `--assets`.)*
+
+### Running without installing
+
+```bash
+cargo run --release -- --assets "/path/to/touhou6_folder"
+# or:
+TH06_ASSETS_DIR="/path/to/touhou6_folder" cargo run --release
+```
+
+Asset lookup priority on startup:
+1. `--assets <DIR>`
+2. `TH06_ASSETS_DIR` environment variable
+3. `~/.local/share/th06-rs` (or `$XDG_DATA_HOME/th06-rs`)
+4. Current working directory (`.`)
+
+---
+
+## Controls
+
+Both ergonomic **WASD + JKLI** and classic Touhou bindings are active simultaneously:
+
+| Action | Primary (WASD + JKLI) | Classic Alternatives |
+| :--- | :--- | :--- |
+| Move | `W` / `A` / `S` / `D` | Arrow keys |
+| Shoot / Confirm | `J` | `Z`, `Space` |
+| Bomb / Cancel | `K` | `X` |
+| Focus (slow movement) | `L` | `Left Shift` / `Right Shift` |
+| Menu / Pause | `I` | `Esc` |
+| Fast-forward dialogue | `U` | `Left Ctrl` / `Right Ctrl` |
+| Confirm / Q | `Enter` / `Q` | — |
+
+---
+
+## Graphics & Audio Backends
+
+- **Window size**: `800×600` Wayland window scaling the logical `640×480` canvas.
+- **Graphics**: Defaults to **Vulkan** (`wgpu::Backends::VULKAN`) with automatic fallback to **OpenGL / Mesa Zink** (`wgpu::Backends::GL`). Force GL/Zink anytime with:
+  ```bash
+  TH06_BACKEND=gl th06
+  ```
+- **Audio**: Non-blocking pure-Rust `cpal` stereo mixer for WAV BGM tracks (with `.pos` loop points and fade-outs) and polyphonic sound effects (`TH06_NO_AUDIO=1` disables audio output).
+
+---
+
+## Project Layout
+
+```text
+th06-rs/
+├── Cargo.toml             # Crate manifest (kept at repo root for standard Cargo/IDE tooling)
+├── Cargo.lock             # Pinned pure-Rust dependency lockfile
+├── LICENSE.md             # MIT License + GensokyoClub/th06 attribution
+├── assets/
+│   └── th06-rs.svg        # Original TH06 scalable launcher icon
+├── agent_tools/           # Test utilities, integration checks & gameplay verifier
+└── src/
+    ├── lib.rs             # Crate root exporting engine submodules
+    ├── anm/               # Sprite animation scripts, texture atlas & text rendering
+    ├── assets/            # Asset resolution & Kanji/ASCII archive discovery
+    ├── audio/             # DirectSound compat + pure-Rust cpal stereo mixer (`output.rs`)
+    ├── bin/               # `th06` CLI & game entrypoint
+    ├── combat/            # Bullets, enemies, lasers, ECL VM
+    ├── compat/            # Shift-JIS (CP932) decoder, D3D8/D3DX math & Win32 shims
+    ├── core/              # Calc/draw chains, PRNG, input, filesystem, globals
+    ├── game/              # GameManager, EffectManager, ItemManager, MusicRoom, ScreenEffect
+    ├── installer/         # Pure-Rust SHA-256 verifier, ZIP reader & rootless ~/.local installer
+    ├── pbg3/              # PBG3 archive reader & LZSS compression/decompression
+    ├── platform/          # Wayland (`winit`), Vulkan/GL (`wgpu`), offscreen frame dump
+    ├── player/            # Player shots, Stage 3D geometry & STD backgrounds
+    ├── replay/            # Replay format, compression, playback & saving
+    ├── screens/           # Title, main menu, ending & results screens
+    ├── sound/             # SoundPlayer & MIDI playback support
+    ├── system/            # Supervisor, main loop & controller/window glue
+    └── ui/                # HUD GUI, ASCII/bitmap font & MSG dialogue VM
+```
+
+---
+
+## Testing & Verification
+
+```bash
+cargo fmt --check
+cargo test                 # 200+ unit tests + 6 byte-exact tests
+cargo build --examples     # helper utilities in agent_tools/
+```
+
+End-to-end live Wayland verification (tests title screen, menu navigation, Stage 1 gameplay, and OpenGL/Zink fallback against real assets):
+
+```bash
+python3 agent_tools/verify_gameplay.py "/path/to/touhou6_folder"
+```
+
+---
 
 ## License
 
-The Rust translation is released under **CC0 1.0 Universal** (see `LICENSE.md`), matching the original decomp repository. The Touhou game and its assets are not covered by this license.
+Released under the **MIT License** (`LICENSE.md`), based on [GensokyoClub/th06](https://github.com/GensokyoClub/th06) (CC0 1.0 Universal). Original Touhou Project assets and music remain the property of Team Shanghai Alice and are not included in this repository.

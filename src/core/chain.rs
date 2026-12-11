@@ -200,7 +200,9 @@ impl Chain {
                                 ChainCallbackResult::ContinueAndRemoveJob => {
                                     let old = current;
                                     current = (*current).next;
-                                    Self::cut_from(old);
+                                    if Self::find_in_chain(root, old) {
+                                        Self::cut_from(old);
+                                    }
                                     updated_count += 1;
                                     continue 'walk;
                                 }
@@ -282,9 +284,15 @@ impl Chain {
         }
     }
 
-    fn release_single_chain(root: *mut ChainElem) {
-        // SAFETY: temporary elements are allocated with Box and dropped via
-        // `cut_from`, which invokes the deleted callbacks exactly as C++ does.
+    fn release_single_chain(
+        calc_root: *mut ChainElem,
+        draw_root: *mut ChainElem,
+        root: *mut ChainElem,
+    ) {
+        // SAFETY: Snapshot pointers up front, then verify each element is still
+        // linked before cutting (matching C++ `Chain::ReleaseSingleChain` ->
+        // `Chain::Cut`). Earlier `deleted_callback`s may cut and free later
+        // heap-allocated siblings during teardown.
         unsafe {
             let mut snapshot: Vec<*mut ChainElem> = Vec::new();
             let mut current = root;
@@ -293,14 +301,18 @@ impl Chain {
                 current = (*current).next;
             }
             for elem in snapshot {
-                Self::cut_from(elem);
+                if Self::find_in_chain(calc_root, elem) || Self::find_in_chain(draw_root, elem) {
+                    Self::cut_from(elem);
+                }
             }
         }
     }
 
     pub fn release(&mut self) {
-        Self::release_single_chain(&mut self.calc_chain);
-        Self::release_single_chain(&mut self.draw_chain);
+        let calc_root: *mut ChainElem = &mut self.calc_chain;
+        let draw_root: *mut ChainElem = &mut self.draw_chain;
+        Self::release_single_chain(calc_root, draw_root, calc_root);
+        Self::release_single_chain(calc_root, draw_root, draw_root);
     }
 
     /// `ZUN_NEW(ChainElem)` + `SetCallback`.
@@ -331,4 +343,57 @@ static G_FUNC_CHAIN: GlobalChain = GlobalChain(UnsafeCell::new(Chain::new()));
 pub fn func_chain() -> &'static mut Chain {
     // SAFETY: single-threaded access, see the `Sync` impl above.
     unsafe { &mut *G_FUNC_CHAIN.0.get() }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::ffi::c_void;
+
+    struct SiblingCutCtx {
+        chain: *mut Chain,
+        sibling: *mut ChainElem,
+        deleted_calls: u32,
+    }
+
+    extern "C" fn noop_callback(_arg: *mut c_void) -> ChainCallbackResult {
+        ChainCallbackResult::Continue
+    }
+
+    extern "C" fn cut_sibling_on_delete(arg: *mut c_void) -> ZunResult {
+        // SAFETY: `arg` points to a stack-pinned `SiblingCutCtx` for the test.
+        unsafe {
+            let ctx = &mut *arg.cast::<SiblingCutCtx>();
+            ctx.deleted_calls += 1;
+            (*ctx.chain).cut(ctx.sibling);
+        }
+        ZunResult::ZunSuccess
+    }
+
+    #[test]
+    fn release_skips_siblings_freed_by_earlier_deleted_callback() {
+        let mut chain = Box::new(Chain::new());
+        let sibling = chain.create_elem(noop_callback);
+
+        let mut ctx = Box::new(SiblingCutCtx {
+            chain: std::ptr::from_mut(&mut *chain),
+            sibling,
+            deleted_calls: 0,
+        });
+
+        let mut owner = Box::new(ChainElem::new());
+        owner.set_callback(noop_callback);
+        owner.deleted_callback = Some(cut_sibling_on_delete);
+        owner.arg = std::ptr::from_mut(&mut *ctx).cast::<c_void>();
+
+        chain.add_to_calc_chain(std::ptr::from_mut(&mut *owner), 1);
+        chain.add_to_calc_chain(sibling, 2);
+
+        // `owner` runs its `deleted_callback` first, cutting and freeing
+        // `sibling` while `sibling` is still in `release_single_chain`'s snapshot.
+        chain.release();
+
+        assert_eq!(ctx.deleted_calls, 1);
+        assert!(owner.prev.is_null() && owner.next.is_null());
+    }
 }

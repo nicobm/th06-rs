@@ -3,7 +3,7 @@
 for th06-rs using real Touhou 06 assets.
 
 Usage:
-    python3 agent_tools/verify_gameplay.py [path/to/kouma]
+    python3 agent_tools/verify_gameplay.py /path/to/touhou6_folder
 """
 
 from __future__ import annotations
@@ -17,8 +17,19 @@ from pathlib import Path
 
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-DEFAULT_ASSETS_DIR = Path("/home/vm/Descargas/TH06 ~ The Embodiment of Scarlet Devil/kouma")
 BINARY = REPO_ROOT / "target" / "debug" / "th06"
+
+
+def resolve_default_assets_dir() -> Path | None:
+    if env_dir := os.environ.get("TH06_ASSETS_DIR"):
+        return Path(env_dir)
+    if xdg_data := os.environ.get("XDG_DATA_HOME"):
+        candidate = Path(xdg_data) / "th06-rs"
+    elif home := os.environ.get("HOME"):
+        candidate = Path(home) / ".local" / "share" / "th06-rs"
+    else:
+        return None
+    return candidate if candidate.exists() else None
 
 
 def decode_png_rgb(path: Path) -> tuple[int, int, bytes]:
@@ -171,14 +182,16 @@ def run_case(
 
 
 def main() -> int:
-    assets_dir = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(
-        os.environ.get("TH06_ASSETS_DIR", str(DEFAULT_ASSETS_DIR))
-    )
+    assets_dir = Path(sys.argv[1]) if len(sys.argv) > 1 else resolve_default_assets_dir()
     if not BINARY.exists():
-        print(f"Missing binary {BINARY}; run cargo build --offline --bin th06 first.", file=sys.stderr)
+        print(f"Missing binary {BINARY}; run cargo build --bin th06 first.", file=sys.stderr)
         return 2
-    if not assets_dir.exists():
-        print(f"Missing assets dir {assets_dir}", file=sys.stderr)
+    if assets_dir is None or not assets_dir.exists():
+        print(
+            "Missing assets directory. Pass `/path/to/touhou6_folder`, set TH06_ASSETS_DIR, "
+            "or install assets to ~/.local/share/th06-rs first.",
+            file=sys.stderr,
+        )
         return 2
 
     title_png = Path("/tmp/th06_test_title.png")

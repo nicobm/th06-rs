@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-label="TH06">
+  <defs>
+    <radialGradient id="bg-yellow" cx="38%" cy="30%" r="78%">
+      <stop offset="0%" stop-color="#FFF56B"/>
+      <stop offset="55%" stop-color="#FFD426"/>
+      <stop offset="100%" stop-color="#F2AA00"/>
+    </radialGradient>
+    <linearGradient id="scarlet-fill" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#F02430"/>
+      <stop offset="55%" stop-color="#D61420"/>
+      <stop offset="100%" stop-color="#9E0B15"/>
+    </linearGradient>
+    <filter id="soft-shadow" x="-15%" y="-15%" width="130%" height="140%">
+      <feDropShadow dx="0" dy="5" stdDeviation="3" flood-color="#7A3A00" flood-opacity="0.45"/>
+    </filter>
+  </defs>
+
+  <!-- Warm yellow rounded-square backdrop inspired by the EoSD jewel-case cover -->
+  <rect x="8" y="8" width="240" height="240" rx="44" fill="url(#bg-yellow)" stroke="#C87A00" stroke-width="5"/>
+  <!-- Crimson accent framing lines matching the EoSD cover motif -->
+  <rect x="19" y="19" width="218" height="218" rx="34" fill="none" stroke="#C61420" stroke-width="4" stroke-opacity="0.65"/>
+  <rect x="26" y="26" width="204" height="204" rx="28" fill="none" stroke="#FFFFFF" stroke-width="2" stroke-opacity="0.55"/>
+
+  <!-- Playful chunky Comic-Sans-inspired "TH06" lettering: red with bold white outline -->
+  <g filter="url(#soft-shadow)" paint-order="stroke fill" stroke="#FFFFFF" stroke-width="14" stroke-linejoin="round" stroke-linecap="round" fill="url(#scarlet-fill)">
+    <!-- T (slightly bouncy crossbar & thick stem) -->
+    <path d="M 33 95 C 45 90 64 89 81 91 C 85 91 87 95 86 99 C 85 103 81 104 77 104 C 72 103 67 103 63 104 C 63 124 65 145 67 162 C 67 167 64 171 59 171 C 54 171 51 167 50 162 C 49 145 48 124 48 105 C 43 106 38 108 33 109 C 28 110 25 107 25 102 C 25 98 28 96 33 95 Z"/>
+
+    <!-- H (chunky uprights & playful curved crossbar) -->
+    <path d="M 88 91 C 88 86 92 84 96 84 C 101 84 103 88 103 92 C 102 102 102 112 102 122 C 108 121 115 120 122 121 C 122 110 122 100 123 90 C 124 86 127 83 132 84 C 136 84 139 88 138 92 C 137 117 137 142 139 162 C 139 167 136 170 131 170 C 127 170 124 167 123 162 C 122 152 122 142 122 134 C 115 133 108 134 102 136 C 102 145 102 155 103 163 C 103 167 100 170 95 170 C 90 170 88 167 87 162 C 86 138 86 113 88 91 Z"/>
+
+    <!-- 0 (open, balanced rounded oval, nicely spaced before 6) -->
+    <path fill-rule="evenodd" d="M 164 87 C 180 87 187 105 186 129 C 184 154 173 171 158 171 C 143 171 136 153 138 129 C 140 104 150 87 164 87 Z M 163 102 C 156 102 152 114 152 129 C 151 144 154 156 160 156 C 167 156 171 144 172 129 C 173 114 169 102 163 102 Z"/>
+
+    <!-- 6 (separated cleanly from 0, curvy playful loop) -->
+    <path fill-rule="evenodd" d="M 218 89 C 222 89 224 93 223 97 C 221 101 217 102 213 103 C 206 104 201 112 200 122 C 204 117 209 115 215 115 C 226 115 233 126 232 143 C 230 160 220 171 206 171 C 192 171 185 157 186 137 C 187 112 197 92 213 89 C 215 89 217 89 218 89 Z M 211 129 C 205 129 200 135 199 143 C 199 151 203 157 208 157 C 214 157 219 150 219 143 C 220 135 217 129 211 129 Z"/>
+  </g>
+</svg>

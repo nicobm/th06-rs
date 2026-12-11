@@ -5,6 +5,8 @@
 //! Everything here is feature-gated (`vulkan`). With `--no-default-features`
 //! the crate stays headless and its tests need no display or GPU.
 
+pub mod render_demo;
+
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};

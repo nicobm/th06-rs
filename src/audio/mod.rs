@@ -5,6 +5,7 @@
 //! DirectSound/WinMM stand-ins they call into.
 
 pub mod dsound_shim;
+pub mod output;
 pub mod zwave;
 
 pub use dsound_shim::*;

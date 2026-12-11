@@ -1,0 +1,356 @@
+//! Asset lookup for the Rust port.
+//!
+//! The original `FileSystem::OpenPath` tried the PBG3 archives first and then
+//! loose files. The game's CD ships its resources inside `IN.DAT`, `MD.DAT`,
+//! `ST.DAT`, `CM.DAT`, `ED.DAT` and `TL.DAT`, with names that omit the `data/`
+//! prefix used by the code. This module bridges those two worlds.
+
+use std::cell::RefCell;
+use std::ffi::{CStr, CString};
+use std::path::{Path, PathBuf};
+
+use crate::compat::FALSE;
+use crate::pbg3::{zun_free, Pbg3Archive};
+
+pub const ARCHIVES: &[&str] = &["IN.DAT", "MD.DAT", "ST.DAT", "CM.DAT", "ED.DAT", "TL.DAT"];
+pub const ARCHIVE_SLOTS: &[&str] = &["IN", "MD", "ST", "CM", "ED", "TL"];
+
+/// Names used by the port mapped to the alias used on ASCII CD layouts.
+const NAME_ALIASES: &[(&str, &str)] = &[
+    ("紅魔郷IN.dat", "IN.DAT"),
+    ("紅魔郷MD.dat", "MD.DAT"),
+    ("紅魔郷ST.dat", "ST.DAT"),
+    ("紅魔郷CM.dat", "CM.DAT"),
+    ("紅魔郷ED.dat", "ED.DAT"),
+    ("紅魔郷TL.dat", "TL.DAT"),
+    ("東方紅魔郷.cfg", "cfg.cfg"),
+    ("KOUMAKYO_TL.dat", "TL.DAT"),
+    ("KOUMAKYO_ED.dat", "ED.DAT"),
+];
+
+/// Ranks a directory entry for a canonical slot (`IN`, `MD`, `ST`, `CM`, `ED`, `TL`).
+/// Higher rank means cleaner/more-canonical Japanese original (`紅魔郷*.DAT` > `*.DAT` > `th06e_*.DAT`).
+fn dat_slot_rank(file_name: &str, slot: &str) -> u8 {
+    let lower = file_name.to_ascii_lowercase();
+    let kanji = format!("紅魔郷{}.dat", slot.to_ascii_lowercase());
+    if lower == kanji {
+        return 3;
+    }
+    let ascii = format!("{}.dat", slot.to_ascii_lowercase());
+    if lower == ascii {
+        return 2;
+    }
+    if (slot.eq_ignore_ascii_case("TL") && lower == "koumakyo_tl.dat")
+        || (slot.eq_ignore_ascii_case("ED") && lower == "koumakyo_ed.dat")
+    {
+        return 2;
+    }
+    let eng = format!("th06e_{}.dat", slot.to_ascii_lowercase());
+    if lower == eng {
+        return 1;
+    }
+    0
+}
+
+/// Finds the best matching `.DAT` file for `slot` directly inside `root`.
+#[must_use]
+pub fn find_dat_in_dir(root: &Path, slot: &str) -> Option<PathBuf> {
+    let entries = std::fs::read_dir(root).ok()?;
+    let mut best: Option<(u8, PathBuf)> = None;
+    for entry in entries.flatten() {
+        let Ok(ftype) = entry.file_type() else {
+            continue;
+        };
+        if !ftype.is_file() {
+            continue;
+        }
+        let name = entry.file_name();
+        let name_str = name.to_string_lossy();
+        let rank = dat_slot_rank(&name_str, slot);
+        if rank > 0 && best.as_ref().is_none_or(|(best_rank, _)| rank > *best_rank) {
+            best = Some((rank, entry.path()));
+        }
+    }
+    best.map(|(_, path)| path)
+}
+
+/// Resolves a relative asset path inside `root`, matching components case-insensitively.
+fn resolve_case_insensitive_rel(root: &Path, rel: &str) -> Option<PathBuf> {
+    let mut cur = root.to_path_buf();
+    for part in rel.split(['/', '\\']).filter(|p| !p.is_empty()) {
+        let exact = cur.join(part);
+        if exact.exists() {
+            cur = exact;
+            continue;
+        }
+        let target = part.to_ascii_lowercase();
+        let mut found = None;
+        if let Ok(entries) = std::fs::read_dir(&cur) {
+            for entry in entries.flatten() {
+                if entry.file_name().to_string_lossy().to_ascii_lowercase() == target {
+                    found = Some(entry.path());
+                    break;
+                }
+            }
+        }
+        cur = found?;
+    }
+    Some(cur)
+}
+
+#[derive(Default)]
+pub struct AssetIndex {
+    archives: Vec<(String, Pbg3Archive)>,
+    root: PathBuf,
+}
+
+impl AssetIndex {
+    #[must_use]
+    pub const fn new() -> Self {
+        Self {
+            archives: Vec::new(),
+            root: PathBuf::new(),
+        }
+    }
+
+    /// Opens every PBG3 archive found in `root`.
+    pub fn load(&mut self, root: &Path) {
+        self.root = root.to_path_buf();
+        self.archives.clear();
+        for slot in ARCHIVE_SLOTS {
+            let Some(path) = find_dat_in_dir(root, slot) else {
+                continue;
+            };
+            let Ok(c_path) = CString::new(path.to_string_lossy().as_bytes()) else {
+                continue;
+            };
+            let mut archive = Pbg3Archive::new();
+            if archive.Load(c_path.as_ptr()) != FALSE {
+                self.archives.push((format!("{slot}.DAT"), archive));
+            }
+        }
+    }
+
+    #[must_use]
+    pub fn archive_count(&self) -> usize {
+        self.archives.len()
+    }
+
+    fn loose_path(&self, key: &str) -> PathBuf {
+        let search_base = if self.root.as_os_str().is_empty() {
+            Path::new(".")
+        } else {
+            self.root.as_path()
+        };
+        if let Some(found) = resolve_case_insensitive_rel(search_base, key) {
+            return found;
+        }
+        let alias = NAME_ALIASES
+            .iter()
+            .find(|(from, _)| *from == key)
+            .map_or(key, |(_, to)| *to);
+        if let Some(found) = resolve_case_insensitive_rel(search_base, alias) {
+            return found;
+        }
+        for slot in ARCHIVE_SLOTS {
+            if dat_slot_rank(key, slot) > 0 || dat_slot_rank(alias, slot) > 0 {
+                if let Some(found) = find_dat_in_dir(search_base, slot) {
+                    return found;
+                }
+            }
+        }
+        self.root.join(alias)
+    }
+
+    fn archive_key(key: &str) -> &str {
+        let stripped = key
+            .strip_prefix("data/wav/")
+            .or_else(|| key.strip_prefix("data/"))
+            .or_else(|| key.strip_prefix("bgm/"))
+            .unwrap_or(key);
+        stripped.rsplit('/').next().unwrap_or(stripped)
+    }
+
+    /// Returns the bytes for `path`, loose file first, then PBG3 archives.
+    #[must_use]
+    pub fn open(&mut self, path: &str) -> Option<Vec<u8>> {
+        if let Ok(bytes) = std::fs::read(self.loose_path(path)) {
+            return Some(bytes);
+        }
+
+        let key = Self::archive_key(path);
+        let c_key = CString::new(key).ok()?;
+        for (_, archive) in &mut self.archives {
+            let idx = archive.FindEntry(c_key.as_ptr());
+            if idx < 0 {
+                continue;
+            }
+            let size = archive.GetEntrySize(idx as u32) as usize;
+            if size == 0 {
+                continue;
+            }
+            let ptr = archive.ReadDecompressEntry(idx as u32, c_key.as_ptr());
+            if ptr.is_null() {
+                continue;
+            }
+            // SAFETY: `ReadDecompressEntry` allocated `size` bytes and filled
+            // them with the decompressed entry.
+            let bytes = unsafe { std::slice::from_raw_parts(ptr, size) }.to_vec();
+            // SAFETY: the buffer came from `zun_malloc` in the port.
+            unsafe { zun_free(ptr) };
+            return Some(bytes);
+        }
+        None
+    }
+
+    /// Lists every entry name available in the loaded archives.
+    #[must_use]
+    pub fn entry_names(&self) -> Vec<String> {
+        let mut names = Vec::new();
+        for (_, archive) in &self.archives {
+            for idx in 0..archive.GetNumFiles() {
+                let ptr = archive.GetFileID(idx);
+                if ptr.is_null() {
+                    continue;
+                }
+                // SAFETY: PBG3 entry names are NUL-terminated C strings.
+                let name = unsafe { CStr::from_ptr(ptr) }
+                    .to_string_lossy()
+                    .into_owned();
+                names.push(name);
+            }
+        }
+        names.sort_unstable();
+        names.dedup();
+        names
+    }
+}
+
+thread_local! {
+    static ASSETS: RefCell<AssetIndex> = const { RefCell::new(AssetIndex::new()) };
+}
+
+pub fn with_assets<R>(f: impl FnOnce(&mut AssetIndex) -> R) -> R {
+    ASSETS.with(|assets| f(&mut assets.borrow_mut()))
+}
+
+/// Resolves the game's internal file name to the name used on the original
+/// CD, when that file exists in the asset root.
+#[must_use]
+pub fn resolve_path(path: &str) -> Option<PathBuf> {
+    with_assets(|assets| {
+        let resolved = assets.loose_path(path);
+        resolved.exists().then_some(resolved)
+    })
+}
+
+/// User-level XDG data directory for installed assets (`$XDG_DATA_HOME/th06-rs`
+/// or `$HOME/.local/share/th06-rs`).
+#[must_use]
+pub fn default_user_data_dir() -> Option<PathBuf> {
+    if let Some(xdg) = std::env::var_os("XDG_DATA_HOME") {
+        if !xdg.is_empty() {
+            return Some(PathBuf::from(xdg).join("th06-rs"));
+        }
+    }
+    let home = std::env::var_os("HOME")?;
+    if home.is_empty() {
+        return None;
+    }
+    Some(PathBuf::from(home).join(".local/share/th06-rs"))
+}
+
+/// Returns `true` if `root` contains all 6 required PBG3 `.DAT` archives
+/// (Kanji `紅魔郷*.DAT`, ASCII `*.DAT`, or `th06e_*.DAT`).
+#[must_use]
+pub fn dir_has_required_dats(root: &Path) -> bool {
+    ARCHIVE_SLOTS
+        .iter()
+        .all(|slot| find_dat_in_dir(root, slot).is_some())
+}
+
+/// Resolves the active asset root in priority order:
+/// 1. Explicit path (`--assets`)
+/// 2. `TH06_ASSETS_DIR` environment variable
+/// 3. User XDG data directory (`~/.local/share/th06-rs`)
+/// 4. Current working directory (`.`)
+#[must_use]
+pub fn resolve_assets_root(explicit: Option<&Path>) -> Option<PathBuf> {
+    if let Some(dir) = explicit {
+        return Some(dir.to_path_buf());
+    }
+    if let Some(env_dir) = std::env::var_os("TH06_ASSETS_DIR") {
+        if !env_dir.is_empty() {
+            return Some(PathBuf::from(env_dir));
+        }
+    }
+    if let Some(user_dir) = default_user_data_dir() {
+        if dir_has_required_dats(&user_dir) {
+            return Some(user_dir);
+        }
+    }
+    let cwd = Path::new(".");
+    if dir_has_required_dats(cwd) {
+        return Some(cwd.to_path_buf());
+    }
+    None
+}
+
+/// Initializes asset lookup from an explicit root directory.
+pub fn init_from_dir(root: &Path) {
+    with_assets(|assets| assets.load(root));
+}
+
+/// Initializes asset lookup from `TH06_ASSETS_DIR`, `~/.local/share/th06-rs`,
+/// or the current working directory.
+pub fn init_from_current_dir() {
+    let root = resolve_assets_root(None).unwrap_or_else(|| PathBuf::from("."));
+    init_from_dir(&root);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn archive_paths_are_reduced_to_entry_names() {
+        assert_eq!(AssetIndex::archive_key("data/msg1.dat"), "msg1.dat");
+        assert_eq!(AssetIndex::archive_key("data/wav/plst00.wav"), "plst00.wav");
+        assert_eq!(AssetIndex::archive_key("bgm/th06_01.mid"), "th06_01.mid");
+        assert_eq!(AssetIndex::archive_key("text.anm"), "text.anm");
+    }
+
+    #[test]
+    fn cd_names_are_aliased() {
+        let index = AssetIndex::new();
+        assert_eq!(index.loose_path("紅魔郷IN.dat"), PathBuf::from("IN.DAT"));
+        assert_eq!(index.loose_path("東方紅魔郷.cfg"), PathBuf::from("cfg.cfg"));
+        assert_eq!(index.loose_path("KOUMAKYO_TL.dat"), PathBuf::from("TL.DAT"));
+    }
+
+    #[test]
+    fn dat_ranking_prefers_kanji_then_ascii_then_patched() {
+        let dir = std::env::temp_dir().join("th06_assets_rank_test");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        for slot in ARCHIVE_SLOTS {
+            std::fs::write(dir.join(format!("th06e_{slot}.dat")), b"patched").unwrap();
+            std::fs::write(
+                dir.join(format!("{}.dat", slot.to_ascii_lowercase())),
+                b"ascii",
+            )
+            .unwrap();
+        }
+        assert!(dir_has_required_dats(&dir));
+        let in_ascii = find_dat_in_dir(&dir, "IN").unwrap();
+        assert_eq!(in_ascii.file_name().unwrap().to_str().unwrap(), "in.dat");
+
+        std::fs::write(dir.join("紅魔郷IN.DAT"), b"kanji").unwrap();
+        let in_kanji = find_dat_in_dir(&dir, "IN").unwrap();
+        assert_eq!(
+            in_kanji.file_name().unwrap().to_str().unwrap(),
+            "紅魔郷IN.DAT"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

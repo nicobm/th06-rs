@@ -2,6 +2,7 @@
 name = "th06"
 version = "0.1.0"
 edition = "2021"
+license = "MIT"
 description = "Rust translation of the th06 (Touhou Koumakyou) decompilation"
 
 [lib]
@@ -53,6 +54,7 @@ png = "0.18.1"
 jpeg-decoder = { version = "0.3.2", default-features = false }
 ab_glyph = "0.2.32"
 cpal = "0.18.2"
+flate2 = { version = "1.1.11", default-features = false, features = ["rust_backend"] }
 
 [profile.dev]
 opt-level = 1

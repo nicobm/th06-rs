@@ -4,7 +4,7 @@
 //!   cargo run --offline --example play_sfx
 
 use th06::assets;
-use th06::audio_output::play_asset_sfx;
+use th06::audio::output::play_asset_sfx;
 
 fn main() {
     assets::init_from_current_dir();
