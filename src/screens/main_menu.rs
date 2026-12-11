@@ -447,6 +447,7 @@ fn start_gameplay(menu: &mut MainMenu) -> ChainCallbackResult {
     supervisor().cur_state = SUPERVISOR_STATE_GAMEMANAGER;
     sound_player().play_sound_id(SOUND_MENU_SELECT);
     gm.is_in_replay = FALSE;
+    gm.demo_mode = 0;
 
     let mut average = 0.0f32;
     if menu.time_related_arr_size >= 2 {

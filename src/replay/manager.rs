@@ -592,96 +592,95 @@ pub fn save_replay(replay_path: &str, replay_name: &str) {
     }
     // SAFETY: the manager is alive for the duration of the call.
     unsafe {
-        if (*mgr).get_mode() != 0 {
-            return;
-        }
-        let data = (*mgr).replay_data;
-        if data.is_null() {
-            return;
-        }
-        let mut copy: ReplayData = *data;
-        stop_recording_replay();
-        let mut stage_pos = REPLAY_HEADER_SIZE as u32;
-        for (i, slot) in copy.stage_replay_data.iter_mut().enumerate() {
-            if !(*data).stage_replay_data[i].is_null() {
-                *slot = stage_pos as *mut ReplayStageData;
-                stage_pos = stage_pos.wrapping_add(replay_stage_data_size(&*mgr, i) as u32);
-            }
-        }
-        let mgr_state = game_manager();
-        copy.score = mgr_state.gui_score as i32;
-        let sup = supervisor();
-        let mut slow_down =
-            (sup.effective_total_frame_time / sup.target_total_frame_time - 0.5) * 2.0;
-        slow_down = slow_down.clamp(0.0, 1.0);
-        copy.slowdown_rate = (1.0 - slow_down) * 100.0;
-        copy.slowdown_rate_2 = copy.slowdown_rate + 1.12;
-        copy.slowdown_rate_3 = copy.slowdown_rate + 2.34;
+        if (*mgr).get_mode() == 0 {
+            let data = (*mgr).replay_data;
+            if !data.is_null() {
+                if !replay_path.is_empty() {
+                    let mut copy: ReplayData = *data;
+                    stop_recording_replay();
+                    let mut stage_pos = REPLAY_HEADER_SIZE as u32;
+                    for (i, slot) in copy.stage_replay_data.iter_mut().enumerate() {
+                        if !(*data).stage_replay_data[i].is_null() {
+                            *slot = stage_pos as *mut ReplayStageData;
+                            stage_pos =
+                                stage_pos.wrapping_add(replay_stage_data_size(&*mgr, i) as u32);
+                        }
+                    }
+                    let mgr_state = game_manager();
+                    copy.score = mgr_state.gui_score as i32;
+                    let sup = supervisor();
+                    let mut slow_down =
+                        (sup.effective_total_frame_time / sup.target_total_frame_time - 0.5) * 2.0;
+                    slow_down = slow_down.clamp(0.0, 1.0);
+                    copy.slowdown_rate = (1.0 - slow_down) * 100.0;
+                    copy.slowdown_rate_2 = copy.slowdown_rate + 1.12;
+                    copy.slowdown_rate_3 = copy.slowdown_rate + 2.34;
 
-        let stage = stage_index_from_current();
-        if !(*data).stage_replay_data[stage].is_null() {
-            (*(*data).stage_replay_data[stage]).score = mgr_state.score as i32;
-        }
-        for (dst, src) in copy.name.iter_mut().zip(replay_name.as_bytes().iter()) {
-            *dst = *src as c_char;
-        }
-        // TODO(port): `_strdate` needs a local-time formatter; keep the
-        // original date bytes until one is available.
-        crate::core::with_rng(|rng| {
-            copy.key = (rng.get_random_u16_in_range(128) as i8).wrapping_add(64);
-            copy.rng_value_3 = rng.get_random_u16_in_range(256) as i8;
-            copy.rng_value_1 = rng.get_random_u16_in_range(256) as u8;
-            copy.rng_value_2 = rng.get_random_u16_in_range(256) as u8;
-        });
+                    let stage = stage_index_from_current();
+                    if !(*data).stage_replay_data[stage].is_null() {
+                        (*(*data).stage_replay_data[stage]).score = mgr_state.score as i32;
+                    }
+                    for (dst, src) in copy.name.iter_mut().zip(replay_name.as_bytes().iter()) {
+                        *dst = *src as c_char;
+                    }
+                    crate::core::with_rng(|rng| {
+                        copy.key = (rng.get_random_u16_in_range(128) as i8).wrapping_add(64);
+                        copy.rng_value_3 = rng.get_random_u16_in_range(256) as i8;
+                        copy.rng_value_1 = rng.get_random_u16_in_range(256) as u8;
+                        copy.rng_value_2 = rng.get_random_u16_in_range(256) as u8;
+                    });
 
-        // The .t6rp file is one contiguous byte image: header followed by the
-        // used stage records. Checksum and obfuscation run over the whole image
-        // with the same byte offsets as the C++ loops.
-        let mut header = ReplayFileHeader {
-            magic: *REPLAY_MAGIC,
-            version: copy.version,
-            shottype_id: copy.shottype_id,
-            difficulty: copy.difficulty,
-            checksum: copy.checksum,
-            rng_value_1: copy.rng_value_1,
-            rng_value_2: copy.rng_value_2,
-            key: copy.key as u8,
-            rng_value_3: copy.rng_value_3 as u8,
-            date: copy.date.map(|c| c as u8),
-            name: copy.name.map(|c| c as u8),
-            score: copy.score,
-            slowdown_rate_2: copy.slowdown_rate_2,
-            slowdown_rate: copy.slowdown_rate,
-            slowdown_rate_3: copy.slowdown_rate_3,
-            stage_replay_data: copy.stage_replay_data.map(|ptr| ptr as usize as u32),
-        };
-        let mut image: Vec<u8> = header.to_bytes().to_vec();
-        for i in 0..STAGE_COUNT {
-            if !(*data).stage_replay_data[i].is_null() {
-                let size = replay_stage_data_size(&*mgr, i);
-                if size > 0 {
-                    let bytes = std::slice::from_raw_parts(
-                        (*data).stage_replay_data[i] as *const u8,
-                        size as usize,
-                    );
-                    image.extend_from_slice(bytes);
+                    let mut header = ReplayFileHeader {
+                        magic: *REPLAY_MAGIC,
+                        version: copy.version,
+                        shottype_id: copy.shottype_id,
+                        difficulty: copy.difficulty,
+                        checksum: copy.checksum,
+                        rng_value_1: copy.rng_value_1,
+                        rng_value_2: copy.rng_value_2,
+                        key: copy.key as u8,
+                        rng_value_3: copy.rng_value_3 as u8,
+                        date: copy.date.map(|c| c as u8),
+                        name: copy.name.map(|c| c as u8),
+                        score: copy.score,
+                        slowdown_rate_2: copy.slowdown_rate_2,
+                        slowdown_rate: copy.slowdown_rate,
+                        slowdown_rate_3: copy.slowdown_rate_3,
+                        stage_replay_data: copy.stage_replay_data.map(|ptr| ptr as usize as u32),
+                    };
+                    let mut image: Vec<u8> = header.to_bytes().to_vec();
+                    for i in 0..STAGE_COUNT {
+                        if !(*data).stage_replay_data[i].is_null() {
+                            let size = replay_stage_data_size(&*mgr, i);
+                            if size > 0 {
+                                let bytes = std::slice::from_raw_parts(
+                                    (*data).stage_replay_data[i] as *const u8,
+                                    size as usize,
+                                );
+                                image.extend_from_slice(bytes);
+                            }
+                        }
+                    }
+                    let checksum = replay_checksum(&image);
+                    header.checksum = checksum as i32;
+                    image[OFF_CHECKSUM..OFF_CHECKSUM + 4].copy_from_slice(&checksum.to_le_bytes());
+                    replay_obfuscate(&mut image, header.key, false);
+
+                    if let Ok(mut file) = std::fs::File::create(replay_path) {
+                        let _ = file.write_all(&image);
+                    }
+                }
+                for i in 0..STAGE_COUNT {
+                    if !(*data).stage_replay_data[i].is_null() {
+                        free_stage_buffer((*data).stage_replay_data[i] as *mut u8);
+                        (*data).stage_replay_data[i] = std::ptr::null_mut();
+                    }
                 }
             }
         }
-        let checksum = replay_checksum(&image);
-        header.checksum = checksum as i32;
-        image[OFF_CHECKSUM..OFF_CHECKSUM + 4].copy_from_slice(&checksum.to_le_bytes());
-        replay_obfuscate(&mut image, header.key, false);
-
-        if let Ok(mut file) = std::fs::File::create(replay_path) {
-            let _ = file.write_all(&image);
-        }
-
-        for i in 0..STAGE_COUNT {
-            if !(*data).stage_replay_data[i].is_null() {
-                free_stage_buffer((*data).stage_replay_data[i] as *mut u8);
-            }
-        }
+        // Matches `ReplayManager.cpp`: always cut the replay chain (both
+        // recording and demo/replay playback) so a subsequent normal run never
+        // inherits a leftover playback chain.
         func_chain().cut((*mgr).calc_chain);
     }
 }

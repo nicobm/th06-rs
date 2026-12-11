@@ -1651,12 +1651,52 @@ impl AnmManager {
         let viewport = crate::platform::current_viewport();
         let half_px = if add_half_pixel { 0.5 } else { 0.0 };
 
+        let uv_clamp = if !vm.sprite.is_null() && vm.uv_scroll.x == 0.0 && vm.uv_scroll.y == 0.0 {
+            // SAFETY: `vm.sprite` points into this manager's sprite table.
+            let sp = unsafe { &*vm.sprite };
+            let (u_min, u_max) = if sp.texture_width > 0.0
+                && sp.width < sp.texture_width
+                && (sp.uv.right - sp.uv.left).abs() > 1.0 / sp.texture_width
+            {
+                let half = 0.5 / sp.texture_width;
+                (
+                    sp.uv.left.min(sp.uv.right) + half,
+                    sp.uv.left.max(sp.uv.right) - half,
+                )
+            } else {
+                (f32::NEG_INFINITY, f32::INFINITY)
+            };
+            let (v_min, v_max) = if sp.texture_height > 0.0
+                && sp.height < sp.texture_height
+                && (sp.uv.bottom - sp.uv.top).abs() > 1.0 / sp.texture_height
+            {
+                let half = 0.5 / sp.texture_height;
+                (
+                    sp.uv.top.min(sp.uv.bottom) + half,
+                    sp.uv.top.max(sp.uv.bottom) - half,
+                )
+            } else {
+                (f32::NEG_INFINITY, f32::INFINITY)
+            };
+            Some((u_min, u_max, v_min, v_max))
+        } else {
+            None
+        };
+
         let vertices = draw_state(|state| {
             let mut out = [crate::platform::GpuVertex::default(); 4];
             for (dst, src) in out
                 .iter_mut()
                 .zip(state.primitives_to_draw_vertex_buf.iter())
             {
+                let (u, v) = if let Some((u_min, u_max, v_min, v_max)) = uv_clamp {
+                    (
+                        src.texture_u.clamp(u_min, u_max),
+                        src.texture_v.clamp(v_min, v_max),
+                    )
+                } else {
+                    (src.texture_u, src.texture_v)
+                };
                 *dst = crate::platform::GpuVertex {
                     clip_pos: [
                         (src.position.x + half_px) / 320.0 - 1.0,
@@ -1664,7 +1704,7 @@ impl AnmManager {
                         src.position.z.clamp(0.0, 1.0),
                         1.0,
                     ],
-                    uv: [src.texture_u, src.texture_v],
+                    uv: [u, v],
                     color,
                     fog_color_op: [0.0, 0.0, 0.0, color_op_add],
                     fog_factor: 1.0,
@@ -1702,8 +1742,30 @@ impl AnmManager {
             let mut m = vm.matrix;
             // SAFETY: `vm.sprite` belongs to this manager's sprite table.
             unsafe {
-                m.m[2][0] = (*vm.sprite).uv.left + vm.uv_scroll.x;
-                m.m[2][1] = (*vm.sprite).uv.top + vm.uv_scroll.y;
+                let sp = &*vm.sprite;
+                m.m[2][0] = sp.uv.left + vm.uv_scroll.x;
+                m.m[2][1] = sp.uv.top + vm.uv_scroll.y;
+                // Inset atlas sub-sprites by half a texel when not UV-scrolling
+                // so linear filtering at scaled resolutions never bleeds
+                // adjacent atlas cells (e.g. Power/Point items in etama3.png).
+                if vm.uv_scroll.x == 0.0 && vm.uv_scroll.y == 0.0 {
+                    if sp.texture_width > 0.0 && sp.width < sp.texture_width {
+                        let half_u = 0.5 / sp.texture_width;
+                        if m.m[0][0].abs() > 2.0 * half_u {
+                            let s = m.m[0][0].signum();
+                            m.m[2][0] += half_u * s;
+                            m.m[0][0] -= 2.0 * half_u * s;
+                        }
+                    }
+                    if sp.texture_height > 0.0 && sp.height < sp.texture_height {
+                        let half_v = 0.5 / sp.texture_height;
+                        if m.m[1][1].abs() > 2.0 * half_v {
+                            let s = m.m[1][1].signum();
+                            m.m[2][1] += half_v * s;
+                            m.m[1][1] -= 2.0 * half_v * s;
+                        }
+                    }
+                }
             }
             m
         };

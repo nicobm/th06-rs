@@ -366,8 +366,9 @@ impl EnemyManager {
                         }
                     }
                     Some(TimelineOpcode::MsgRead) => {
-                        let (character, stage) = game_manager(|g| (g.character, g.current_stage));
-                        let num = if character == Difficulty::Easy as i32
+                        let (character, difficulty, stage) =
+                            game_manager(|g| (g.character, g.difficulty, g.current_stage));
+                        let num = if difficulty == Difficulty::Easy as i32
                             && stage == StageNumber::Stage5 as i32
                             && instr.arg0 == 1
                         {
@@ -559,7 +560,6 @@ fn update_impl(mgr: &mut EnemyManager) -> ChainCallbackResult {
     mgr.RunEclTimeline();
     let mut hit_by_bomb: BOOL;
     let mut count = 0i32;
-    let timeline_tick = false;
     let enemies_ptr = mgr.enemies.as_mut_ptr();
 
     for i in 0..MAX_ENEMY_COUNT {
@@ -661,6 +661,7 @@ fn update_impl(mgr: &mut EnemyManager) -> ChainCallbackResult {
                 cur.life_callback_threshold = -1;
                 cur.timer_callback_threshold = -1;
                 let mut drop_items = true;
+                let mut run_boss_logic = false;
                 match cur.flags.death_mode() {
                     EnemyDeathMode::SetHpTo1 => {
                         cur.life = 1;
@@ -682,15 +683,17 @@ fn update_impl(mgr: &mut EnemyManager) -> ChainCallbackResult {
                     EnemyDeathMode::DisableInteraction => {
                         game_manager(|g| g.AddScore(cur.score));
                         cur.flags.set_is_interactable(false);
+                        run_boss_logic = true;
                     }
                     EnemyDeathMode::DespawnNoCallback => {
                         game_manager(|g| g.AddScore(cur.score));
                         cur.flags.set_is_slot_occupied(false);
+                        run_boss_logic = true;
                     }
                     EnemyDeathMode::DropItemsOnly => {}
                 }
                 if drop_items {
-                    if cur.flags.is_boss() {
+                    if run_boss_logic && cur.flags.is_boss() {
                         gui(|g| g.SetBossPresent(FALSE));
                         enemy::ResetSpellEffects(cur);
                     }
@@ -786,9 +789,7 @@ fn update_impl(mgr: &mut EnemyManager) -> ChainCallbackResult {
         }
     }
     mgr.enemy_count = count;
-    if !timeline_tick && gui(|g| g.IsMsgActive()) == FALSE {
-        mgr.timeline_time.tick();
-    }
+    mgr.timeline_time.tick();
     ChainCallbackResult::Continue
 }
 
