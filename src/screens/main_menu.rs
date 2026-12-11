@@ -12,20 +12,24 @@ use std::mem::size_of;
 use std::ptr;
 
 use crate::compat::{BOOL, D3DCOLOR, D3DXVECTOR3, FALSE, TRUE};
+#[cfg(not(feature = "vulkan"))]
+use crate::core::is_invalid_button;
 use crate::core::{
-    button, color_alpha, color_set_alpha, func_chain, is_invalid_button, is_pressed, was_pressed,
+    button, color_alpha, color_set_alpha, func_chain, is_pressed, was_pressed,
     was_pressed_repeating, ChainCallbackResult, ChainElem, ControllerButton, ControllerMapping,
     TouhouButtonIndex, ZunResult, COLOR_BLACK, COLOR_MENU_ACTIVE_BACKGROUND, COLOR_PINK, COLOR_RED,
     COLOR_START_MENU_ITEM_INACTIVE, COLOR_TRANSPARENT_WHITE, COLOR_WHITE, GAME_ERROR_CONTEXT,
     TH_CHAIN_PRIO_CALC_MAINMENU, TH_CHAIN_PRIO_DRAW_MAINMENU,
 };
+#[cfg(not(feature = "vulkan"))]
+use crate::game::ANM_SPRITE_TITLE01_START;
 use crate::game::{
     AnmFileIdx, AnmVm, ReplayData, ANM_OFFSET_REPLAY, ANM_OFFSET_SELECT01, ANM_OFFSET_SELECT02,
     ANM_OFFSET_SELECT03, ANM_OFFSET_SELECT04, ANM_OFFSET_SELECT05, ANM_OFFSET_SLPL00A,
     ANM_OFFSET_SLPL00B, ANM_OFFSET_SLPL01A, ANM_OFFSET_SLPL01B, ANM_OFFSET_TITLE01,
     ANM_OFFSET_TITLE01S, ANM_OFFSET_TITLE02, ANM_OFFSET_TITLE03, ANM_OFFSET_TITLE04,
     ANM_OFFSET_TITLE04S, ANM_SCRIPT_REPLAY_END, ANM_SCRIPT_REPLAY_START, ANM_SCRIPT_SELECT01_END,
-    ANM_SCRIPT_SELECT01_START, ANM_SCRIPT_TITLE01_START, ANM_SPRITE_TITLE01_START,
+    ANM_SCRIPT_SELECT01_START, ANM_SCRIPT_TITLE01_START,
 };
 use crate::replay::STAGE_COUNT;
 
@@ -1084,6 +1088,16 @@ impl MainMenu {
                 supervisor().cfg.music_mode as i32,
             );
         }
+        #[cfg(feature = "vulkan")]
+        {
+            let live_windowed = if crate::platform::is_fullscreen() {
+                0
+            } else {
+                1
+            };
+            self.windowed = live_windowed;
+            supervisor().cfg.windowed = live_windowed;
+        }
         for i in 0..2 {
             self.color_menu_item(
                 MENU_VMS_SCREEN_MODE + 3 + i,
@@ -1146,6 +1160,9 @@ impl MainMenu {
                         self.windowed = 2;
                     }
                     self.windowed -= 1;
+                    supervisor().cfg.windowed = self.windowed;
+                    #[cfg(feature = "vulkan")]
+                    crate::platform::set_fullscreen(self.windowed == 0);
                 }
                 _ => {}
             }
@@ -1205,12 +1222,22 @@ impl MainMenu {
                     if self.windowed >= 2 {
                         self.windowed = 0;
                     }
+                    supervisor().cfg.windowed = self.windowed;
+                    #[cfg(feature = "vulkan")]
+                    crate::platform::set_fullscreen(self.windowed == 0);
                 }
                 _ => {}
             }
         }
         if was_pressed(button::TH_BUTTON_SELECTMENU) {
             match OptionsCursor::try_from_i32(self.cursor) {
+                Some(OptionsCursor::Screenmode) => {
+                    sound_player().play_sound_id(SOUND_MOVE_CURSOR);
+                    self.windowed = if self.windowed == 0 { 1 } else { 0 };
+                    supervisor().cfg.windowed = self.windowed;
+                    #[cfg(feature = "vulkan")]
+                    crate::platform::set_fullscreen(self.windowed == 0);
+                }
                 Some(OptionsCursor::Keyconfig) => {
                     self.game_state = MenuState::Keyconfig as i32;
                     self.state_timer = 0;
@@ -1228,8 +1255,14 @@ impl MainMenu {
                     sup.cfg.music_mode = shims::MUSIC_MODE_WAV as u8;
                     sup.cfg.play_sounds = 1;
                     sup.cfg.default_difficulty = 1;
-                    sup.cfg.windowed = 0;
+                    sup.cfg.windowed = 1;
+                    self.windowed = 1;
                     sup.cfg.frameskip_config = 0;
+                    #[cfg(feature = "vulkan")]
+                    {
+                        crate::platform::set_fullscreen(false);
+                        crate::platform::reset_default_keys();
+                    }
                     sup.setup_midi_playback("bgm/th06_01.mid");
                     sup.play_audio("bgm/th06_01.mid");
                 }
@@ -1241,7 +1274,6 @@ impl MainMenu {
                     sound_player().play_sound_id(SOUND_MENU_CANCEL);
                     let sup = supervisor();
                     if self.color_mode_16bit != sup.cfg.color_mode_16bit
-                        || self.windowed != sup.cfg.windowed
                         || self.frameskip_config != sup.cfg.frameskip_config
                     {
                         sup.cfg.frameskip_config = self.frameskip_config;
@@ -1370,8 +1402,15 @@ fn refresh_rate_calculation(menu: &mut MainMenu) {
     }
 }
 
+thread_local! {
+    static KEY_REBIND_ROW: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+}
+
 fn keyconfig_case(menu: &mut MainMenu) {
-    move_cursor(menu, KEY_CONFIG_BUTTON_COUNT as i32 + 2);
+    let rebinding = KEY_REBIND_ROW.with(|c| c.get());
+    if rebinding.is_none() {
+        move_cursor(menu, KEY_CONFIG_BUTTON_COUNT as i32 + 2);
+    }
     let mut vm_index = 34usize;
     for i in 0..KEY_CONFIG_BUTTON_COUNT + 2 {
         draw_menu_item(
@@ -1384,60 +1423,106 @@ fn keyconfig_case(menu: &mut MainMenu) {
         );
         vm_index += 1;
     }
-    // `((ControllerButton *)&menu->controlMapping)[i]` — the struct is nine
-    // contiguous i16 fields, so a little unsafe goes a long way here.
-    let buttons: [ControllerButton; KEY_CONFIG_BUTTON_COUNT] = unsafe {
-        let ptr = &menu.control_mapping as *const ControllerMapping as *const ControllerButton;
-        std::array::from_fn(|i| *ptr.add(i))
-    };
-    for i in 0..KEY_CONFIG_BUTTON_COUNT {
-        if is_invalid_button(buttons[i]) {
+    // Hide the legacy DirectInput joystick numeric sprites (`00`) when running
+    // with the native Wayland keyboard backend and render live key labels
+    // beside each row instead.
+    #[cfg(feature = "vulkan")]
+    {
+        for _ in 0..KEY_CONFIG_BUTTON_COUNT * 3 {
             menu.vms[vm_index].base.flags.set_is_visible_override(false);
             vm_index += 1;
-            continue;
         }
-        menu.vms[vm_index].base.flags.set_is_visible_override(true);
-        draw_menu_item(
-            &mut menu.vms[vm_index],
-            i as i32,
-            menu.cursor,
-            menu.selected_color,
-            menu.unselected_color,
-            MENU_KEY_CONFIG_HIGHLIGHT_OFFSET,
-        );
-        vm_index += 1;
+        let ascii = ascii_manager();
+        for i in 0..KEY_CONFIG_BUTTON_COUNT {
+            let row_y = menu.vms[34 + i].pos.y;
+            let pos = D3DXVECTOR3::new(360.0, row_y + 2.0, 0.0);
+            let label = if rebinding == Some(i) {
+                "PRESS KEY...".to_owned()
+            } else {
+                crate::platform::primary_key_label(i)
+            };
+            let color = if rebinding == Some(i) {
+                crate::core::COLOR_PASTEL_YELLOW
+            } else if i as i32 == menu.cursor {
+                COLOR_WHITE
+            } else {
+                0xffb0_b0b0
+            };
+            ascii.set_color(color);
+            ascii.add_string(&pos, label.as_bytes());
+        }
+        ascii.set_color(COLOR_WHITE);
+
+        if let Some(row) = rebinding {
+            if let Some(code) = crate::platform::poll_captured_key() {
+                if code != winit::keyboard::KeyCode::Escape {
+                    crate::platform::set_primary_key(row, code);
+                    sound_player().play_sound_id(SOUND_MENU_SELECT);
+                } else {
+                    sound_player().play_sound_id(SOUND_MENU_CANCEL);
+                }
+                KEY_REBIND_ROW.with(|c| c.set(None));
+            }
+            return;
+        }
+    }
+    #[cfg(not(feature = "vulkan"))]
+    {
+        // `((ControllerButton *)&menu->controlMapping)[i]` — the struct is nine
+        // contiguous i16 fields, so a little unsafe goes a long way here.
+        let buttons: [ControllerButton; KEY_CONFIG_BUTTON_COUNT] = unsafe {
+            let ptr = &menu.control_mapping as *const ControllerMapping as *const ControllerButton;
+            std::array::from_fn(|i| *ptr.add(i))
+        };
+        for i in 0..KEY_CONFIG_BUTTON_COUNT {
+            if is_invalid_button(buttons[i]) {
+                menu.vms[vm_index].base.flags.set_is_visible_override(false);
+                vm_index += 1;
+                continue;
+            }
+            menu.vms[vm_index].base.flags.set_is_visible_override(true);
+            draw_menu_item(
+                &mut menu.vms[vm_index],
+                i as i32,
+                menu.cursor,
+                menu.selected_color,
+                menu.unselected_color,
+                MENU_KEY_CONFIG_HIGHLIGHT_OFFSET,
+            );
+            vm_index += 1;
+        }
+        for i in 0..KEY_CONFIG_BUTTON_COUNT * 2 {
+            if is_invalid_button(buttons[i / 2]) {
+                menu.vms[vm_index].base.flags.set_is_visible_override(false);
+                vm_index += 1;
+                continue;
+            }
+            menu.vms[vm_index].base.flags.set_is_visible_override(true);
+            let mapping = buttons[i / 2];
+            if i % 2 == 0 {
+                anm_manager().set_sprite(
+                    &mut menu.vms[vm_index],
+                    mapping as i32 / 10 + ANM_SPRITE_TITLE01_START,
+                );
+            } else {
+                anm_manager().set_sprite(
+                    &mut menu.vms[vm_index],
+                    mapping as i32 % 10 + ANM_SPRITE_TITLE01_START,
+                );
+            }
+            menu.vms[vm_index].base_sprite_id = menu.vms[vm_index].sprite_id;
+            draw_menu_item(
+                &mut menu.vms[vm_index],
+                (i / 2) as i32,
+                menu.cursor,
+                menu.selected_color,
+                menu.unselected_color,
+                MENU_VM_COUNT as i32,
+            );
+            vm_index += 1;
+        }
     }
     let mut last_joystick_input = shims::last_joystick_input();
-    for i in 0..KEY_CONFIG_BUTTON_COUNT * 2 {
-        if is_invalid_button(buttons[i / 2]) {
-            menu.vms[vm_index].base.flags.set_is_visible_override(false);
-            vm_index += 1;
-            continue;
-        }
-        menu.vms[vm_index].base.flags.set_is_visible_override(true);
-        let mapping = buttons[i / 2];
-        if i % 2 == 0 {
-            anm_manager().set_sprite(
-                &mut menu.vms[vm_index],
-                mapping as i32 / 10 + ANM_SPRITE_TITLE01_START,
-            );
-        } else {
-            anm_manager().set_sprite(
-                &mut menu.vms[vm_index],
-                mapping as i32 % 10 + ANM_SPRITE_TITLE01_START,
-            );
-        }
-        menu.vms[vm_index].base_sprite_id = menu.vms[vm_index].sprite_id;
-        draw_menu_item(
-            &mut menu.vms[vm_index],
-            (i / 2) as i32,
-            menu.cursor,
-            menu.selected_color,
-            menu.unselected_color,
-            MENU_VM_COUNT as i32,
-        );
-        vm_index += 1;
-    }
 
     if menu.state_timer >= 32 {
         let controller_data = controller_get_state();
@@ -1502,9 +1587,31 @@ fn keyconfig_case(menu: &mut MainMenu) {
         }
         last_joystick_input = idx as ControllerButton;
         shims::set_last_joystick_input(last_joystick_input);
+        if was_pressed(button::TH_BUTTON_RETURNMENU) {
+            #[cfg(feature = "vulkan")]
+            crate::platform::cancel_key_capture();
+            KEY_REBIND_ROW.with(|c| c.set(None));
+            menu.game_state = MenuState::Options as i32;
+            menu.state_timer = 0;
+            set_all_interrupts(menu, 3);
+            menu.cursor = OptionsCursor::Keyconfig as i32;
+            sound_player().play_sound_id(SOUND_MENU_CANCEL);
+            *shims::controller_mapping_mut() = menu.control_mapping;
+            supervisor().cfg.controller_mapping = menu.control_mapping;
+            return;
+        }
         if was_pressed(button::TH_BUTTON_SELECTMENU) {
             match menu.cursor {
+                #[cfg(feature = "vulkan")]
+                c if (0..KEY_CONFIG_BUTTON_COUNT as i32).contains(&c) => {
+                    KEY_REBIND_ROW.with(|cell| cell.set(Some(c as usize)));
+                    crate::platform::begin_key_capture();
+                    sound_player().play_sound_id(SOUND_MENU_SELECT);
+                }
                 c if c == KEY_CONFIG_BUTTON_COUNT as i32 => {
+                    sound_player().play_sound_id(SOUND_MENU_SELECT);
+                    #[cfg(feature = "vulkan")]
+                    crate::platform::reset_default_keys();
                     menu.control_mapping = ControllerMapping {
                         shoot_button: 0,
                         bomb_button: 1,

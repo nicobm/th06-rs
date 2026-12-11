@@ -427,9 +427,7 @@ impl AsciiManagerShim {
         crate::ui::ascii_manager::ascii_manager().set_color(color);
     }
     pub fn add_string(&mut self, pos: &D3DXVECTOR3, text: &[u8]) {
-        let len = text.iter().position(|&b| b == 0).unwrap_or(text.len());
-        let s = crate::compat::decode_shift_jis(&text[..len]);
-        crate::ui::ascii_manager::ascii_manager().add_string(pos, &s);
+        crate::ui::ascii_manager::ascii_manager().add_bytes(pos, text);
     }
     pub fn add_format_text(&mut self, pos: &D3DXVECTOR3, fmt: &str, value: i32) {
         crate::ui::ascii_manager::ascii_manager().add_format_text(

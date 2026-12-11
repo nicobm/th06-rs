@@ -304,7 +304,10 @@ pub struct AsciiManagerShim {
 /// Converts a C `char` buffer to bytes for the ASCII shim.
 #[must_use]
 pub fn c_char_bytes(buf: &[c_char]) -> Vec<u8> {
-    buf.iter().map(|&c| c as u8).collect()
+    buf.iter()
+        .take_while(|&&c| c != 0)
+        .map(|&c| c as u8)
+        .collect()
 }
 
 /// TODO(port): real `AsciiManager::AddFormatText` argument formatting.
@@ -318,9 +321,44 @@ pub enum FormatArg {
 
 impl FormatArg {
     fn text(&self, spec: &str) -> String {
+        let zero_pad = spec.starts_with('0') || spec.starts_with('.');
+        let left_align = spec.starts_with('-');
+        let width: usize = spec
+            .trim_start_matches(['-', '0', '.'])
+            .chars()
+            .take_while(|c| c.is_ascii_digit())
+            .collect::<String>()
+            .parse()
+            .unwrap_or(0);
         match self {
-            Self::Int(v) => v.to_string(),
-            Self::Uint(v) => v.to_string(),
+            Self::Int(v) => {
+                let raw = v.to_string();
+                if width > raw.len() {
+                    let pad = if zero_pad { '0' } else { ' ' };
+                    let mut s = String::with_capacity(width);
+                    for _ in 0..(width - raw.len()) {
+                        s.push(pad);
+                    }
+                    s.push_str(&raw);
+                    s
+                } else {
+                    raw
+                }
+            }
+            Self::Uint(v) => {
+                let raw = v.to_string();
+                if width > raw.len() {
+                    let pad = if zero_pad { '0' } else { ' ' };
+                    let mut s = String::with_capacity(width);
+                    for _ in 0..(width - raw.len()) {
+                        s.push(pad);
+                    }
+                    s.push_str(&raw);
+                    s
+                } else {
+                    raw
+                }
+            }
             Self::Float(v) => {
                 let precision = spec
                     .split('.')
@@ -335,7 +373,28 @@ impl FormatArg {
                     .unwrap_or(2);
                 format!("{v:.*}", precision)
             }
-            Self::Str(bytes) => crate::compat::decode_shift_jis(bytes),
+            Self::Str(bytes) => {
+                let end = bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len());
+                let raw = crate::compat::decode_shift_jis(&bytes[..end]);
+                let char_len = raw.chars().count();
+                if width > char_len {
+                    let mut s = String::with_capacity(width);
+                    if left_align {
+                        s.push_str(&raw);
+                        for _ in 0..(width - char_len) {
+                            s.push(' ');
+                        }
+                    } else {
+                        for _ in 0..(width - char_len) {
+                            s.push(' ');
+                        }
+                        s.push_str(&raw);
+                    }
+                    s
+                } else {
+                    raw
+                }
+            }
         }
     }
 }
@@ -350,7 +409,7 @@ impl AsciiManagerShim {
         let text_str = crate::compat::decode_shift_jis(&text[..end]);
         self.rendered
             .push(format!("@({:.0},{:.0}) {}", pos.x, pos.y, text_str));
-        crate::ui::ascii_manager::ascii_manager().add_string(pos, &text_str);
+        crate::ui::ascii_manager::ascii_manager().add_bytes(pos, &text[..end]);
     }
     pub fn add_format_text(&mut self, pos: &D3DXVECTOR3, fmt: &str, args: &[FormatArg]) {
         let mut out = String::new();
@@ -729,7 +788,7 @@ mod tests {
                 FormatArg::Str(b"AB".to_vec()),
             ],
         );
-        assert!(ascii.rendered[0].ends_with("7 1.23% AB"));
+        assert!(ascii.rendered[0].ends_with(" 7 1.23%       AB"));
     }
 
     #[test]

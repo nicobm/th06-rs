@@ -588,13 +588,15 @@ pub fn text_helper_render_text_to_texture(
         tex.data.resize(expected, 0);
     }
 
-    let clear_h = font_height.max(16) as usize;
+    let clear_h = _sprite_height.max(font_height).max(16) as usize;
     let clear_w = (sprite_width.max(0) as usize).min(tex_w);
+    let x0 = (x_pos.max(0) as usize).min(tex_w);
+    let x1 = x0.saturating_add(clear_w).min(tex_w);
     let y0 = (y_pos.max(0) as usize).min(tex_h);
     let y1 = y0.saturating_add(clear_h).min(tex_h);
     for row in y0..y1 {
         let start = row * tex_w * 4;
-        tex.data[start..start + clear_w * 4].fill(0);
+        tex.data[start + x0 * 4..start + x1 * 4].fill(0);
     }
 
     let clean_text = text.trim_end_matches('\0');

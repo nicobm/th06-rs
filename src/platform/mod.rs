@@ -15,7 +15,7 @@ use std::thread;
 use wgpu::util::DeviceExt;
 use winit::application::ApplicationHandler;
 use winit::event::{ElementState, KeyEvent, WindowEvent};
-use winit::event_loop::{ActiveEventLoop, EventLoop};
+use winit::event_loop::{ActiveEventLoop, EventLoop, EventLoopProxy};
 use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::platform::wayland::EventLoopBuilderExtWayland;
 use winit::window::{Fullscreen, Window, WindowAttributes, WindowLevel};
@@ -161,18 +161,169 @@ impl InputState {
     }
 }
 
+#[derive(Debug, Clone, Copy)]
+enum PlatformEvent {
+    SetFullscreen(bool),
+}
+
+static EVENT_PROXY: OnceLock<EventLoopProxy<PlatformEvent>> = OnceLock::new();
+static IS_FULLSCREEN: AtomicBool = AtomicBool::new(false);
+static REBIND_CAPTURE: AtomicBool = AtomicBool::new(false);
+
+const DEFAULT_PRIMARY_KEYS: [KeyCode; 9] = [
+    KeyCode::KeyJ,   // 0: Shoot
+    KeyCode::KeyK,   // 1: Bomb
+    KeyCode::KeyL,   // 2: Focus
+    KeyCode::Escape, // 3: Menu / Back
+    KeyCode::KeyW,   // 4: Up
+    KeyCode::KeyS,   // 5: Down
+    KeyCode::KeyA,   // 6: Left
+    KeyCode::KeyD,   // 7: Right
+    KeyCode::KeyU,   // 8: Skip
+];
+
+const ACTION_BITS: [u16; 9] = [
+    button::TH_BUTTON_SHOOT,
+    button::TH_BUTTON_BOMB,
+    button::TH_BUTTON_FOCUS,
+    button::TH_BUTTON_MENU,
+    button::TH_BUTTON_UP,
+    button::TH_BUTTON_DOWN,
+    button::TH_BUTTON_LEFT,
+    button::TH_BUTTON_RIGHT,
+    button::TH_BUTTON_SKIP,
+];
+
+fn primary_keys() -> &'static Mutex<[KeyCode; 9]> {
+    static KEYS: OnceLock<Mutex<[KeyCode; 9]>> = OnceLock::new();
+    KEYS.get_or_init(|| Mutex::new(DEFAULT_PRIMARY_KEYS))
+}
+
+fn captured_key_slot() -> &'static Mutex<Option<KeyCode>> {
+    static SLOT: OnceLock<Mutex<Option<KeyCode>>> = OnceLock::new();
+    SLOT.get_or_init(|| Mutex::new(None))
+}
+
+/// Requests borderless fullscreen (`true`) or windowed (`false`) mode on the
+/// live Wayland window.
+pub fn set_fullscreen(enabled: bool) {
+    IS_FULLSCREEN.store(enabled, Ordering::Relaxed);
+    if let Some(proxy) = EVENT_PROXY.get() {
+        let _ = proxy.send_event(PlatformEvent::SetFullscreen(enabled));
+    }
+}
+
+/// Returns whether the Wayland window is currently in fullscreen mode.
+#[must_use]
+pub fn is_fullscreen() -> bool {
+    IS_FULLSCREEN.load(Ordering::Relaxed)
+}
+
+/// Starts capturing the next non-repeat key press for live Key Config rebinding.
+pub fn begin_key_capture() {
+    if let Ok(mut slot) = captured_key_slot().lock() {
+        *slot = None;
+    }
+    REBIND_CAPTURE.store(true, Ordering::Relaxed);
+}
+
+/// Cancels any pending Key Config key capture.
+pub fn cancel_key_capture() {
+    REBIND_CAPTURE.store(false, Ordering::Relaxed);
+    if let Ok(mut slot) = captured_key_slot().lock() {
+        *slot = None;
+    }
+}
+
+/// Polls whether a key was captured since [`begin_key_capture`].
+#[must_use]
+pub fn poll_captured_key() -> Option<KeyCode> {
+    captured_key_slot().lock().ok().and_then(|mut s| s.take())
+}
+
+/// Rebinds one of the 9 primary gameplay actions on the fly (swapping if
+/// another action already used `code`).
+pub fn set_primary_key(action: usize, code: KeyCode) {
+    if action >= DEFAULT_PRIMARY_KEYS.len() {
+        return;
+    }
+    if let Ok(mut keys) = primary_keys().lock() {
+        let old = keys[action];
+        if let Some(other) = keys.iter().position(|&k| k == code) {
+            keys[other] = old;
+        }
+        keys[action] = code;
+    }
+}
+
+/// Restores all 9 primary keyboard bindings to their defaults (WASD + JKL + U/Esc).
+pub fn reset_default_keys() {
+    if let Ok(mut keys) = primary_keys().lock() {
+        *keys = DEFAULT_PRIMARY_KEYS;
+    }
+}
+
+/// Human-readable ASCII label for a key code (shown in Options -> Key Config).
+#[must_use]
+pub fn key_code_label(code: KeyCode) -> String {
+    match code {
+        KeyCode::Escape => "ESC".to_owned(),
+        KeyCode::Space => "SPACE".to_owned(),
+        KeyCode::Enter => "ENTER".to_owned(),
+        KeyCode::Tab => "TAB".to_owned(),
+        KeyCode::Backspace => "BKSP".to_owned(),
+        KeyCode::ShiftLeft => "LSHIFT".to_owned(),
+        KeyCode::ShiftRight => "RSHIFT".to_owned(),
+        KeyCode::ControlLeft => "LCTRL".to_owned(),
+        KeyCode::ControlRight => "RCTRL".to_owned(),
+        KeyCode::AltLeft => "LALT".to_owned(),
+        KeyCode::AltRight => "RALT".to_owned(),
+        KeyCode::ArrowUp => "UP".to_owned(),
+        KeyCode::ArrowDown => "DOWN".to_owned(),
+        KeyCode::ArrowLeft => "LEFT".to_owned(),
+        KeyCode::ArrowRight => "RIGHT".to_owned(),
+        other => {
+            let dbg = format!("{other:?}");
+            if let Some(ch) = dbg.strip_prefix("Key") {
+                ch.to_owned()
+            } else if let Some(d) = dbg.strip_prefix("Digit") {
+                d.to_owned()
+            } else {
+                dbg.to_ascii_uppercase()
+            }
+        }
+    }
+}
+
+/// Returns the formatted label of the primary key currently bound to `action`.
+#[must_use]
+pub fn primary_key_label(action: usize) -> String {
+    let code = primary_keys()
+        .lock()
+        .ok()
+        .and_then(|keys| keys.get(action).copied())
+        .unwrap_or(KeyCode::Escape);
+    key_code_label(code)
+}
+
 #[must_use]
 fn key_bit(key: KeyCode) -> u16 {
+    if let Ok(keys) = primary_keys().lock() {
+        for (i, &bound) in keys.iter().enumerate() {
+            if bound == key {
+                return ACTION_BITS[i];
+            }
+        }
+    }
     match key {
-        KeyCode::KeyJ | KeyCode::KeyZ | KeyCode::Space => button::TH_BUTTON_SHOOT,
-        KeyCode::KeyK | KeyCode::KeyX => button::TH_BUTTON_BOMB,
-        KeyCode::KeyL | KeyCode::ShiftLeft | KeyCode::ShiftRight => button::TH_BUTTON_FOCUS,
-        KeyCode::Escape => button::TH_BUTTON_MENU,
-        KeyCode::ArrowUp | KeyCode::KeyW => button::TH_BUTTON_UP,
-        KeyCode::ArrowDown | KeyCode::KeyS => button::TH_BUTTON_DOWN,
-        KeyCode::ArrowLeft | KeyCode::KeyA => button::TH_BUTTON_LEFT,
-        KeyCode::ArrowRight | KeyCode::KeyD => button::TH_BUTTON_RIGHT,
-        KeyCode::ControlLeft | KeyCode::ControlRight | KeyCode::KeyU => button::TH_BUTTON_SKIP,
+        KeyCode::KeyZ | KeyCode::Space => button::TH_BUTTON_SHOOT,
+        KeyCode::KeyX => button::TH_BUTTON_BOMB,
+        KeyCode::ShiftLeft | KeyCode::ShiftRight => button::TH_BUTTON_FOCUS,
+        KeyCode::ArrowUp => button::TH_BUTTON_UP,
+        KeyCode::ArrowDown => button::TH_BUTTON_DOWN,
+        KeyCode::ArrowLeft => button::TH_BUTTON_LEFT,
+        KeyCode::ArrowRight => button::TH_BUTTON_RIGHT,
+        KeyCode::ControlLeft | KeyCode::ControlRight => button::TH_BUTTON_SKIP,
         KeyCode::Enter => button::TH_BUTTON_ENTER,
         KeyCode::KeyQ => button::TH_BUTTON_Q,
         _ => 0,
@@ -253,7 +404,7 @@ fn script_key_bits(frame: u32) -> u16 {
     reason = "the window must exist before the event loop starts so wgpu can bind its surface"
 )]
 fn create_window(
-    event_loop: &EventLoop<()>,
+    event_loop: &EventLoop<PlatformEvent>,
     attrs: WindowAttributes,
 ) -> Result<Window, winit::error::OsError> {
     event_loop.create_window(attrs)
@@ -265,8 +416,22 @@ struct WaylandHandler {
     alt_pressed: bool,
 }
 
-impl ApplicationHandler for WaylandHandler {
+impl ApplicationHandler<PlatformEvent> for WaylandHandler {
     fn resumed(&mut self, _event_loop: &ActiveEventLoop) {}
+
+    fn user_event(&mut self, _event_loop: &ActiveEventLoop, event: PlatformEvent) {
+        match event {
+            PlatformEvent::SetFullscreen(enabled) => {
+                let next = if enabled {
+                    Some(Fullscreen::Borderless(None))
+                } else {
+                    None
+                };
+                self._window.set_fullscreen(next);
+                IS_FULLSCREEN.store(enabled, Ordering::Relaxed);
+            }
+        }
+    }
 
     fn window_event(
         &mut self,
@@ -309,16 +474,28 @@ impl ApplicationHandler for WaylandHandler {
                     && !repeat
                     && (code == KeyCode::F11 || (code == KeyCode::Enter && self.alt_pressed))
                 {
-                    let next = if self._window.fullscreen().is_some() {
-                        None
-                    } else {
+                    let enable = self._window.fullscreen().is_none();
+                    let next = if enable {
                         Some(Fullscreen::Borderless(None))
+                    } else {
+                        None
                     };
                     self._window.set_fullscreen(next);
+                    IS_FULLSCREEN.store(enable, Ordering::Relaxed);
                     // Swallow Alt+Enter so it never triggers pause or menu confirm.
                     let bits = &self.input.bits;
                     let current = bits.load(Ordering::Relaxed);
                     bits.store(current & !button::TH_BUTTON_ENTER, Ordering::Relaxed);
+                    return;
+                }
+                if REBIND_CAPTURE.load(Ordering::Relaxed) {
+                    if state == ElementState::Pressed && !repeat {
+                        if let Ok(mut slot) = captured_key_slot().lock() {
+                            *slot = Some(code);
+                        }
+                        REBIND_CAPTURE.store(false, Ordering::Relaxed);
+                        self.input.bits.store(0, Ordering::Relaxed);
+                    }
                     return;
                 }
                 let bit = key_bit(code);
@@ -612,7 +789,7 @@ fn fs_textured(input: VertexOutput) -> @location(0) vec4f {
     }
 
     fn request_backend(
-        event_loop: &EventLoop<()>,
+        event_loop: &EventLoop<PlatformEvent>,
         window: &Arc<Window>,
         backends: wgpu::Backends,
     ) -> Result<(wgpu::Instance, wgpu::Surface<'static>, wgpu::Adapter), String> {
@@ -641,221 +818,232 @@ fn fs_textured(input: VertexOutput) -> @location(0) vec4f {
         thread::Builder::new()
             .name("th06-wayland".to_owned())
             .spawn(move || {
-                let setup = (|| -> Result<(Self, EventLoop<()>, Arc<Window>), String> {
-                    let mut builder = EventLoop::builder();
-                    builder.with_wayland().with_any_thread(true);
-                    let event_loop = builder
-                        .build()
-                        .map_err(|e| format!("Wayland event loop: {e}"))?;
+                let setup =
+                    (|| -> Result<(Self, EventLoop<PlatformEvent>, Arc<Window>), String> {
+                        let mut builder = EventLoop::<PlatformEvent>::with_user_event();
+                        builder.with_wayland().with_any_thread(true);
+                        let event_loop = builder
+                            .build()
+                            .map_err(|e| format!("Wayland event loop: {e}"))?;
+                        let _ = EVENT_PROXY.set(event_loop.create_proxy());
 
-                    let mut attrs = WindowAttributes::default()
-                        .with_title(&owned_title)
-                        .with_inner_size(winit::dpi::PhysicalSize::new(width, height));
-                    if std::env::var_os("TH06_ALWAYS_ON_TOP").is_some() {
-                        attrs = attrs.with_window_level(WindowLevel::AlwaysOnTop);
-                    }
-                    let window = Arc::new(
-                        create_window(&event_loop, attrs)
-                            .map_err(|e| format!("Wayland window: {e}"))?,
-                    );
-
-                    let force_gl = std::env::var("TH06_BACKEND")
-                        .map(|v| matches!(v.to_ascii_lowercase().as_str(), "gl" | "zink"))
-                        .unwrap_or(false);
-                    let order = if force_gl {
-                        [wgpu::Backends::GL, wgpu::Backends::VULKAN]
-                    } else {
-                        [wgpu::Backends::VULKAN, wgpu::Backends::GL]
-                    };
-
-                    let mut chosen = None;
-                    let mut errors = Vec::new();
-                    for backend in order {
-                        match Self::request_backend(&event_loop, &window, backend) {
-                            Ok(res) => {
-                                chosen = Some(res);
-                                break;
-                            }
-                            Err(err) => errors.push(err),
+                        let mut attrs = WindowAttributes::default()
+                            .with_title(&owned_title)
+                            .with_inner_size(winit::dpi::PhysicalSize::new(width, height));
+                        if std::env::var_os("TH06_ALWAYS_ON_TOP").is_some() {
+                            attrs = attrs.with_window_level(WindowLevel::AlwaysOnTop);
                         }
-                    }
-                    let (instance, surface, adapter) = chosen.ok_or_else(|| errors.join("; "))?;
-                    let info = adapter.get_info();
-                    crate::debug_print!(
-                        "GPU adapter: {} ({:?}, driver={})\n",
-                        info.name,
-                        info.backend,
-                        info.driver
-                    );
+                        let window = Arc::new(
+                            create_window(&event_loop, attrs)
+                                .map_err(|e| format!("Wayland window: {e}"))?,
+                        );
 
-                    let (device, queue) = pollster::block_on(
-                        adapter.request_device(&wgpu::DeviceDescriptor {
-                            label: Some("th06-gpu"),
-                            required_features: wgpu::Features::empty(),
-                            required_limits: wgpu::Limits::downlevel_webgl2_defaults()
-                                .using_resolution(adapter.limits()),
-                            default_queue: wgpu::QueueDescriptor::default(),
-                            experimental_features: wgpu::ExperimentalFeatures::default(),
-                            memory_hints: wgpu::MemoryHints::default(),
-                            trace: wgpu::Trace::Off,
-                        }),
-                    )
-                    .map_err(|e| format!("GPU device: {e}"))?;
+                        let force_gl = std::env::var("TH06_BACKEND")
+                            .map(|v| matches!(v.to_ascii_lowercase().as_str(), "gl" | "zink"))
+                            .unwrap_or(false);
+                        let order = if force_gl {
+                            [wgpu::Backends::GL, wgpu::Backends::VULKAN]
+                        } else {
+                            [wgpu::Backends::VULKAN, wgpu::Backends::GL]
+                        };
 
-                    let caps = surface.get_capabilities(&adapter);
-                    let preferred_format = caps
-                        .formats
-                        .iter()
-                        .copied()
-                        .find(|f| {
-                            matches!(
-                                f,
-                                wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Rgba8Unorm
-                            )
-                        })
-                        .or_else(|| caps.formats.first().copied())
-                        .ok_or_else(|| "no surface texture format".to_owned())?;
+                        let mut chosen = None;
+                        let mut errors = Vec::new();
+                        for backend in order {
+                            match Self::request_backend(&event_loop, &window, backend) {
+                                Ok(res) => {
+                                    chosen = Some(res);
+                                    break;
+                                }
+                                Err(err) => errors.push(err),
+                            }
+                        }
+                        let (instance, surface, adapter) =
+                            chosen.ok_or_else(|| errors.join("; "))?;
+                        let info = adapter.get_info();
+                        crate::debug_print!(
+                            "GPU adapter: {} ({:?}, driver={})\n",
+                            info.name,
+                            info.backend,
+                            info.driver
+                        );
 
-                    let mut config = surface
-                        .get_default_config(&adapter, width, height)
-                        .ok_or_else(|| "no surface configuration".to_owned())?;
-                    config.format = preferred_format;
-                    let surface_supports_copy_src =
-                        caps.usages.contains(wgpu::TextureUsages::COPY_SRC);
-                    if surface_supports_copy_src {
-                        config.usage |= wgpu::TextureUsages::COPY_SRC;
-                    }
-                    surface.configure(&device, &config);
+                        let (device, queue) = pollster::block_on(
+                            adapter.request_device(&wgpu::DeviceDescriptor {
+                                label: Some("th06-gpu"),
+                                required_features: wgpu::Features::empty(),
+                                required_limits: wgpu::Limits::downlevel_webgl2_defaults()
+                                    .using_resolution(adapter.limits()),
+                                default_queue: wgpu::QueueDescriptor::default(),
+                                experimental_features: wgpu::ExperimentalFeatures::default(),
+                                memory_hints: wgpu::MemoryHints::default(),
+                                trace: wgpu::Trace::Off,
+                            }),
+                        )
+                        .map_err(|e| format!("GPU device: {e}"))?;
 
-                    let bind_group_layout =
-                        device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-                            label: Some("th06-sprite-bind-group"),
-                            entries: &[
-                                wgpu::BindGroupLayoutEntry {
-                                    binding: 0,
-                                    visibility: wgpu::ShaderStages::FRAGMENT,
-                                    ty: wgpu::BindingType::Texture {
-                                        sample_type: wgpu::TextureSampleType::Float {
-                                            filterable: true,
+                        let caps = surface.get_capabilities(&adapter);
+                        let preferred_format = caps
+                            .formats
+                            .iter()
+                            .copied()
+                            .find(|f| {
+                                matches!(
+                                    f,
+                                    wgpu::TextureFormat::Bgra8Unorm
+                                        | wgpu::TextureFormat::Rgba8Unorm
+                                )
+                            })
+                            .or_else(|| caps.formats.first().copied())
+                            .ok_or_else(|| "no surface texture format".to_owned())?;
+
+                        let mut config = surface
+                            .get_default_config(&adapter, width, height)
+                            .ok_or_else(|| "no surface configuration".to_owned())?;
+                        config.format = preferred_format;
+                        let surface_supports_copy_src =
+                            caps.usages.contains(wgpu::TextureUsages::COPY_SRC);
+                        if surface_supports_copy_src {
+                            config.usage |= wgpu::TextureUsages::COPY_SRC;
+                        }
+                        surface.configure(&device, &config);
+
+                        let bind_group_layout =
+                            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                                label: Some("th06-sprite-bind-group"),
+                                entries: &[
+                                    wgpu::BindGroupLayoutEntry {
+                                        binding: 0,
+                                        visibility: wgpu::ShaderStages::FRAGMENT,
+                                        ty: wgpu::BindingType::Texture {
+                                            sample_type: wgpu::TextureSampleType::Float {
+                                                filterable: true,
+                                            },
+                                            view_dimension: wgpu::TextureViewDimension::D2,
+                                            multisampled: false,
                                         },
-                                        view_dimension: wgpu::TextureViewDimension::D2,
-                                        multisampled: false,
+                                        count: None,
                                     },
-                                    count: None,
-                                },
-                                wgpu::BindGroupLayoutEntry {
-                                    binding: 1,
-                                    visibility: wgpu::ShaderStages::FRAGMENT,
-                                    ty: wgpu::BindingType::Sampler(
-                                        wgpu::SamplerBindingType::Filtering,
-                                    ),
-                                    count: None,
-                                },
-                            ],
+                                    wgpu::BindGroupLayoutEntry {
+                                        binding: 1,
+                                        visibility: wgpu::ShaderStages::FRAGMENT,
+                                        ty: wgpu::BindingType::Sampler(
+                                            wgpu::SamplerBindingType::Filtering,
+                                        ),
+                                        count: None,
+                                    },
+                                ],
+                            });
+                        let pipeline_layout =
+                            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                                label: Some("th06-pipeline-layout"),
+                                bind_group_layouts: &[Some(&bind_group_layout)],
+                                immediate_size: 0,
+                            });
+                        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                            label: Some("th06-shader"),
+                            source: wgpu::ShaderSource::Wgsl(SHADER.into()),
                         });
-                    let pipeline_layout =
-                        device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-                            label: Some("th06-pipeline-layout"),
-                            bind_group_layouts: &[Some(&bind_group_layout)],
-                            immediate_size: 0,
-                        });
-                    let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-                        label: Some("th06-shader"),
-                        source: wgpu::ShaderSource::Wgsl(SHADER.into()),
-                    });
 
-                    let mut pipelines = HashMap::new();
-                    for additive in [false, true] {
-                        for z_write in [false, true] {
-                            for z_test in [false, true] {
-                                let key = PipelineKey {
-                                    additive,
-                                    z_write,
-                                    z_test,
-                                };
-                                pipelines.insert(
-                                    key,
-                                    Self::build_pipeline(
-                                        &device,
-                                        &shader,
-                                        preferred_format,
-                                        &pipeline_layout,
+                        let mut pipelines = HashMap::new();
+                        for additive in [false, true] {
+                            for z_write in [false, true] {
+                                for z_test in [false, true] {
+                                    let key = PipelineKey {
+                                        additive,
+                                        z_write,
+                                        z_test,
+                                    };
+                                    pipelines.insert(
                                         key,
-                                    ),
-                                );
+                                        Self::build_pipeline(
+                                            &device,
+                                            &shader,
+                                            preferred_format,
+                                            &pipeline_layout,
+                                            key,
+                                        ),
+                                    );
+                                }
                             }
                         }
-                    }
 
-                    let legacy_pipeline = Self::build_legacy_pipeline(
-                        &device,
-                        preferred_format,
-                        &pipeline_layout,
-                        false,
-                    );
-                    let legacy_textured_pipeline = Self::build_legacy_pipeline(
-                        &device,
-                        preferred_format,
-                        &pipeline_layout,
-                        true,
-                    );
-
-                    let sampler_repeat = device.create_sampler(&wgpu::SamplerDescriptor {
-                        address_mode_u: wgpu::AddressMode::Repeat,
-                        address_mode_v: wgpu::AddressMode::Repeat,
-                        address_mode_w: wgpu::AddressMode::ClampToEdge,
-                        mag_filter: wgpu::FilterMode::Linear,
-                        min_filter: wgpu::FilterMode::Linear,
-                        ..Default::default()
-                    });
-                    let sampler_clamp = device.create_sampler(&wgpu::SamplerDescriptor {
-                        address_mode_u: wgpu::AddressMode::ClampToEdge,
-                        address_mode_v: wgpu::AddressMode::ClampToEdge,
-                        address_mode_w: wgpu::AddressMode::ClampToEdge,
-                        mag_filter: wgpu::FilterMode::Linear,
-                        min_filter: wgpu::FilterMode::Linear,
-                        ..Default::default()
-                    });
-
-                    let depth_view = Self::create_depth_view(&device, width, height);
-
-                    let mut backend = Self {
-                        _instance: instance,
-                        device,
-                        queue,
-                        surface,
-                        surface_config: config,
-                        depth_view,
-                        pipelines,
-                        legacy_pipeline,
-                        legacy_textured_pipeline,
-                        bind_group_layout,
-                        sampler_repeat,
-                        sampler_clamp,
-                        textures: HashMap::new(),
-                        input: Arc::new(InputState::new()),
-                        width,
-                        height,
-                        frames: AtomicU32::new(0),
-                        bgra: matches!(
+                        let legacy_pipeline = Self::build_legacy_pipeline(
+                            &device,
                             preferred_format,
-                            wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Bgra8UnormSrgb
-                        ),
-                        surface_supports_copy_src,
-                        dump_path: std::env::var_os("TH06_DUMP_FRAME")
-                            .map(std::path::PathBuf::from),
-                        dump_at_frame: std::env::var("TH06_DUMP_AT_FRAME")
-                            .ok()
-                            .and_then(|s| s.parse().ok())
-                            .unwrap_or(120),
-                        exit_after_frames: std::env::var("TH06_EXIT_AFTER_FRAMES")
-                            .ok()
-                            .and_then(|s| s.parse().ok()),
-                    };
-                    backend.upload_texture(TextureKey::SolidWhite, 1, 1, 1, &[255, 255, 255, 255]);
+                            &pipeline_layout,
+                            false,
+                        );
+                        let legacy_textured_pipeline = Self::build_legacy_pipeline(
+                            &device,
+                            preferred_format,
+                            &pipeline_layout,
+                            true,
+                        );
 
-                    Ok((backend, event_loop, window))
-                })();
+                        let sampler_repeat = device.create_sampler(&wgpu::SamplerDescriptor {
+                            address_mode_u: wgpu::AddressMode::Repeat,
+                            address_mode_v: wgpu::AddressMode::Repeat,
+                            address_mode_w: wgpu::AddressMode::ClampToEdge,
+                            mag_filter: wgpu::FilterMode::Linear,
+                            min_filter: wgpu::FilterMode::Linear,
+                            ..Default::default()
+                        });
+                        let sampler_clamp = device.create_sampler(&wgpu::SamplerDescriptor {
+                            address_mode_u: wgpu::AddressMode::ClampToEdge,
+                            address_mode_v: wgpu::AddressMode::ClampToEdge,
+                            address_mode_w: wgpu::AddressMode::ClampToEdge,
+                            mag_filter: wgpu::FilterMode::Linear,
+                            min_filter: wgpu::FilterMode::Linear,
+                            ..Default::default()
+                        });
+
+                        let depth_view = Self::create_depth_view(&device, width, height);
+
+                        let mut backend = Self {
+                            _instance: instance,
+                            device,
+                            queue,
+                            surface,
+                            surface_config: config,
+                            depth_view,
+                            pipelines,
+                            legacy_pipeline,
+                            legacy_textured_pipeline,
+                            bind_group_layout,
+                            sampler_repeat,
+                            sampler_clamp,
+                            textures: HashMap::new(),
+                            input: Arc::new(InputState::new()),
+                            width,
+                            height,
+                            frames: AtomicU32::new(0),
+                            bgra: matches!(
+                                preferred_format,
+                                wgpu::TextureFormat::Bgra8Unorm
+                                    | wgpu::TextureFormat::Bgra8UnormSrgb
+                            ),
+                            surface_supports_copy_src,
+                            dump_path: std::env::var_os("TH06_DUMP_FRAME")
+                                .map(std::path::PathBuf::from),
+                            dump_at_frame: std::env::var("TH06_DUMP_AT_FRAME")
+                                .ok()
+                                .and_then(|s| s.parse().ok())
+                                .unwrap_or(120),
+                            exit_after_frames: std::env::var("TH06_EXIT_AFTER_FRAMES")
+                                .ok()
+                                .and_then(|s| s.parse().ok()),
+                        };
+                        backend.upload_texture(
+                            TextureKey::SolidWhite,
+                            1,
+                            1,
+                            1,
+                            &[255, 255, 255, 255],
+                        );
+
+                        Ok((backend, event_loop, window))
+                    })();
 
                 match setup {
                     Ok((backend, event_loop, window)) => {
@@ -1101,8 +1289,14 @@ fn fs_textured(input: VertexOutput) -> @location(0) vec4f {
 
         if let Some(vbuf) = vertex_buffer {
             pass.set_vertex_buffer(0, vbuf.slice(..));
-            let sx = self.width as f32 / LOGICAL_WIDTH;
-            let sy = self.height as f32 / LOGICAL_HEIGHT;
+            // Preserve the original 4:3 aspect ratio with black pillarbox/letterbox
+            // bars whenever the window or fullscreen monitor is wider/taller.
+            let scale =
+                (self.width as f32 / LOGICAL_WIDTH).min(self.height as f32 / LOGICAL_HEIGHT);
+            let canvas_w = (LOGICAL_WIDTH * scale).round().max(1.0);
+            let canvas_h = (LOGICAL_HEIGHT * scale).round().max(1.0);
+            let ox = ((self.width as f32 - canvas_w) * 0.5).floor().max(0.0);
+            let oy = ((self.height as f32 - canvas_h) * 0.5).floor().max(0.0);
             let mut current_pipeline: Option<PipelineKey> = None;
 
             for batch in batches {
@@ -1121,27 +1315,27 @@ fn fs_textured(input: VertexOutput) -> @location(0) vec4f {
                     pass.set_bind_group(0, bg, &[]);
                 }
                 let [vx, vy, vw, vh, min_z, max_z] = batch.viewport;
-                let sc_x = ((vx * sx).round() as i64).clamp(0, self.width as i64) as u32;
-                let sc_y = ((vy * sy).round() as i64).clamp(0, self.height as i64) as u32;
-                let sc_w = ((vw * sx).round() as i64)
+                let sc_x = ((ox + vx * scale).round() as i64).clamp(0, self.width as i64) as u32;
+                let sc_y = ((oy + vy * scale).round() as i64).clamp(0, self.height as i64) as u32;
+                let sc_w = ((vw * scale).round() as i64)
                     .clamp(1, (self.width as i64 - sc_x as i64).max(1))
                     as u32;
-                let sc_h = ((vh * sy).round() as i64)
+                let sc_h = ((vh * scale).round() as i64)
                     .clamp(1, (self.height as i64 - sc_y as i64).max(1))
                     as u32;
                 pass.set_scissor_rect(sc_x, sc_y, sc_w, sc_h);
 
                 if batch.is_3d {
                     pass.set_viewport(
-                        vx * sx,
-                        vy * sy,
-                        (vw * sx).max(1.0),
-                        (vh * sy).max(1.0),
+                        ox + vx * scale,
+                        oy + vy * scale,
+                        (vw * scale).max(1.0),
+                        (vh * scale).max(1.0),
                         min_z.clamp(0.0, 1.0),
                         max_z.clamp(0.0, 1.0),
                     );
                 } else {
-                    pass.set_viewport(0.0, 0.0, self.width as f32, self.height as f32, 0.0, 1.0);
+                    pass.set_viewport(ox, oy, canvas_w, canvas_h, 0.0, 1.0);
                 }
                 pass.draw(
                     batch.first_vertex..batch.first_vertex + batch.vertex_count,
@@ -1166,7 +1360,11 @@ fn fs_textured(input: VertexOutput) -> @location(0) vec4f {
             _ => return,
         };
 
-        let clear = if let Some(color) = clear_color {
+        let pillarboxed =
+            (self.width as f32 * LOGICAL_HEIGHT - self.height as f32 * LOGICAL_WIDTH).abs() > 1.0;
+        let clear = if pillarboxed {
+            wgpu::Color::BLACK
+        } else if let Some(color) = clear_color {
             let [r, g, b, a] = decode_argb(color);
             wgpu::Color {
                 r: f64::from(r),
@@ -1179,8 +1377,47 @@ fn fs_textured(input: VertexOutput) -> @location(0) vec4f {
         };
 
         // Expand triangle-strip quads into triangle-list batches sharing state.
-        let mut all_vertices: Vec<GpuVertex> = Vec::with_capacity(quads.len() * 6);
-        let mut batches: Vec<Batch> = Vec::with_capacity(32);
+        let mut all_vertices: Vec<GpuVertex> = Vec::with_capacity(quads.len() * 6 + 6);
+        let mut batches: Vec<Batch> = Vec::with_capacity(33);
+
+        // When pillarboxed/letterboxed and a stage clears with a non-black fog
+        // color, fill only the 4:3 canvas so the sidebars stay pure black.
+        if pillarboxed {
+            if let Some(color) = clear_color {
+                if (color & 0x00ff_ffff) != 0 {
+                    let rgba = decode_argb(color);
+                    let mk = |x: f32, y: f32| GpuVertex {
+                        clip_pos: [x, y, 1.0, 1.0],
+                        uv: [0.5, 0.5],
+                        color: rgba,
+                        fog_color_op: [0.0, 0.0, 0.0, 0.0],
+                        fog_factor: 1.0,
+                        _pad: 0.0,
+                    };
+                    all_vertices.extend_from_slice(&[
+                        mk(-1.0, 1.0),
+                        mk(1.0, 1.0),
+                        mk(-1.0, -1.0),
+                        mk(-1.0, -1.0),
+                        mk(1.0, 1.0),
+                        mk(1.0, -1.0),
+                    ]);
+                    batches.push(Batch {
+                        texture: TextureKey::SolidWhite,
+                        pipeline: PipelineKey {
+                            additive: false,
+                            z_write: false,
+                            z_test: false,
+                        },
+                        is_3d: false,
+                        clamp_uv: true,
+                        viewport: [0.0, 0.0, LOGICAL_WIDTH, LOGICAL_HEIGHT, 0.0, 1.0],
+                        first_vertex: 0,
+                        vertex_count: 6,
+                    });
+                }
+            }
+        }
 
         for quad in quads {
             let tex_key = if self.textures.contains_key(&quad.texture) {

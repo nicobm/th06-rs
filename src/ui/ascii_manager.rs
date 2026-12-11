@@ -628,6 +628,12 @@ impl AsciiManager {
     }
 
     pub fn add_string(&mut self, position: &D3DXVECTOR3, text: &str) {
+        self.add_bytes(position, text.as_bytes());
+    }
+
+    /// Raw-byte version of [`Self::add_string`] for callers that emit single-byte
+    /// `ascii.anm` icon codes (such as `0x80` right-arrow / BS and `0x81` END).
+    pub fn add_bytes(&mut self, position: &D3DXVECTOR3, bytes: &[u8]) {
         if self.num_strings as usize >= ASCII_STRING_COUNT {
             return;
         }
@@ -635,11 +641,17 @@ impl AsciiManager {
         self.num_strings += 1;
         let cur_string = &mut self.strings[index];
         // TODO(port): the C++ uses an unguarded `strcpy`; here the text is
-        // truncated to 63 bytes so no memory is overwritten.
-        for (dst, byte) in cur_string.text.iter_mut().zip(text.bytes().take(63)) {
+        // truncated to 63 bytes and NUL-terminated at `len` so reusing a slot
+        // never leaks trailing bytes from an earlier frame.
+        let len = bytes
+            .iter()
+            .position(|&b| b == 0)
+            .unwrap_or(bytes.len())
+            .min(63);
+        for (dst, &byte) in cur_string.text.iter_mut().zip(&bytes[..len]) {
             *dst = byte as c_char;
         }
-        cur_string.text[63] = 0;
+        cur_string.text[len] = 0;
         cur_string.position = *position;
         cur_string.color = self.color;
         cur_string.scale.x = self.scale.x;
@@ -1120,6 +1132,20 @@ mod tests {
         assert_eq!(mgr.strings[0].is_gui, TRUE);
         mgr.reset_strings();
         assert_eq!(mgr.num_strings, 0);
+        // Reusing slot 0 with a shorter string must NUL-terminate immediately.
+        mgr.add_string(&D3DXVECTOR3::default(), "STAGE 3");
+        mgr.reset_strings();
+        mgr.add_string(&D3DXVECTOR3::default(), "112");
+        assert_eq!(mgr.strings[0].text[0], b'1' as c_char);
+        assert_eq!(mgr.strings[0].text[1], b'1' as c_char);
+        assert_eq!(mgr.strings[0].text[2], b'2' as c_char);
+        assert_eq!(mgr.strings[0].text[3], 0);
+        // Raw icon bytes (0x80 BS / 0x81 END) pass through without UTF-8 encoding.
+        mgr.reset_strings();
+        mgr.add_bytes(&D3DXVECTOR3::default(), &[128, 129, 0]);
+        assert_eq!(mgr.strings[0].text[0] as u8, 128);
+        assert_eq!(mgr.strings[0].text[1] as u8, 129);
+        assert_eq!(mgr.strings[0].text[2], 0);
     }
 
     #[test]

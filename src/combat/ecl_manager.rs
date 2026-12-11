@@ -724,11 +724,15 @@ pub fn EclGetVar(
             }
             x if x == EclVarId::Difficulty as i32 => {
                 set_type(&mut value_type, EclValueType::Readonly);
-                EclVarRef::Int(DIFFICULTY_SCRATCH.0.get())
+                let dst = DIFFICULTY_SCRATCH.0.get();
+                *dst = game_manager(|g| g.difficulty);
+                EclVarRef::Int(dst)
             }
             x if x == EclVarId::Rank as i32 => {
                 set_type(&mut value_type, EclValueType::Readonly);
-                EclVarRef::Int(RANK_SCRATCH.0.get())
+                let dst = RANK_SCRATCH.0.get();
+                *dst = game_manager(|g| g.rank);
+                EclVarRef::Int(dst)
             }
             x if x == EclVarId::SelfPosX as i32 => {
                 set_type(&mut value_type, EclValueType::Float);
@@ -768,7 +772,7 @@ pub fn EclGetVar(
             }
             x if x == EclVarId::EnemyTimer as i32 => {
                 set_type(&mut value_type, EclValueType::Int);
-                EclVarRef::Int(std::ptr::addr_of_mut!((*ctx).time.current))
+                EclVarRef::Int(std::ptr::addr_of_mut!(enemy.phase_timer.current))
             }
             x if x == EclVarId::PlayerDistance as i32 => {
                 set_type(&mut value_type, EclValueType::Readonly);
@@ -824,14 +828,12 @@ pub fn EclGetVarFloat(
     value: f32,
     value_type: Option<&mut EclValueType>,
 ) -> EclVarRef {
-    match EclGetVar(enemy, value.to_bits() as i32, value_type) {
-        EclVarRef::LiteralInt(id) => {
-            if id == value.to_bits() as i32 {
-                EclVarRef::LiteralFloat(value)
-            } else {
-                EclVarRef::LiteralInt(id)
-            }
-        }
+    // C++ converts `*eclVarId` from `f32` to `i32` (`i32 varId = *eclVarId;`),
+    // so ECL float variable ids are stored as `-10005.0f`..`-10025.0f`, not
+    // raw integer bit patterns.
+    let var_id = value as i32;
+    match EclGetVar(enemy, var_id, value_type) {
+        EclVarRef::LiteralInt(_) => EclVarRef::LiteralFloat(value),
         other => other,
     }
 }
@@ -2273,5 +2275,15 @@ mod tests {
         assert!(offset_of!(EclRawInstr, op_code) < offset_of!(EclRawInstr, offset_to_next));
         assert!(offset_of!(EclRawInstr, skip_for_difficulty) < offset_of!(EclRawInstr, args));
         assert_eq!(offset_of!(EclRawInstr, args), EclRawInstr::HEADER_SIZE);
+    }
+
+    #[test]
+    fn ecl_get_var_float_resolves_float_variable_ids() {
+        let mut enemy = Enemy::default();
+        enemy.current_context.float0 = 2.75;
+        let resolved = EclGetVarFloat(&mut enemy, EclVarId::F0 as i32 as f32, None);
+        assert!((resolved.as_f32() - 2.75).abs() < 1e-6);
+        let literal = EclGetVarFloat(&mut enemy, 3.25, None);
+        assert!((literal.as_f32() - 3.25).abs() < 1e-6);
     }
 }
