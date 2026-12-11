@@ -8,32 +8,36 @@ description = "Rust translation of the th06 (Touhou Koumakyou) decompilation"
 [lib]
 path = "src/lib.rs"
 
-# Examples and integration tests live together in `agent_tools/` at the repo
+# Examples and integration tests live together in `tools/` at the repo
 # root, so Cargo cannot auto-discover them from the conventional directories.
 # Declare explicit targets to keep `cargo test` / `cargo run --example` working.
 [[example]]
 name = "check_anm"
-path = "agent_tools/check_anm.rs"
+path = "tools/check_anm.rs"
 
 [[example]]
 name = "list_assets"
-path = "agent_tools/list_assets.rs"
+path = "tools/list_assets.rs"
 
 [[example]]
 name = "play_sfx"
-path = "agent_tools/play_sfx.rs"
+path = "tools/play_sfx.rs"
 
 [[example]]
 name = "preview_anm"
-path = "agent_tools/preview_anm.rs"
+path = "tools/preview_anm.rs"
 
 [[example]]
 name = "verify_assets"
-path = "agent_tools/verify_assets.rs"
+path = "tools/verify_assets.rs"
+
+[[example]]
+name = "verify_gameplay"
+path = "tools/verify_gameplay.rs"
 
 [[test]]
 name = "byte_exact"
-path = "agent_tools/byte_exact.rs"
+path = "tools/byte_exact.rs"
 
 [features]
 default = ["vulkan"]
