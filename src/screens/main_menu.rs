@@ -1878,23 +1878,28 @@ fn shot_select_case(menu: &mut MainMenu) -> ChainCallbackResult {
         menu.game_state = MenuState::CharacterSelect as i32;
         menu.state_timer = 0;
         set_all_interrupts(menu, 7);
+        let character = game_manager().character as i32;
         let mut vm_index = MENU_VMS_SHOTTYPE_SELECT;
-        for _ in 0..2 {
-            menu.vms[vm_index].pending_interrupt = 0;
-            menu.vms[vm_index + 1].pending_interrupt = 0;
+        for i in 0..2 {
+            if i as i32 != character {
+                menu.vms[vm_index].pending_interrupt = 0;
+                menu.vms[vm_index + 1].pending_interrupt = 0;
+            }
             vm_index += 2;
         }
         let difficulty = game_manager().difficulty as usize;
         menu.vms[MENU_VMS_DIFFICULTY_SELECT + difficulty].pending_interrupt = 0;
-        let mut vm_index = MENU_VMS_CHARACTER_SELECT;
-        for _ in 0..2 {
-            menu.vms[vm_index].pending_interrupt = 0;
-            menu.vms[vm_index + 1].pending_interrupt = 0;
-            vm_index += 2;
-        }
         sound_player().play_sound_id(SOUND_MENU_CANCEL);
         game_manager().shot_type = menu.cursor as u8;
-        menu.cursor = game_manager().character as i32;
+        menu.cursor = character;
+        let mut vm_index = MENU_VMS_CHARACTER_SELECT;
+        for i in 0..2 {
+            if i as i32 != menu.cursor {
+                menu.vms[vm_index].pending_interrupt = 0;
+                menu.vms[vm_index + 1].pending_interrupt = 0;
+            }
+            vm_index += 2;
+        }
         return ChainCallbackResult::Continue;
     }
     if was_pressed(button::TH_BUTTON_SELECTMENU) {

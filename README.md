@@ -134,14 +134,27 @@ Both ergonomic **WASD + JKL** and classic Touhou bindings are active simultaneou
 
 ---
 
-## Graphics & Audio Backends
+## Graphics, Audio & Runtime Dependencies
 
-- **Window size**: `800×600` Wayland window scaling the logical `640×480` canvas.
+- **Window size**: `800×600` Wayland window scaling the logical `640×480` canvas, with automatic 4:3 pillarboxed/letterboxed scaling (black bars, no widescreen stretch) in fullscreen (`F11`, `Alt+Enter`, or Options → `Mode`).
 - **Graphics**: Defaults to **Vulkan** (`wgpu::Backends::VULKAN`) with automatic fallback to **OpenGL / Mesa Zink** (`wgpu::Backends::GL`). Force GL/Zink anytime with:
   ```bash
   TH06_BACKEND=gl th06
   ```
 - **Audio**: Non-blocking pure-Rust runtime-ALSA (`dlopen("libasound.so.2")`) stereo mixer for WAV BGM tracks (with `.pos` loop points and fade-outs) and polyphonic sound effects (`TH06_NO_AUDIO=1` disables audio output).
+- **Zero `-devel` build dependencies**: `cargo build` needs only Rust/Cargo and a linker. During `cargo build`, `build.rs` automatically checks for the Linux runtime libraries below and prints a distro-specific install command if any are missing:
+  - **Wayland keyboard**: `libxkbcommon.so.0`
+  - **Wayland display**: `libwayland-client.so.0`
+  - **Audio**: `libasound.so.2` (plus PipeWire/PulseAudio ALSA bridge on modern desktops)
+  - **Graphics**: Vulkan driver (`libvulkan.so.1`) or OpenGL/Mesa Zink (`libEGL.so.1`)
+  - **Japanese CJK fonts** (optional, for crisp dialogue/Music Room text — falls back to a built-in bitmap font if absent)
+
+  Most desktop Linux installs already include these. On minimal environments (such as a fresh Fedora Silverblue `toolbox` container or minimal Debian/Void):
+  - **Fedora / Silverblue (`toolbox`)**: `sudo dnf install libxkbcommon alsa-lib pipewire-alsa` *(or simply exit `toolbox` and launch `~/.local/bin/th06` directly on the Silverblue host)*
+  - **Debian / Ubuntu**: `sudo apt install libxkbcommon0 libwayland-client0 libasound2t64`
+  - **Arch Linux**: `sudo pacman -S libxkbcommon wayland alsa-lib pipewire-alsa`
+  - **Void Linux**: `sudo xbps-install libxkbcommon wayland alsa-lib`
+  - **Alpine Linux**: `sudo apk add libxkbcommon wayland-libs-client alsa-lib`
 
 ---
 

@@ -399,6 +399,58 @@ fn script_key_bits(frame: u32) -> u16 {
         .fold(0u16, |acc, &(_, _, bit)| acc | bit)
 }
 
+fn check_wayland_runtime_deps() -> Result<(), String> {
+    // Probe `libxkbcommon.so.0` before starting `winit` so missing XKB fails
+    // with a friendly distro install hint instead of an `XKBNotFound` panic.
+    let has_xkb = unsafe {
+        libloading::Library::new("libxkbcommon.so.0")
+            .or_else(|_| libloading::Library::new("libxkbcommon.so"))
+            .is_ok()
+    };
+    if has_xkb {
+        return Ok(());
+    }
+    let hint = detect_xkb_install_hint();
+    let toolbox_note = if std::path::Path::new("/run/.toolboxenv").exists()
+        || std::path::Path::new("/run/.containerenv").exists()
+    {
+        "\nNote: you are running inside a container/toolbox. Exit toolbox and run `~/.local/bin/th06` (or the app menu launcher) directly on your host desktop, or install `libxkbcommon` inside toolbox."
+    } else {
+        ""
+    };
+    Err(format!(
+        "Missing required Wayland keyboard library `libxkbcommon.so.0` (XKBNotFound).\nInstall it with: {hint}{toolbox_note}"
+    ))
+}
+
+fn detect_xkb_install_hint() -> &'static str {
+    let lower = std::fs::read_to_string("/etc/os-release")
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    if lower.contains("id=fedora")
+        || lower.contains("id_like=fedora")
+        || lower.contains("silverblue")
+    {
+        "sudo dnf install libxkbcommon"
+    } else if lower.contains("id=void") || lower.contains("void linux") {
+        "sudo xbps-install libxkbcommon"
+    } else if lower.contains("id=debian")
+        || lower.contains("id=ubuntu")
+        || lower.contains("id_like=debian")
+        || lower.contains("id_like=ubuntu")
+    {
+        "sudo apt install libxkbcommon0"
+    } else if lower.contains("id=arch") || lower.contains("id_like=arch") {
+        "sudo pacman -S libxkbcommon"
+    } else if lower.contains("opensuse") || lower.contains("suse") {
+        "sudo zypper install libxkbcommon0"
+    } else if lower.contains("id=alpine") {
+        "sudo apk add libxkbcommon"
+    } else {
+        "your distribution's `libxkbcommon` package"
+    }
+}
+
 #[expect(
     deprecated,
     reason = "the window must exist before the event loop starts so wgpu can bind its surface"
@@ -812,6 +864,7 @@ fn fs_textured(input: VertexOutput) -> @location(0) vec4f {
     }
 
     fn new(width: u32, height: u32, title: &str) -> Result<Self, String> {
+        check_wayland_runtime_deps()?;
         let owned_title = title.to_owned();
         let (tx, rx) = std::sync::mpsc::channel::<Result<Self, String>>();
 
@@ -1350,8 +1403,12 @@ fn fs_textured(input: VertexOutput) -> @location(0) vec4f {
         let frame = match self.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(frame) => frame,
             wgpu::CurrentSurfaceTexture::Suboptimal(frame) => {
+                // Drop the acquired image before reconfiguring the surface;
+                // reconfiguring while `frame` is alive invalidates it and
+                // panics in `Surface::release_texture` on present/drop.
+                drop(frame);
                 self.surface.configure(&self.device, &self.surface_config);
-                frame
+                return;
             }
             wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
                 self.surface.configure(&self.device, &self.surface_config);
