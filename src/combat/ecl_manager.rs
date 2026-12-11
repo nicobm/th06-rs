@@ -1180,7 +1180,7 @@ pub fn run_ecl(enemy: &mut Enemy) -> ZunResult {
             let opcode = EclOpcode::from_raw(op);
             let mut do_jump = false;
             let mut do_call: Option<i32> = None;
-            let do_ret = false;
+            let mut do_ret = false;
             let mut do_interrupt = false;
             let mut delete_enemy = false;
 
@@ -1350,6 +1350,7 @@ pub fn run_ecl(enemy: &mut Enemy) -> ZunResult {
                             .saved_context_stack
                             .get(idx)
                             .unwrap_or(&enemy.current_context);
+                        do_ret = true;
                     }
                     Some(EclOpcode::AnmSetMain) => anm_manager(|mgr| {
                         mgr.SetScript(&mut enemy.primary_vm, arg_i32(cur, 0) + 0x100);
@@ -2062,7 +2063,9 @@ pub fn run_ecl(enemy: &mut Enemy) -> ZunResult {
                 handle_interrupt(enemy, &mut cur);
                 continue 'restart_sub_changed;
             }
-            let _ = do_ret;
+            if do_ret {
+                continue 'restart_sub_changed;
+            }
             // SAFETY: raw ECL pointers and thread-local globals stay live for
             // the duration of this call; see the module-level notes above.
             cur = unsafe { instr_next(cur) };

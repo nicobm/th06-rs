@@ -1,10 +1,11 @@
 //! Pure-Rust build-time check for Linux runtime shared libraries.
 //!
-//! `th06-rs` needs zero C `-devel` packages to compile, but running the binary
-//! on Wayland requires a few standard desktop runtime libraries (`libxkbcommon`,
-//! `libwayland-client`, `libasound`, and Vulkan or EGL/Mesa Zink). This script
-//! detects missing runtime libraries and prints a distro-specific install hint
-//! via `cargo::warning` without ever failing the build (so building inside a
+//! `th06-rs` needs zero C `-devel` packages to compile, and audio uses
+//! pure-Rust `oxisound-pulse` (zero C audio libraries). Running the binary on
+//! Wayland only needs standard desktop runtime libraries (`libxkbcommon`,
+//! `libwayland-client`, and Vulkan or EGL/Mesa Zink). This script detects
+//! missing runtime libraries and prints a distro-specific install hint via
+//! `cargo::warning` without ever failing the build (so building inside a
 //! minimal container/toolbox or cross-building always succeeds).
 
 use std::path::Path;
@@ -23,7 +24,6 @@ fn main() {
         &search_dirs,
         &["libwayland-client.so.0", "libwayland-client.so"],
     );
-    let has_alsa = has_library(&search_dirs, &["libasound.so.2", "libasound.so"]);
     let has_gpu = has_library(
         &search_dirs,
         &["libvulkan.so.1", "libEGL.so.1", "libGL.so.1"],
@@ -35,9 +35,6 @@ fn main() {
     }
     if !has_wayland {
         missing.push("libwayland-client (Wayland display)");
-    }
-    if !has_alsa {
-        missing.push("libasound (ALSA/PipeWire stereo audio)");
     }
     if !has_gpu {
         missing.push("libvulkan / libEGL (Vulkan or OpenGL/Zink graphics)");
@@ -55,7 +52,7 @@ fn main() {
         "cargo::warning=Missing Linux runtime libraries in this environment: {}",
         missing.join(", ")
     );
-    if let Some(cmd) = install_command(distro, !has_xkb, !has_wayland, !has_alsa, !has_gpu) {
+    if let Some(cmd) = install_command(distro, !has_xkb, !has_wayland, !has_gpu) {
         println!("cargo::warning=To run `th06` in this environment, install them with: {cmd}");
     }
     if in_toolbox {
@@ -136,57 +133,49 @@ fn install_command(
     distro: Distro,
     need_xkb: bool,
     need_wayland: bool,
-    need_alsa: bool,
     need_gpu: bool,
 ) -> Option<String> {
-    let (prefix, xkb, wayland, alsa, gpu) = match distro {
+    let (prefix, xkb, wayland, gpu) = match distro {
         Distro::Fedora => (
             "sudo dnf install",
             "libxkbcommon",
             "libwayland-client",
-            "alsa-lib pipewire-alsa",
             "vulkan-loader mesa-vulkan-drivers",
         ),
         Distro::Debian => (
             "sudo apt install",
             "libxkbcommon0",
             "libwayland-client0",
-            "libasound2t64",
             "libvulkan1 mesa-vulkan-drivers",
         ),
         Distro::Arch => (
             "sudo pacman -S",
             "libxkbcommon",
             "wayland",
-            "alsa-lib pipewire-alsa",
             "vulkan-icd-loader",
         ),
         Distro::Void => (
             "sudo xbps-install",
             "libxkbcommon",
             "wayland",
-            "alsa-lib",
             "vulkan-loader",
         ),
         Distro::OpenSuse => (
             "sudo zypper install",
             "libxkbcommon0",
             "libwayland-client0",
-            "libasound2",
             "libvulkan1",
         ),
         Distro::Alpine => (
             "sudo apk add",
             "libxkbcommon",
             "wayland-libs-client",
-            "alsa-lib",
             "vulkan-loader",
         ),
         Distro::Gentoo => (
             "sudo emerge",
             "x11-libs/libxkbcommon",
             "dev-libs/wayland",
-            "media-libs/alsa-lib",
             "media-libs/vulkan-loader",
         ),
         Distro::Unknown => return None,
@@ -198,9 +187,6 @@ fn install_command(
     }
     if need_wayland {
         pkgs.push(wayland);
-    }
-    if need_alsa {
-        pkgs.push(alsa);
     }
     if need_gpu {
         pkgs.push(gpu);

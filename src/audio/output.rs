@@ -1,180 +1,39 @@
-//! Real audio output via runtime `dlopen("libasound.so.2")`.
+//! Real-time stereo audio output via pure-Rust [`oxisound`] (`oxisound-pulse`).
 //!
-//! 100% pure Rust with **zero** build-time ALSA `-devel` headers or `pkg-config`
-//! dependencies: `libasound.so.2` is loaded dynamically at runtime when
-//! available, matching `winit`'s `wayland-dlopen` design.
+//! 100% safe, pure Rust with **zero** C audio libraries (`no alsa-lib`,
+//! `no libpulse`, `no cpal`, `no pkg-config`): `oxisound-pulse` speaks the
+//! PulseAudio native IPC protocol directly over Unix sockets, supporting both
+//! PipeWire (`pipewire-pulse`) and PulseAudio out of the box.
 //!
 //! Provides both the blocking `play_pcm_i16` / `play_asset_sfx` helpers used
-//! by `agent_tools/play_sfx.rs` and a real-time stereo mixer used by
+//! by `tools/play_sfx.rs` and a real-time stereo mixer used by
 //! [`crate::sound::sound_player::SoundPlayer`] for BGM (`.wav` + `.pos` loop
 //! points and fade-out) and polyphonic SFX.
 
-use std::ffi::{c_char, c_int, c_long, c_uint, c_ulong, c_void, CString};
-use std::ptr;
 use std::sync::{Arc, Mutex, OnceLock};
 
-use libloading::Library;
+use oxisound::StreamConfig;
 
 const MAX_SFX_SLOTS: usize = 32;
 const MAX_ACTIVE_SFX_VOICES: usize = 32;
 const MIXER_SAMPLE_RATE: u32 = 44_100;
 const CHUNK_FRAMES: usize = 512;
 
-// Exact constants from `<alsa/pcm.h>`.
-const SND_PCM_STREAM_PLAYBACK: c_int = 0;
-const SND_PCM_ACCESS_RW_INTERLEAVED: c_int = 3;
-const SND_PCM_FORMAT_S16_LE: c_int = 2;
-
-type SndPcmOpenFn = unsafe extern "C" fn(*mut *mut c_void, *const c_char, c_int, c_int) -> c_int;
-type SndPcmSetParamsFn =
-    unsafe extern "C" fn(*mut c_void, c_int, c_int, c_uint, c_uint, c_int, c_uint) -> c_int;
-type SndPcmWriteiFn = unsafe extern "C" fn(*mut c_void, *const c_void, c_ulong) -> c_long;
-type SndPcmRecoverFn = unsafe extern "C" fn(*mut c_void, c_int, c_int) -> c_int;
-type SndPcmDrainFn = unsafe extern "C" fn(*mut c_void) -> c_int;
-type SndPcmCloseFn = unsafe extern "C" fn(*mut c_void) -> c_int;
-
-struct AlsaLib {
-    _lib: Library,
-    open: SndPcmOpenFn,
-    set_params: SndPcmSetParamsFn,
-    writei: SndPcmWriteiFn,
-    recover: SndPcmRecoverFn,
-    drain: SndPcmDrainFn,
-    close: SndPcmCloseFn,
-}
-
-// SAFETY: loaded symbols live inside `_lib`, which is kept alive for the
-// lifetime of the process inside `ALSA_LIB`. All calls use thread-safe ALSA
-// handles owned by a single stream or guarded here.
-unsafe impl Send for AlsaLib {}
-unsafe impl Sync for AlsaLib {}
-
-impl AlsaLib {
-    fn load() -> Option<Self> {
-        // SAFETY: opening the standard Linux ALSA runtime shared library.
-        unsafe {
-            let lib = Library::new("libasound.so.2")
-                .or_else(|_| Library::new("libasound.so"))
-                .ok()?;
-            let open = *lib.get::<SndPcmOpenFn>(b"snd_pcm_open\0").ok()?;
-            let set_params = *lib.get::<SndPcmSetParamsFn>(b"snd_pcm_set_params\0").ok()?;
-            let writei = *lib.get::<SndPcmWriteiFn>(b"snd_pcm_writei\0").ok()?;
-            let recover = *lib.get::<SndPcmRecoverFn>(b"snd_pcm_recover\0").ok()?;
-            let drain = *lib.get::<SndPcmDrainFn>(b"snd_pcm_drain\0").ok()?;
-            let close = *lib.get::<SndPcmCloseFn>(b"snd_pcm_close\0").ok()?;
-            Some(Self {
-                _lib: lib,
-                open,
-                set_params,
-                writei,
-                recover,
-                drain,
-                close,
-            })
-        }
-    }
-}
-
-static ALSA_LIB: OnceLock<Option<AlsaLib>> = OnceLock::new();
-
-fn alsa() -> Option<&'static AlsaLib> {
-    ALSA_LIB.get_or_init(AlsaLib::load).as_ref()
-}
-
-struct AlsaPcm {
-    alsa: &'static AlsaLib,
-    handle: *mut c_void,
-}
-
-// SAFETY: an `AlsaPcm` owns its `snd_pcm_t*` handle exclusively and is only
-// driven from the thread that moves it.
-unsafe impl Send for AlsaPcm {}
-
-impl AlsaPcm {
-    fn open_default(sample_rate: u32, channels: u16, latency_us: u32) -> Result<Self, String> {
-        let alsa = alsa().ok_or_else(|| "libasound.so.2 not available".to_owned())?;
-        let name = CString::new("default").map_err(|e| e.to_string())?;
-        let mut handle: *mut c_void = ptr::null_mut();
-        // SAFETY: `handle` is an out-pointer and `name` is NUL-terminated.
-        let rc = unsafe { (alsa.open)(&mut handle, name.as_ptr(), SND_PCM_STREAM_PLAYBACK, 0) };
-        if rc < 0 || handle.is_null() {
-            return Err(format!("snd_pcm_open failed with error {rc}"));
-        }
-        // SAFETY: `handle` was just opened successfully.
-        let rc = unsafe {
-            (alsa.set_params)(
-                handle,
-                SND_PCM_FORMAT_S16_LE,
-                SND_PCM_ACCESS_RW_INTERLEAVED,
-                c_uint::from(channels),
-                sample_rate,
-                1,
-                latency_us,
-            )
-        };
-        if rc < 0 {
-            // SAFETY: close opened handle on configuration error.
-            unsafe { (alsa.close)(handle) };
-            return Err(format!("snd_pcm_set_params failed with error {rc}"));
-        }
-        Ok(Self { alsa, handle })
-    }
-
-    fn write_interleaved(&self, samples: &[i16], channels: usize) -> Result<(), c_int> {
-        if channels == 0 {
-            return Ok(());
-        }
-        let total_frames = samples.len() / channels;
-        let mut offset = 0usize;
-        while offset < total_frames {
-            let ptr = samples[offset * channels..].as_ptr().cast::<c_void>();
-            let remaining = (total_frames - offset) as c_ulong;
-            // SAFETY: `ptr` stays valid for `remaining * channels` samples.
-            let written = unsafe { (self.alsa.writei)(self.handle, ptr, remaining) };
-            if written > 0 {
-                offset += written as usize;
-            } else if written == 0 {
-                break;
-            } else {
-                // SAFETY: recover from underrun or suspend before retrying.
-                let rec = unsafe { (self.alsa.recover)(self.handle, written as c_int, 1) };
-                if rec < 0 {
-                    return Err(rec);
-                }
-            }
-        }
-        Ok(())
-    }
-
-    fn drain(&self) {
-        // SAFETY: `self.handle` is live until `Drop`.
-        unsafe {
-            (self.alsa.drain)(self.handle);
-        }
-    }
-}
-
-impl Drop for AlsaPcm {
-    fn drop(&mut self) {
-        if !self.handle.is_null() {
-            // SAFETY: `self.handle` is owned exclusively by this struct.
-            unsafe {
-                (self.alsa.close)(self.handle);
-            }
-            self.handle = ptr::null_mut();
-        }
-    }
-}
-
-/// Plays interleaved 16-bit PCM and blocks until the buffer ends.
+/// Plays interleaved 16-bit PCM via pure-Rust `oxisound-pulse`.
 pub fn play_pcm_i16(samples: &[i16], sample_rate: u32, channels: u16) -> Result<(), String> {
     if samples.is_empty() || sample_rate == 0 || channels == 0 {
         return Ok(());
     }
-    let pcm = AlsaPcm::open_default(sample_rate, channels, 50_000)?;
-    pcm.write_interleaved(samples, usize::from(channels))
-        .map_err(|rc| format!("snd_pcm_writei failed with error {rc}"))?;
-    pcm.drain();
+    let config = StreamConfig::builder()
+        .sample_rate(sample_rate)
+        .channels(channels)
+        .build();
+    let mut stream =
+        oxisound::pulse_output(config).map_err(|e| format!("oxisound-pulse open failed: {e}"))?;
+    let floats: Vec<f32> = samples.iter().map(|&s| f32::from(s) / 32768.0).collect();
+    stream
+        .write(&floats)
+        .map_err(|e| format!("oxisound-pulse write failed: {e}"))?;
     Ok(())
 }
 
@@ -400,28 +259,33 @@ struct AudioEngine {
 
 static ENGINE: OnceLock<AudioEngine> = OnceLock::new();
 
-fn start_alsa_thread(mixer: Arc<Mutex<MixerState>>) {
+fn start_audio_thread(mixer: Arc<Mutex<MixerState>>) {
     if cfg!(test) || std::env::var_os("TH06_NO_AUDIO").is_some() {
         return;
     }
-    let Ok(pcm) = AlsaPcm::open_default(MIXER_SAMPLE_RATE, 2, 40_000) else {
+    let config = StreamConfig::builder()
+        .sample_rate(MIXER_SAMPLE_RATE)
+        .channels(2)
+        .buffer_size(CHUNK_FRAMES as u32)
+        .build();
+    let Ok(mut stream) = oxisound::pulse_output(config) else {
         return;
     };
     let _ = std::thread::Builder::new()
         .name("th06-audio".to_owned())
         .spawn(move || {
-            let mut buf = [0i16; CHUNK_FRAMES * 2];
+            let mut buf = [0.0f32; CHUNK_FRAMES * 2];
             loop {
                 if let Ok(mut guard) = mixer.lock() {
                     for frame in buf.chunks_exact_mut(2) {
                         let (l, r) = guard.mix_stereo_frame();
-                        frame[0] = (l * 32767.0) as i16;
-                        frame[1] = (r * 32767.0) as i16;
+                        frame[0] = l;
+                        frame[1] = r;
                     }
                 } else {
-                    buf.fill(0);
+                    buf.fill(0.0);
                 }
-                if pcm.write_interleaved(&buf, 2).is_err() {
+                if stream.write(&buf).is_err() {
                     break;
                 }
             }
@@ -431,12 +295,12 @@ fn start_alsa_thread(mixer: Arc<Mutex<MixerState>>) {
 fn engine() -> &'static AudioEngine {
     ENGINE.get_or_init(|| {
         let mixer = Arc::new(Mutex::new(MixerState::new(MIXER_SAMPLE_RATE)));
-        start_alsa_thread(Arc::clone(&mixer));
+        start_audio_thread(Arc::clone(&mixer));
         AudioEngine { mixer }
     })
 }
 
-/// Starts the background non-blocking runtime-ALSA mixer thread (idempotent).
+/// Starts the background non-blocking pure-Rust `oxisound-pulse` mixer thread (idempotent).
 pub fn init_mixer() {
     let _ = engine();
 }

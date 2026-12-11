@@ -95,7 +95,8 @@ fn diff_pct(rgb_a: &[u8], rgb_b: &[u8]) -> f64 {
     let n_pixels = rgb_a.len() / 3;
     let mut changed = 0usize;
     for (a, b) in rgb_a.chunks_exact(3).zip(rgb_b.chunks_exact(3)) {
-        let delta = a[0].abs_diff(b[0]) as u16 + a[1].abs_diff(b[1]) as u16 + a[2].abs_diff(b[2]) as u16;
+        let delta =
+            a[0].abs_diff(b[0]) as u16 + a[1].abs_diff(b[1]) as u16 + a[2].abs_diff(b[2]) as u16;
         if delta > 15 {
             changed += 1;
         }
@@ -303,7 +304,11 @@ fn main() -> ExitCode {
     );
     assert!(gl_png.exists(), "gl_fallback did not produce PNG");
     let (gw, gh, gl_rgb) = decode_png_rgb(gl_png).expect("decode gl_png");
-    assert_eq!((gw, gh), (800, 600), "gl_fallback expected 800x600, got {gw}x{gh}");
+    assert_eq!(
+        (gw, gh),
+        (800, 600),
+        "gl_fallback expected 800x600, got {gw}x{gh}"
+    );
     let gl_stats = image_stats(&gl_rgb);
     println!(
         "  gl_fallback stats: non_black_pct={:.2} mean_luma={:.2} distinct_colors_sampled={}",
