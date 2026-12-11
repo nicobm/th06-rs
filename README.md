@@ -118,17 +118,19 @@ Asset lookup priority on startup:
 
 ## Controls
 
-Both ergonomic **WASD + JKLI** and classic Touhou bindings are active simultaneously:
+Both ergonomic **WASD + JKL** and classic Touhou bindings are active simultaneously:
 
-| Action | Primary (WASD + JKLI) | Classic Alternatives |
+| Action | Primary (WASD + JKL) | Classic Alternatives |
 | :--- | :--- | :--- |
 | Move | `W` / `A` / `S` / `D` | Arrow keys |
 | Shoot / Confirm | `J` | `Z`, `Space` |
 | Bomb / Cancel | `K` | `X` |
 | Focus (slow movement) | `L` | `Left Shift` / `Right Shift` |
-| Menu / Pause | `I` | `Esc` |
+| Pause (in-game) | `Enter` | — |
+| Back / Cancel (menus) | `Esc` | `K`, `X` |
 | Fast-forward dialogue | `U` | `Left Ctrl` / `Right Ctrl` |
-| Confirm / Q | `Enter` / `Q` | — |
+| Toggle Fullscreen | `F11` / `Alt+Enter` | — |
+| Instant Quit (when paused) | `Q` | — |
 
 ---
 

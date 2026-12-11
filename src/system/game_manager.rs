@@ -169,15 +169,15 @@ static ECL_FILES: [&str; 8] = [
     "data/ecldata6.ecl",
     "data/ecldata7.ecl",
 ];
-static ANM_STAGE_FILES: [[&str; 2]; 8] = [
-    ["dummy", "dummy"],
-    ["data/stg1enm.anm", "data/stg1enm2.anm"],
-    ["data/stg2enm.anm", "data/stg2enm2.anm"],
-    ["data/stg3enm.anm", "dummy"],
-    ["data/stg4enm.anm", "dummy"],
-    ["data/stg5enm.anm", "data/stg5enm2.anm"],
-    ["data/stg6enm.anm", "data/stg6enm2.anm"],
-    ["data/stg7enm.anm", "data/stg7enm2.anm"],
+static ANM_STAGE_FILES: [[Option<&str>; 2]; 8] = [
+    [None, None],
+    [Some("data/stg1enm.anm"), Some("data/stg1enm2.anm")],
+    [Some("data/stg2enm.anm"), Some("data/stg2enm2.anm")],
+    [Some("data/stg3enm.anm"), None],
+    [Some("data/stg4enm.anm"), None],
+    [Some("data/stg5enm.anm"), Some("data/stg5enm2.anm")],
+    [Some("data/stg6enm.anm"), Some("data/stg6enm2.anm")],
+    [Some("data/stg7enm.anm"), Some("data/stg7enm2.anm")],
 ];
 
 /// `struct GameManager` — original field order, 0x1a80 bytes on 32-bit hosts.
@@ -475,7 +475,7 @@ pub extern "C" fn game_manager_on_update(arg: *mut c_void) -> ChainCallbackResul
     if mgr.is_in_retry_menu == 0
         && mgr.is_in_game_menu == 0
         && mgr.demo_mode == 0
-        && was_pressed(button::TH_BUTTON_MENU)
+        && was_pressed(button::TH_BUTTON_ENTER)
     {
         mgr.is_in_game_menu = 1;
         mgr.game_region_position.x = GAME_REGION_POS_X;
@@ -776,10 +776,7 @@ pub extern "C" fn game_manager_added_callback(_arg: *mut c_void) -> ZunResult {
         return ZunResult::ZunError;
     }
     let stage = mgr.current_stage as usize;
-    let [anm1, anm2] = ANM_STAGE_FILES
-        .get(stage)
-        .copied()
-        .unwrap_or(["dummy", "dummy"]);
+    let [anm1, anm2] = ANM_STAGE_FILES.get(stage).copied().unwrap_or([None, None]);
     if shims::enemy_manager_register_chain(anm1, anm2).is_error() {
         log(shims::ERR_GAMEMANAGER_FAILED_TO_INITIALIZE_ENEMYMANAGER);
         return ZunResult::ZunError;

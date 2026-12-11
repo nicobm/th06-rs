@@ -858,6 +858,9 @@ extern "C" fn added_callback(arg: *mut c_void) -> ZunResult {
     };
     for (file, path) in [(8i32, first), (9i32, second)] {
         if let Some(path) = path {
+            if path.is_empty() || path == "dummy" {
+                continue;
+            }
             let ok = anm_manager(|anm| anm.LoadAnm(file, &path, 0x100) == ZunResult::ZunSuccess);
             if !ok {
                 return ZunResult::ZunError;

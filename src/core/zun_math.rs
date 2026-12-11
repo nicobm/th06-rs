@@ -61,12 +61,12 @@ pub fn fsincos_wrapper(out_sine: &mut f32, out_cosine: &mut f32, angle: f32) {
     *out_cosine = c;
 }
 
-/// `sincosmul`: stores `sin(input) * multiplier` and `cos(input) * multiplier`
-/// into `out_vel.x` and `out_vel.y` respectively.
+/// `sincosmul`: stores `cos(input) * multiplier` and `sin(input) * multiplier`
+/// into `out_vel.x` and `out_vel.y` respectively (matching x87 `fsincos`).
 pub fn sincosmul(out_vel: &mut D3DXVECTOR3, input: f32, multiplier: f32) {
     let (s, c) = input.sin_cos();
-    out_vel.x = s * multiplier;
-    out_vel.y = c * multiplier;
+    out_vel.x = c * multiplier;
+    out_vel.y = s * multiplier;
 }
 
 /// `rintf`: round to nearest, ties to even (the x87 `frndint` default mode).
@@ -113,14 +113,26 @@ pub fn ramp_down(val: f32, time: f32, duration: f32) -> f32 {
     ramp_down_range(val, val, time, duration)
 }
 
-/// Keeps an angle in `[0, TAU)`. Mirrors `ReduceAngleAdd`.
+/// Keeps an angle in `[-PI, PI]`. Mirrors `ReduceAngleAdd` (`Global.cpp`).
 #[must_use]
 pub fn reduce_angle_add(angle: f32, add: f32) -> f32 {
-    let mut value = (angle + add) % ZUN_2PI;
-    if value < 0.0 {
-        value += ZUN_2PI;
+    let mut angle = angle + add;
+    let mut iters = 0;
+    while angle > ZUN_PI {
+        angle -= ZUN_2PI;
+        iters += 1;
+        if iters > 16 {
+            break;
+        }
     }
-    value
+    while angle < -ZUN_PI {
+        angle += ZUN_2PI;
+        iters += 1;
+        if iters > 16 {
+            break;
+        }
+    }
+    angle
 }
 
 #[must_use]
@@ -131,8 +143,8 @@ pub fn reduce_angle(angle: f32) -> f32 {
 #[must_use]
 pub fn rotate_point(out: &mut D3DXVECTOR3, point: &D3DXVECTOR3, angle: f32) {
     let (s, c) = angle.sin_cos();
-    out.x = point.x * c - point.y * s;
-    out.y = point.x * s + point.y * c;
+    out.x = c * point.x + s * point.y;
+    out.y = c * point.y - s * point.x;
     out.z = point.z;
 }
 
@@ -147,8 +159,10 @@ mod tests {
 
     #[test]
     fn angles_are_reduced() {
-        assert!((reduce_angle(-ZUN_PI) - ZUN_PI).abs() < 1e-6);
+        assert!((reduce_angle(-ZUN_PI) - (-ZUN_PI)).abs() < 1e-6);
         assert!((reduce_angle(ZUN_2PI + 0.5) - 0.5).abs() < 1e-6);
+        assert!((reduce_angle(-ZUN_2PI - 0.5) - (-0.5)).abs() < 1e-6);
+        assert!((reduce_angle(1.5 * ZUN_PI) - (-0.5 * ZUN_PI)).abs() < 1e-6);
     }
 
     #[test]
@@ -157,5 +171,31 @@ mod tests {
         fsincos_wrapper(&mut s, &mut c, 0.0);
         assert!(s.abs() < 1e-6);
         assert!((c - 1.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn sincosmul_uses_cos_x_and_sin_y() {
+        let mut vel = D3DXVECTOR3::default();
+        sincosmul(&mut vel, 0.0, 3.0);
+        assert!((vel.x - 3.0).abs() < 1e-6);
+        assert!(vel.y.abs() < 1e-6);
+
+        sincosmul(&mut vel, ZUN_HALF_PI, 3.0);
+        assert!(vel.x.abs() < 1e-6);
+        assert!((vel.y - 3.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn rotate_point_matches_global_cpp() {
+        let mut out = D3DXVECTOR3::default();
+        let _ = rotate_point(&mut out, &D3DXVECTOR3::new(1.0, 0.0, 5.0), ZUN_HALF_PI);
+        assert!(out.x.abs() < 1e-6);
+        assert!((out.y - (-1.0)).abs() < 1e-6);
+        assert!((out.z - 5.0).abs() < 1e-6);
+
+        let _ = rotate_point(&mut out, &D3DXVECTOR3::new(0.0, 1.0, 2.0), ZUN_HALF_PI);
+        assert!((out.x - 1.0).abs() < 1e-6);
+        assert!(out.y.abs() < 1e-6);
+        assert!((out.z - 2.0).abs() < 1e-6);
     }
 }

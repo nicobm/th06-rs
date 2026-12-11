@@ -1291,10 +1291,12 @@ pub fn bullet_manager_cut_chain() {
 /// The two paths are dereferenced only by the synchronous `added_callback`
 /// invoked from inside `register_chain`, so the `CString`s only need to live
 /// for the duration of this call.
-pub fn enemy_manager_register_chain(anm1: &str, anm2: &str) -> ZunResult {
-    let first = to_c_string(anm1).unwrap_or_default();
-    let second = to_c_string(anm2).unwrap_or_default();
-    crate::combat::enemy_manager::register_chain(first.as_ptr(), second.as_ptr())
+pub fn enemy_manager_register_chain(anm1: Option<&str>, anm2: Option<&str>) -> ZunResult {
+    let first = anm1.and_then(to_c_string);
+    let second = anm2.and_then(to_c_string);
+    let first_ptr = first.as_ref().map_or(std::ptr::null(), |s| s.as_ptr());
+    let second_ptr = second.as_ref().map_or(std::ptr::null(), |s| s.as_ptr());
+    crate::combat::enemy_manager::register_chain(first_ptr, second_ptr)
 }
 /// Delegates to `EnemyManager_CutChain` in `src/combat/enemy_manager.rs`.
 pub fn enemy_manager_cut_chain() {

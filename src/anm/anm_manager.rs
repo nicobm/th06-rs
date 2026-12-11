@@ -2206,7 +2206,7 @@ impl AnmManager {
                 AnmOpcode::AnmOpcodeScaleInterpLinear => {
                     vm.scale_interp_final_x = arg_f32(cur, 0);
                     vm.scale_interp_final_y = arg_f32(cur, 1);
-                    vm.scale_interp_duration = arg_u16(cur, 2) as i16;
+                    vm.scale_interp_duration = arg_u16(cur, 4) as i16;
                     vm.scale_interp_time.set_current(0);
                     vm.scale_interp_initial_x = vm.scale_x;
                     vm.scale_interp_initial_y = vm.scale_y;
@@ -3016,6 +3016,35 @@ mod tests {
             center_text_start_x(0.0, 100, "abc", 10),
             (50.0 - 33.0 / 4.0) as i32
         );
+    }
+
+    #[test]
+    fn scale_interp_linear_reads_u16_duration_and_interpolates() {
+        // time(i16)=0, opcode=ScaleInterpLinear, args_size=10:
+        // f32 final_x = 1.0, f32 final_y = 1.0, u16 duration = 10
+        let mut script = [0u8; AnmRawInstr::HEADER_SIZE + 10 + AnmRawInstr::HEADER_SIZE];
+        script[2] = AnmOpcode::AnmOpcodeScaleInterpLinear as u8;
+        script[3] = 10;
+        script[4..8].copy_from_slice(&1.0f32.to_le_bytes());
+        script[8..12].copy_from_slice(&1.0f32.to_le_bytes());
+        script[12..14].copy_from_slice(&10u16.to_le_bytes());
+        let wait_off = AnmRawInstr::HEADER_SIZE + 10;
+        script[wait_off..wait_off + 2].copy_from_slice(&100i16.to_le_bytes());
+        script[wait_off + 2] = AnmOpcode::AnmOpcodeNop as u8;
+
+        let mut mgr = AnmManager::default();
+        let mut vm = AnmVm::new();
+        vm.scale_x = 1.5;
+        vm.scale_y = 1.5;
+        vm.current_instruction = script.as_mut_ptr() as *mut AnmRawInstr;
+        let _ = mgr.run_anm(&mut vm);
+        assert_eq!(vm.scale_interp_duration, 10);
+        for _ in 1..10 {
+            let _ = mgr.run_anm(&mut vm);
+        }
+        assert_eq!(vm.scale_interp_duration, 0);
+        assert!((vm.scale_x - 1.0).abs() < 1e-4, "scale_x={}", vm.scale_x);
+        assert!((vm.scale_y - 1.0).abs() < 1e-4, "scale_y={}", vm.scale_y);
     }
 
     #[repr(align(4))]

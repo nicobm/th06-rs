@@ -1121,6 +1121,7 @@ pub extern "C" fn supervisor_on_update(arg: *mut c_void) -> ChainCallbackResult 
 thread_local! {
     static FPS_LAST_TIME: std::cell::Cell<DWORD> = const { std::cell::Cell::new(0) };
     static FPS_FRAMES: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    static LAST_FPS_TEXT: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
 }
 
 /// `DrawFpsCounter`, adapted from the original fps_disp sample.
@@ -1138,7 +1139,9 @@ pub fn draw_fps_counter() {
         let fps = frames as f32 / elapsed;
         FPS_LAST_TIME.with(|c| c.set(cur_time));
         FPS_FRAMES.with(|c| c.set(0));
-        let text = format!("{fps:.2}fps");
+        LAST_FPS_TEXT.with(|cell| {
+            *cell.borrow_mut() = format!("{fps:.2}fps");
+        });
         let s = supervisor();
         if crate::system::game_manager::game_manager().is_in_gameplay != 0 {
             let frame_time = 60.0 / s.framerate_multiplier;
@@ -1153,10 +1156,15 @@ pub fn draw_fps_counter() {
                 s.effective_total_frame_time += frame_time * 0.5;
             }
         }
-        if s.is_in_ending == FALSE {
-            crate::ui::ascii_manager::ascii_manager()
-                .add_string(&crate::compat::D3DXVECTOR3::new(512.0, 464.0, 0.0), &text);
-        }
+    }
+    if supervisor().is_in_ending == FALSE {
+        LAST_FPS_TEXT.with(|cell| {
+            let text = cell.borrow();
+            if !text.is_empty() {
+                crate::ui::ascii_manager::ascii_manager()
+                    .add_string(&crate::compat::D3DXVECTOR3::new(512.0, 464.0, 0.0), &text);
+            }
+        });
     }
 }
 

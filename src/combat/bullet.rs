@@ -17,7 +17,7 @@ use crate::core::{
     ZunTimer, COLOR_WHITE, COLOR_YELLOW, TH_CHAIN_PRIO_CALC_BULLETMANAGER,
     TH_CHAIN_PRIO_DRAW_BULLETMANAGER, ZUN_2PI, ZUN_HALF_PI, ZUN_PI,
 };
-use crate::game::{AnmAutoRotate, AnmVm};
+use crate::game::{AnmAutoRotate, AnmVm, ANM_SPRITE_BULLET_SPAWN_BIG_BALL};
 
 use super::enemy::EnemyShooter;
 use super::shims::*;
@@ -812,7 +812,8 @@ impl BulletManager {
                 continue;
             }
             let script = bullet_props.sprite as i32 + 0x209; // ANM_SCRIPT_BULLET_LINE_LASER
-            let glow = BULLET_SPAWN_EFFECTS_16_COLORS[color_index(bullet_props.color, 16)] + 0x2e4; // ANM_SPRITE_BULLET_SPAWN_BIG_BALL
+            let glow = BULLET_SPAWN_EFFECTS_16_COLORS[color_index(bullet_props.color, 16)]
+                + ANM_SPRITE_BULLET_SPAWN_BIG_BALL;
             anm_manager(|mgr| {
                 mgr.SetScript(&mut laser.vm, script);
                 let sprite = laser.vm.sprite_id as i32 + bullet_props.color as i32;
@@ -1601,8 +1602,8 @@ extern "C" fn added_callback(_arg: *mut c_void) -> ZunResult {
                 template.graze_size.y = 4.0;
             } else if height <= BULLET_SIZE_SMALL as f32 {
                 let graze = match scripts.bullet {
-                    0x202 | 0x204 => 4.0, // rice, kunai
-                    0x205 => 4.0,         // shard
+                    0x202 | 0x205 => 4.0, // rice, shard
+                    0x204 => 5.0,         // kunai
                     _ => 6.0,
                 };
                 template.graze_size.x = graze;

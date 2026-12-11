@@ -1141,9 +1141,10 @@ impl Gui {
         }
         let sup = supervisor();
         let vm6 = &mut imp.vms[6];
-        if sup.is_minimum_graphics_mode() == FALSE
-            && (!vm6.current_instruction.is_null() || sup.force_redraw_frames != 0)
-        {
+        // Vulkan/wgpu clears the full framebuffer each frame (unlike D3D8
+        // SwapEffect::Copy), so redraw the entire HUD frame, labels, icons,
+        // and counters every frame rather than only during intro/updates.
+        if sup.is_minimum_graphics_mode() == FALSE {
             let mut y_pos = 0.0f32;
             while y_pos < 464.0 {
                 vm6.pos = D3DXVECTOR3::new(0.0, y_pos, 0.49);

@@ -18,7 +18,7 @@ use winit::event::{ElementState, KeyEvent, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, EventLoop};
 use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::platform::wayland::EventLoopBuilderExtWayland;
-use winit::window::{Window, WindowAttributes, WindowLevel};
+use winit::window::{Fullscreen, Window, WindowAttributes, WindowLevel};
 
 use crate::core::button;
 
@@ -167,7 +167,7 @@ fn key_bit(key: KeyCode) -> u16 {
         KeyCode::KeyJ | KeyCode::KeyZ | KeyCode::Space => button::TH_BUTTON_SHOOT,
         KeyCode::KeyK | KeyCode::KeyX => button::TH_BUTTON_BOMB,
         KeyCode::KeyL | KeyCode::ShiftLeft | KeyCode::ShiftRight => button::TH_BUTTON_FOCUS,
-        KeyCode::KeyI | KeyCode::Escape => button::TH_BUTTON_MENU,
+        KeyCode::Escape => button::TH_BUTTON_MENU,
         KeyCode::ArrowUp | KeyCode::KeyW => button::TH_BUTTON_UP,
         KeyCode::ArrowDown | KeyCode::KeyS => button::TH_BUTTON_DOWN,
         KeyCode::ArrowLeft | KeyCode::KeyA => button::TH_BUTTON_LEFT,
@@ -188,7 +188,7 @@ fn parse_key_name(name: &str) -> u16 {
         "shoot" | "j" | "z" => button::TH_BUTTON_SHOOT,
         "bomb" | "k" | "x" => button::TH_BUTTON_BOMB,
         "focus" | "l" | "shift" => button::TH_BUTTON_FOCUS,
-        "menu" | "i" | "esc" => button::TH_BUTTON_MENU,
+        "menu" | "esc" => button::TH_BUTTON_MENU,
         "skip" | "u" | "ctrl" => button::TH_BUTTON_SKIP,
         "enter" => button::TH_BUTTON_ENTER,
         "q" => button::TH_BUTTON_Q,
@@ -262,6 +262,7 @@ fn create_window(
 struct WaylandHandler {
     _window: Arc<Window>,
     input: Arc<InputState>,
+    alt_pressed: bool,
 }
 
 impl ApplicationHandler for WaylandHandler {
@@ -284,15 +285,42 @@ impl ApplicationHandler for WaylandHandler {
                     self.input.pending_resize.store(packed, Ordering::Relaxed);
                 }
             }
+            WindowEvent::ModifiersChanged(mods) => {
+                self.alt_pressed = mods.state().alt_key();
+            }
+            WindowEvent::Focused(false) => {
+                self.alt_pressed = false;
+                self.input.bits.store(0, Ordering::Relaxed);
+            }
             WindowEvent::KeyboardInput {
                 event:
                     KeyEvent {
                         physical_key: PhysicalKey::Code(code),
                         state,
+                        repeat,
                         ..
                     },
                 ..
             } => {
+                if matches!(code, KeyCode::AltLeft | KeyCode::AltRight) {
+                    self.alt_pressed = state == ElementState::Pressed;
+                }
+                if state == ElementState::Pressed
+                    && !repeat
+                    && (code == KeyCode::F11 || (code == KeyCode::Enter && self.alt_pressed))
+                {
+                    let next = if self._window.fullscreen().is_some() {
+                        None
+                    } else {
+                        Some(Fullscreen::Borderless(None))
+                    };
+                    self._window.set_fullscreen(next);
+                    // Swallow Alt+Enter so it never triggers pause or menu confirm.
+                    let bits = &self.input.bits;
+                    let current = bits.load(Ordering::Relaxed);
+                    bits.store(current & !button::TH_BUTTON_ENTER, Ordering::Relaxed);
+                    return;
+                }
                 let bit = key_bit(code);
                 if bit != 0 {
                     let bits = &self.input.bits;
@@ -836,6 +864,7 @@ fn fs_textured(input: VertexOutput) -> @location(0) vec4f {
                         let mut handler = WaylandHandler {
                             _window: window,
                             input,
+                            alt_pressed: false,
                         };
                         let _ = event_loop.run_app(&mut handler);
                     }
@@ -1645,5 +1674,20 @@ pub fn draw_vertices_dump(vertices: &[u8], count: u32) {
     let Some(guard) = backend() else { return };
     if let Some(backend) = guard.as_ref() {
         backend.draw_legacy(0, Some((vertices, count)), true);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pause_uses_enter_and_key_i_is_unbound() {
+        assert_eq!(key_bit(KeyCode::KeyI), 0);
+        assert_eq!(key_bit(KeyCode::Enter), button::TH_BUTTON_ENTER);
+        assert_eq!(key_bit(KeyCode::Escape), button::TH_BUTTON_MENU);
+        assert_eq!(parse_key_name("i"), 0);
+        assert_eq!(parse_key_name("enter"), button::TH_BUTTON_ENTER);
+        assert_eq!(parse_key_name("esc"), button::TH_BUTTON_MENU);
     }
 }

@@ -146,7 +146,10 @@ const _: () = assert!(size_of::<StageMenu>() == 0x778);
 impl StageMenu {
     /// `StageMenu::OnUpdateGameMenu()`.
     pub fn on_update_game_menu(&mut self) -> i32 {
-        if was_pressed(button::TH_BUTTON_MENU) {
+        if self.cur_state != UpdateGameMenuState::PauseOpening as u32
+            && self.state_timer >= 4
+            && (was_pressed(button::TH_BUTTON_ENTER) || was_pressed(button::TH_BUTTON_MENU))
+        {
             self.cur_state = UpdateGameMenuState::PauseSelectedUnpause as u32;
             for vm in &mut self.vms {
                 if vm.is_visible() != FALSE {
