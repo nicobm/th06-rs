@@ -11,15 +11,18 @@
 //! points and fade-out) and polyphonic SFX.
 
 use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Duration;
 
-use oxisound::StreamConfig;
+use oxisound::{OxiSoundError, StreamConfig};
 
 const MAX_SFX_SLOTS: usize = 32;
 const MAX_ACTIVE_SFX_VOICES: usize = 32;
 const MIXER_SAMPLE_RATE: u32 = 44_100;
 const CHUNK_FRAMES: usize = 512;
+const STREAM_BUFFER_SECS: f32 = 0.08;
 
-/// Plays interleaved 16-bit PCM via pure-Rust `oxisound-pulse`.
+/// Plays interleaved 16-bit PCM via pure-Rust `oxisound-pulse` and waits for
+/// playback to finish.
 pub fn play_pcm_i16(samples: &[i16], sample_rate: u32, channels: u16) -> Result<(), String> {
     if samples.is_empty() || sample_rate == 0 || channels == 0 {
         return Ok(());
@@ -27,13 +30,26 @@ pub fn play_pcm_i16(samples: &[i16], sample_rate: u32, channels: u16) -> Result<
     let config = StreamConfig::builder()
         .sample_rate(sample_rate)
         .channels(channels)
+        .buffer_capacity_secs(0.5)
         .build();
     let mut stream =
         oxisound::pulse_output(config).map_err(|e| format!("oxisound-pulse open failed: {e}"))?;
     let floats: Vec<f32> = samples.iter().map(|&s| f32::from(s) / 32768.0).collect();
-    stream
-        .write(&floats)
-        .map_err(|e| format!("oxisound-pulse write failed: {e}"))?;
+    let chunk_samples = CHUNK_FRAMES * usize::from(channels);
+    for chunk in floats.chunks(chunk_samples) {
+        loop {
+            match stream.write(chunk) {
+                Ok(()) => break,
+                Err(OxiSoundError::Overrun(_)) => {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                Err(e) => return Err(format!("oxisound-pulse write failed: {e}")),
+            }
+        }
+    }
+    let total_frames = samples.len() / usize::from(channels);
+    let duration_ms = ((total_frames as u64) * 1000 / u64::from(sample_rate)).max(50) + 100;
+    std::thread::sleep(Duration::from_millis(duration_ms));
     Ok(())
 }
 
@@ -267,6 +283,7 @@ fn start_audio_thread(mixer: Arc<Mutex<MixerState>>) {
         .sample_rate(MIXER_SAMPLE_RATE)
         .channels(2)
         .buffer_size(CHUNK_FRAMES as u32)
+        .buffer_capacity_secs(STREAM_BUFFER_SECS)
         .build();
     let Ok(mut stream) = oxisound::pulse_output(config) else {
         return;
@@ -285,8 +302,18 @@ fn start_audio_thread(mixer: Arc<Mutex<MixerState>>) {
                 } else {
                     buf.fill(0.0);
                 }
-                if stream.write(&buf).is_err() {
-                    break;
+                // `oxisound-pulse`'s `OutputStream::write` is non-blocking and
+                // returns `OxiSoundError::Overrun` when its ring buffer is full.
+                // Pace the producer by sleeping briefly and retrying the same
+                // chunk so no audio frames are ever dropped.
+                loop {
+                    match stream.write(&buf) {
+                        Ok(()) => break,
+                        Err(OxiSoundError::Overrun(_)) => {
+                            std::thread::sleep(Duration::from_millis(4));
+                        }
+                        Err(_) => return,
+                    }
                 }
             }
         });
