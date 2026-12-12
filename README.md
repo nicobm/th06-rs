@@ -61,7 +61,6 @@ It preserves:
 
 ```text
 th06-rs/
-├── build.rs               # Pure-Rust Linux runtime dependency detector & distro hints
 ├── Cargo.toml             # Crate manifest
 ├── Cargo.lock             # Pinned pure-Rust dependency lockfile
 ├── LICENSE.md             # MIT License + GensokyoClub/th06 attribution
@@ -114,7 +113,7 @@ Both Kanji (`紅魔郷IN.DAT`) and clean ASCII (`IN.DAT`) names are accepted aut
 
 ## 5. System Dependencies
 
-Cargo manages all Rust crates automatically, and **`th06-rs` requires zero C/C++ `-devel` packages (`alsa-lib-devel`, `libasound2-dev`, `pkg-config`, SDL, X11 headers)** to compile. Audio runs over pure-Rust `oxisound-pulse` (zero C audio libraries), while Wayland (`libwayland-client.so.0`), keyboard (`libxkbcommon.so.0`), and Vulkan/OpenGL drivers (`libvulkan.so.1` / `libEGL.so.1`) are loaded dynamically at runtime via `dlopen`. During `cargo build`, `build.rs` checks for these runtime libraries and prints a distro-specific install command if any are missing.
+Cargo manages all Rust crates automatically, and **`th06-rs` requires zero C/C++ `-devel` packages (`alsa-lib-devel`, `libasound2-dev`, `pkg-config`, SDL, X11 headers)** to compile. Audio runs over pure-Rust `oxisound-pulse` (zero C audio libraries), while Wayland (`libwayland-client.so.0`), keyboard (`libxkbcommon.so.0`), and Vulkan/OpenGL drivers (`libvulkan.so.1` / `libEGL.so.1`) are loaded dynamically at runtime via `dlopen`.
 
 | Distribution | Build-time Packages | Runtime & Optional Japanese Fonts |
 | :--- | :--- | :--- |
