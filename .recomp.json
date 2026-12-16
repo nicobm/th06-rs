@@ -1,0 +1,23 @@
+{
+  "$schema": "https://recomp.fyi/schema/v1.json",
+  "game": "Touhou Koumakyou ~ the Embodiment of Scarlet Devil",
+  "wikidata": "Q1075123",
+  "system": "PC (Windows)",
+  "type": "port",
+  "project": "th06-rs",
+  "status": "in-progress",
+  "targets": ["Linux"],
+  "approach": "Faithful Rust translation of GensokyoClub/th06's 100% byte-matching C++ decompilation. Native 64-bit Linux, Wayland + Vulkan (OpenGL/Zink fallback), pure-Rust oxisound-pulse audio, no SDL/X11/C.",
+  "original": {
+    "region": "Japan",
+    "revision": "1.02h"
+  },
+  "maintainers": [
+    { "name": "nicobm", "link": "https://github.com/nicobm" }
+  ],
+  "links": [
+    { "label": "GitHub", "url": "https://github.com/nicobm/th06-rs" }
+  ],
+  "tags": ["rust", "touhou", "linux", "wayland", "vulkan", "source-port"],
+  "notes": "100% Rust translation of the Touhou 06 v1.02h decompilation (original Japanese edition). Runs natively on Linux x86_64 with Wayland, Vulkan (GL/Zink fallback), and a pure-Rust audio mixer. Users must supply their own game files; the repo includes no assets. 200+ unit tests and 6 byte-exact tests."
+}
