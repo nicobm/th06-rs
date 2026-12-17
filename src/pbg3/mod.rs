@@ -5,8 +5,9 @@
 //! have: the vtable slots are omitted, but every field keeps its order and
 //! every virtual call is expressed with a trait method of the same name.
 //!
-//! Win32 file APIs are backed by `std::fs`/`std::io`; the game is
-//! single-threaded, so a `File` boxed behind the returned `HANDLE` is enough.
+//! Win32 file APIs are backed by `std::fs`/`std::io`, and every buffer the
+//! C++ passes around as `(void *, DWORD)` is a Rust slice or `Vec<u8>`, so
+//! the module is free of `unsafe`.
 
 #![allow(non_snake_case)]
 
@@ -80,44 +81,4 @@ pub(crate) unsafe fn zun_free(ptr: *mut u8) {
         base,
         std::alloc::Layout::from_size_align_unchecked(size, align),
     );
-}
-
-/// `strcpy` into a fixed `char[256]` field, capped so a hostile input cannot
-/// overflow the destination (the original strcpy is unbounded).
-pub(crate) unsafe fn strcpy_fixed(
-    dst: *mut std::ffi::c_char,
-    src: *const std::ffi::c_char,
-    max: usize,
-) {
-    if dst.is_null() || src.is_null() {
-        return;
-    }
-    let mut idx = 0;
-    while idx < max {
-        let ch = *src.add(idx);
-        *dst.add(idx) = ch;
-        if ch == 0 {
-            break;
-        }
-        idx += 1;
-    }
-}
-
-/// `strcmp` on NUL-terminated C strings. Returns 0 when equal.
-pub(crate) unsafe fn strcmp(a: *const std::ffi::c_char, b: *const std::ffi::c_char) -> i32 {
-    if a.is_null() || b.is_null() {
-        return if a == b { 0 } else { 1 };
-    }
-    let mut idx = 0;
-    loop {
-        let ca = *a.add(idx);
-        let cb = *b.add(idx);
-        if ca != cb {
-            return ca as i32 - cb as i32;
-        }
-        if ca == 0 {
-            return 0;
-        }
-        idx += 1;
-    }
 }

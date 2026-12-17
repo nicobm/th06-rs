@@ -10,7 +10,7 @@ use std::ffi::{CStr, CString};
 use std::path::{Path, PathBuf};
 
 use crate::compat::FALSE;
-use crate::pbg3::{zun_free, Pbg3Archive};
+use crate::pbg3::Pbg3Archive;
 
 pub const ARCHIVES: &[&str] = &["IN.DAT", "MD.DAT", "ST.DAT", "CM.DAT", "ED.DAT", "TL.DAT"];
 pub const ARCHIVE_SLOTS: &[&str] = &["IN", "MD", "ST", "CM", "ED", "TL"];
@@ -121,11 +121,8 @@ impl AssetIndex {
             let Some(path) = find_dat_in_dir(root, slot) else {
                 continue;
             };
-            let Ok(c_path) = CString::new(path.to_string_lossy().as_bytes()) else {
-                continue;
-            };
             let mut archive = Pbg3Archive::new();
-            if archive.Load(c_path.as_ptr()) != FALSE {
+            if archive.Load(&path.to_string_lossy()) != FALSE {
                 self.archives.push((format!("{slot}.DAT"), archive));
             }
         }
@@ -179,9 +176,8 @@ impl AssetIndex {
         }
 
         let key = Self::archive_key(path);
-        let c_key = CString::new(key).ok()?;
         for (_, archive) in &mut self.archives {
-            let idx = archive.FindEntry(c_key.as_ptr());
+            let idx = archive.FindEntry(&key);
             if idx < 0 {
                 continue;
             }
@@ -189,16 +185,9 @@ impl AssetIndex {
             if size == 0 {
                 continue;
             }
-            let ptr = archive.ReadDecompressEntry(idx as u32, c_key.as_ptr());
-            if ptr.is_null() {
-                continue;
+            if let Some(bytes) = archive.ReadDecompressEntry(idx as u32, &key) {
+                return Some(bytes);
             }
-            // SAFETY: `ReadDecompressEntry` allocated `size` bytes and filled
-            // them with the decompressed entry.
-            let bytes = unsafe { std::slice::from_raw_parts(ptr, size) }.to_vec();
-            // SAFETY: the buffer came from `zun_malloc` in the port.
-            unsafe { zun_free(ptr) };
-            return Some(bytes);
         }
         None
     }
@@ -209,15 +198,9 @@ impl AssetIndex {
         let mut names = Vec::new();
         for (_, archive) in &self.archives {
             for idx in 0..archive.GetNumFiles() {
-                let ptr = archive.GetFileID(idx);
-                if ptr.is_null() {
-                    continue;
+                if let Some(name) = archive.GetFileID(idx) {
+                    names.push(name.to_string_lossy().into_owned());
                 }
-                // SAFETY: PBG3 entry names are NUL-terminated C strings.
-                let name = unsafe { CStr::from_ptr(ptr) }
-                    .to_string_lossy()
-                    .into_owned();
-                names.push(name);
             }
         }
         names.sort_unstable();

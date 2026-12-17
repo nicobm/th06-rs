@@ -6,7 +6,6 @@
 #![allow(non_snake_case)]
 
 use crate::compat::{BOOL, DWORD, FALSE, TRUE};
-use std::ffi::c_char;
 
 /// Fields of the C++ `IPbg3Writer` base class.
 #[repr(C)]
@@ -80,7 +79,8 @@ pub trait IPbg3WriterOps {
     fn WriteByte(&mut self, value: i32) -> i32;
     fn SeekToOffset(&mut self, fileOffset: DWORD) -> BOOL;
     fn SeekToNextByte(&mut self) -> BOOL;
-    fn Write(&mut self, data: *mut std::ffi::c_void, length: DWORD) -> BOOL;
+    /// `Write(void *data, DWORD length)`; `length` is `data.len()`.
+    fn Write(&mut self, data: &[u8]) -> BOOL;
 
     // Concrete base methods.
     fn Reset(&mut self) {
@@ -130,19 +130,10 @@ pub trait IPbg3WriterOps {
         TRUE
     }
 
-    fn WriteString(&mut self, value: *const c_char) -> BOOL {
-        if value.is_null() {
-            return FALSE;
-        }
-        let mut idx = 0usize;
-        // SAFETY: the caller supplies a NUL-terminated C string.
-        loop {
-            let ch = unsafe { *value.add(idx) };
-            if ch == 0 {
-                break;
-            }
-            self.WriteChar(ch as u8);
-            idx += 1;
+    /// Writes `value` up to its first NUL, then the terminating NUL.
+    fn WriteString(&mut self, value: &[u8]) -> BOOL {
+        for &ch in value.iter().take_while(|&&ch| ch != 0) {
+            self.WriteChar(ch);
         }
         self.WriteChar(0);
         TRUE
@@ -197,7 +188,7 @@ mod tests {
         fn SeekToNextByte(&mut self) -> BOOL {
             TRUE
         }
-        fn Write(&mut self, _data: *mut std::ffi::c_void, _length: DWORD) -> BOOL {
+        fn Write(&mut self, _data: &[u8]) -> BOOL {
             TRUE
         }
     }

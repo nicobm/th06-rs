@@ -2,15 +2,11 @@
 
 #![allow(non_snake_case)]
 
-use crate::compat::{
-    c_void, BOOL, DWORD, FALSE, FILE_BEGIN, INVALID_HANDLE_VALUE, LPFILETIME, TRUE,
-};
-use crate::pbg3::file_abstraction::{FileAbstraction, GetFileSize, GetFileTime};
+use crate::compat::{BOOL, DWORD, FALSE, FILETIME, FILE_BEGIN, TRUE};
+use crate::pbg3::file_abstraction::FileAbstraction;
 use crate::pbg3::ipbg3_reader::IPbg3ReaderOps;
 use crate::pbg3::{IPbg3Reader, PBG_EOF};
-use std::ffi::c_char;
 
-#[repr(C)]
 pub struct Pbg3Reader {
     /// C++ base class `IPbg3Reader`.
     pub reader: IPbg3Reader,
@@ -33,14 +29,13 @@ impl Pbg3Reader {
         }
     }
 
-    pub fn OpenArchive(&mut self, path: *const c_char) -> BOOL {
+    pub fn OpenArchive(&mut self, path: &str) -> BOOL {
         self.Close();
         self.Reset();
-        let mut mode = [b'r' as c_char, 0];
-        if self.fileAbstraction.Open(path, mode.as_mut_ptr()) == FALSE {
+        if self.fileAbstraction.Open(path, "r") == FALSE {
             return FALSE;
         }
-        self.reader.fileSize = GetFileSize(self.fileAbstraction.handle);
+        self.reader.fileSize = self.fileAbstraction.GetSize();
         TRUE
     }
 
@@ -50,7 +45,7 @@ impl Pbg3Reader {
     }
 
     pub fn ReadBit(&mut self) -> BOOL {
-        if self.fileAbstraction.handle.is_null() {
+        if !self.fileAbstraction.is_open() {
             return FALSE;
         }
         if self.reader.bitMask == 0x80 {
@@ -80,7 +75,7 @@ impl Pbg3Reader {
         }
         let mut remainingBits = 1u32 << (numBits - 1);
         let mut result = 0u32;
-        if self.fileAbstraction.handle.is_null() {
+        if !self.fileAbstraction.is_open() {
             return 0;
         }
         while remainingBits != 0 {
@@ -129,7 +124,7 @@ impl Pbg3Reader {
     }
 
     pub fn SeekToNextByte(&mut self) -> BOOL {
-        if self.fileAbstraction.handle.is_null() {
+        if !self.fileAbstraction.is_open() {
             return FALSE;
         }
         while self.reader.bitMask != 0x80 {
@@ -138,18 +133,17 @@ impl Pbg3Reader {
         TRUE
     }
 
-    pub fn Read(&mut self, data: *mut c_void, bytesToRead: DWORD) -> BOOL {
+    pub fn Read(&mut self, data: &mut [u8]) -> BOOL {
         let mut numBytesRead: DWORD = 0;
         self.SeekToNextByte();
-        self.fileAbstraction
-            .Read(data, bytesToRead, &mut numBytesRead)
+        self.fileAbstraction.Read(data, &mut numBytesRead)
     }
 
-    pub fn GetLastWriteTime(&self, lastWriteTime: LPFILETIME) -> BOOL {
-        if self.fileAbstraction.handle == INVALID_HANDLE_VALUE {
+    pub fn GetLastWriteTime(&self, lastWriteTime: &mut FILETIME) -> BOOL {
+        if !self.fileAbstraction.is_open() {
             return FALSE;
         }
-        GetFileTime(self.fileAbstraction.handle, lastWriteTime)
+        self.fileAbstraction.GetLastWriteTime(lastWriteTime)
     }
 }
 
@@ -175,10 +169,10 @@ impl IPbg3ReaderOps for Pbg3Reader {
     fn SeekToNextByte(&mut self) -> BOOL {
         Pbg3Reader::SeekToNextByte(self)
     }
-    fn Read(&mut self, data: *mut c_void, bytesToRead: DWORD) -> BOOL {
-        Pbg3Reader::Read(self, data, bytesToRead)
+    fn Read(&mut self, data: &mut [u8]) -> BOOL {
+        Pbg3Reader::Read(self, data)
     }
-    fn GetLastWriteTime(&mut self, lastWriteTime: LPFILETIME) -> BOOL {
+    fn GetLastWriteTime(&mut self, lastWriteTime: &mut FILETIME) -> BOOL {
         // The C++ method is non-const but does not mutate anything.
         Pbg3Reader::GetLastWriteTime(self, lastWriteTime)
     }

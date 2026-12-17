@@ -2,28 +2,29 @@
 //!
 //! Archive header parsing, entry lookup and the LZSS decompressor. The
 //! decompressor keeps the original `DEC_*` macro logic, expressed as small
-//! helpers so the bit-level control flow stays visible.
+//! helpers over a byte cursor so the bit-level control flow stays visible.
+//! Buffers are `Vec<u8>` instead of `malloc`ed pointers, so a corrupt archive
+//! can only produce `None`, never an out-of-bounds access.
 
 #![allow(non_snake_case)]
 
-use crate::compat::{c_void, BOOL, DWORD, FALSE, HANDLE, PBG3_MAGIC, TRUE};
+use crate::compat::{BOOL, FALSE, PBG3_MAGIC, TRUE};
 use crate::pbg3::ipbg3_reader::IPbg3ReaderOps;
-use crate::pbg3::memory_pbg3_reader::MemoryPbg3Reader;
 use crate::pbg3::pbg3_reader::Pbg3Reader;
-use crate::pbg3::{strcmp, zun_free, zun_malloc, Pbg3Entry};
-use std::ffi::c_char;
+use crate::pbg3::Pbg3Entry;
+use std::ffi::CStr;
+
 const LZSS_DICTSIZE: usize = 0x2000;
 const LZSS_DICTSIZE_MASK: u32 = 0x1fff;
 const LZSS_MIN_MATCH: i32 = 3;
 
-#[repr(C)]
 pub struct Pbg3Archive {
     /// `IPbg3Reader *reader`; a boxed trait object stands in for the vtable.
     reader: Option<Box<dyn IPbg3ReaderOps>>,
-    resData: *mut c_void,
     numOfEntries: u32,
     fileTableOffset: u32,
-    entries: *mut Pbg3Entry,
+    /// `Pbg3Entry *entries`; empty is the C++ `NULL`.
+    entries: Vec<Pbg3Entry>,
 }
 
 impl Default for Pbg3Archive {
@@ -32,15 +33,93 @@ impl Default for Pbg3Archive {
     }
 }
 
+/// The compressed input of `ReadDecompressEntry` plus the `DEC_*` state.
+struct BitCursor<'a> {
+    data: &'a [u8],
+    pos: usize,
+    inBitMask: u8,
+    currByte: u32,
+    checksum: u32,
+}
+
+impl BitCursor<'_> {
+    /// DEC_HANDLE_FETCH_NEW_BYTE. The C++ dereferences the cursor before
+    /// its bounds check; reading past the end yields 0 here, which is what
+    /// the original stores after the check fails.
+    fn fetch_new_byte(&mut self) {
+        if self.inBitMask != 0x80 {
+            return;
+        }
+        let byte = match self.data.get(self.pos) {
+            Some(&byte) => {
+                self.pos += 1;
+                u32::from(byte)
+            }
+            None => 0,
+        };
+        self.checksum = self.checksum.wrapping_add(byte);
+        self.currByte = byte;
+    }
+
+    /// DEC_NEXT_BIT
+    fn next_bit(&mut self) {
+        Pbg3Archive::next_bit(&mut self.inBitMask);
+    }
+
+    /// DEC_READ_FLAG_BIT
+    fn read_flag_bit(&mut self) -> u32 {
+        self.fetch_new_byte();
+        let opcode = self.currByte & u32::from(self.inBitMask);
+        self.next_bit();
+        opcode
+    }
+
+    /// DEC_READ_BITS(bitsCount)
+    fn read_bits(&mut self, bitsCount: u32) -> u32 {
+        let mut outBitMask = 1u32 << (bitsCount - 1);
+        let mut inBits = 0u32;
+        while outBitMask != 0 {
+            self.fetch_new_byte();
+            if self.currByte & u32::from(self.inBitMask) != 0 {
+                inBits |= outBitMask;
+            }
+            outBitMask >>= 1;
+            self.next_bit();
+        }
+        inBits
+    }
+}
+
+/// The decompressed output of `ReadDecompressEntry` plus the dictionary.
+struct DictWriter {
+    out: Vec<u8>,
+    pos: usize,
+    dict: [u8; LZSS_DICTSIZE],
+    dictHead: u32,
+}
+
+impl DictWriter {
+    /// DEC_WRITE_BYTE(data). Fails when the output is already full.
+    fn write_byte(&mut self, data: u8) -> bool {
+        let Some(slot) = self.out.get_mut(self.pos) else {
+            return false;
+        };
+        *slot = data;
+        self.pos += 1;
+        self.dict[self.dictHead as usize] = data;
+        self.dictHead = self.dictHead.wrapping_add(1) & LZSS_DICTSIZE_MASK;
+        true
+    }
+}
+
 impl Pbg3Archive {
     #[must_use]
     pub fn new() -> Self {
         Self {
             reader: None,
-            resData: std::ptr::null_mut(),
             numOfEntries: 0,
             fileTableOffset: 0,
-            entries: std::ptr::null_mut(),
+            entries: Vec::new(),
         }
     }
 
@@ -48,18 +127,11 @@ impl Pbg3Archive {
         self.fileTableOffset = 0;
         self.numOfEntries = 0;
         self.reader = None;
-        if !self.entries.is_null() {
-            // SAFETY: `entries` was allocated by `zun_malloc` in `ParseHeader`.
-            unsafe { zun_free(self.entries as *mut u8) };
-            self.entries = std::ptr::null_mut();
-        }
-        // SAFETY: `resData` was allocated by `zun_malloc` in `LoadR`.
-        unsafe { zun_free(self.resData as *mut u8) };
-        self.resData = std::ptr::null_mut();
+        self.entries = Vec::new();
         TRUE
     }
 
-    pub fn Load(&mut self, path: *const c_char) -> BOOL {
+    pub fn Load(&mut self, path: &str) -> BOOL {
         if self.Release() == FALSE {
             return FALSE;
         }
@@ -71,144 +143,65 @@ impl Pbg3Archive {
         self.ParseHeader()
     }
 
-    // Win32 resource APIs have no `std` counterpart and the C++ path is dead
-    // KOG code. These stubs keep the original control flow: `FindResource`
-    // always fails, so `LoadR` returns FALSE.
-    fn FindResource(_module: HANDLE, _name: *const c_char) -> *mut c_void {
-        std::ptr::null_mut()
-    }
-    fn LoadResource(_module: HANDLE, _res: *mut c_void) -> *mut c_void {
-        std::ptr::null_mut()
-    }
-    fn LockResource(_mem: *mut c_void) -> *mut c_void {
-        std::ptr::null_mut()
-    }
-    fn FreeResource(_mem: *mut c_void) {}
-    fn SizeofResource(_module: HANDLE, _res: *mut c_void) -> DWORD {
-        0
-    }
-
-    pub fn LoadR(&mut self, module: HANDLE, name: *const c_char) -> BOOL {
+    /// `LoadR(HMODULE, const char *)`: loads an archive embedded as a Win32
+    /// resource. Linux executables have no resources, so `FindResource`
+    /// always fails and this returns FALSE right after `Release`, exactly
+    /// like the original on a missing resource. (Dead KOG code in TH06.)
+    pub fn LoadR(&mut self, _name: &str) -> BOOL {
         if self.Release() == FALSE {
             return FALSE;
         }
-        let res = Self::FindResource(module, name);
-        if res.is_null() {
-            return FALSE;
-        }
-        let mem = Self::LoadResource(module, res);
-        if mem.is_null() {
-            return FALSE;
-        }
-        let data = Self::LockResource(mem);
-        if data.is_null() {
-            Self::FreeResource(data);
-            return FALSE;
-        }
-        let size = Self::SizeofResource(module, res);
-        self.resData = zun_malloc(size as usize) as *mut c_void;
-        if self.resData.is_null() {
-            Self::FreeResource(mem);
-            return FALSE;
-        }
-        // SAFETY: `data` is a locked resource of `size` bytes and `resData`
-        // was just allocated with at least that many bytes.
-        unsafe { std::ptr::copy_nonoverlapping(data, self.resData, size as usize) };
-        Self::FreeResource(mem);
-
-        let mut memReader = Box::new(MemoryPbg3Reader::new());
-        if memReader.Attach(self.resData, size, std::ptr::null()) == FALSE {
-            return FALSE;
-        }
-        self.reader = Some(memReader);
-        self.ParseHeader()
+        FALSE
     }
 
     pub fn ParseHeader(&mut self) -> BOOL {
-        let magic = match self.reader.as_mut() {
-            Some(reader) => reader.ReadInt(),
-            None => return FALSE,
+        let Some(reader) = self.reader.as_mut() else {
+            return FALSE;
         };
-        if magic != PBG3_MAGIC {
+        if reader.ReadInt() != PBG3_MAGIC {
             self.reader = None;
             return FALSE;
         }
-        self.numOfEntries = match self.reader.as_mut() {
-            Some(reader) => reader.ReadVarInt(),
-            None => return FALSE,
-        };
-        self.fileTableOffset = match self.reader.as_mut() {
-            Some(reader) => reader.ReadVarInt(),
-            None => return FALSE,
-        };
-        let seek_ok = match self.reader.as_mut() {
-            Some(reader) => reader.SeekToOffset(self.fileTableOffset),
-            None => return FALSE,
-        };
-        if seek_ok == FALSE {
+        self.numOfEntries = reader.ReadVarInt();
+        self.fileTableOffset = reader.ReadVarInt();
+        if reader.SeekToOffset(self.fileTableOffset) == FALSE {
             self.reader = None;
             return FALSE;
         }
 
-        // `new Pbg3Entry[0]` is non-NULL in C++; allocate at least one so the
-        // NULL check keeps the same meaning.
-        let count = std::cmp::max(self.numOfEntries as usize, 1);
-        let bytes = match count.checked_mul(std::mem::size_of::<Pbg3Entry>()) {
-            Some(bytes) => bytes,
-            None => {
-                self.reader = None;
-                return FALSE;
-            }
-        };
-        self.entries = zun_malloc(bytes) as *mut Pbg3Entry;
-        if self.entries.is_null() {
+        // A corrupt entry count must not turn into a huge allocation: every
+        // entry needs at least one byte of the file.
+        if self.numOfEntries > reader.GetSize() {
             self.reader = None;
             return FALSE;
         }
 
-        for idx in 0..self.numOfEntries as usize {
-            // SAFETY: `entries` has room for `count` (>= numOfEntries) entries.
-            let entry = unsafe { &mut *self.entries.add(idx) };
-            *entry = Pbg3Entry::default();
-            let reader = match self.reader.as_mut() {
-                Some(reader) => reader,
-                None => {
-                    unsafe { zun_free(self.entries as *mut u8) };
-                    self.entries = std::ptr::null_mut();
-                    return FALSE;
-                }
-            };
+        let mut entries = Vec::with_capacity(self.numOfEntries as usize);
+        for _ in 0..self.numOfEntries {
+            let mut entry = Pbg3Entry::default();
             entry.lastWriteTime.dwHighDateTime = reader.ReadVarInt();
             entry.lastWriteTime.dwLowDateTime = reader.ReadVarInt();
             entry.checksum = reader.ReadVarInt();
             entry.dataOffset = reader.ReadVarInt();
             entry.uncompressedSize = reader.ReadVarInt();
-            if reader.ReadString(entry.filename.as_mut_ptr(), entry.filename.len() as u32) == FALSE
-            {
+            if reader.ReadString(&mut entry.filename) == FALSE {
                 self.reader = None;
-                unsafe { zun_free(self.entries as *mut u8) };
-                self.entries = std::ptr::null_mut();
                 return FALSE;
             }
+            entries.push(entry);
         }
+        self.entries = entries;
         TRUE
     }
 
-    pub fn FindEntry(&self, path: *const c_char) -> i32 {
-        for entryIdx in 0..self.numOfEntries {
-            // SAFETY: `entries` holds `numOfEntries` entries; both strings are
-            // NUL-terminated C strings.
-            let equal = unsafe {
-                strcmp(
-                    path,
-                    (*self.entries.add(entryIdx as usize)).filename.as_ptr(),
-                )
-            };
-            if equal == 0 {
-                return entryIdx as i32;
-            }
-        }
-        -1
+    /// `FindEntry(const char *path)`: exact (`strcmp`) name match.
+    pub fn FindEntry(&self, path: &str) -> i32 {
+        let path = crate::pbg3::file_abstraction::until_nul(path.as_bytes());
+        self.entries
+            .iter()
+            .take(self.numOfEntries as usize)
+            .position(|entry| entry.filename_bytes() == path)
+            .map_or(-1, |idx| idx as i32)
     }
 
     #[must_use]
@@ -216,98 +209,67 @@ impl Pbg3Archive {
         self.numOfEntries
     }
 
-    pub fn GetFileID(&self, entryIdx: u32) -> *const c_char {
+    fn entry(&self, entryIdx: u32) -> Option<&Pbg3Entry> {
         if entryIdx >= self.numOfEntries {
-            return std::ptr::null();
+            return None;
         }
-        // SAFETY: `entryIdx` is in range, so the entry is initialized.
-        unsafe { (*self.entries.add(entryIdx as usize)).filename.as_ptr() }
+        self.entries.get(entryIdx as usize)
     }
 
+    /// `GetFileID(u32)`: the entry's filename, or `None` (C++ NULL).
+    #[must_use]
+    pub fn GetFileID(&self, entryIdx: u32) -> Option<&CStr> {
+        self.entry(entryIdx)
+            .and_then(|entry| CStr::from_bytes_until_nul(&entry.filename).ok())
+    }
+
+    #[must_use]
     pub fn GetEntrySize(&self, entryIdx: u32) -> u32 {
-        if entryIdx >= self.numOfEntries {
-            return 0;
-        }
-        // SAFETY: `entryIdx` is in range, so the entry is initialized.
-        unsafe { (*self.entries.add(entryIdx as usize)).uncompressedSize }
+        self.entry(entryIdx).map_or(0, |entry| entry.uncompressedSize)
     }
 
     /// Overload of `GetEntrySize(const char *)`; Rust cannot overload names.
-    pub fn GetEntrySizeByName(&self, path: *const c_char) -> u32 {
+    #[must_use]
+    pub fn GetEntrySizeByName(&self, path: &str) -> u32 {
         self.GetEntrySize(self.FindEntry(path) as u32)
     }
 
-    pub fn ReadEntryRaw(
-        &mut self,
-        outSize: *mut u32,
-        outChecksum: *mut u32,
-        entryIdx: i32,
-    ) -> *mut u8 {
-        let reader = match self.reader.as_mut() {
-            Some(reader) => reader,
-            None => return std::ptr::null_mut(),
-        };
+    /// `ReadEntryRaw(u32 *outSize, u32 *outChecksum, i32 entryIdx)`.
+    /// Returns the raw (still compressed) bytes and the stored checksum;
+    /// `outSize` is the returned vector's length.
+    pub fn ReadEntryRaw(&mut self, entryIdx: i32) -> Option<(Vec<u8>, u32)> {
         // The signed/unsigned comparison in C++ turns a negative index into a
         // huge unsigned value; both paths return NULL.
         if entryIdx < 0 || entryIdx as u32 >= self.numOfEntries {
-            return std::ptr::null_mut();
-        }
-        if outSize.is_null() || outChecksum.is_null() {
-            return std::ptr::null_mut();
-        }
-        let entry = unsafe { &*self.entries.add(entryIdx as usize) };
-        if reader.SeekToOffset(entry.dataOffset) == FALSE {
-            return std::ptr::null_mut();
-        }
-        let size: u32;
-        if entryIdx as u32 == self.numOfEntries - 1 {
-            size = self.fileTableOffset.wrapping_sub(entry.dataOffset);
-        } else {
-            let next = unsafe { &*self.entries.add(entryIdx as usize + 1) };
-            size = next.dataOffset.wrapping_sub(entry.dataOffset);
-        }
-        let data = zun_malloc(size as usize);
-        if data.is_null() {
-            return std::ptr::null_mut();
-        }
-        // SAFETY: `data` holds `size` bytes and `reader.Read` fills them.
-        if reader.Read(data as *mut c_void, size) == FALSE {
-            unsafe { zun_free(data) };
-            return std::ptr::null_mut();
-        }
-        // SAFETY: the caller supplied valid output pointers.
-        unsafe {
-            *outChecksum = entry.checksum;
-            *outSize = size;
-        }
-        data
-    }
-
-    // DEC_HANDLE_FETCH_NEW_BYTE: returns Some(byte) when a new byte is
-    // fetched, otherwise None (the caller keeps `currByte`).
-    unsafe fn fetch_new_byte(
-        inBitMask: u8,
-        inCursor: &mut *mut u8,
-        rawData: *mut u8,
-        inSize: i32,
-        checksum: &mut u32,
-    ) -> Option<u32> {
-        if inBitMask != 0x80 {
             return None;
         }
-        // The C++ dereferences `inCursor` before the bounds check; reading
-        // out of bounds is UB, so check first (the result is identical: 0).
-        let byte = if (*inCursor).offset_from(rawData) >= inSize as isize {
-            0
+        let entryIdx = entryIdx as usize;
+        let entry = *self.entries.get(entryIdx)?;
+        let size = if entryIdx as u32 == self.numOfEntries - 1 {
+            self.fileTableOffset.wrapping_sub(entry.dataOffset)
         } else {
-            let byte = **inCursor as u32;
-            *inCursor = (*inCursor).add(1);
-            byte
+            self.entries
+                .get(entryIdx + 1)?
+                .dataOffset
+                .wrapping_sub(entry.dataOffset)
         };
-        *checksum = checksum.wrapping_add(byte);
-        Some(byte)
+
+        let reader = self.reader.as_mut()?;
+        if reader.SeekToOffset(entry.dataOffset) == FALSE {
+            return None;
+        }
+        // A corrupt offset table cannot request more than the file holds.
+        if size > reader.GetSize() {
+            return None;
+        }
+        let mut data = vec![0u8; size as usize];
+        if reader.Read(&mut data) == FALSE {
+            return None;
+        }
+        Some((data, entry.checksum))
     }
 
+    /// DEC_NEXT_BIT
     fn next_bit(inBitMask: &mut u8) {
         *inBitMask >>= 1;
         if *inBitMask == 0 {
@@ -315,212 +277,64 @@ impl Pbg3Archive {
         }
     }
 
-    // DEC_READ_BITS(bitsCount)
-    unsafe fn read_bits(
-        bitsCount: u32,
-        inBitMask: &mut u8,
-        inCursor: &mut *mut u8,
-        rawData: *mut u8,
-        inSize: i32,
-        checksum: &mut u32,
-        currByte: &mut u32,
-    ) -> u32 {
-        let mut outBitMask = 1u32 << (bitsCount - 1);
-        let mut inBits = 0u32;
-        while outBitMask != 0 {
-            if let Some(byte) =
-                Self::fetch_new_byte(*inBitMask, inCursor, rawData, inSize, checksum)
-            {
-                *currByte = byte;
-            }
-            if *currByte & *inBitMask as u32 != 0 {
-                inBits |= outBitMask;
-            }
-            outBitMask >>= 1;
-            Self::next_bit(inBitMask);
-        }
-        inBits
-    }
-
-    // DEC_WRITE_BYTE(data)
-    unsafe fn write_decoded_byte(
-        outCursor: &mut *mut u8,
-        outEnd: *mut u8,
-        dict: &mut [u8; LZSS_DICTSIZE],
-        dictHead: &mut u32,
-        data: u8,
-    ) -> BOOL {
-        if *outCursor >= outEnd {
-            return FALSE;
-        }
-        **outCursor = data;
-        *outCursor = (*outCursor).add(1);
-        dict[*dictHead as usize] = data;
-        *dictHead = (*dictHead).wrapping_add(1) & LZSS_DICTSIZE_MASK;
-        TRUE
-    }
-
-    pub fn ReadDecompressEntry(&mut self, entryIdx: u32, filename: *const c_char) -> *mut u8 {
-        let _ = filename; // the original does not use it either
+    /// `ReadDecompressEntry(u32 entryIdx, const char *filename)`. The output
+    /// always has `GetEntrySize(entryIdx)` bytes, like the C++ allocation.
+    pub fn ReadDecompressEntry(&mut self, entryIdx: u32, _filename: &str) -> Option<Vec<u8>> {
+        // `filename` is unused by the original as well.
         if entryIdx >= self.numOfEntries {
-            return std::ptr::null_mut();
+            return None;
         }
-        if self.reader.is_none() {
-            return std::ptr::null_mut();
-        }
+        self.reader.as_ref()?;
         let size = self.GetEntrySize(entryIdx);
-        let out_capacity = size as usize;
-        let out = zun_malloc(out_capacity);
-        if out.is_null() {
-            return std::ptr::null_mut();
-        }
-        let mut outCursor = out;
-        let outEnd = unsafe { out.add(out_capacity) };
+        let (rawData, _expectedCsum) = self.ReadEntryRaw(entryIdx as i32)?;
 
-        let mut expectedCsum: u32 = 0;
-        let mut compressedSize = size;
-        let rawData = self.ReadEntryRaw(&mut compressedSize, &mut expectedCsum, entryIdx as i32);
-        if rawData.is_null() {
-            unsafe { zun_free(out) };
-            return std::ptr::null_mut();
-        }
-        let _ = expectedCsum;
-
-        let mut inCursor = rawData;
-        let mut inBitMask: u8 = 0x80;
-        let mut checksum: u32 = 0;
-        let inSize: i32 = compressedSize as i32;
-        let mut dictHead: u32 = 1;
-        let mut dict = [0u8; LZSS_DICTSIZE];
-
-        let mut currByte: u32 = 0;
-        let mut opcode: u32;
-        let mut inBits: u32;
+        let mut input = BitCursor {
+            data: &rawData,
+            pos: 0,
+            inBitMask: 0x80,
+            currByte: 0,
+            checksum: 0,
+        };
+        let mut output = DictWriter {
+            out: vec![0u8; size as usize],
+            pos: 0,
+            dict: [0u8; LZSS_DICTSIZE],
+            dictHead: 1,
+        };
 
         loop {
-            // DEC_READ_FLAG_BIT()
-            // SAFETY: `inCursor` points into the raw compressed buffer.
-            unsafe {
-                if let Some(byte) =
-                    Self::fetch_new_byte(inBitMask, &mut inCursor, rawData, inSize, &mut checksum)
-                {
-                    currByte = byte;
-                }
-            }
-            opcode = currByte & inBitMask as u32;
-            Self::next_bit(&mut inBitMask);
-
-            if opcode != 0 {
+            if input.read_flag_bit() != 0 {
                 // Literal byte from the next 8 bits.
-                // SAFETY: pointers refer to live buffers owned by this call.
-                inBits = unsafe {
-                    Self::read_bits(
-                        8,
-                        &mut inBitMask,
-                        &mut inCursor,
-                        rawData,
-                        inSize,
-                        &mut checksum,
-                        &mut currByte,
-                    )
-                };
-                // SAFETY: `out` has `out_capacity` bytes; `write_decoded_byte`
-                // refuses to write past `outEnd`.
-                if unsafe {
-                    Self::write_decoded_byte(
-                        &mut outCursor,
-                        outEnd,
-                        &mut dict,
-                        &mut dictHead,
-                        inBits as u8,
-                    )
-                } == FALSE
-                {
-                    unsafe {
-                        zun_free(rawData);
-                        zun_free(out)
-                    };
-                    return std::ptr::null_mut();
+                let inBits = input.read_bits(8);
+                if !output.write_byte(inBits as u8) {
+                    return None;
                 }
             } else {
                 // Copy from the dictionary: 13-bit offset, 4-bit length.
-                // SAFETY: pointers refer to live buffers owned by this call.
-                inBits = unsafe {
-                    Self::read_bits(
-                        13,
-                        &mut inBitMask,
-                        &mut inCursor,
-                        rawData,
-                        inSize,
-                        &mut checksum,
-                        &mut currByte,
-                    )
-                };
-                let matchOffset = inBits;
+                let matchOffset = input.read_bits(13);
                 if matchOffset == 0 {
                     break;
                 }
-                inBits = unsafe {
-                    Self::read_bits(
-                        4,
-                        &mut inBitMask,
-                        &mut inCursor,
-                        rawData,
-                        inSize,
-                        &mut checksum,
-                        &mut currByte,
-                    )
-                };
-                let matchLength = inBits as i32 + LZSS_MIN_MATCH - 1;
-                let mut i = 0;
-                while i <= matchLength {
-                    let c = dict[((matchOffset + i as u32) & LZSS_DICTSIZE_MASK) as usize];
-                    // SAFETY: `out` has `out_capacity` bytes; the helper
-                    // refuses to write past `outEnd`.
-                    if unsafe {
-                        Self::write_decoded_byte(
-                            &mut outCursor,
-                            outEnd,
-                            &mut dict,
-                            &mut dictHead,
-                            c,
-                        )
-                    } == FALSE
-                    {
-                        unsafe {
-                            zun_free(rawData);
-                            zun_free(out)
-                        };
-                        return std::ptr::null_mut();
+                let matchLength = input.read_bits(4) as i32 + LZSS_MIN_MATCH - 1;
+                for i in 0..=matchLength {
+                    let c = output.dict[((matchOffset + i as u32) & LZSS_DICTSIZE_MASK) as usize];
+                    if !output.write_byte(c) {
+                        return None;
                     }
-                    i += 1;
                 }
             }
         }
 
         // Skip past any remaining bits in the data.
-        while inBitMask != 0x80 {
-            // SAFETY: `inCursor` points into the raw compressed buffer.
-            unsafe {
-                if let Some(byte) =
-                    Self::fetch_new_byte(inBitMask, &mut inCursor, rawData, inSize, &mut checksum)
-                {
-                    currByte = byte;
-                }
-            }
-            opcode = currByte & inBitMask as u32;
-            Self::next_bit(&mut inBitMask);
-            let _ = opcode;
+        while input.inBitMask != 0x80 {
+            input.read_flag_bit();
         }
 
-        // SAFETY: `entries` holds at least `entryIdx + 1` initialized entries.
-        let storedChecksum = unsafe { (*self.entries.add(entryIdx as usize)).checksum };
-        unsafe { zun_free(rawData) };
-        if storedChecksum != checksum {
-            unsafe { zun_free(out) };
-            return std::ptr::null_mut();
+        let storedChecksum = self.entries.get(entryIdx as usize)?.checksum;
+        if storedChecksum != input.checksum {
+            return None;
         }
-        out
+        Some(output.out)
     }
 }
 
@@ -539,9 +353,9 @@ mod tests {
     fn fresh_archive_is_empty() {
         let archive = Pbg3Archive::new();
         assert_eq!(archive.GetNumFiles(), 0);
-        assert_eq!(archive.FindEntry(std::ptr::null()), -1);
+        assert_eq!(archive.FindEntry(""), -1);
         assert_eq!(archive.GetEntrySize(0), 0);
-        assert!(archive.GetFileID(0).is_null());
+        assert!(archive.GetFileID(0).is_none());
     }
 
     #[test]
@@ -561,6 +375,21 @@ mod tests {
             Pbg3Archive::next_bit(&mut mask);
         }
         assert_eq!(mask, 0x80);
+    }
+
+    #[test]
+    fn bit_cursor_reads_past_end_as_zero() {
+        let data = [0xA5u8];
+        let mut cursor = BitCursor {
+            data: &data,
+            pos: 0,
+            inBitMask: 0x80,
+            currByte: 0,
+            checksum: 0,
+        };
+        assert_eq!(cursor.read_bits(8), 0xA5);
+        assert_eq!(cursor.read_bits(8), 0);
+        assert_eq!(cursor.checksum, 0xA5);
     }
 
     #[test]

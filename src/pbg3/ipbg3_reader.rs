@@ -7,8 +7,7 @@
 
 #![allow(non_snake_case)]
 
-use crate::compat::{BOOL, DWORD, FALSE, LPFILETIME, TRUE};
-use std::ffi::{c_char, c_void};
+use crate::compat::{BOOL, DWORD, FALSE, FILETIME, TRUE};
 
 /// Fields of the C++ `IPbg3Reader` base class.
 #[repr(C)]
@@ -73,8 +72,9 @@ pub trait IPbg3ReaderOps {
     fn ReadByte(&mut self) -> i32;
     fn SeekToOffset(&mut self, fileOffset: DWORD) -> BOOL;
     fn SeekToNextByte(&mut self) -> BOOL;
-    fn Read(&mut self, data: *mut c_void, bytesToRead: DWORD) -> BOOL;
-    fn GetLastWriteTime(&mut self, lastWriteTime: LPFILETIME) -> BOOL;
+    /// `Read(void *data, DWORD bytesToRead)`; `bytesToRead` is `data.len()`.
+    fn Read(&mut self, data: &mut [u8]) -> BOOL;
+    fn GetLastWriteTime(&mut self, lastWriteTime: &mut FILETIME) -> BOOL;
 
     // Concrete base methods.
     fn Reset(&mut self) {
@@ -124,18 +124,15 @@ pub trait IPbg3ReaderOps {
         b2.wrapping_add(self.ReadBits(8) << 24)
     }
 
-    fn ReadChar(&mut self) -> c_char {
-        self.ReadBits(8) as c_char
+    fn ReadChar(&mut self) -> u8 {
+        self.ReadBits(8) as u8
     }
 
-    fn ReadString(&mut self, out: *mut c_char, maxSize: u32) -> BOOL {
-        if out.is_null() {
-            return FALSE;
-        }
-        for idx in 0..maxSize {
-            // SAFETY: `out` is a caller-owned buffer of at least `maxSize` bytes.
+    /// `ReadString(char *out, u32 maxSize)`; `maxSize` is `out.len()`.
+    fn ReadString(&mut self, out: &mut [u8]) -> BOOL {
+        for slot in out.iter_mut() {
             let ch = self.ReadChar();
-            unsafe { *out.add(idx as usize) = ch };
+            *slot = ch;
             if ch == 0 {
                 return TRUE;
             }
@@ -203,10 +200,10 @@ mod tests {
         fn SeekToNextByte(&mut self) -> BOOL {
             TRUE
         }
-        fn Read(&mut self, _data: *mut c_void, _bytesToRead: DWORD) -> BOOL {
+        fn Read(&mut self, _data: &mut [u8]) -> BOOL {
             FALSE
         }
-        fn GetLastWriteTime(&mut self, _lastWriteTime: LPFILETIME) -> BOOL {
+        fn GetLastWriteTime(&mut self, _lastWriteTime: &mut FILETIME) -> BOOL {
             FALSE
         }
     }
@@ -241,8 +238,8 @@ mod tests {
             base: IPbg3Reader::new(),
             bytes: bytes.to_vec(),
         };
-        let mut out = [0i8; 8];
-        assert_eq!(reader.ReadString(out.as_mut_ptr(), out.len() as u32), TRUE);
-        assert_eq!(&out[..3], &[b'A' as i8, b'B' as i8, 0]);
+        let mut out = [0u8; 8];
+        assert_eq!(reader.ReadString(&mut out), TRUE);
+        assert_eq!(&out[..3], b"AB\0");
     }
 }

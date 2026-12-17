@@ -13,98 +13,54 @@ use crate::pbg3::lzss_tree::{
     LZSS_OFFSET_BITS,
 };
 use crate::pbg3::pbg3_writer::Pbg3Writer;
-use crate::pbg3::{strcpy_fixed, Pbg3Entry, PBG_EOF};
-use std::ffi::c_char;
+use crate::pbg3::{Pbg3Entry, PBG_EOF};
+use std::collections::VecDeque;
 
-#[repr(C)]
-struct Node {
-    entry: Pbg3Entry,
-    next: *mut Node,
-}
-
-/// `LzEncodeQueue`: a singly-linked FIFO of `Pbg3Entry`.
-#[repr(C)]
+/// `LzEncodeQueue`: a FIFO of `Pbg3Entry`. The C++ hand-rolled singly-linked
+/// list is a `VecDeque`; `Push`/`Pop` keep their original names and contract
+/// (`Pop` on an empty queue leaves `entry` untouched).
+#[derive(Default)]
 pub struct LzEncodeQueue {
-    first: *mut Node,
-    last: *mut Node,
-    count: u32,
-}
-
-impl Default for LzEncodeQueue {
-    fn default() -> Self {
-        Self::new()
-    }
+    nodes: VecDeque<Pbg3Entry>,
 }
 
 impl LzEncodeQueue {
     #[must_use]
     pub fn new() -> Self {
         Self {
-            first: std::ptr::null_mut(),
-            last: std::ptr::null_mut(),
-            count: 0,
+            nodes: VecDeque::new(),
         }
     }
 
     pub fn Push(&mut self, entry: &Pbg3Entry) {
-        let node = Box::new(Node {
-            entry: *entry,
-            next: std::ptr::null_mut(),
-        });
-        let node_ptr = Box::into_raw(node);
-        if !self.last.is_null() {
-            // SAFETY: `last` points at a live node owned by this queue.
-            unsafe { (*self.last).next = node_ptr };
-        } else {
-            self.first = node_ptr;
-        }
-        self.last = node_ptr;
-        // SAFETY: `node_ptr` was just allocated above.
-        unsafe { (*node_ptr).next = std::ptr::null_mut() };
-        self.count += 1;
+        self.nodes.push_back(*entry);
     }
 
     pub fn Pop(&mut self, entry: &mut Pbg3Entry) {
-        if self.count == 0 {
-            return;
+        if let Some(front) = self.nodes.pop_front() {
+            *entry = front;
         }
-        // SAFETY: `count > 0`, so `first` is a live node owned by this queue.
-        unsafe {
-            *entry = (*self.first).entry;
-            let old = self.first;
-            self.first = (*self.first).next;
-            if self.first.is_null() {
-                self.last = std::ptr::null_mut();
-            }
-            drop(Box::from_raw(old));
-        }
-        self.count -= 1;
     }
-}
 
-impl Drop for LzEncodeQueue {
-    fn drop(&mut self) {
-        if self.count != 0 {
-            while !self.first.is_null() {
-                // SAFETY: each `first` is a live node allocated by `Push`.
-                unsafe {
-                    let old = self.first;
-                    self.first = (*self.first).next;
-                    drop(Box::from_raw(old));
-                }
-            }
-        }
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.nodes.len()
+    }
+
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.nodes.is_empty()
     }
 }
 
 /// `LzEncode`: protected inheritance from `LzssTree` is expressed with the
-/// `tree` field in the same first position.
-#[repr(C)]
+/// `tree` field in the same first position. The `new`ed writer and queue are
+/// owned boxes; `None` is the C++ NULL.
 pub struct LzEncode {
     pub tree: LzssTree,
-    writer: *mut Pbg3Writer,
+    writer: Option<Box<Pbg3Writer>>,
     entryCount: u32,
-    entries: *mut LzEncodeQueue,
+    entries: Option<Box<LzEncodeQueue>>,
 }
 
 impl Default for LzEncode {
@@ -118,89 +74,66 @@ impl LzEncode {
     pub fn new() -> Self {
         let mut encode = Self {
             tree: LzssTree::new(),
-            writer: std::ptr::null_mut(),
+            writer: None,
             entryCount: 0,
-            entries: std::ptr::null_mut(),
+            entries: None,
         };
         encode.tree.Reset();
         encode
     }
 
-    pub fn Open(&mut self, path: *const c_char) -> BOOL {
+    pub fn Open(&mut self, path: &str) -> BOOL {
         if self.Close() == FALSE {
             return FALSE;
         }
-        self.writer = Box::into_raw(Box::new(Pbg3Writer::new()));
-        if self.writer.is_null() {
-            return FALSE;
-        }
-        // SAFETY: `writer` was allocated just above and is owned by `self`.
-        let writer = unsafe { &mut *self.writer };
+        let mut writer = Box::new(Pbg3Writer::new());
         if writer.OpenArchive(path) == FALSE {
-            unsafe { drop(Box::from_raw(self.writer)) };
-            self.writer = std::ptr::null_mut();
             return FALSE;
         }
         self.entryCount = 0;
-        self.entries = Box::into_raw(Box::new(LzEncodeQueue::new()));
-        if self.entries.is_null() {
-            unsafe { drop(Box::from_raw(self.writer)) };
-            self.writer = std::ptr::null_mut();
-            return FALSE;
-        }
+        self.entries = Some(Box::new(LzEncodeQueue::new()));
         writer.WriteInt(PBG3_MAGIC);
         writer.WriteInt(0);
         writer.WriteInt(0);
         writer.WriteChar(0);
+        self.writer = Some(writer);
         TRUE
     }
 
     pub fn Close(&mut self) -> BOOL {
-        if self.writer.is_null() {
+        let Some(writer) = self.writer.as_mut() else {
             return TRUE;
-        }
-        if self.entries.is_null() {
+        };
+        let Some(entries) = self.entries.as_mut() else {
             return FALSE;
-        }
-        // SAFETY: `writer` and `entries` are live boxes owned by `self`.
-        let writer = unsafe { &mut *self.writer };
+        };
         writer.SeekToNextByte();
         let tableOffset = writer.fileAbstraction.Tell();
         let mut entry = Pbg3Entry::default();
         for _ in 0..self.entryCount {
-            // SAFETY: `entries` is a live queue with `entryCount` items.
-            unsafe { (*self.entries).Pop(&mut entry) };
+            entries.Pop(&mut entry);
             writer.WriteVarInt(entry.lastWriteTime.dwHighDateTime);
             writer.WriteVarInt(entry.lastWriteTime.dwLowDateTime);
             writer.WriteVarInt(entry.checksum);
             writer.WriteVarInt(entry.dataOffset);
             writer.WriteVarInt(entry.uncompressedSize);
-            writer.WriteString(entry.filename.as_ptr());
+            writer.WriteString(&entry.filename);
         }
         writer.SeekToOffset(4);
         writer.WriteVarInt(self.entryCount);
         writer.WriteVarInt(tableOffset);
         writer.SeekToNextByte();
         writer.Close();
-        // SAFETY: both pointers came from `Box::into_raw` in `Open`.
-        unsafe {
-            drop(Box::from_raw(self.writer));
-            drop(Box::from_raw(self.entries));
-        }
-        self.writer = std::ptr::null_mut();
-        self.entries = std::ptr::null_mut();
+        self.writer = None;
+        self.entries = None;
         self.entryCount = 0;
         TRUE
     }
 
-    pub fn Encode(&mut self, input: *mut dyn IPbg3ReaderOps, name: *const c_char) -> BOOL {
-        if self.writer.is_null() || input.is_null() || name.is_null() {
+    pub fn Encode(&mut self, input_reader: &mut dyn IPbg3ReaderOps, name: &str) -> BOOL {
+        let (Some(writer), Some(entries)) = (self.writer.as_mut(), self.entries.as_mut()) else {
             return FALSE;
-        }
-        // SAFETY: the caller passes a live reader (or NULL, checked above).
-        let input_reader = unsafe { &mut *input };
-        // SAFETY: `writer` is a live box owned by `self`.
-        let writer = unsafe { &mut *self.writer };
+        };
 
         let mut entry = Pbg3Entry::default();
         entry.dataOffset = writer.fileAbstraction.Tell();
@@ -272,10 +205,8 @@ impl LzEncode {
         entry.uncompressedSize = input_reader.GetSize();
         input_reader.GetLastWriteTime(&mut entry.lastWriteTime);
 
-        // SAFETY: `name` is a NUL-terminated C string; `filename` is 256 bytes.
-        unsafe { strcpy_fixed(entry.filename.as_mut_ptr(), name, entry.filename.len()) };
-        // SAFETY: `entries` is a live queue owned by `self`.
-        unsafe { (*self.entries).Push(&entry) };
+        entry.set_filename(name.as_bytes());
+        entries.Push(&entry);
         input_reader.SeekToOffset(0);
         self.entryCount += 1;
         TRUE
@@ -292,51 +223,58 @@ impl Drop for LzEncode {
 mod tests {
     use super::*;
     use crate::pbg3::{MemoryPbg3Reader, Pbg3Archive};
-    use std::ffi::CString;
     use std::sync::atomic::{AtomicU32, Ordering};
 
     static NEXT_FILE: AtomicU32 = AtomicU32::new(0);
 
     #[test]
+    fn queue_is_fifo() {
+        let mut queue = LzEncodeQueue::new();
+        let mut a = Pbg3Entry::default();
+        a.checksum = 1;
+        let mut b = Pbg3Entry::default();
+        b.checksum = 2;
+        queue.Push(&a);
+        queue.Push(&b);
+        let mut out = Pbg3Entry::default();
+        queue.Pop(&mut out);
+        assert_eq!(out.checksum, 1);
+        queue.Pop(&mut out);
+        assert_eq!(out.checksum, 2);
+        queue.Pop(&mut out);
+        assert_eq!(out.checksum, 2);
+        assert!(queue.is_empty());
+    }
+
+    #[test]
     fn encode_decode_round_trip() {
-        let name = CString::new("test.bin").unwrap();
+        let name = "test.bin";
         let path = std::env::temp_dir().join(format!(
             "th06_pbg3_roundtrip_{}_{}.pbg3",
             std::process::id(),
             NEXT_FILE.fetch_add(1, Ordering::Relaxed)
         ));
-        let path_c = CString::new(path.to_string_lossy().as_bytes()).unwrap();
+        let path_str = path.to_string_lossy().into_owned();
 
         // Repeats make the LZSS match path (offset + length) execute.
         let data = b"the quick brown fox jumps over the lazy dog. the quick brown fox jumps over the lazy dog.\0";
 
         let mut input = MemoryPbg3Reader::new();
-        assert_eq!(
-            input.Attach(
-                data.as_ptr() as *mut std::ffi::c_void,
-                data.len() as u32,
-                std::ptr::null()
-            ),
-            TRUE
-        );
+        assert_eq!(input.Attach(data, None), TRUE);
 
         let mut encoder = LzEncode::new();
-        assert_eq!(encoder.Open(path_c.as_ptr()), TRUE);
-        let input_ptr: *mut dyn IPbg3ReaderOps = &mut input;
-        assert_eq!(encoder.Encode(input_ptr, name.as_ptr()), TRUE);
+        assert_eq!(encoder.Open(&path_str), TRUE);
+        assert_eq!(encoder.Encode(&mut input, name), TRUE);
         assert_eq!(encoder.Close(), TRUE);
 
         let mut archive = Pbg3Archive::new();
-        assert_eq!(archive.Load(path_c.as_ptr()), TRUE);
+        assert_eq!(archive.Load(&path_str), TRUE);
         assert_eq!(archive.GetNumFiles(), 1);
-        let entry_idx = archive.FindEntry(name.as_ptr());
+        assert_eq!(archive.GetFileID(0).map(|id| id.to_bytes()), Some(name.as_bytes()));
+        let entry_idx = archive.FindEntry(name);
         assert!(entry_idx >= 0);
-        let decoded = archive.ReadDecompressEntry(entry_idx as u32, name.as_ptr());
-        assert!(!decoded.is_null());
-        // SAFETY: `decoded` was allocated by `zun_malloc` with `data.len()` bytes.
-        let decoded_slice = unsafe { std::slice::from_raw_parts(decoded, data.len()) };
-        assert_eq!(decoded_slice, data);
-        unsafe { crate::pbg3::zun_free(decoded) };
+        let decoded = archive.ReadDecompressEntry(entry_idx as u32, name);
+        assert_eq!(decoded.as_deref(), Some(&data[..]));
         assert_eq!(archive.Release(), TRUE);
 
         let _ = std::fs::remove_file(path);
