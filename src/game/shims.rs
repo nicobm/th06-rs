@@ -10,7 +10,7 @@
 //! but no rendering, audio or asset loading happens until those systems are
 //! ported. Every such item is marked `TODO(port)`.
 
-use std::cell::UnsafeCell;
+use std::cell::RefCell;
 
 use crate::compat::{BOOL, D3DCOLOR, D3DVIEWPORT8, D3DXVECTOR3, FALSE, HRESULT};
 use crate::core::{Float2, ZunResult};
@@ -446,40 +446,38 @@ impl AsciiManagerShim {
 }
 
 thread_local! {
-    pub static ANM_MANAGER_SHIM: UnsafeCell<AnmManager> =
-        const { UnsafeCell::new(AnmManager { unused: 0 }) };
-    pub static SUPERVISOR_SHIM: UnsafeCell<SupervisorShim> = UnsafeCell::new(SupervisorShim::default());
-    pub static GAME_MANAGER_SHIM: UnsafeCell<GameManagerShim> =
-        UnsafeCell::new(GameManagerShim::default());
-    pub static PLAYER_SHIM: UnsafeCell<PlayerShim> = UnsafeCell::new(PlayerShim {
+    pub static ANM_MANAGER_SHIM: RefCell<AnmManager> =
+        const { RefCell::new(AnmManager { unused: 0 }) };
+    pub static SUPERVISOR_SHIM: RefCell<SupervisorShim> = RefCell::new(SupervisorShim::default());
+    pub static GAME_MANAGER_SHIM: RefCell<GameManagerShim> =
+        RefCell::new(GameManagerShim::default());
+    pub static PLAYER_SHIM: RefCell<PlayerShim> = RefCell::new(PlayerShim {
         position: D3DXVECTOR3 { x: 0.0, y: 0.0, z: 0.0 },
         bomb: BombShim { is_active: FALSE },
     });
-    pub static BULLET_MANAGER_SHIM: UnsafeCell<BulletManagerShim> =
-        const { UnsafeCell::new(BulletManagerShim { unused: 0 }) };
-    pub static SOUND_PLAYER_SHIM: UnsafeCell<SoundPlayerShim> =
-        const { UnsafeCell::new(SoundPlayerShim { last_sound_id: 0 }) };
-    pub static GUI_SHIM: UnsafeCell<GuiShim> = UnsafeCell::new(GuiShim::default());
-    pub static ASCII_MANAGER_SHIM: UnsafeCell<AsciiManagerShim> =
-        const { UnsafeCell::new(AsciiManagerShim { last_color: 0 }) };
+    pub static BULLET_MANAGER_SHIM: RefCell<BulletManagerShim> =
+        const { RefCell::new(BulletManagerShim { unused: 0 }) };
+    pub static SOUND_PLAYER_SHIM: RefCell<SoundPlayerShim> =
+        const { RefCell::new(SoundPlayerShim { last_sound_id: 0 }) };
+    pub static GUI_SHIM: RefCell<GuiShim> = RefCell::new(GuiShim::default());
+    pub static ASCII_MANAGER_SHIM: RefCell<AsciiManagerShim> =
+        const { RefCell::new(AsciiManagerShim { last_color: 0 }) };
 }
 
 pub fn anm_manager<R>(f: impl FnOnce(&mut AnmManager) -> R) -> R {
-    // SAFETY: single-threaded runtime; UnsafeCell permits nested callbacks.
-    ANM_MANAGER_SHIM.with(|cell| f(unsafe { &mut *cell.get() }))
+    ANM_MANAGER_SHIM.with(|cell| f(&mut cell.borrow_mut()))
 }
 
 pub fn supervisor<R>(f: impl FnOnce(&mut SupervisorShim) -> R) -> R {
     let real = crate::system::supervisor::supervisor();
     SUPERVISOR_SHIM.with(|cell| {
-        // SAFETY: single-threaded runtime.
-        let s = unsafe { &mut *cell.get() };
+        let mut s = cell.borrow_mut();
         s.viewport = real.viewport;
         s.game_speed = real.game_speed;
         s.cur_state = real.cur_state;
         s.color_compositing_disabled = real.is_color_compositing_disabled();
         s.depth_test_disabled = real.is_depth_test_disabled();
-        let res = f(s);
+        let res = f(&mut s);
         real.viewport = s.viewport;
         real.cur_state = s.cur_state;
         res
@@ -489,8 +487,7 @@ pub fn supervisor<R>(f: impl FnOnce(&mut SupervisorShim) -> R) -> R {
 pub fn game_manager<R>(f: impl FnOnce(&mut GameManagerShim) -> R) -> R {
     let real = crate::system::game_manager::game_manager();
     GAME_MANAGER_SHIM.with(|cell| {
-        // SAFETY: single-threaded runtime.
-        let g = unsafe { &mut *cell.get() };
+        let mut g = cell.borrow_mut();
         g.game_region_position = real.game_region_position;
         g.game_region_size = real.game_region_size;
         g.is_time_stopped = real.is_time_stopped as BOOL;
@@ -503,7 +500,7 @@ pub fn game_manager<R>(f: impl FnOnce(&mut GameManagerShim) -> R) -> R {
         g.point_items_collected_in_stage = i32::from(real.point_items_collected_in_stage);
         g.point_items_collected = i32::from(real.point_items_collected);
         g.graze_in_stage = real.graze_in_stage;
-        let res = f(g);
+        let res = f(&mut g);
         real.current_power = g.current_power.clamp(0, i32::from(u16::MAX)) as u16;
         real.full_power_score_idx = g.full_power_score_idx.clamp(-128, 127) as i8;
         real.bombs_remaining = g.bombs_remaining.clamp(-128, 127) as i8;
@@ -520,34 +517,30 @@ pub fn game_manager<R>(f: impl FnOnce(&mut GameManagerShim) -> R) -> R {
 pub fn player<R>(f: impl FnOnce(&mut PlayerShim) -> R) -> R {
     let real = crate::player::player::g_Player();
     PLAYER_SHIM.with(|cell| {
-        // SAFETY: single-threaded runtime.
-        let p = unsafe { &mut *cell.get() };
+        let mut p = cell.borrow_mut();
         p.position = real.position;
         p.bomb.is_active = real.bomb.is_active;
-        f(p)
+        f(&mut p)
     })
 }
 
 pub fn bullet_manager<R>(f: impl FnOnce(&mut BulletManagerShim) -> R) -> R {
-    // SAFETY: single-threaded runtime.
-    BULLET_MANAGER_SHIM.with(|cell| f(unsafe { &mut *cell.get() }))
+    BULLET_MANAGER_SHIM.with(|cell| f(&mut cell.borrow_mut()))
 }
 
 pub fn sound_player<R>(f: impl FnOnce(&mut SoundPlayerShim) -> R) -> R {
-    // SAFETY: single-threaded runtime.
-    SOUND_PLAYER_SHIM.with(|cell| f(unsafe { &mut *cell.get() }))
+    SOUND_PLAYER_SHIM.with(|cell| f(&mut cell.borrow_mut()))
 }
 
 pub fn gui<R>(f: impl FnOnce(&mut GuiShim) -> R) -> R {
     let real = crate::ui::gui::gui();
     GUI_SHIM.with(|cell| {
-        // SAFETY: single-threaded runtime.
-        let g = unsafe { &mut *cell.get() };
+        let mut g = cell.borrow_mut();
         g.redraw_frames.power_gauge = 0;
         g.redraw_frames.point_item_counter = 0;
         g.redraw_frames.bomb_icons = 0;
         g.redraw_frames.life_icons = 0;
-        let res = f(g);
+        let res = f(&mut g);
         if g.redraw_frames.power_gauge != 0 {
             real.redraw_frames
                 .set_power_gauge(g.redraw_frames.power_gauge as u32);
@@ -569,8 +562,7 @@ pub fn gui<R>(f: impl FnOnce(&mut GuiShim) -> R) -> R {
 }
 
 pub fn ascii_manager<R>(f: impl FnOnce(&mut AsciiManagerShim) -> R) -> R {
-    // SAFETY: single-threaded runtime.
-    ASCII_MANAGER_SHIM.with(|cell| f(unsafe { &mut *cell.get() }))
+    ASCII_MANAGER_SHIM.with(|cell| f(&mut cell.borrow_mut()))
 }
 
 // ---------------------------------------------------------------------------

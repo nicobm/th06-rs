@@ -9,7 +9,7 @@
 
 #![allow(non_snake_case)]
 
-use std::cell::UnsafeCell;
+use std::cell::RefCell;
 
 use crate::compat::{BOOL, D3DCOLOR, D3DXVECTOR3, FALSE, TRUE};
 use crate::core::{Float2, ZunResult, ZunTimer};
@@ -469,19 +469,19 @@ pub struct ScreenEffectShim {
 // ---------------------------------------------------------------------------
 
 thread_local! {
-    pub static GAME_MANAGER: UnsafeCell<GameManager> = UnsafeCell::new(GameManager::default());
-    pub static GUI: UnsafeCell<Gui> = const { UnsafeCell::new(Gui { boss_health_bar_value: 0.0 }) };
-    pub static ANM_MANAGER: UnsafeCell<AnmManager> = const { UnsafeCell::new(AnmManager { unused: 0 }) };
-    pub static ITEM_MANAGER: UnsafeCell<ItemManager> =
-        const { UnsafeCell::new(ItemManager { next_index: 0, item_count: 0 }) };
-    pub static EFFECT_MANAGER: UnsafeCell<EffectManager> = UnsafeCell::new(EffectManager::default());
-    pub static SOUND_PLAYER: UnsafeCell<SoundPlayer> =
-        const { UnsafeCell::new(SoundPlayer { last_sound_id: 0 }) };
-    pub static STAGE: UnsafeCell<Stage> =
-        const { UnsafeCell::new(Stage { spellcard_state: 0, spellcard_ticks: 0, unpause_flag: 0 }) };
-    pub static SUPERVISOR: UnsafeCell<SupervisorShim> = UnsafeCell::new(SupervisorShim::default());
-    pub static ASCII_MANAGER: UnsafeCell<AsciiManager> =
-        const { UnsafeCell::new(AsciiManager { last_color: 0 }) };
+    pub static GAME_MANAGER: RefCell<GameManager> = RefCell::new(GameManager::default());
+    pub static GUI: RefCell<Gui> = const { RefCell::new(Gui { boss_health_bar_value: 0.0 }) };
+    pub static ANM_MANAGER: RefCell<AnmManager> = const { RefCell::new(AnmManager { unused: 0 }) };
+    pub static ITEM_MANAGER: RefCell<ItemManager> =
+        const { RefCell::new(ItemManager { next_index: 0, item_count: 0 }) };
+    pub static EFFECT_MANAGER: RefCell<EffectManager> = RefCell::new(EffectManager::default());
+    pub static SOUND_PLAYER: RefCell<SoundPlayer> =
+        const { RefCell::new(SoundPlayer { last_sound_id: 0 }) };
+    pub static STAGE: RefCell<Stage> =
+        const { RefCell::new(Stage { spellcard_state: 0, spellcard_ticks: 0, unpause_flag: 0 }) };
+    pub static SUPERVISOR: RefCell<SupervisorShim> = RefCell::new(SupervisorShim::default());
+    pub static ASCII_MANAGER: RefCell<AsciiManager> =
+        const { RefCell::new(AsciiManager { last_color: 0 }) };
     pub static EFFECTS_COLOR_TABLE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
@@ -525,8 +525,7 @@ pub fn player<R>(f: impl FnOnce(&mut Player) -> R) -> R {
 pub fn game_manager<R>(f: impl FnOnce(&mut GameManager) -> R) -> R {
     let real = crate::system::game_manager::game_manager();
     GAME_MANAGER.with(|cell| {
-        // SAFETY: single-threaded runtime; UnsafeCell prevents re-entrant RefCell panics.
-        let g = unsafe { &mut *cell.get() };
+        let mut g = cell.borrow_mut();
         g.score = real.score;
         g.difficulty = real.difficulty;
         g.graze_in_stage = real.graze_in_stage;
@@ -554,7 +553,7 @@ pub fn game_manager<R>(f: impl FnOnce(&mut GameManager) -> R) -> R {
         g.rank = real.rank;
         g.sub_rank = real.sub_rank;
 
-        let res = f(g);
+        let res = f(&mut g);
 
         real.score = g.score;
         real.difficulty = g.difficulty;
@@ -582,39 +581,33 @@ pub fn game_manager<R>(f: impl FnOnce(&mut GameManager) -> R) -> R {
 pub fn gui<R>(f: impl FnOnce(&mut Gui) -> R) -> R {
     let real = crate::ui::gui::gui();
     GUI.with(|cell| {
-        // SAFETY: single-threaded runtime.
-        let g = unsafe { &mut *cell.get() };
+        let mut g = cell.borrow_mut();
         g.boss_health_bar_value = real.boss_health_bar_value;
-        let res = f(g);
+        let res = f(&mut g);
         real.boss_health_bar_value = g.boss_health_bar_value;
         res
     })
 }
 pub fn anm_manager<R>(f: impl FnOnce(&mut AnmManager) -> R) -> R {
-    // SAFETY: single-threaded runtime.
-    ANM_MANAGER.with(|cell| f(unsafe { &mut *cell.get() }))
+    ANM_MANAGER.with(|cell| f(&mut cell.borrow_mut()))
 }
 pub fn item_manager<R>(f: impl FnOnce(&mut ItemManager) -> R) -> R {
-    // SAFETY: single-threaded runtime.
-    ITEM_MANAGER.with(|cell| f(unsafe { &mut *cell.get() }))
+    ITEM_MANAGER.with(|cell| f(&mut cell.borrow_mut()))
 }
 pub fn effect_manager<R>(f: impl FnOnce(&mut EffectManager) -> R) -> R {
-    // SAFETY: single-threaded runtime.
-    EFFECT_MANAGER.with(|cell| f(unsafe { &mut *cell.get() }))
+    EFFECT_MANAGER.with(|cell| f(&mut cell.borrow_mut()))
 }
 pub fn sound_player<R>(f: impl FnOnce(&mut SoundPlayer) -> R) -> R {
-    // SAFETY: single-threaded runtime.
-    SOUND_PLAYER.with(|cell| f(unsafe { &mut *cell.get() }))
+    SOUND_PLAYER.with(|cell| f(&mut cell.borrow_mut()))
 }
 pub fn stage<R>(f: impl FnOnce(&mut Stage) -> R) -> R {
     let real = crate::player::stage::g_Stage();
     STAGE.with(|cell| {
-        // SAFETY: single-threaded runtime.
-        let s = unsafe { &mut *cell.get() };
+        let mut s = cell.borrow_mut();
         s.spellcard_state = real.spellcard_state;
         s.spellcard_ticks = real.spellcard_ticks;
         s.unpause_flag = real.unpause_flag as i32;
-        let res = f(s);
+        let res = f(&mut s);
         real.spellcard_state = s.spellcard_state;
         real.spellcard_ticks = s.spellcard_ticks;
         real.unpause_flag = s.unpause_flag as u8;
@@ -624,20 +617,18 @@ pub fn stage<R>(f: impl FnOnce(&mut Stage) -> R) -> R {
 pub fn supervisor<R>(f: impl FnOnce(&mut SupervisorShim) -> R) -> R {
     let real = crate::system::supervisor::supervisor();
     SUPERVISOR.with(|cell| {
-        // SAFETY: single-threaded runtime.
-        let s = unsafe { &mut *cell.get() };
+        let mut s = cell.borrow_mut();
         s.game_speed = if real.game_speed == 0.0 {
             1.0
         } else {
             real.game_speed
         };
         s.has_d3d_hardware_vertex_processing = real.has_d3d_hardware_vertex_processing as BOOL;
-        f(s)
+        f(&mut s)
     })
 }
 pub fn ascii_manager<R>(f: impl FnOnce(&mut AsciiManager) -> R) -> R {
-    // SAFETY: single-threaded runtime.
-    ASCII_MANAGER.with(|cell| f(unsafe { &mut *cell.get() }))
+    ASCII_MANAGER.with(|cell| f(&mut cell.borrow_mut()))
 }
 
 // ---------------------------------------------------------------------------

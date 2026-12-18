@@ -472,21 +472,15 @@ impl ItemManager {
     }
 }
 
-// `ItemManager g_ItemManager`, `ChainElem g_ItemManagerCalcChain; // unused`
-// and `ChainElem g_ItemMgrOnDrawElem; // unused`
+// `ItemManager g_ItemManager`
 thread_local! {
-    pub static G_ITEM_MANAGER: std::cell::UnsafeCell<ItemManager> =
-        std::cell::UnsafeCell::new(ItemManager::default());
-    static ITEM_MANAGER_CALC_CHAIN: std::cell::UnsafeCell<crate::core::ChainElem> =
-        std::cell::UnsafeCell::new(crate::core::ChainElem::new());
-    static ITEM_MGR_ON_DRAW_ELEM: std::cell::UnsafeCell<crate::core::ChainElem> =
-        std::cell::UnsafeCell::new(crate::core::ChainElem::new());
+    pub static G_ITEM_MANAGER: std::cell::RefCell<ItemManager> =
+        std::cell::RefCell::new(ItemManager::default());
 }
 
 /// Applies `f` to the global `ItemManager`.
 pub fn item_manager<R>(f: impl FnOnce(&mut ItemManager) -> R) -> R {
-    // SAFETY: single-threaded game session; allows re-entrant manager access.
-    G_ITEM_MANAGER.with(|x| f(unsafe { &mut *x.get() }))
+    G_ITEM_MANAGER.with(|x| f(&mut x.borrow_mut()))
 }
 
 // `i32 g_PowerItemScore[]`

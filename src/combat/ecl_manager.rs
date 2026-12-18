@@ -1134,8 +1134,8 @@ struct LoadedEcl {
 }
 
 thread_local! {
-    static ECL_MANAGER: std::cell::UnsafeCell<EclManager> =
-        std::cell::UnsafeCell::new(EclManager::default());
+    static ECL_MANAGER: RefCell<EclManager> =
+        RefCell::new(EclManager::default());
     /// Owns the loaded ECL script bytes and relocated sub/timeline byte offsets.
     static ECL_STORAGE: RefCell<LoadedEcl> = const {
         RefCell::new(LoadedEcl {
@@ -1151,8 +1151,7 @@ fn with_ecl_bytes<R>(f: impl FnOnce(&[u8]) -> R) -> R {
 }
 
 pub fn ecl_manager<R>(f: impl FnOnce(&mut EclManager) -> R) -> R {
-    // SAFETY: single-threaded game session.
-    ECL_MANAGER.with(|cell| f(unsafe { &mut *cell.get() }))
+    ECL_MANAGER.with(|cell| f(&mut cell.borrow_mut()))
 }
 
 /// `g_SpellcardScore` — 1.02h values (64 spellcards).
@@ -1923,14 +1922,13 @@ pub fn run_ecl(enemy: &mut Enemy) -> ZunResult {
                     Some(EclOpcode::BossSet) => {
                         let id = arg_i32(cur, 0);
                         if id >= 0 {
-                            enemy_manager(|mgr| {
-                                let ptr: *const Enemy = enemy;
-                                if let Some(slot) =
-                                    mgr.enemies.iter().position(|e| std::ptr::eq(e, ptr))
-                                {
-                                    mgr.bosses[id as usize] = slot + 1;
-                                }
-                            });
+                            if let Some(slot) = enemy_manager::current_enemy_slot() {
+                                enemy_manager(|mgr| {
+                                    if let Some(entry) = mgr.bosses.get_mut(id as usize) {
+                                        *entry = slot + 1;
+                                    }
+                                });
+                            }
                             gui(|g| {
                                 g.SetBossPresent(TRUE);
                                 g.boss_health_bar_value = 1.0;
@@ -2183,15 +2181,13 @@ pub fn run_ecl(enemy: &mut Enemy) -> ZunResult {
                         args.pos.x = EclGetVarFloat(enemy, args.pos.x, None).as_f32();
                         args.pos.y = EclGetVarFloat(enemy, args.pos.y, None).as_f32();
                         args.pos.z = EclGetVarFloat(enemy, args.pos.z, None).as_f32();
-                        enemy_manager(|mgr| {
-                            mgr.SpawnEnemy(
-                                args.sub_id,
-                                &args.pos,
-                                args.life,
-                                args.item_drop,
-                                args.score,
-                            );
-                        });
+                        let _ = enemy_manager::spawn_enemy(
+                            args.sub_id,
+                            &args.pos,
+                            args.life,
+                            args.item_drop,
+                            args.score,
+                        );
                     }
                     Some(EclOpcode::EnemyKillAll) => {
                         enemy_manager::kill_nonboss_enemies();

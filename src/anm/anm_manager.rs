@@ -314,12 +314,11 @@ impl AnmDrawState {
 }
 
 thread_local! {
-    static ANM_DRAW_STATE: std::cell::UnsafeCell<AnmDrawState> =
-        std::cell::UnsafeCell::new(AnmDrawState::new());
-    /// `g_AnmManager` singleton (thread-local so tests stay isolated and
-    /// re-entrant callbacks never hit `RefCell` borrow panics).
-    pub static G_ANM_MANAGER: std::cell::UnsafeCell<Box<AnmManager>> =
-        std::cell::UnsafeCell::new(AnmManager::new());
+    static ANM_DRAW_STATE: std::cell::RefCell<AnmDrawState> =
+        std::cell::RefCell::new(AnmDrawState::new());
+    /// `g_AnmManager` singleton (thread-local so tests stay isolated).
+    pub static G_ANM_MANAGER: std::cell::RefCell<Box<AnmManager>> =
+        std::cell::RefCell::new(AnmManager::new());
     /// Fast thread-local cache of texture/surface generations already uploaded
     /// to the GPU backend, avoiding per-quad `Mutex` locks during dense patterns.
     #[cfg(feature = "vulkan")]
@@ -331,9 +330,7 @@ thread_local! {
 }
 
 fn draw_state<R>(f: impl FnOnce(&mut AnmDrawState) -> R) -> R {
-    // SAFETY: th06 runs on one thread per session and `draw_state` closures
-    // never call back into `draw_state`.
-    ANM_DRAW_STATE.with(|cell| f(unsafe { &mut *cell.get() }))
+    ANM_DRAW_STATE.with(|cell| f(&mut cell.borrow_mut()))
 }
 
 fn init_draw_state() {
@@ -478,8 +475,7 @@ pub fn current_draw_vertices() -> Vec<u8> {
 
 /// Applies `f` to `g_AnmManager`.
 pub fn anm_manager<R>(f: impl FnOnce(&mut AnmManager) -> R) -> R {
-    // SAFETY: single-threaded game session; allows re-entrant manager access.
-    G_ANM_MANAGER.with(|cell| f(unsafe { (&mut *cell.get()).as_mut() }))
+    G_ANM_MANAGER.with(|cell| f(cell.borrow_mut().as_mut()))
 }
 
 /// Size header in front of every ANM archive buffer, mirroring the original

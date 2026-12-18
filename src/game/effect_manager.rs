@@ -161,8 +161,8 @@ pub fn with_effect<R>(handle: usize, f: impl FnOnce(&mut Effect) -> R) -> Option
 // `EffectManager g_EffectManager`, `ChainElem g_EffectManagerExecChain` and
 // `ChainElem g_EffectManagerDrawChain`
 thread_local! {
-    pub static G_EFFECT_MANAGER: std::cell::UnsafeCell<EffectManager> =
-        std::cell::UnsafeCell::new(EffectManager::default());
+    pub static G_EFFECT_MANAGER: std::cell::RefCell<EffectManager> =
+        std::cell::RefCell::new(EffectManager::default());
     static EFFECT_MANAGER_EXEC_CHAIN: std::cell::RefCell<ChainElem> =
         std::cell::RefCell::new(ChainElem::new());
     static EFFECT_MANAGER_DRAW_CHAIN: std::cell::RefCell<ChainElem> =
@@ -171,8 +171,7 @@ thread_local! {
 
 /// Applies `f` to the global `EffectManager`.
 pub fn effect_manager<R>(f: impl FnOnce(&mut EffectManager) -> R) -> R {
-    // SAFETY: single-threaded game session; allows re-entrant manager access.
-    G_EFFECT_MANAGER.with(|x| f(unsafe { &mut *x.get() }))
+    G_EFFECT_MANAGER.with(|x| f(&mut x.borrow_mut()))
 }
 
 /// `EffectCallbackResult Effect_RandomSpray(Effect *effect)`

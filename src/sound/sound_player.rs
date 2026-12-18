@@ -856,14 +856,13 @@ pub fn sound_player_background_music_player_thread(_lpThreadParameter: HANDLE) -
 
 // `static SoundPlayer g_SoundPlayer;`
 thread_local! {
-    static G_SOUND_PLAYER: std::cell::UnsafeCell<SoundPlayer> =
-        std::cell::UnsafeCell::new(SoundPlayer::default());
+    static G_SOUND_PLAYER: std::cell::RefCell<SoundPlayer> =
+        std::cell::RefCell::new(SoundPlayer::default());
 }
 
 /// Applies `f` to the global `g_SoundPlayer`.
 pub fn with_sound_player<R>(f: impl FnOnce(&mut SoundPlayer) -> R) -> R {
-    // SAFETY: single-threaded game session; allows re-entrant manager access.
-    G_SOUND_PLAYER.with(|cell| f(unsafe { &mut *cell.get() }))
+    G_SOUND_PLAYER.with(|cell| f(&mut cell.borrow_mut()))
 }
 
 #[cfg(test)]

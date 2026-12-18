@@ -17,7 +17,7 @@
 //! `Pbg3ArchiveShim` with the real types once those modules are ported. This
 //! file deliberately does not touch `src/game/shims.rs` (another agent owns it).
 
-use std::cell::{RefCell, UnsafeCell};
+use std::cell::RefCell;
 use std::ffi::{c_char, c_void, CStr};
 use std::ptr;
 use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
@@ -665,8 +665,8 @@ pub struct Pbg3ArchiveShim {
 }
 
 thread_local! {
-    pub static SOUND_SUPERVISOR: UnsafeCell<SupervisorShim> = UnsafeCell::new(SupervisorShim::default());
-    pub static SOUND_GAME_MANAGER: UnsafeCell<GameManagerShim> = UnsafeCell::new(GameManagerShim::default());
+    pub static SOUND_SUPERVISOR: RefCell<SupervisorShim> = RefCell::new(SupervisorShim::default());
+    pub static SOUND_GAME_MANAGER: RefCell<GameManagerShim> = RefCell::new(GameManagerShim::default());
     pub static TEXT_BUFFER_SURFACE: RefCell<Option<Box<Direct3DSurface8>>> = const { RefCell::new(None) };
 }
 
@@ -674,20 +674,18 @@ thread_local! {
 pub fn supervisor<R>(f: impl FnOnce(&mut SupervisorShim) -> R) -> R {
     let real = crate::system::supervisor::supervisor();
     SOUND_SUPERVISOR.with(|cell| {
-        // SAFETY: single-threaded runtime; UnsafeCell avoids nested RefCell borrows.
-        let s = unsafe { &mut *cell.get() };
+        let mut s = cell.borrow_mut();
         if real.d3d_device.is_some() {
             s.hwnd_game_window = real.hwnd_game_window;
             s.cfg.music_mode = real.cfg.music_mode;
             s.cfg.play_sounds = real.cfg.play_sounds;
         }
-        f(s)
+        f(&mut s)
     })
 }
 
 pub fn game_manager<R>(f: impl FnOnce(&mut GameManagerShim) -> R) -> R {
-    // SAFETY: single-threaded runtime.
-    SOUND_GAME_MANAGER.with(|cell| f(unsafe { &mut *cell.get() }))
+    SOUND_GAME_MANAGER.with(|cell| f(&mut cell.borrow_mut()))
 }
 
 /// TODO(port): apply `f` to the global text-buffer surface (or `None`).

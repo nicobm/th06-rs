@@ -555,8 +555,8 @@ pub const BULLET_SPAWN_EFFECTS_8_COLORS: [i32; 8] = [
 
 thread_local! {
     /// `g_BulletManager`. Boxed because the original object is ~1 MiB.
-    pub static BULLET_MANAGER: std::cell::UnsafeCell<Box<BulletManager>> =
-        std::cell::UnsafeCell::new(Box::new(BulletManager::default()));
+    pub static BULLET_MANAGER: std::cell::RefCell<Box<BulletManager>> =
+        std::cell::RefCell::new(Box::new(BulletManager::default()));
     /// `g_BulletManagerCalcChainElem`.
     static CALC_CHAIN_ELEM: std::cell::RefCell<ChainElem> =
         std::cell::RefCell::new(ChainElem::new());
@@ -567,8 +567,7 @@ thread_local! {
 
 /// Applies `f` to `g_BulletManager`.
 pub fn bullet_manager<R>(f: impl FnOnce(&mut BulletManager) -> R) -> R {
-    // SAFETY: single-threaded game session.
-    BULLET_MANAGER.with(|cell| f(unsafe { (&mut *cell.get()).as_mut() }))
+    BULLET_MANAGER.with(|cell| f(cell.borrow_mut().as_mut()))
 }
 
 /// `g_EffectsColor` — selects one of the two tint tables.
@@ -928,7 +927,6 @@ impl BulletManager {
         if game_manager(|g| g.is_time_stopped) != FALSE {
             return ChainCallbackResult::Continue;
         }
-        item_manager(|mgr| mgr.OnUpdate());
         self.bullet_count = 0;
         let mut active_count = 0i32;
 
@@ -1587,6 +1585,10 @@ pub fn with_laser<R>(handle: usize, f: impl FnOnce(&mut Laser) -> R) -> Option<R
 // ---------------------------------------------------------------------------
 
 extern "C" fn on_update(_arg: *mut c_void) -> ChainCallbackResult {
+    if game_manager(|g| g.is_time_stopped) != FALSE {
+        return ChainCallbackResult::Continue;
+    }
+    item_manager(|mgr| mgr.OnUpdate());
     bullet_manager(|mgr| mgr.OnUpdate())
 }
 

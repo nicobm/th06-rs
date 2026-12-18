@@ -1,9 +1,9 @@
 //! `EnemyManager.hpp` / `EnemyManager.cpp` — enemy slots, the stage ECL
 //! timeline, spellcard state and the update/draw chain callbacks.
 //!
-//! The manager is a thread-local boxed global. Callbacks use a raw pointer to
-//! it (like the C++ `&g_EnemyManager`) so nested calls from `Enemy`'s
-//! callbacks can reach the same manager without a re-entrant `RefCell` borrow.
+//! The manager is stored in a thread-local boxed `RefCell`. Per-enemy updates
+//! and spawns copy the active enemy slot out while running callbacks so nested
+//! `enemy_manager(...)` calls never violate `RefCell` borrow rules.
 
 #![allow(non_snake_case)]
 
@@ -206,221 +206,6 @@ impl EnemyManager {
         this.Initialize();
         this
     }
-
-    /// Safe helper returning `&mut Enemy` for internal callers.
-    fn spawn_enemy_ref(
-        &mut self,
-        ecl_sub_id: i32,
-        pos: &D3DXVECTOR3,
-        life: i16,
-        item_drop: i16,
-        score: i32,
-    ) -> &mut Enemy {
-        let mut slot = MAX_ENEMY_COUNT;
-        for i in 0..MAX_ENEMY_COUNT {
-            if !self.enemies[i].flags.is_slot_occupied() {
-                slot = i;
-                break;
-            }
-        }
-        if slot < MAX_ENEMY_COUNT {
-            let template = self.enemy_template;
-            let new_enemy = &mut self.enemies[slot];
-            *new_enemy = template;
-            if life >= 0 {
-                new_enemy.life = life as i32;
-            }
-            new_enemy.position = *pos;
-            ecl_manager::set_context_sub(new_enemy, ecl_sub_id as i16);
-            ecl_manager::run_ecl(new_enemy);
-            new_enemy.color = new_enemy.primary_vm.color;
-            new_enemy.item_drop = item_drop as i8;
-            if life >= 0 {
-                new_enemy.life = life as i32;
-            }
-            if score >= 0 {
-                new_enemy.score = score;
-            }
-            new_enemy.max_life = new_enemy.life;
-            return new_enemy;
-        }
-        // The dummy slot at the end is returned for a failed spawn.
-        &mut self.enemies[MAX_ENEMY_COUNT]
-    }
-
-    /// `Enemy *EnemyManager::SpawnEnemy(i32, D3DXVECTOR3 *, i16, i16, i32)`.
-    pub fn SpawnEnemy(
-        &mut self,
-        ecl_sub_id: i32,
-        pos: &D3DXVECTOR3,
-        life: i16,
-        item_drop: i16,
-        score: i32,
-    ) -> *mut Enemy {
-        self.spawn_enemy_ref(ecl_sub_id, pos, life, item_drop, score) as *mut Enemy
-    }
-
-    /// `void EnemyManager::RunEclTimeline()`.
-    pub fn RunEclTimeline(&mut self) {
-        if self.timeline_instr == 0 {
-            self.timeline_instr = ecl_manager::timeline_offset();
-        }
-        if self.timeline_instr == 0 {
-            return;
-        }
-        let msg_active = gui(|g| g.IsMsgActive());
-        if msg_active == FALSE {
-            let lives = game_manager(|g| g.GetLives());
-            let subrank_increase_frame = 10 * 4 * 60 - lives * 4 * 60;
-            if subrank_increase_frame != 0
-                && self.timeline_time.has_ticked()
-                && self.timeline_time.current % subrank_increase_frame == 0
-            {
-                game_manager(|g| g.IncreaseSubrank(100));
-            }
-        }
-
-        while self.timeline_instr != 0 {
-            let Some(instr) = ecl_manager::timeline_header(self.timeline_instr) else {
-                break;
-            };
-            if instr.time < 0 {
-                break;
-            }
-            if self.timeline_time.current == instr.time as i32 {
-                match TimelineOpcode::from_raw(instr.op_code as i32) {
-                    Some(
-                        op @ (TimelineOpcode::EnemyCreate
-                        | TimelineOpcode::EnemyCreateMirror
-                        | TimelineOpcode::EnemyCreateRandom
-                        | TimelineOpcode::EnemyCreateMirrorRandom),
-                    ) => {
-                        if gui(|g| g.IsBossPresent()) == FALSE {
-                            let args = ecl_manager::timeline_enemy_create_args(self.timeline_instr);
-                            let random = matches!(
-                                op,
-                                TimelineOpcode::EnemyCreateRandom
-                                    | TimelineOpcode::EnemyCreateMirrorRandom
-                            );
-                            let mirrored = matches!(
-                                op,
-                                TimelineOpcode::EnemyCreateMirror
-                                    | TimelineOpcode::EnemyCreateMirrorRandom
-                            );
-                            let pos = if random {
-                                randomize_pos(args.pos)
-                            } else {
-                                args.pos
-                            };
-                            let e = self.spawn_enemy_ref(
-                                instr.arg0 as i32,
-                                &pos,
-                                args.sub_life as i16,
-                                args.item_drop as i16,
-                                args.score as i32,
-                            );
-                            if mirrored {
-                                e.flags.set_mirrored(true);
-                            }
-                        }
-                    }
-                    Some(
-                        op @ (TimelineOpcode::DummyCreate
-                        | TimelineOpcode::DummyCreateMirror
-                        | TimelineOpcode::DummyCreateRandom
-                        | TimelineOpcode::DummyCreateMirrorRandom),
-                    ) => {
-                        if gui(|g| g.IsBossPresent()) == FALSE {
-                            let raw_pos = ecl_manager::timeline_pos(self.timeline_instr);
-                            let random = matches!(
-                                op,
-                                TimelineOpcode::DummyCreateRandom
-                                    | TimelineOpcode::DummyCreateMirrorRandom
-                            );
-                            let mirrored = matches!(
-                                op,
-                                TimelineOpcode::DummyCreateMirror
-                                    | TimelineOpcode::DummyCreateMirrorRandom
-                            );
-                            let pos = if random {
-                                randomize_pos(raw_pos)
-                            } else {
-                                raw_pos
-                            };
-                            let e = self.spawn_enemy_ref(
-                                instr.arg0 as i32,
-                                &pos,
-                                -1,
-                                ITEM_RANDOM_ITEM as i16,
-                                -1,
-                            );
-                            if mirrored {
-                                e.flags.set_mirrored(true);
-                            }
-                        }
-                    }
-                    Some(TimelineOpcode::MsgRead) => {
-                        let (character, difficulty, stage) =
-                            game_manager(|g| (g.character, g.difficulty, g.current_stage));
-                        let num = if difficulty == Difficulty::Easy as i32
-                            && stage == StageNumber::Stage5 as i32
-                            && instr.arg0 == 1
-                        {
-                            3
-                        } else {
-                            instr.arg0 as i32
-                        };
-                        gui(|g| g.MsgRead(MSG_SCRIPT_ID(character, num)));
-                    }
-                    Some(TimelineOpcode::MsgWait) => {
-                        if gui(|g| g.MsgWait()) != FALSE {
-                            self.timeline_time.decrement(1);
-                            return;
-                        }
-                    }
-                    Some(TimelineOpcode::BossInterrupt) => {
-                        let (id, sub) = (
-                            ecl_manager::timeline_u32(self.timeline_instr, 0) as usize,
-                            ecl_manager::timeline_u32(self.timeline_instr, 1) as i32,
-                        );
-                        if let Some(&slot) = self.bosses.get(id) {
-                            if let Some(idx) = slot.checked_sub(1) {
-                                if let Some(boss) = self.enemies.get_mut(idx) {
-                                    boss.pending_interrupt = sub;
-                                }
-                            }
-                        }
-                    }
-                    Some(TimelineOpcode::PlayerPower) => {
-                        game_manager(|g| g.current_power = instr.arg0 as i32)
-                    }
-                    Some(TimelineOpcode::BossWait) => {
-                        let id = instr.arg0 as usize;
-                        if let Some(&slot) = self.bosses.get(id) {
-                            if let Some(idx) = slot.checked_sub(1) {
-                                if let Some(boss) = self.enemies.get(idx) {
-                                    if boss.flags.is_slot_occupied() {
-                                        self.timeline_time.decrement(1);
-                                        return;
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    None => {}
-                }
-            } else if self.timeline_time.current < instr.time as i32 {
-                break;
-            }
-            if instr.size <= 0 {
-                break;
-            }
-            self.timeline_instr = ecl_manager::timeline_advance(self.timeline_instr, instr.size);
-        }
-        if gui(|g| g.IsMsgActive()) == FALSE {
-            game_manager(|g| g.gameplay_ticks += 1);
-        }
-    }
 }
 
 #[must_use]
@@ -430,8 +215,15 @@ pub fn new() -> EnemyManager {
 
 thread_local! {
     /// `g_EnemyManager`, boxed because it is ~0xee5ec bytes.
-    pub static ENEMY_MANAGER: std::cell::UnsafeCell<Box<EnemyManager>> =
-        std::cell::UnsafeCell::new(EnemyManager::new_boxed());
+    pub static ENEMY_MANAGER: std::cell::RefCell<Box<EnemyManager>> =
+        std::cell::RefCell::new(EnemyManager::new_boxed());
+    /// Slot index of the enemy currently executing ECL or callbacks.
+    static CURRENT_ENEMY_SLOT: std::cell::Cell<Option<usize>> =
+        const { std::cell::Cell::new(None) };
+    /// Set if `kill_nonboss_enemies` targeted `CURRENT_ENEMY_SLOT` while it was
+    /// checked out for safe updating.
+    static CURRENT_ENEMY_KILLED: std::cell::Cell<bool> =
+        const { std::cell::Cell::new(false) };
     /// `g_EnemyManagerCalcChain`.
     static CALC_CHAIN: std::cell::RefCell<ChainElem> =
         std::cell::RefCell::new(ChainElem::new());
@@ -441,8 +233,266 @@ thread_local! {
 }
 
 pub fn enemy_manager<R>(f: impl FnOnce(&mut EnemyManager) -> R) -> R {
-    // SAFETY: single-threaded game session.
-    ENEMY_MANAGER.with(|cell| f(unsafe { (&mut *cell.get()).as_mut() }))
+    ENEMY_MANAGER.with(|cell| f(cell.borrow_mut().as_mut()))
+}
+
+/// Slot index of the enemy currently being spawned or updated, if any.
+#[must_use]
+pub fn current_enemy_slot() -> Option<usize> {
+    CURRENT_ENEMY_SLOT.with(|c| c.get())
+}
+
+fn apply_pending_kill_to_current(cur: &mut Enemy) {
+    let killed = CURRENT_ENEMY_KILLED.with(|c| c.replace(false));
+    if killed && cur.flags.is_slot_occupied() && !cur.flags.is_boss() {
+        cur.life = 0;
+        if !cur.flags.is_interactable() && super::enemy::IS_VALID_SUB_ID(cur.death_callback_sub) {
+            ecl_manager::set_context_sub(cur, cur.death_callback_sub as i16);
+            cur.death_callback_sub = NO_SUB;
+        }
+    }
+}
+
+/// `Enemy *EnemyManager::SpawnEnemy(i32, D3DXVECTOR3 *, i16, i16, i32)`.
+/// Returns the spawned slot index (`MAX_ENEMY_COUNT` for the dummy slot).
+pub fn spawn_enemy(
+    ecl_sub_id: i32,
+    pos: &D3DXVECTOR3,
+    life: i16,
+    item_drop: i16,
+    score: i32,
+) -> usize {
+    let maybe_slot = enemy_manager(|mgr| {
+        for i in 0..MAX_ENEMY_COUNT {
+            if !mgr.enemies[i].flags.is_slot_occupied() {
+                let template = mgr.enemy_template;
+                mgr.enemies[i] = template;
+                return Some((i, template));
+            }
+        }
+        None
+    });
+
+    let Some((slot, mut new_enemy)) = maybe_slot else {
+        return MAX_ENEMY_COUNT;
+    };
+
+    if life >= 0 {
+        new_enemy.life = life as i32;
+    }
+    new_enemy.position = *pos;
+    ecl_manager::set_context_sub(&mut new_enemy, ecl_sub_id as i16);
+
+    let prev_slot = CURRENT_ENEMY_SLOT.with(|c| c.replace(Some(slot)));
+    let prev_killed = CURRENT_ENEMY_KILLED.with(|c| c.replace(false));
+    ecl_manager::run_ecl(&mut new_enemy);
+    apply_pending_kill_to_current(&mut new_enemy);
+    CURRENT_ENEMY_KILLED.with(|c| c.set(prev_killed));
+    CURRENT_ENEMY_SLOT.with(|c| c.set(prev_slot));
+
+    new_enemy.color = new_enemy.primary_vm.color;
+    new_enemy.item_drop = item_drop as i8;
+    if life >= 0 {
+        new_enemy.life = life as i32;
+    }
+    if score >= 0 {
+        new_enemy.score = score;
+    }
+    new_enemy.max_life = new_enemy.life;
+    enemy_manager(|mgr| {
+        mgr.enemies[slot] = new_enemy;
+    });
+    slot
+}
+
+/// `void EnemyManager::RunEclTimeline()`.
+pub fn run_ecl_timeline() {
+    let mut timeline_instr = enemy_manager(|mgr| {
+        if mgr.timeline_instr == 0 {
+            mgr.timeline_instr = ecl_manager::timeline_offset();
+        }
+        mgr.timeline_instr
+    });
+    if timeline_instr == 0 {
+        return;
+    }
+    let msg_active = gui(|g| g.IsMsgActive());
+    if msg_active == FALSE {
+        let lives = game_manager(|g| g.GetLives());
+        let subrank_increase_frame = 10 * 4 * 60 - lives * 4 * 60;
+        let should_increase = enemy_manager(|mgr| {
+            subrank_increase_frame != 0
+                && mgr.timeline_time.has_ticked()
+                && mgr.timeline_time.current % subrank_increase_frame == 0
+        });
+        if should_increase {
+            game_manager(|g| g.IncreaseSubrank(100));
+        }
+    }
+
+    while timeline_instr != 0 {
+        let Some(instr) = ecl_manager::timeline_header(timeline_instr) else {
+            break;
+        };
+        if instr.time < 0 {
+            break;
+        }
+        let timeline_current = enemy_manager(|mgr| mgr.timeline_time.current);
+        if timeline_current == instr.time as i32 {
+            match TimelineOpcode::from_raw(instr.op_code as i32) {
+                Some(
+                    op @ (TimelineOpcode::EnemyCreate
+                    | TimelineOpcode::EnemyCreateMirror
+                    | TimelineOpcode::EnemyCreateRandom
+                    | TimelineOpcode::EnemyCreateMirrorRandom),
+                ) => {
+                    if gui(|g| g.IsBossPresent()) == FALSE {
+                        let args = ecl_manager::timeline_enemy_create_args(timeline_instr);
+                        let random = matches!(
+                            op,
+                            TimelineOpcode::EnemyCreateRandom
+                                | TimelineOpcode::EnemyCreateMirrorRandom
+                        );
+                        let mirrored = matches!(
+                            op,
+                            TimelineOpcode::EnemyCreateMirror
+                                | TimelineOpcode::EnemyCreateMirrorRandom
+                        );
+                        let pos = if random {
+                            randomize_pos(args.pos)
+                        } else {
+                            args.pos
+                        };
+                        let slot = spawn_enemy(
+                            instr.arg0 as i32,
+                            &pos,
+                            args.sub_life as i16,
+                            args.item_drop as i16,
+                            args.score as i32,
+                        );
+                        if mirrored {
+                            enemy_manager(|mgr| {
+                                mgr.enemies[slot].flags.set_mirrored(true);
+                            });
+                        }
+                    }
+                }
+                Some(
+                    op @ (TimelineOpcode::DummyCreate
+                    | TimelineOpcode::DummyCreateMirror
+                    | TimelineOpcode::DummyCreateRandom
+                    | TimelineOpcode::DummyCreateMirrorRandom),
+                ) => {
+                    if gui(|g| g.IsBossPresent()) == FALSE {
+                        let raw_pos = ecl_manager::timeline_pos(timeline_instr);
+                        let random = matches!(
+                            op,
+                            TimelineOpcode::DummyCreateRandom
+                                | TimelineOpcode::DummyCreateMirrorRandom
+                        );
+                        let mirrored = matches!(
+                            op,
+                            TimelineOpcode::DummyCreateMirror
+                                | TimelineOpcode::DummyCreateMirrorRandom
+                        );
+                        let pos = if random {
+                            randomize_pos(raw_pos)
+                        } else {
+                            raw_pos
+                        };
+                        let slot = spawn_enemy(
+                            instr.arg0 as i32,
+                            &pos,
+                            -1,
+                            ITEM_RANDOM_ITEM as i16,
+                            -1,
+                        );
+                        if mirrored {
+                            enemy_manager(|mgr| {
+                                mgr.enemies[slot].flags.set_mirrored(true);
+                            });
+                        }
+                    }
+                }
+                Some(TimelineOpcode::MsgRead) => {
+                    let (character, difficulty, stage) =
+                        game_manager(|g| (g.character, g.difficulty, g.current_stage));
+                    let num = if difficulty == Difficulty::Easy as i32
+                        && stage == StageNumber::Stage5 as i32
+                        && instr.arg0 == 1
+                    {
+                        3
+                    } else {
+                        instr.arg0 as i32
+                    };
+                    gui(|g| g.MsgRead(MSG_SCRIPT_ID(character, num)));
+                }
+                Some(TimelineOpcode::MsgWait) => {
+                    if gui(|g| g.MsgWait()) != FALSE {
+                        enemy_manager(|mgr| {
+                            mgr.timeline_instr = timeline_instr;
+                            mgr.timeline_time.decrement(1);
+                        });
+                        return;
+                    }
+                }
+                Some(TimelineOpcode::BossInterrupt) => {
+                    let (id, sub) = (
+                        ecl_manager::timeline_u32(timeline_instr, 0) as usize,
+                        ecl_manager::timeline_u32(timeline_instr, 1) as i32,
+                    );
+                    enemy_manager(|mgr| {
+                        if let Some(&slot) = mgr.bosses.get(id) {
+                            if let Some(idx) = slot.checked_sub(1) {
+                                if let Some(boss) = mgr.enemies.get_mut(idx) {
+                                    boss.pending_interrupt = sub;
+                                }
+                            }
+                        }
+                    });
+                }
+                Some(TimelineOpcode::PlayerPower) => {
+                    game_manager(|g| g.current_power = instr.arg0 as i32)
+                }
+                Some(TimelineOpcode::BossWait) => {
+                    let id = instr.arg0 as usize;
+                    let waiting = enemy_manager(|mgr| {
+                        if let Some(&slot) = mgr.bosses.get(id) {
+                            if let Some(idx) = slot.checked_sub(1) {
+                                if let Some(boss) = mgr.enemies.get(idx) {
+                                    if boss.flags.is_slot_occupied() {
+                                        mgr.timeline_instr = timeline_instr;
+                                        mgr.timeline_time.decrement(1);
+                                        return true;
+                                    }
+                                }
+                            }
+                        }
+                        false
+                    });
+                    if waiting {
+                        return;
+                    }
+                }
+                None => {}
+            }
+        } else if timeline_current < instr.time as i32 {
+            break;
+        }
+        if instr.size <= 0 {
+            break;
+        }
+        timeline_instr = ecl_manager::timeline_advance(timeline_instr, instr.size);
+        enemy_manager(|mgr| {
+            mgr.timeline_instr = timeline_instr;
+        });
+    }
+    enemy_manager(|mgr| {
+        mgr.timeline_instr = timeline_instr;
+    });
+    if gui(|g| g.IsMsgActive()) == FALSE {
+        game_manager(|g| g.gameplay_ticks += 1);
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -469,8 +519,13 @@ fn randomize_pos(mut pos: D3DXVECTOR3) -> D3DXVECTOR3 {
 /// `Enemy::HandleTimerCallback`: kill all non-boss enemies and run any pending
 /// death callbacks.
 pub fn kill_nonboss_enemies() {
+    let current = current_enemy_slot();
     enemy_manager(|mgr| {
-        for e in &mut mgr.enemies[..MAX_ENEMY_COUNT] {
+        for (idx, e) in mgr.enemies[..MAX_ENEMY_COUNT].iter_mut().enumerate() {
+            if Some(idx) == current {
+                CURRENT_ENEMY_KILLED.with(|c| c.set(true));
+                continue;
+            }
             if !e.flags.is_slot_occupied() || e.flags.is_boss() {
                 continue;
             }
@@ -488,7 +543,7 @@ pub fn kill_nonboss_enemies() {
 // ---------------------------------------------------------------------------
 
 extern "C" fn on_update(_arg: *mut c_void) -> ChainCallbackResult {
-    enemy_manager(update_impl)
+    update_impl()
 }
 
 extern "C" fn on_draw(_arg: *mut c_void) -> ChainCallbackResult {
@@ -496,243 +551,252 @@ extern "C" fn on_draw(_arg: *mut c_void) -> ChainCallbackResult {
 }
 
 pub fn update() -> ChainCallbackResult {
-    enemy_manager(update_impl)
+    update_impl()
 }
 
 pub fn draw() -> ChainCallbackResult {
     enemy_manager(draw_impl)
 }
 
-fn update_impl(mgr: &mut EnemyManager) -> ChainCallbackResult {
-    mgr.RunEclTimeline();
-    let mut hit_by_bomb: BOOL;
-    let mut count = 0i32;
-
-    for (i, cur) in mgr.enemies.iter_mut().enumerate() {
-        if !cur.flags.is_slot_occupied() {
-            continue;
+fn update_enemy_slot(i: usize, cur: &mut Enemy) {
+    cur.Move();
+    cur.ClampPos();
+    let sprite_width = super::bullet::sprite_width(&cur.primary_vm);
+    let sprite_height = super::bullet::sprite_height(&cur.primary_vm);
+    let in_bounds = game_manager(|g| {
+        g.IsInBounds(cur.position.x, cur.position.y, sprite_width, sprite_height)
+    });
+    if !cur.flags.has_been_in_bounds() && in_bounds != FALSE {
+        cur.flags.set_has_been_in_bounds(true);
+    }
+    if cur.flags.has_been_in_bounds() && in_bounds == FALSE {
+        cur.flags.set_is_slot_occupied(false);
+        cur.Despawn();
+        return;
+    }
+    if cur.life_callback_threshold >= 0 {
+        cur.HandleLifeCallback();
+        apply_pending_kill_to_current(cur);
+    }
+    if cur.timer_callback_threshold >= 0 {
+        cur.HandleTimerCallback();
+        apply_pending_kill_to_current(cur);
+    }
+    let ecl_res = ecl_manager::run_ecl(cur);
+    apply_pending_kill_to_current(cur);
+    if ecl_res == ZunResult::ZunError {
+        cur.flags.set_is_slot_occupied(false);
+        cur.Despawn();
+        return;
+    }
+    cur.ClampPos();
+    cur.primary_vm.color = cur.color;
+    anm_manager(|anm| anm.RunAnm(&mut cur.primary_vm));
+    cur.color = cur.primary_vm.color;
+    for j in 0..enemy::ENEMY_ANM_SLOTS {
+        if enemy::valid_script(cur.vms[j].script_id)
+            && anm_manager(|anm| anm.RunAnm(&mut cur.vms[j])) != SCRIPT_RUNNING
+        {
+            cur.vms[j].script_id = crate::game::NO_SCRIPT as i16;
         }
-        count += 1;
-        cur.Move();
-        cur.ClampPos();
-        let sprite_width = super::bullet::sprite_width(&cur.primary_vm);
-        let sprite_height = super::bullet::sprite_height(&cur.primary_vm);
-        let in_bounds = game_manager(|g| {
-            g.IsInBounds(cur.position.x, cur.position.y, sprite_width, sprite_height)
-        });
-        if cur.flags.has_been_in_bounds() == false && in_bounds != FALSE {
-            cur.flags.set_has_been_in_bounds(true);
-        }
-        if cur.flags.has_been_in_bounds() && in_bounds == FALSE {
-            cur.flags.set_is_slot_occupied(false);
-            cur.Despawn();
-            continue;
-        }
-        if cur.life_callback_threshold >= 0 {
-            cur.HandleLifeCallback();
-        }
-        if cur.timer_callback_threshold >= 0 {
-            cur.HandleTimerCallback();
-        }
-        if ecl_manager::run_ecl(cur) == ZunResult::ZunError {
-            cur.flags.set_is_slot_occupied(false);
-            cur.Despawn();
-            continue;
-        }
-        cur.ClampPos();
-        cur.primary_vm.color = cur.color;
-        anm_manager(|anm| anm.RunAnm(&mut cur.primary_vm));
-        cur.color = cur.primary_vm.color;
-        for j in 0..enemy::ENEMY_ANM_SLOTS {
-            if enemy::valid_script(cur.vms[j].script_id)
-                && anm_manager(|anm| anm.RunAnm(&mut cur.vms[j])) != SCRIPT_RUNNING
+    }
+    let mut hit_by_bomb = FALSE;
+    if cur.flags.has_been_in_bounds() && !cur.flags.is_invisible() {
+        let enemy_life_before_dmg = cur.life;
+        if cur.flags.has_contact_hitbox() && cur.flags.is_interactable() {
+            let hitbox = cur.hitbox_size / 1.5;
+            if player(|p| p.CheckCollision(&cur.position, &hitbox)) as i32 == COLLISION_HIT
+                && cur.flags.is_interactable()
+                && !cur.flags.is_boss()
             {
-                cur.vms[j].script_id = crate::game::NO_SCRIPT as i16;
+                cur.life -= 10;
             }
         }
-        hit_by_bomb = FALSE;
-        if cur.flags.has_been_in_bounds() && !cur.flags.is_invisible() {
-            let enemy_life_before_dmg = cur.life;
-            if cur.flags.has_contact_hitbox() && cur.flags.is_interactable() {
-                let hitbox = cur.hitbox_size / 1.5;
-                if player(|p| p.CheckCollision(&cur.position, &hitbox)) as i32 == COLLISION_HIT
-                    && cur.flags.is_interactable()
-                    && !cur.flags.is_boss()
-                {
-                    cur.life -= 10;
+        if cur.flags.is_interactable() {
+            let mut damage = player(|p| {
+                p.CalcDamageToEnemy(&cur.position, &cur.hitbox_size, &mut hit_by_bomb)
+            });
+            if damage >= 70 {
+                damage = 70;
+            }
+            game_manager(|g| g.score = g.score.wrapping_add(((damage / 5) * 10) as u32));
+            let (ticks, used_bomb_tick) =
+                enemy_manager(|mgr| (mgr.spellcard.ticks_active, mgr.spellcard.used_bomb_tick));
+            if ticks != 0 {
+                if hit_by_bomb == FALSE {
+                    if damage > 7 {
+                        damage /= 7;
+                    } else if damage != 0 {
+                        damage = 1;
+                    }
+                } else if used_bomb_tick != 0 {
+                    if damage > 3 {
+                        damage /= 3;
+                    } else if damage != 0 {
+                        damage = 1;
+                    }
+                } else {
+                    // Bombs used before the spell do no damage.
+                    damage = 0;
                 }
             }
-            if cur.flags.is_interactable() {
-                let mut damage = player(|p| {
-                    p.CalcDamageToEnemy(&cur.position, &cur.hitbox_size, &mut hit_by_bomb)
-                });
-                if damage >= 70 {
-                    damage = 70;
-                }
-                game_manager(|g| g.score = g.score.wrapping_add(((damage / 5) * 10) as u32));
-                let ticks = mgr.spellcard.ticks_active;
-                if ticks != 0 {
-                    if hit_by_bomb == FALSE {
-                        if damage > 7 {
-                            damage /= 7;
-                        } else if damage != 0 {
-                            damage = 1;
-                        }
-                    } else {
-                        let used_bomb_tick = mgr.spellcard.used_bomb_tick;
-                        if used_bomb_tick != 0 {
-                            if damage > 3 {
-                                damage /= 3;
-                            } else if damage != 0 {
-                                damage = 1;
-                            }
-                        } else {
-                            // Bombs used before the spell do no damage.
-                            damage = 0;
-                        }
-                    }
-                }
-                if cur.flags.is_damageable() {
-                    cur.life -= damage;
-                }
-                let last_hit_y = player(|p| p.position_of_last_enemy_hit.y);
-                if last_hit_y < cur.position.y {
-                    player(|p| p.position_of_last_enemy_hit = cur.position);
-                }
+            if cur.flags.is_damageable() {
+                cur.life -= damage;
             }
-            if cur.life <= 0 && cur.flags.is_interactable() {
-                cur.life_callback_threshold = -1;
-                cur.timer_callback_threshold = -1;
-                let mut drop_items = true;
-                let mut run_boss_logic = false;
-                match cur.flags.death_mode() {
-                    EnemyDeathMode::SetHpTo1 => {
-                        cur.life = 1;
-                        cur.flags.set_is_damageable(false);
-                        cur.flags.set_death_mode(EnemyDeathMode::DespawnNoCallback);
-                        gui(|g| g.SetBossPresent(FALSE));
-                        for _ in 0..3 {
-                            effect_manager(|e| {
-                                let _ = e.SpawnParticles(
-                                    cur.death_particle as i32,
-                                    &cur.position,
-                                    1,
-                                    COLOR_WHITE,
-                                );
-                            });
-                        }
-                        drop_items = false;
+            let last_hit_y = player(|p| p.position_of_last_enemy_hit.y);
+            if last_hit_y < cur.position.y {
+                player(|p| p.position_of_last_enemy_hit = cur.position);
+            }
+        }
+        if cur.life <= 0 && cur.flags.is_interactable() {
+            cur.life_callback_threshold = -1;
+            cur.timer_callback_threshold = -1;
+            let mut drop_items = true;
+            let mut run_boss_logic = false;
+            match cur.flags.death_mode() {
+                EnemyDeathMode::SetHpTo1 => {
+                    cur.life = 1;
+                    cur.flags.set_is_damageable(false);
+                    cur.flags.set_death_mode(EnemyDeathMode::DespawnNoCallback);
+                    gui(|g| g.SetBossPresent(FALSE));
+                    for _ in 0..3 {
+                        effect_manager(|e| {
+                            let _ = e.SpawnParticles(
+                                cur.death_particle as i32,
+                                &cur.position,
+                                1,
+                                COLOR_WHITE,
+                            );
+                        });
                     }
-                    EnemyDeathMode::DisableInteraction => {
-                        game_manager(|g| g.AddScore(cur.score));
-                        cur.flags.set_is_interactable(false);
-                        run_boss_logic = true;
-                    }
-                    EnemyDeathMode::DespawnNoCallback => {
-                        game_manager(|g| g.AddScore(cur.score));
-                        cur.flags.set_is_slot_occupied(false);
-                        run_boss_logic = true;
-                    }
-                    EnemyDeathMode::DropItemsOnly => {}
+                    drop_items = false;
                 }
-                if drop_items {
-                    if run_boss_logic && cur.flags.is_boss() {
-                        gui(|g| g.SetBossPresent(FALSE));
-                        enemy::ResetSpellEffects(cur);
-                    }
-                    if cur.item_drop >= 0 {
+                EnemyDeathMode::DisableInteraction => {
+                    game_manager(|g| g.AddScore(cur.score));
+                    cur.flags.set_is_interactable(false);
+                    run_boss_logic = true;
+                }
+                EnemyDeathMode::DespawnNoCallback => {
+                    game_manager(|g| g.AddScore(cur.score));
+                    cur.flags.set_is_slot_occupied(false);
+                    run_boss_logic = true;
+                }
+                EnemyDeathMode::DropItemsOnly => {}
+            }
+            if drop_items {
+                if run_boss_logic && cur.flags.is_boss() {
+                    gui(|g| g.SetBossPresent(FALSE));
+                    enemy::ResetSpellEffects(cur);
+                }
+                if cur.item_drop >= 0 {
+                    effect_manager(|e| {
+                        let _ = e.SpawnParticles(
+                            cur.death_spark_particle as i32 + PARTICLE_SPARK,
+                            &cur.position,
+                            3,
+                            COLOR_WHITE,
+                        );
+                    });
+                    item_manager(|im| {
+                        im.SpawnItem(&cur.position, cur.item_drop as i32, hit_by_bomb)
+                    });
+                } else if cur.item_drop == ITEM_RANDOM_ITEM as i8 {
+                    let spawn_index = enemy_manager(|mgr| mgr.random_item_spawn_index);
+                    if spawn_index % ITEM_SPAWNS == 0 {
                         effect_manager(|e| {
                             let _ = e.SpawnParticles(
                                 cur.death_spark_particle as i32 + PARTICLE_SPARK,
                                 &cur.position,
-                                3,
+                                6,
                                 COLOR_WHITE,
                             );
                         });
-                        item_manager(|im| {
-                            im.SpawnItem(&cur.position, cur.item_drop as i32, hit_by_bomb)
-                        });
-                    } else if cur.item_drop == ITEM_RANDOM_ITEM as i8 {
-                        // SAFETY: raw ECL pointers and thread-local globals stay live for
-                        // the duration of this call; see the module-level notes above.
-                        let spawn_index = mgr.random_item_spawn_index;
-                        if spawn_index % ITEM_SPAWNS == 0 {
-                            effect_manager(|e| {
-                                let _ = e.SpawnParticles(
-                                    cur.death_spark_particle as i32 + PARTICLE_SPARK,
-                                    &cur.position,
-                                    6,
-                                    COLOR_WHITE,
-                                );
-                            });
-                            // SAFETY: raw ECL pointers and thread-local globals stay live for
-                            // the duration of this call; see the module-level notes above.
+                        let item = enemy_manager(|mgr| {
                             let table_index = mgr.random_item_table_index as usize;
-                            let item = RANDOM_ITEMS[table_index.min(RANDOM_ITEMS.len() - 1)] as i32;
-                            item_manager(|im| im.SpawnItem(&cur.position, item, hit_by_bomb));
-                            // SAFETY: raw ECL pointers and thread-local globals stay live for
-                            // the duration of this call; see the module-level notes above.
+                            let item =
+                                RANDOM_ITEMS[table_index.min(RANDOM_ITEMS.len() - 1)] as i32;
                             let next = mgr.random_item_table_index + 1;
-                            let next = if next as usize >= RANDOM_ITEMS.len() {
+                            mgr.random_item_table_index = if next as usize >= RANDOM_ITEMS.len() {
                                 0
                             } else {
                                 next
                             };
-                            // SAFETY: raw ECL pointers and thread-local globals stay live for
-                            // the duration of this call; see the module-level notes above.
-                            mgr.random_item_table_index = next;
-                        }
-                        // SAFETY: raw ECL pointers and thread-local globals stay live for
-                        // the duration of this call; see the module-level notes above.
+                            item
+                        });
+                        item_manager(|im| im.SpawnItem(&cur.position, item, hit_by_bomb));
+                    }
+                    enemy_manager(|mgr| {
                         mgr.random_item_spawn_index += 1;
-                    }
-                    // SAFETY: raw ECL pointers and thread-local globals stay live for
-                    // the duration of this call; see the module-level notes above.
-                    let boss_ticks = mgr.spellcard.ticks_active;
-                    if cur.flags.is_boss() && boss_ticks == 0 {
-                        bullet::despawn_bullets_for_score(12800, BULLET_CLEAR);
-                    }
-                    cur.life = 0;
+                    });
                 }
-                sound_player(|s| s.PlaySoundId((i % 2) as i32 + SOUND_ENEMY_DIE));
-                effect_manager(|e| {
-                    let _ =
-                        e.SpawnParticles(cur.death_particle as i32, &cur.position, 1, COLOR_WHITE);
-                    let _ = e.SpawnParticles(
-                        cur.death_spark_particle as i32 + PARTICLE_SPARK,
-                        &cur.position,
-                        4,
-                        COLOR_WHITE,
-                    );
-                });
-                if super::enemy::IS_VALID_SUB_ID(cur.death_callback_sub) {
-                    cur.ResetRank();
-                    cur.stack_depth = 0;
-                    ecl_manager::set_context_sub(cur, cur.death_callback_sub as i16);
-                    cur.death_callback_sub = NO_SUB;
+                let boss_ticks = enemy_manager(|mgr| mgr.spellcard.ticks_active);
+                if cur.flags.is_boss() && boss_ticks == 0 {
+                    bullet::despawn_bullets_for_score(12800, BULLET_CLEAR);
                 }
+                cur.life = 0;
             }
-            if cur.flags.is_boss() && gui(|g| g.IsMsgActive()) == FALSE {
-                gui(|g| g.SetBossHealthBar(cur.LifePercent()));
-            }
-            if cur.hit_effect_delay != 0 {
-                cur.hit_effect_delay -= 1;
-                cur.primary_vm.flags.set_color_op_bit(false);
-            } else if enemy_life_before_dmg > cur.life {
-                sound_player(|s| s.PlaySoundId(SOUND_ENEMY_HIT));
-                cur.primary_vm.flags.set_color_op_bit(true);
-                cur.hit_effect_delay = 4;
-            } else {
-                cur.primary_vm.flags.set_color_op_bit(false);
+            sound_player(|s| s.PlaySoundId((i % 2) as i32 + SOUND_ENEMY_DIE));
+            effect_manager(|e| {
+                let _ = e.SpawnParticles(cur.death_particle as i32, &cur.position, 1, COLOR_WHITE);
+                let _ = e.SpawnParticles(
+                    cur.death_spark_particle as i32 + PARTICLE_SPARK,
+                    &cur.position,
+                    4,
+                    COLOR_WHITE,
+                );
+            });
+            if super::enemy::IS_VALID_SUB_ID(cur.death_callback_sub) {
+                cur.ResetRank();
+                cur.stack_depth = 0;
+                ecl_manager::set_context_sub(cur, cur.death_callback_sub as i16);
+                cur.death_callback_sub = NO_SUB;
             }
         }
-        enemy::update_spell_effects(cur);
-        if game_manager(|g| g.is_time_stopped) == FALSE {
-            cur.phase_timer.tick();
+        if cur.flags.is_boss() && gui(|g| g.IsMsgActive()) == FALSE {
+            gui(|g| g.SetBossHealthBar(cur.LifePercent()));
+        }
+        if cur.hit_effect_delay != 0 {
+            cur.hit_effect_delay -= 1;
+            cur.primary_vm.flags.set_color_op_bit(false);
+        } else if enemy_life_before_dmg > cur.life {
+            sound_player(|s| s.PlaySoundId(SOUND_ENEMY_HIT));
+            cur.primary_vm.flags.set_color_op_bit(true);
+            cur.hit_effect_delay = 4;
+        } else {
+            cur.primary_vm.flags.set_color_op_bit(false);
         }
     }
-    mgr.enemy_count = count;
-    mgr.timeline_time.tick();
+    enemy::update_spell_effects(cur);
+    if game_manager(|g| g.is_time_stopped) == FALSE {
+        cur.phase_timer.tick();
+    }
+}
+
+fn update_impl() -> ChainCallbackResult {
+    run_ecl_timeline();
+    let mut count = 0i32;
+
+    for i in 0..=MAX_ENEMY_COUNT {
+        let Some(mut cur) = enemy_manager(|mgr| {
+            let e = mgr.enemies[i];
+            e.flags.is_slot_occupied().then_some(e)
+        }) else {
+            continue;
+        };
+        count += 1;
+        let prev_slot = CURRENT_ENEMY_SLOT.with(|c| c.replace(Some(i)));
+        let prev_killed = CURRENT_ENEMY_KILLED.with(|c| c.replace(false));
+        update_enemy_slot(i, &mut cur);
+        CURRENT_ENEMY_KILLED.with(|c| c.set(prev_killed));
+        CURRENT_ENEMY_SLOT.with(|c| c.set(prev_slot));
+        enemy_manager(|mgr| {
+            mgr.enemies[i] = cur;
+        });
+    }
+    enemy_manager(|mgr| {
+        mgr.enemy_count = count;
+        mgr.timeline_time.tick();
+    });
     ChainCallbackResult::Continue
 }
 
