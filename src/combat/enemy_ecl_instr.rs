@@ -612,18 +612,27 @@ pub fn ExInsBatTransformation(
 }
 
 /// `void ExInsStage4Func12(Enemy *, EclRawInstr *)`.
+fn active_laser(laser: *mut super::bullet::Laser) -> Option<&'static super::bullet::Laser> {
+    if laser.is_null() {
+        return None;
+    }
+    // SAFETY: `laser` is a live laser pointer from the enemy's slot.
+    let l = unsafe { &*laser };
+    if l.in_use == FALSE {
+        None
+    } else {
+        Some(l)
+    }
+}
+
 pub fn ExInsStage4Func12(enemy: &mut Enemy, _cur_instr: *mut ecl_manager::EclRawInstr) {
     for i in 0..8 {
-        let laser = enemy.lasers[i];
-        // SAFETY: `laser` is a live laser pointer from the enemy's slot.
-        if laser.is_null() || unsafe { (*laser).in_use } == FALSE {
+        let Some(laser) = active_laser(enemy.lasers[i]) else {
             continue;
-        }
+        };
         let mut pos = D3DXVECTOR3::new(64.0, 0.0, 0.0);
-        // SAFETY: `laser` is a live laser pointer from the enemy's slot.
-        let angle = unsafe { (*laser).angle };
         let source = pos;
-        let _ = rotate_point(&mut pos, &source, angle);
+        let _ = rotate_point(&mut pos, &source, laser.angle);
         pos += enemy.position;
         enemy.bullet_props.position = pos;
         bullet_manager(|mgr| mgr.SpawnBulletPattern(&enemy.bullet_props));
@@ -657,26 +666,21 @@ pub fn ExInsStageXFunc13(enemy: &mut Enemy, cur_instr: *mut ecl_manager::EclRawI
 pub fn ExInsStageXFunc14(enemy: &mut Enemy, _cur_instr: *mut ecl_manager::EclRawInstr) {
     enemy.current_context.int3 = 0;
     for i in 0..8 {
-        let laser = enemy.lasers[i];
-        // SAFETY: `laser` is a live laser pointer from the enemy's slot.
-        if laser.is_null() || unsafe { (*laser).in_use } == FALSE {
+        let Some(laser) = active_laser(enemy.lasers[i]) else {
             continue;
-        }
-        // SAFETY: `laser` is a live laser pointer from the enemy's slot.
-        unsafe {
-            let mut offset = (*laser).start_offset;
-            let (mut sine, mut cosine) = (0.0f32, 0.0f32);
-            fsincos_wrapper(&mut sine, &mut cosine, (*laser).angle);
-            while (*laser).end_offset > offset {
-                let bullet_position = D3DXVECTOR3::new(
-                    cosine * offset + (*laser).pos.x,
-                    sine * offset + (*laser).pos.y,
-                    0.0,
-                );
-                enemy.bullet_props.position = bullet_position;
-                bullet_manager(|mgr| mgr.SpawnBulletPattern(&enemy.bullet_props));
-                offset += 48.0;
-            }
+        };
+        let mut offset = laser.start_offset;
+        let (mut sine, mut cosine) = (0.0f32, 0.0f32);
+        fsincos_wrapper(&mut sine, &mut cosine, laser.angle);
+        while laser.end_offset > offset {
+            let bullet_position = D3DXVECTOR3::new(
+                cosine * offset + laser.pos.x,
+                sine * offset + laser.pos.y,
+                0.0,
+            );
+            enemy.bullet_props.position = bullet_position;
+            bullet_manager(|mgr| mgr.SpawnBulletPattern(&enemy.bullet_props));
+            offset += 48.0;
         }
         enemy.current_context.int3 += 1;
     }
