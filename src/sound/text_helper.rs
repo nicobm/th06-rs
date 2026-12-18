@@ -224,15 +224,34 @@ impl TextHelper {
         Self::default()
     }
 
-    /// `void TextHelper::ClearBuffer()`
-    pub fn ClearBuffer(&mut self) {
+    /// Returns the DIB backing buffer as a shared byte slice.
+    #[must_use]
+    pub fn buffer_slice(&self) -> Option<&[u8]> {
         if self.buffer.is_null() {
-            return;
+            return None;
+        }
+        // SAFETY: `buffer` points to the DIB section with `imageSizeInBytes`
+        // readable bytes, allocated in `TryAllocateBuffer`.
+        Some(unsafe {
+            std::slice::from_raw_parts(self.buffer.cast::<u8>(), self.imageSizeInBytes as usize)
+        })
+    }
+
+    fn buffer_slice_mut(&mut self) -> Option<&mut [u8]> {
+        if self.buffer.is_null() {
+            return None;
         }
         // SAFETY: `buffer` points to the DIB section with `imageSizeInBytes`
         // writable bytes, allocated in `TryAllocateBuffer`.
-        unsafe {
-            ptr::write_bytes(self.buffer.cast::<u8>(), 0, self.imageSizeInBytes as usize);
+        Some(unsafe {
+            std::slice::from_raw_parts_mut(self.buffer.cast::<u8>(), self.imageSizeInBytes as usize)
+        })
+    }
+
+    /// `void TextHelper::ClearBuffer()`
+    pub fn ClearBuffer(&mut self) {
+        if let Some(buf) = self.buffer_slice_mut() {
+            buf.fill(0);
         }
     }
 
@@ -342,17 +361,19 @@ impl TextHelper {
 
     /// `bool TextHelper::SetAlpha(u8 alpha)`
     pub fn SetAlpha(&mut self, alpha: u8) -> bool {
-        if self.buffer.is_null() {
-            return false;
-        }
         let size = (self.imageWidthInBytes as isize).wrapping_mul(self.height as isize);
         if size <= 0 {
             return false;
         }
         let size = size as usize;
-        // SAFETY: `size` is the number of bytes in the DIB section.
-        let buffer = unsafe { std::slice::from_raw_parts_mut(self.buffer.cast::<u8>(), size) };
-        match self.format {
+        let format = self.format;
+        let Some(full) = self.buffer_slice_mut() else {
+            return false;
+        };
+        let Some(buffer) = full.get_mut(..size) else {
+            return false;
+        };
+        match format {
             dev::D3DFormat::A8R8G8B8 => {
                 let mut i = 2usize;
                 while i < size {
@@ -393,16 +414,17 @@ impl TextHelper {
         }
         let doubleArea = doubleArea as usize;
         let start = regionStart as usize;
-        // SAFETY: the region is inside the allocation when `RenderTextToTexture`
-        // passes the sprite dimensions; guard the end against malformed calls.
-        let region = unsafe {
-            let total = (self.imageWidthInBytes as usize).wrapping_mul(self.height.max(0) as usize);
-            if start.saturating_add(doubleArea) > total {
-                return false;
-            }
-            std::slice::from_raw_parts_mut(self.buffer.cast::<u8>().add(start), doubleArea)
+        let Some(end) = start.checked_add(doubleArea) else {
+            return false;
         };
-        match self.format {
+        let format = self.format;
+        let Some(full) = self.buffer_slice_mut() else {
+            return false;
+        };
+        let Some(region) = full.get_mut(start..end) else {
+            return false;
+        };
+        match format {
             dev::D3DFormat::A8R8G8B8 => {
                 let mut i = 3usize;
                 while i < doubleArea {
@@ -520,7 +542,6 @@ impl TextHelper {
         let srcWidthBytes = self.GetImageWidthInBytes();
         let srcFormat = self.GetFormat();
         let height = self.GetHeight().max(0) as usize;
-        let imageSize = self.imageSizeInBytes as usize;
         let (dstWidthBytes, dstPixels) = outSurface.lock_pixels();
         if dstWidthBytes <= 0 || srcWidthBytes <= 0 {
             return false;
@@ -530,8 +551,9 @@ impl TextHelper {
         let copy = srcStride.min(dstStride);
         // The original only copies when the surface and buffer formats match.
         if surfaceDesc.format == srcFormat {
-            // SAFETY: `self.buffer` owns `self.imageSizeInBytes` bytes.
-            let srcBuf = unsafe { std::slice::from_raw_parts(self.buffer.cast::<u8>(), imageSize) };
+            let Some(srcBuf) = self.buffer_slice() else {
+                return false;
+            };
             for row in 0..height {
                 let s_from = row * srcStride;
                 let d_from = row * dstStride;
@@ -743,10 +765,7 @@ mod tests {
         assert!(helper.TryAllocateBuffer(2, 1, dev::D3DFormat::A8R8G8B8));
         // 2 pixels * 32bpp = 8 bytes per row.
         assert!(helper.SetAlpha(0x40));
-        // SAFETY: the buffer is live and `imageSizeInBytes` bytes long.
-        let bytes = unsafe {
-            std::slice::from_raw_parts(helper.GetBuffer(), helper.imageSizeInBytes as usize)
-        };
+        let bytes = helper.buffer_slice().expect("buffer allocated");
         assert_eq!(bytes[2], 0x40);
         assert_eq!(bytes[6], 0x40);
         assert!(bytes
@@ -768,12 +787,11 @@ mod tests {
         assert!(helper.TryAllocateBuffer(2, 2, dev::D3DFormat::A1R5G5B5));
         // 2 pixels * 16bpp = 4 bytes per row, 8 bytes total.
         assert!(helper.InvertAlpha(0, 0, 2, 2));
-        // SAFETY: the buffer is live and 8 bytes long.
-        let bytes = unsafe { std::slice::from_raw_parts(helper.GetBuffer(), 8) };
+        let bytes = helper.buffer_slice().expect("buffer allocated");
         assert_eq!(u16::from_le_bytes([bytes[0], bytes[1]]) & 0x8000, 0x8000);
         // Inverting again restores the original transparent pixels.
         assert!(helper.InvertAlpha(0, 0, 2, 2));
-        let bytes = unsafe { std::slice::from_raw_parts(helper.GetBuffer(), 8) };
+        let bytes = helper.buffer_slice().expect("buffer allocated");
         assert_eq!(u16::from_le_bytes([bytes[0], bytes[1]]) & 0x8000, 0);
     }
 }
