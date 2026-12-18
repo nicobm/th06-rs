@@ -729,12 +729,10 @@ impl SoundPlayer {
         let Some(bgm) = self.backgroundMusic.as_deref_mut() else {
             return ZunResult::ZunError;
         };
-        let bgmFile = bgm.base.GetWaveFile();
-        if bgmFile.is_null() {
+        let Some(bgmFile) = bgm.base.GetWaveFile() else {
             return ZunResult::ZunError;
-        }
-        // SAFETY: the wave file belongs to the live streaming sound.
-        unsafe { (*bgmFile).SetLoopPoints(loop_start.wrapping_mul(4), loop_end.wrapping_mul(4)) };
+        };
+        bgmFile.SetLoopPoints(loop_start.wrapping_mul(4), loop_end.wrapping_mul(4));
         ZunResult::ZunSuccess
     }
 

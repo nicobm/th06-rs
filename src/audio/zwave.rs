@@ -293,20 +293,17 @@ impl CSoundManager {
     ) -> HRESULT {
         let count = dwNumBuffers as usize;
         let apDSBuffer = alloc_buffer_array(count);
-        let pWaveFile = Box::into_raw(Box::new(CWaveFile::new()));
+        let mut pWaveFile = Box::new(CWaveFile::new());
 
-        // SAFETY: the wave file object was just allocated and the file name is
-        // supplied by the caller (null is handled by `CWaveFile::Open`).
-        unsafe { (*pWaveFile).Open(strWaveFileName, null_mut(), WAVEFILE_READ) };
-        let dwDSBufferSize = unsafe { (*pWaveFile).GetSize() };
+        pWaveFile.Open(strWaveFileName, null_mut(), WAVEFILE_READ);
+        let dwDSBufferSize = pWaveFile.GetSize();
 
         let mut dsbd = DSBUFFERDESC::default();
         dsbd.dwSize = std::mem::size_of::<DSBUFFERDESC>() as DWORD;
         dsbd.dwFlags = dwCreationFlags;
         dsbd.dwBufferBytes = dwDSBufferSize;
         dsbd.guid3DAlgorithm = guid3DAlgorithm;
-        // SAFETY: `pWaveFile` is live and `Open` may have filled `m_pwfx`.
-        dsbd.lpwfxFormat = unsafe { (*pWaveFile).m_pwfx };
+        dsbd.lpwfxFormat = pWaveFile.m_pwfx;
 
         // SAFETY: `m_pDS` is assumed live just like the original; the temporary
         // array owns the returned interface pointers until CSound copies them.
@@ -320,7 +317,7 @@ impl CSoundManager {
                 apDSBuffer,
                 dwDSBufferSize,
                 dwNumBuffers,
-                pWaveFile,
+                Some(pWaveFile),
             )));
         }
         free_buffer_array(apDSBuffer, count);
@@ -340,11 +337,9 @@ impl CSoundManager {
     ) -> HRESULT {
         let count = dwNumBuffers as usize;
         let apDSBuffer = alloc_buffer_array(count);
-        let pWaveFile = Box::into_raw(Box::new(CWaveFile::new()));
+        let mut pWaveFile = Box::new(CWaveFile::new());
 
-        // SAFETY: `pbData`/`pwfx` are supplied by the caller and must remain
-        // valid for the lifetime of the returned CSound, as in the original.
-        unsafe { (*pWaveFile).OpenFromMemory(pbData, ulDataSize, pwfx, WAVEFILE_READ) };
+        pWaveFile.OpenFromMemory(pbData, ulDataSize, pwfx, WAVEFILE_READ);
 
         let mut dsbd = DSBUFFERDESC::default();
         dsbd.dwSize = std::mem::size_of::<DSBUFFERDESC>() as DWORD;
@@ -364,7 +359,7 @@ impl CSoundManager {
                 apDSBuffer,
                 ulDataSize,
                 dwNumBuffers,
-                pWaveFile,
+                Some(pWaveFile),
             )));
         }
         free_buffer_array(apDSBuffer, count);
@@ -388,13 +383,12 @@ impl CSoundManager {
 
         let mut pDSBuffer: LPDIRECTSOUNDBUFFER = null_mut();
         let mut pDSNotify: LPDIRECTSOUNDNOTIFY = null_mut();
-        let mut pWaveFile = Box::into_raw(Box::new(CWaveFile::new()));
+        let mut pWaveFile = Box::new(CWaveFile::new());
         let count = dwNotifyCount as usize;
         let mut aPosNotify: Vec<DSBPOSITIONNOTIFY> = Vec::new();
         let hr;
 
-        // SAFETY: freshly allocated wave file; the caller's file name may be null.
-        unsafe { (*pWaveFile).Open(strWaveFileName, null_mut(), WAVEFILE_READ) };
+        pWaveFile.Open(strWaveFileName, null_mut(), WAVEFILE_READ);
 
         let dwDSBufferSize = dwNotifySize * dwNotifyCount;
 
@@ -408,14 +402,12 @@ impl CSoundManager {
             | DSBCAPS_LOCSOFTWARE;
         dsbd.dwBufferBytes = dwDSBufferSize;
         dsbd.guid3DAlgorithm = guid3DAlgorithm;
-        // SAFETY: `pWaveFile` is live.
-        dsbd.lpwfxFormat = unsafe { (*pWaveFile).m_pwfx };
+        dsbd.lpwfxFormat = pWaveFile.m_pwfx;
 
         // SAFETY: `m_pDS` is non-null (checked above); out params are locals.
         let create_hr =
             unsafe { (*self.m_pDS).CreateSoundBuffer(&dsbd, &mut pDSBuffer, null_mut()) };
         if failed(create_hr) {
-            safe_delete(&mut pWaveFile);
             return E_FAIL;
         }
 
@@ -429,14 +421,12 @@ impl CSoundManager {
         };
         if failed(qi_hr) {
             safe_release(&mut pDSBuffer);
-            safe_delete(&mut pWaveFile);
             return E_FAIL;
         }
 
         if aPosNotify.try_reserve_exact(count).is_err() {
             safe_release(&mut pDSNotify);
             safe_release(&mut pDSBuffer);
-            safe_delete(&mut pWaveFile);
             return E_OUTOFMEMORY;
         }
         for i in 0..count {
@@ -452,7 +442,6 @@ impl CSoundManager {
             safe_release(&mut pDSNotify);
             aPosNotify.clear();
             safe_release(&mut pDSBuffer);
-            safe_delete(&mut pWaveFile);
             return E_FAIL;
         }
 
@@ -462,7 +451,7 @@ impl CSoundManager {
         *ppStreamingSound = Some(Box::new(CStreamingSound::new(
             pDSBuffer,
             dwDSBufferSize,
-            pWaveFile,
+            Some(pWaveFile),
             dwNotifySize,
         )));
 
@@ -484,7 +473,7 @@ impl Drop for CSoundManager {
 pub struct CSound {
     pub m_apDSBuffer: *mut LPDIRECTSOUNDBUFFER,
     pub m_dwDSBufferSize: DWORD,
-    pub m_pWaveFile: *mut CWaveFile,
+    pub m_pWaveFile: Option<Box<CWaveFile>>,
     pub m_dwNumBuffers: DWORD,
 
     // th06 extensions for fadeout
@@ -499,7 +488,7 @@ impl CSound {
         apDSBuffer: *mut LPDIRECTSOUNDBUFFER,
         dwDSBufferSize: DWORD,
         dwNumBuffers: DWORD,
-        pWaveFile: *mut CWaveFile,
+        pWaveFile: Option<Box<CWaveFile>>,
     ) -> Self {
         let count = dwNumBuffers as usize;
         let m_apDSBuffer = alloc_buffer_array(count);
@@ -543,13 +532,13 @@ impl CSound {
     /// The original assumes a valid wave file format; guard against the
     /// failed `Open` case so a missing WAV cannot dereference null here.
     fn fill_byte(&self) -> u8 {
-        if self.m_pWaveFile.is_null() {
+        let Some(wave) = self.m_pWaveFile.as_deref() else {
             return 0;
-        }
-        // SAFETY: `m_pWaveFile` was checked; `m_pwfx` may still be null when
-        // CWaveFile::Open failed, in which case we fall back to 0.
+        };
+        // SAFETY: `m_pwfx` may still be null when CWaveFile::Open failed, in
+        // which case we fall back to 0.
         unsafe {
-            let pwfx = (*self.m_pWaveFile).m_pwfx;
+            let pwfx = wave.m_pwfx;
             if pwfx.is_null() || (*pwfx).wBitsPerSample != 8 {
                 0
             } else {
@@ -594,28 +583,28 @@ impl CSound {
         }
 
         // Reset the wave file to the beginning.
-        // SAFETY: `m_pWaveFile` is assumed live as in the original.
-        unsafe { (*self.m_pWaveFile).ResetFile(false) };
-
-        // SAFETY: the locked region is `dwDSLockedBufferSize` bytes long.
-        hr = unsafe {
-            (*self.m_pWaveFile).Read(
-                pDSLockedBuffer.cast::<u8>(),
-                dwDSLockedBufferSize,
-                &mut dwWavDataRead,
-            )
+        let Some(wave) = self.m_pWaveFile.as_deref_mut() else {
+            return CO_E_NOTINITIALIZED;
         };
+        wave.ResetFile(false);
+
+        hr = wave.Read(
+            pDSLockedBuffer.cast::<u8>(),
+            dwDSLockedBufferSize,
+            &mut dwWavDataRead,
+        );
         if failed(hr) {
             return dxtrace_err("Read", hr);
         }
 
         if dwWavDataRead == 0 {
             // Wav is blank, so just fill with silence.
+            let fill = self.fill_byte();
             // SAFETY: `pDSLockedBuffer` points to the locked region.
             unsafe {
                 std::ptr::write_bytes(
                     pDSLockedBuffer.cast::<u8>(),
-                    self.fill_byte(),
+                    fill,
                     dwDSLockedBufferSize as usize,
                 );
             }
@@ -624,18 +613,21 @@ impl CSound {
                 // Reset the file and fill the buffer with wav data.
                 let mut dwReadSoFar = dwWavDataRead;
                 while dwReadSoFar < dwDSLockedBufferSize {
-                    // SAFETY: wave file and locked buffer are live for this loop.
-                    unsafe {
-                        hr = (*self.m_pWaveFile).ResetFile(false);
-                        if failed(hr) {
-                            return dxtrace_err("ResetFile", hr);
-                        }
-                        hr = (*self.m_pWaveFile).Read(
+                    let Some(wave) = self.m_pWaveFile.as_deref_mut() else {
+                        return CO_E_NOTINITIALIZED;
+                    };
+                    hr = wave.ResetFile(false);
+                    if failed(hr) {
+                        return dxtrace_err("ResetFile", hr);
+                    }
+                    // SAFETY: locked buffer is live for this loop.
+                    hr = unsafe {
+                        wave.Read(
                             pDSLockedBuffer.cast::<u8>().add(dwReadSoFar as usize),
                             dwDSLockedBufferSize - dwReadSoFar,
                             &mut dwWavDataRead,
-                        );
-                    }
+                        )
+                    };
                     if failed(hr) {
                         return dxtrace_err("Read", hr);
                     }
@@ -878,8 +870,8 @@ impl CSound {
     }
 
     #[must_use]
-    pub fn GetWaveFile(&self) -> *mut CWaveFile {
-        self.m_pWaveFile
+    pub fn GetWaveFile(&mut self) -> Option<&mut CWaveFile> {
+        self.m_pWaveFile.as_deref_mut()
     }
 }
 
@@ -898,7 +890,6 @@ impl Drop for CSound {
             if !self.m_apDSBuffer.is_null() {
                 free_buffer_array(self.m_apDSBuffer, count);
             }
-            safe_delete(&mut self.m_pWaveFile);
         }
     }
 }
@@ -923,7 +914,7 @@ impl CStreamingSound {
     pub fn new(
         pDSBuffer: LPDIRECTSOUNDBUFFER,
         dwDSBufferSize: DWORD,
-        pWaveFile: *mut CWaveFile,
+        pWaveFile: Option<Box<CWaveFile>>,
         dwNotifySize: DWORD,
     ) -> Self {
         let mut one = [pDSBuffer];
@@ -978,7 +969,7 @@ impl CStreamingSound {
         let mut dwDSLockedBufferSize: DWORD = 0;
         let mut _dwDSLockedBufferSize2: DWORD = 0;
 
-        if self.base.m_apDSBuffer.is_null() || self.base.m_pWaveFile.is_null() {
+        if self.base.m_apDSBuffer.is_null() || self.base.m_pWaveFile.is_none() {
             return CO_E_NOTINITIALIZED;
         }
 
@@ -1037,8 +1028,11 @@ impl CStreamingSound {
         // SAFETY: the wave file is live and the locked region has
         // `dwDSLockedBufferSize` writable bytes.
         unsafe {
+            let Some(wave) = self.base.m_pWaveFile.as_deref_mut() else {
+                return CO_E_NOTINITIALIZED;
+            };
             if self.m_bFillNextNotificationWithSilence == 0 {
-                hr = (*self.base.m_pWaveFile).Read(
+                hr = wave.Read(
                     pDSLockedBuffer.cast::<u8>(),
                     dwDSLockedBufferSize,
                     &mut dwBytesWrittenToBuffer,
@@ -1050,7 +1044,7 @@ impl CStreamingSound {
                     return dxtrace_err("Read", hr);
                 }
             } else {
-                let fill = if (*(*self.base.m_pWaveFile).m_pwfx).wBitsPerSample == 8 {
+                let fill = if (*wave.m_pwfx).wBitsPerSample == 8 {
                     128
                 } else {
                     0
@@ -1066,7 +1060,7 @@ impl CStreamingSound {
             // If we read less than requested, the file is short.
             if dwBytesWrittenToBuffer < dwDSLockedBufferSize {
                 if bLoopedPlay == 0 {
-                    let fill = if (*(*self.base.m_pWaveFile).m_pwfx).wBitsPerSample == 8 {
+                    let fill = if (*wave.m_pwfx).wBitsPerSample == 8 {
                         128
                     } else {
                         0
@@ -1082,14 +1076,14 @@ impl CStreamingSound {
                 } else {
                     let mut dwReadSoFar = dwBytesWrittenToBuffer;
                     while dwReadSoFar < dwDSLockedBufferSize {
-                        hr = (*self.base.m_pWaveFile).ResetFile(true);
+                        hr = wave.ResetFile(true);
                         if failed(hr) {
                             crate::debug_print!(
                                 "error : m_pWaveFile->ResetFile in HandleWaveStreamNotification\n"
                             );
                             return dxtrace_err("ResetFile", hr);
                         }
-                        hr = (*self.base.m_pWaveFile).Read(
+                        hr = wave.Read(
                             pDSLockedBuffer.cast::<u8>().add(dwReadSoFar as usize),
                             dwDSLockedBufferSize - dwReadSoFar,
                             &mut dwBytesWrittenToBuffer,
@@ -1136,13 +1130,14 @@ impl CStreamingSound {
 
         if self.m_bFillNextNotificationWithSilence != 0 {
             // Don't cut the sound off before it's done playing.
-            // SAFETY: the wave file is live.
-            if self.m_dwPlayProgress >= unsafe { (*self.base.m_pWaveFile).GetSize() } {
-                // SAFETY: slot 0 is live.
-                unsafe {
-                    let buffer = *self.base.m_apDSBuffer;
-                    if !buffer.is_null() {
-                        (*buffer).Stop();
+            if let Some(wave) = self.base.m_pWaveFile.as_deref() {
+                if self.m_dwPlayProgress >= wave.GetSize() {
+                    // SAFETY: slot 0 is live.
+                    unsafe {
+                        let buffer = *self.base.m_apDSBuffer;
+                        if !buffer.is_null() {
+                            (*buffer).Stop();
+                        }
                     }
                 }
             }
@@ -1158,7 +1153,7 @@ impl CStreamingSound {
 
     pub fn Reset(&mut self) -> HRESULT {
         if self.base.m_apDSBuffer.is_null()
-            || self.base.m_pWaveFile.is_null()
+            || self.base.m_pWaveFile.is_none()
             // SAFETY: the array pointer was checked just above.
             || unsafe { (*self.base.m_apDSBuffer).is_null() }
         {
@@ -1191,8 +1186,9 @@ impl CStreamingSound {
             }
         }
 
-        // SAFETY: wave file is live.
-        unsafe { (*self.base.m_pWaveFile).ResetFile(false) };
+        if let Some(wave) = self.base.m_pWaveFile.as_deref_mut() {
+            wave.ResetFile(false);
+        }
 
         // SAFETY: checked slot 0 above.
         unsafe { (*(*self.base.m_apDSBuffer)).SetCurrentPosition(0) }
