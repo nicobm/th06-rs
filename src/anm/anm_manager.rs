@@ -603,6 +603,15 @@ fn raw_opcode(cur: *const AnmRawInstr) -> Option<u8> {
     }
 }
 
+fn raw_time(cur: *const AnmRawInstr) -> Option<i32> {
+    if cur.is_null() {
+        None
+    } else {
+        // SAFETY: `cur` points to an instruction header in a live script.
+        Some(unsafe { (*cur).time as i32 })
+    }
+}
+
 fn arg_i32(cur: *const AnmRawInstr, index: usize) -> i32 {
     // SAFETY: the instruction declares this many argument bytes; ANM args are
     // unaligned on x86, so `read_unaligned` matches the C++ cast.
@@ -690,9 +699,8 @@ fn scan_interrupt(vm: &mut AnmVm) -> bool {
     }
     cur = next_instruction(cur);
     vm.current_instruction = cur as *mut AnmRawInstr;
-    if !cur.is_null() {
-        // SAFETY: `cur` is an instruction header inside the live script.
-        vm.script_time.set_current(unsafe { (*cur).time } as i32);
+    if let Some(time) = raw_time(cur) {
+        vm.script_time.set_current(time);
     }
     vm.flags.set_is_visible(true);
     true
@@ -1392,12 +1400,8 @@ impl AnmManager {
 
         if self.current_sprite != vm.sprite {
             self.current_sprite = vm.sprite;
-            let (uv_left, uv_right, uv_top, uv_bottom, texture_id) = if vm.sprite.is_null() {
-                (0.0, 0.0, 0.0, 0.0, NO_TEXTURE)
-            } else {
-                // SAFETY: `vm.sprite` points into this manager's sprite table.
-                unsafe {
-                    let s = &*vm.sprite;
+            let (uv_left, uv_right, uv_top, uv_bottom, texture_id) =
+                sprite_ref(vm).map_or((0.0, 0.0, 0.0, 0.0, NO_TEXTURE), |s| {
                     (
                         s.uv.left + vm.uv_scroll.x,
                         s.uv.right + vm.uv_scroll.x,
@@ -1405,8 +1409,7 @@ impl AnmManager {
                         s.uv.bottom + vm.uv_scroll.y,
                         s.texture_id,
                     )
-                }
-            };
+                });
             draw_state(|state| {
                 let v = &mut state.primitives_to_draw_vertex_buf;
                 v[0].texture_u = uv_left;
@@ -1455,20 +1458,15 @@ impl AnmManager {
                 );
             });
         } else {
-            let (uv_left, uv_right, uv_top, uv_bottom) = if vm.sprite.is_null() {
-                (0.0, 0.0, 0.0, 0.0)
-            } else {
-                // SAFETY: sprite pointer belongs to this manager.
-                unsafe {
-                    let s = &*vm.sprite;
+            let (uv_left, uv_right, uv_top, uv_bottom) =
+                sprite_ref(vm).map_or((0.0, 0.0, 0.0, 0.0), |s| {
                     (
                         s.uv.left + vm.uv_scroll.x,
                         s.uv.right + vm.uv_scroll.x,
                         s.uv.top + vm.uv_scroll.y,
                         s.uv.bottom + vm.uv_scroll.y,
                     )
-                }
-            };
+                });
             draw_state(|state| {
                 let src = &state.primitives_to_draw_vertex_buf;
                 let dst = &mut state.quads_to_draw_no_vertex_buf;
@@ -2101,14 +2099,13 @@ impl AnmManager {
 
         loop {
             let cur = vm.current_instruction as *const AnmRawInstr;
-            if cur.is_null() {
+            let Some(instr_time) = raw_time(cur) else {
                 return SCRIPT_STOPPED;
-            }
-            // SAFETY: `cur` is an instruction header inside a live script.
-            if unsafe { (*cur).time } as i32 > vm.script_time.current {
+            };
+            if instr_time > vm.script_time.current {
                 break;
             }
-            let opcode = match AnmOpcode::try_from_raw(unsafe { (*cur).opcode }) {
+            let opcode = match raw_opcode(cur).and_then(AnmOpcode::try_from_raw) {
                 Some(op) => op,
                 None => {
                     // Default case in the original switch: advance and continue.
@@ -2155,9 +2152,8 @@ impl AnmManager {
                     vm.current_instruction =
                         instruction_at(vm.script as *const AnmRawInstr, arg_i32(cur, 0))
                             as *mut AnmRawInstr;
-                    if !vm.current_instruction.is_null() {
-                        // SAFETY: the jump target is an instruction header.
-                        vm.script_time.current = unsafe { (*vm.current_instruction).time } as i32;
+                    if let Some(time) = raw_time(vm.current_instruction) {
+                        vm.script_time.current = time;
                     }
                     continue;
                 }
