@@ -42,17 +42,24 @@ pub struct ShtEntry {
 pub struct PowerData {
     pub num_entries: i32,
     pub next_power_threshold: i32,
-    pub entries: *mut ShtEntry,
+    /// 1-based index into `POWER_ENTRY_TABLES` (`0` = null/empty).
+    pub entries: usize,
+}
+
+impl PowerData {
+    #[must_use]
+    pub fn entries_slice(&self) -> &'static [ShtEntry] {
+        self.entries
+            .checked_sub(1)
+            .and_then(|idx| POWER_ENTRY_TABLES.get(idx).copied())
+            .unwrap_or(&[])
+    }
 }
 
 #[cfg(target_pointer_width = "32")]
 const _: () = assert!(std::mem::size_of::<ShtEntry>() == 0x24);
 #[cfg(target_pointer_width = "32")]
 const _: () = assert!(std::mem::size_of::<PowerData>() == 0xc);
-
-// SAFETY: the `entries` pointer only aliases the `static` ShtEntry tables
-// below; the tables are immutable for the lifetime of the program.
-unsafe impl Sync for PowerData {}
 
 // clang-format off
 pub static G_REIMU_A_LEVEL0: [ShtEntry; 1] = [ShtEntry {
@@ -2712,51 +2719,90 @@ pub static G_MARISA_B_LEVEL8: [ShtEntry; 7] = [
     },
 ];
 
+pub static POWER_ENTRY_TABLES: [&[ShtEntry]; 36] = [
+    &G_REIMU_A_LEVEL0,
+    &G_REIMU_A_LEVEL1,
+    &G_REIMU_A_LEVEL2,
+    &G_REIMU_A_LEVEL3,
+    &G_REIMU_A_LEVEL4,
+    &G_REIMU_A_LEVEL5,
+    &G_REIMU_A_LEVEL6,
+    &G_REIMU_A_LEVEL7,
+    &G_REIMU_A_LEVEL8,
+    &G_REIMU_B_LEVEL0,
+    &G_REIMU_B_LEVEL1,
+    &G_REIMU_B_LEVEL2,
+    &G_REIMU_B_LEVEL3,
+    &G_REIMU_B_LEVEL4,
+    &G_REIMU_B_LEVEL5,
+    &G_REIMU_B_LEVEL6,
+    &G_REIMU_B_LEVEL7,
+    &G_REIMU_B_LEVEL8,
+    &G_MARISA_A_LEVEL0,
+    &G_MARISA_A_LEVEL1,
+    &G_MARISA_A_LEVEL2,
+    &G_MARISA_A_LEVEL3,
+    &G_MARISA_A_LEVEL4,
+    &G_MARISA_A_LEVEL5,
+    &G_MARISA_A_LEVEL6,
+    &G_MARISA_A_LEVEL7,
+    &G_MARISA_A_LEVEL8,
+    &G_MARISA_B_LEVEL0,
+    &G_MARISA_B_LEVEL1,
+    &G_MARISA_B_LEVEL2,
+    &G_MARISA_B_LEVEL3,
+    &G_MARISA_B_LEVEL4,
+    &G_MARISA_B_LEVEL5,
+    &G_MARISA_B_LEVEL6,
+    &G_MARISA_B_LEVEL7,
+    &G_MARISA_B_LEVEL8,
+];
+
 pub static G_POWER_DATA_REIMU_A: [PowerData; 9] = [
     PowerData {
         num_entries: G_REIMU_A_LEVEL0.len() as i32,
         next_power_threshold: LEVEL_1,
-        entries: G_REIMU_A_LEVEL0.as_ptr() as *mut ShtEntry,
+        entries: 1,
     },
     PowerData {
         num_entries: G_REIMU_A_LEVEL1.len() as i32,
         next_power_threshold: LEVEL_2,
-        entries: G_REIMU_A_LEVEL1.as_ptr() as *mut ShtEntry,
+        entries: 2,
     },
     PowerData {
         num_entries: G_REIMU_A_LEVEL2.len() as i32,
         next_power_threshold: LEVEL_3,
-        entries: G_REIMU_A_LEVEL2.as_ptr() as *mut ShtEntry,
+        entries: 3,
     },
     PowerData {
         num_entries: G_REIMU_A_LEVEL3.len() as i32,
         next_power_threshold: LEVEL_4,
-        entries: G_REIMU_A_LEVEL3.as_ptr() as *mut ShtEntry,
+        entries: 4,
     },
     PowerData {
         num_entries: G_REIMU_A_LEVEL4.len() as i32,
         next_power_threshold: LEVEL_5,
-        entries: G_REIMU_A_LEVEL4.as_ptr() as *mut ShtEntry,
+        entries: 5,
     },
     PowerData {
         num_entries: G_REIMU_A_LEVEL5.len() as i32,
         next_power_threshold: LEVEL_6,
-        entries: G_REIMU_A_LEVEL5.as_ptr() as *mut ShtEntry,
+        entries: 6,
     },
     PowerData {
         num_entries: G_REIMU_A_LEVEL6.len() as i32,
         next_power_threshold: LEVEL_7,
-        entries: G_REIMU_A_LEVEL6.as_ptr() as *mut ShtEntry,
+        entries: 7,
     },
     PowerData {
         num_entries: G_REIMU_A_LEVEL7.len() as i32,
         next_power_threshold: LEVEL_8,
-        entries: G_REIMU_A_LEVEL7.as_ptr() as *mut ShtEntry,
+        entries: 8,
     },
     PowerData {
         num_entries: G_REIMU_A_LEVEL8.len() as i32,
         next_power_threshold: LEVEL_UNREACHABLE,
-        entries: G_REIMU_A_LEVEL8.as_ptr() as *mut ShtEntry,
+        entries: 9,
     },
 ];
 
@@ -2764,47 +2810,47 @@ pub static G_POWER_DATA_REIMU_B: [PowerData; 9] = [
     PowerData {
         num_entries: G_REIMU_B_LEVEL0.len() as i32,
         next_power_threshold: LEVEL_1,
-        entries: G_REIMU_B_LEVEL0.as_ptr() as *mut ShtEntry,
+        entries: 10,
     },
     PowerData {
         num_entries: G_REIMU_B_LEVEL1.len() as i32,
         next_power_threshold: LEVEL_2,
-        entries: G_REIMU_B_LEVEL1.as_ptr() as *mut ShtEntry,
+        entries: 11,
     },
     PowerData {
         num_entries: G_REIMU_B_LEVEL2.len() as i32,
         next_power_threshold: LEVEL_3,
-        entries: G_REIMU_B_LEVEL2.as_ptr() as *mut ShtEntry,
+        entries: 12,
     },
     PowerData {
         num_entries: G_REIMU_B_LEVEL3.len() as i32,
         next_power_threshold: LEVEL_4,
-        entries: G_REIMU_B_LEVEL3.as_ptr() as *mut ShtEntry,
+        entries: 13,
     },
     PowerData {
         num_entries: G_REIMU_B_LEVEL4.len() as i32,
         next_power_threshold: LEVEL_5,
-        entries: G_REIMU_B_LEVEL4.as_ptr() as *mut ShtEntry,
+        entries: 14,
     },
     PowerData {
         num_entries: G_REIMU_B_LEVEL5.len() as i32,
         next_power_threshold: LEVEL_6,
-        entries: G_REIMU_B_LEVEL5.as_ptr() as *mut ShtEntry,
+        entries: 15,
     },
     PowerData {
         num_entries: G_REIMU_B_LEVEL6.len() as i32,
         next_power_threshold: LEVEL_7,
-        entries: G_REIMU_B_LEVEL6.as_ptr() as *mut ShtEntry,
+        entries: 16,
     },
     PowerData {
         num_entries: G_REIMU_B_LEVEL7.len() as i32,
         next_power_threshold: LEVEL_8,
-        entries: G_REIMU_B_LEVEL7.as_ptr() as *mut ShtEntry,
+        entries: 17,
     },
     PowerData {
         num_entries: G_REIMU_B_LEVEL8.len() as i32,
         next_power_threshold: LEVEL_UNREACHABLE,
-        entries: G_REIMU_B_LEVEL8.as_ptr() as *mut ShtEntry,
+        entries: 18,
     },
 ];
 
@@ -2812,47 +2858,47 @@ pub static G_POWER_DATA_MARISA_A: [PowerData; 9] = [
     PowerData {
         num_entries: G_MARISA_A_LEVEL0.len() as i32,
         next_power_threshold: LEVEL_1,
-        entries: G_MARISA_A_LEVEL0.as_ptr() as *mut ShtEntry,
+        entries: 19,
     },
     PowerData {
         num_entries: G_MARISA_A_LEVEL1.len() as i32,
         next_power_threshold: LEVEL_2,
-        entries: G_MARISA_A_LEVEL1.as_ptr() as *mut ShtEntry,
+        entries: 20,
     },
     PowerData {
         num_entries: G_MARISA_A_LEVEL2.len() as i32,
         next_power_threshold: LEVEL_3,
-        entries: G_MARISA_A_LEVEL2.as_ptr() as *mut ShtEntry,
+        entries: 21,
     },
     PowerData {
         num_entries: G_MARISA_A_LEVEL3.len() as i32,
         next_power_threshold: LEVEL_4,
-        entries: G_MARISA_A_LEVEL3.as_ptr() as *mut ShtEntry,
+        entries: 22,
     },
     PowerData {
         num_entries: G_MARISA_A_LEVEL4.len() as i32,
         next_power_threshold: LEVEL_5,
-        entries: G_MARISA_A_LEVEL4.as_ptr() as *mut ShtEntry,
+        entries: 23,
     },
     PowerData {
         num_entries: G_MARISA_A_LEVEL5.len() as i32,
         next_power_threshold: LEVEL_6,
-        entries: G_MARISA_A_LEVEL5.as_ptr() as *mut ShtEntry,
+        entries: 24,
     },
     PowerData {
         num_entries: G_MARISA_A_LEVEL6.len() as i32,
         next_power_threshold: LEVEL_7,
-        entries: G_MARISA_A_LEVEL6.as_ptr() as *mut ShtEntry,
+        entries: 25,
     },
     PowerData {
         num_entries: G_MARISA_A_LEVEL7.len() as i32,
         next_power_threshold: LEVEL_8,
-        entries: G_MARISA_A_LEVEL7.as_ptr() as *mut ShtEntry,
+        entries: 26,
     },
     PowerData {
         num_entries: G_MARISA_A_LEVEL8.len() as i32,
         next_power_threshold: LEVEL_UNREACHABLE,
-        entries: G_MARISA_A_LEVEL8.as_ptr() as *mut ShtEntry,
+        entries: 27,
     },
 ];
 
@@ -2860,47 +2906,47 @@ pub static G_POWER_DATA_MARISA_B: [PowerData; 9] = [
     PowerData {
         num_entries: G_MARISA_B_LEVEL0.len() as i32,
         next_power_threshold: LEVEL_1,
-        entries: G_MARISA_B_LEVEL0.as_ptr() as *mut ShtEntry,
+        entries: 28,
     },
     PowerData {
         num_entries: G_MARISA_B_LEVEL1.len() as i32,
         next_power_threshold: LEVEL_2,
-        entries: G_MARISA_B_LEVEL1.as_ptr() as *mut ShtEntry,
+        entries: 29,
     },
     PowerData {
         num_entries: G_MARISA_B_LEVEL2.len() as i32,
         next_power_threshold: LEVEL_3,
-        entries: G_MARISA_B_LEVEL2.as_ptr() as *mut ShtEntry,
+        entries: 30,
     },
     PowerData {
         num_entries: G_MARISA_B_LEVEL3.len() as i32,
         next_power_threshold: LEVEL_4,
-        entries: G_MARISA_B_LEVEL3.as_ptr() as *mut ShtEntry,
+        entries: 31,
     },
     PowerData {
         num_entries: G_MARISA_B_LEVEL4.len() as i32,
         next_power_threshold: LEVEL_5,
-        entries: G_MARISA_B_LEVEL4.as_ptr() as *mut ShtEntry,
+        entries: 32,
     },
     PowerData {
         num_entries: G_MARISA_B_LEVEL5.len() as i32,
         next_power_threshold: LEVEL_6,
-        entries: G_MARISA_B_LEVEL5.as_ptr() as *mut ShtEntry,
+        entries: 33,
     },
     PowerData {
         num_entries: G_MARISA_B_LEVEL6.len() as i32,
         next_power_threshold: LEVEL_7,
-        entries: G_MARISA_B_LEVEL6.as_ptr() as *mut ShtEntry,
+        entries: 34,
     },
     PowerData {
         num_entries: G_MARISA_B_LEVEL7.len() as i32,
         next_power_threshold: LEVEL_8,
-        entries: G_MARISA_B_LEVEL7.as_ptr() as *mut ShtEntry,
+        entries: 35,
     },
     PowerData {
         num_entries: G_MARISA_B_LEVEL8.len() as i32,
         next_power_threshold: LEVEL_UNREACHABLE,
-        entries: G_MARISA_B_LEVEL8.as_ptr() as *mut ShtEntry,
+        entries: 36,
     },
 ];
 

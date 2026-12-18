@@ -42,7 +42,7 @@ fn main() {
         let draw = manager.draw_2d(&mut vm);
         println!(
             "script {script_id:#x}: draw {draw:?}, sprite {}",
-            vm.sprite.is_null()
+            vm.sprite == 0
         );
         if draw.is_success() {
             break;

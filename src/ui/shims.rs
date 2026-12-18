@@ -12,7 +12,7 @@ use std::cell::UnsafeCell;
 
 use crate::compat::{BOOL, D3DCOLOR, D3DVIEWPORT8, FALSE, TRUE};
 use crate::core::{built_since, color_rgb, Float2, ZunResult, BUILD_ORDER_102G};
-use crate::game::{AnmLoadedSprite, AnmVm};
+use crate::game::AnmVm;
 
 // ---------------------------------------------------------------------------
 // Layout/constants from Supervisor.hpp, GameManager.hpp and AnmManager.hpp
@@ -371,7 +371,7 @@ impl AnmManagerShim {
     }
 
     #[must_use]
-    pub fn get_sprite(&mut self, sprite: i32) -> *mut AnmLoadedSprite {
+    pub fn get_sprite(&mut self, sprite: i32) -> usize {
         self.last_sprite = sprite;
         crate::anm::anm_manager(|m| m.get_sprite(sprite))
     }

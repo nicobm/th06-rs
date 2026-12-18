@@ -222,7 +222,7 @@ pub struct AnmManager {
     pub current_color_op: u8,
     pub current_vertex_shader: u8,
     pub current_z_write_disable: u8,
-    pub current_sprite: *mut AnmLoadedSprite,
+    pub current_sprite: usize,
     pub vertex_buffer: Option<Box<D3dVertexBuffer8Shim>>,
     pub vertex_buffer_contents: [RenderVertexInfo; 4],
     pub back_buffer_copy_texture_id: i32,
@@ -439,15 +439,11 @@ fn decode_image_rgba(data: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
     None
 }
 
-/// Returns the loaded sprite referenced by an animation VM, if any.
+/// Returns a copy of the loaded sprite referenced by an animation VM, if any.
 #[must_use]
-pub fn sprite_ref(vm: &crate::game::AnmVm) -> Option<&AnmLoadedSprite> {
-    if vm.sprite.is_null() {
-        None
-    } else {
-        // SAFETY: `vm.sprite` points into a live `AnmManager` sprite table.
-        Some(unsafe { &*vm.sprite })
-    }
+pub fn sprite_ref(vm: &crate::game::AnmVm) -> Option<AnmLoadedSprite> {
+    let idx = vm.sprite.checked_sub(1)?;
+    anm_manager(|mgr| mgr.sprites.get(idx).copied())
 }
 
 /// Texture slot referenced by an animation VM's current sprite.
@@ -559,10 +555,9 @@ fn set_color_channel(color: &mut D3DCOLOR, channel: usize, value: u8) {
     *color = (*color & !(0xffu32 << shift)) | ((value as u32) << shift);
 }
 
-/// `vm->sprite->width` / `vm->sprite->height`. `AnmVm` does not own the
-/// sprite, so the port reads the descriptor through its raw pointer.
-fn sprite_size(vm: &AnmVm) -> (f32, f32) {
-    sprite_ref(vm).map_or((0.0, 0.0), |s| (s.width, s.height))
+/// `vm->sprite->width` / `vm->sprite->height`.
+fn sprite_size(manager: &AnmManager, vm: &AnmVm) -> (f32, f32) {
+    manager.sprite_for(vm).map_or((0.0, 0.0), |s| (s.width, s.height))
 }
 
 /// `this->idOffsetsByScript[vm->scriptId]`, guarded so an out-of-range script
@@ -768,7 +763,7 @@ impl AnmManager {
                 crate::game::AnmVertexShader::AnmVertexShader0 as i32,
             ),
             current_z_write_disable: as_state_byte(AnmZWriteState::AnmZWriteStateOn as i32),
-            current_sprite: ptr::null_mut(),
+            current_sprite: 0,
             vertex_buffer: None,
             vertex_buffer_contents: [RenderVertexInfo::default(); 4],
             back_buffer_copy_texture_id: NO_TEXTURE,
@@ -848,8 +843,14 @@ impl AnmManager {
     }
 
     #[must_use]
+    pub fn sprite_for(&self, vm: &AnmVm) -> Option<&AnmLoadedSprite> {
+        let idx = vm.sprite.checked_sub(1)?;
+        self.sprites.get(idx)
+    }
+
+    #[must_use]
     pub fn should_draw(&self, vm: &AnmVm) -> BOOL {
-        let Some(sp) = sprite_ref(vm) else {
+        let Some(sp) = self.sprite_for(vm) else {
             return FALSE;
         };
         let texture_id = sp.texture_id;
@@ -880,7 +881,7 @@ impl AnmManager {
         self.current_z_write_disable = as_state_byte(AnmZWriteState::AnmZWriteStateNotSet as i32);
     }
     pub fn clear_sprite(&mut self) {
-        self.current_sprite = ptr::null_mut();
+        self.current_sprite = 0;
     }
 
     pub fn set_new_script(&mut self, vm: &mut AnmVm, script_id: i32) {
@@ -913,10 +914,10 @@ impl AnmManager {
     }
 
     #[must_use]
-    pub fn get_sprite(&mut self, index: i32) -> *mut AnmLoadedSprite {
+    pub fn get_sprite(&mut self, index: i32) -> usize {
         match valid_sprite_index(index) {
-            Some(idx) => &mut self.sprites[idx] as *mut AnmLoadedSprite,
-            None => ptr::null_mut(),
+            Some(idx) => idx + 1,
+            None => 0,
         }
     }
 
@@ -1314,7 +1315,7 @@ impl AnmManager {
             return ZunResult::ZunError;
         }
         vm.sprite_id = sprite_id as i16;
-        vm.sprite = &mut self.sprites[index] as *mut AnmLoadedSprite;
+        vm.sprite = index + 1;
         vm.matrix = D3DXMATRIX::identity();
         vm.matrix.m[0][0] = self.sprites[index].width / self.sprites[index].texture_width;
         vm.matrix.m[1][1] = self.sprites[index].height / self.sprites[index].texture_height;
@@ -1427,7 +1428,7 @@ impl AnmManager {
         if self.current_sprite != vm.sprite {
             self.current_sprite = vm.sprite;
             let (uv_left, uv_right, uv_top, uv_bottom, texture_id) =
-                sprite_ref(vm).map_or((0.0, 0.0, 0.0, 0.0, NO_TEXTURE), |s| {
+                self.sprite_for(vm).map_or((0.0, 0.0, 0.0, 0.0, NO_TEXTURE), |s| {
                     (
                         s.uv.left + vm.uv_scroll.x,
                         s.uv.right + vm.uv_scroll.x,
@@ -1485,7 +1486,7 @@ impl AnmManager {
             });
         } else {
             let (uv_left, uv_right, uv_top, uv_bottom) =
-                sprite_ref(vm).map_or((0.0, 0.0, 0.0, 0.0), |s| {
+                self.sprite_for(vm).map_or((0.0, 0.0, 0.0, 0.0), |s| {
                     (
                         s.uv.left + vm.uv_scroll.x,
                         s.uv.right + vm.uv_scroll.x,
@@ -1581,7 +1582,7 @@ impl AnmManager {
 
     #[cfg(feature = "vulkan")]
     fn emit_2d_quad(&self, vm: &AnmVm, add_half_pixel: bool) {
-        let sp_opt = sprite_ref(vm);
+        let sp_opt = self.sprite_for(vm);
         let texture_id = sp_opt.map_or(NO_TEXTURE, |s| s.texture_id);
         let texture = self.sync_anm_texture(texture_id);
         let color = crate::platform::decode_argb(vm.color);
@@ -1676,7 +1677,7 @@ impl AnmManager {
 
     #[cfg(feature = "vulkan")]
     fn emit_3d_quad(&self, vm: &AnmVm, world: &D3DXMATRIX) {
-        let sp_opt = sprite_ref(vm);
+        let sp_opt = self.sprite_for(vm);
         let texture_id = sp_opt.map_or(NO_TEXTURE, |s| s.texture_id);
         let texture = self.sync_anm_texture(texture_id);
         let tex_mat = if let Some(sp) = sp_opt {
@@ -1843,8 +1844,8 @@ impl AnmManager {
         if self.draw_visibility_checks(vm).is_error() {
             return ZunResult::ZunError;
         }
-        let half_width = sprite_size(vm).0 * vm.scale_x / 2.0;
-        let half_height = sprite_size(vm).1 * vm.scale_y / 2.0;
+        let half_width = sprite_size(self, vm).0 * vm.scale_x / 2.0;
+        let half_height = sprite_size(self, vm).1 * vm.scale_y / 2.0;
         let (left, right, top, bottom) = sprite_bounds(
             vm.pos.x,
             vm.pos.y,
@@ -1892,8 +1893,8 @@ impl AnmManager {
         crate::core::fsincos_wrapper(&mut sine, &mut cosine, rotation);
         let x = rintf(vm.pos.x);
         let y = rintf(vm.pos.y);
-        let half_width = rintf(sprite_size(vm).0 * vm.scale_x / 2.0);
-        let half_height = rintf(sprite_size(vm).1 * vm.scale_y / 2.0);
+        let half_width = rintf(sprite_size(self, vm).0 * vm.scale_x / 2.0);
+        let half_height = rintf(sprite_size(self, vm).1 * vm.scale_y / 2.0);
         for (i, (px, py)) in [
             (-half_width - 0.5, -half_height - 0.5),
             (half_width - 0.5, -half_height - 0.5),
@@ -1930,8 +1931,8 @@ impl AnmManager {
         if self.draw_visibility_checks(vm).is_error() {
             return ZunResult::ZunError;
         }
-        let half_width = sprite_size(vm).0 * vm.scale_x / 2.0;
-        let half_height = sprite_size(vm).1 * vm.scale_y / 2.0;
+        let half_width = sprite_size(self, vm).0 * vm.scale_x / 2.0;
+        let half_height = sprite_size(self, vm).1 * vm.scale_y / 2.0;
         let (left, right, top, bottom) = sprite_bounds(
             vm.pos.x,
             vm.pos.y,
@@ -1955,7 +1956,7 @@ impl AnmManager {
 
     fn set_sprite_transform(&mut self, vm: &AnmVm) {
         let uv_scroll = vm.uv_scroll;
-        let sp_opt = sprite_ref(vm);
+        let sp_opt = self.sprite_for(vm);
         let texture_id = sp_opt.map_or(NO_TEXTURE, |s| s.texture_id);
         let texture_matrix = if let Some(sp) = sp_opt {
             let mut m = vm.matrix;
@@ -2040,8 +2041,8 @@ impl AnmManager {
         }
 
         let anchor = vm.flags.anchor();
-        let sprite_width = sprite_size(vm).0;
-        let sprite_height = sprite_size(vm).1;
+        let sprite_width = sprite_size(self, vm).0;
+        let sprite_height = sprite_size(self, vm).1;
         if (anchor as u32 & AnmVmAnchor::AnmVmAnchorLeft as u32) == 0 {
             world.m[3][0] = vm.pos.x;
         } else {
@@ -2084,8 +2085,8 @@ impl AnmManager {
         world.m[3][0] = rintf(vm.pos.x) - 0.5;
         world.m[3][1] = -rintf(vm.pos.y) + 0.5;
         let anchor = vm.flags.anchor();
-        let sprite_width = sprite_size(vm).0;
-        let sprite_height = sprite_size(vm).1;
+        let sprite_width = sprite_size(self, vm).0;
+        let sprite_height = sprite_size(self, vm).1;
         if (anchor as u32 & AnmVmAnchor::AnmVmAnchorLeft as u32) != 0 {
             world.m[3][0] += sprite_width * vm.scale_x / 2.0;
         }
@@ -2470,7 +2471,7 @@ impl AnmManager {
         text: &str,
     ) {
         let font_width = vm.font_width as i32;
-        let (texture_id, left, top, width, height) = sprite_text_metrics(vm);
+        let (texture_id, left, top, width, height) = sprite_text_metrics(self, vm);
         self.draw_text_to_texture(
             texture_id,
             left as i32,
@@ -2495,7 +2496,7 @@ impl AnmManager {
         text: &str,
     ) {
         let font_width = text_font_width(vm);
-        let (texture_id, left, top, width, height) = sprite_text_metrics(vm);
+        let (texture_id, left, top, width, height) = sprite_text_metrics(self, vm);
         self.draw_text_to_texture(
             texture_id,
             left as i32,
@@ -2533,7 +2534,7 @@ impl AnmManager {
         text: &str,
     ) {
         let font_width = text_font_width(vm);
-        let (texture_id, left, top, width, height) = sprite_text_metrics(vm);
+        let (texture_id, left, top, width, height) = sprite_text_metrics(self, vm);
         self.draw_text_to_texture(
             texture_id,
             left as i32,
@@ -2827,8 +2828,8 @@ fn sprite_bounds(
 /// `(textureId, bounds.left, bounds.top, textureWidth, textureHeight)`.
 /// The float coordinates stay float until passed to `DrawTextToTexture`,
 /// which truncates them exactly like the C++ implicit conversion does.
-fn sprite_text_metrics(vm: &AnmVm) -> (i32, f32, f32, i32, i32) {
-    sprite_ref(vm).map_or((0, 0.0, 0.0, 0, 0), |s| {
+fn sprite_text_metrics(manager: &AnmManager, vm: &AnmVm) -> (i32, f32, f32, i32, i32) {
+    manager.sprite_for(vm).map_or((0, 0.0, 0.0, 0, 0), |s| {
         (
             s.texture_id,
             s.bounds.left,

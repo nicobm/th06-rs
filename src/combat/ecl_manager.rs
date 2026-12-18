@@ -1956,12 +1956,13 @@ pub fn run_ecl(enemy: &mut Enemy) -> ZunResult {
                                 mgr.SpawnParticles(PARTICLE_SPELL_ORBIT, &enemy.position, 1, tint);
                             effect
                         });
-                        if !effect.is_null()
+                        if effect != 0
                             && enemy.spell_effect_count >= 0
                             && (enemy.spell_effect_count as usize) < MAX_ENEMY_SPELL_EFFECTS
                         {
-                            // SAFETY: `effect` was just spawned by `EffectManager`.
-                            unsafe { (*effect).direction = args.direction };
+                            crate::combat::shims::with_effect(effect, |eff| {
+                                eff.direction = args.direction;
+                            });
                             enemy.spell_effects[enemy.spell_effect_count as usize] = effect;
                         }
                         enemy.spell_effect_radius = args.radius;

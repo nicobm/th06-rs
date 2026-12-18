@@ -1118,15 +1118,16 @@ fn fire_single_bullet_fields(
         power_idx += 1;
     }
     // TODO(port): real power tables always end at LEVEL_UNREACHABLE.
-    if power_idx >= power_data.len() || power_data[power_idx].entries.is_null() {
+    if power_idx >= power_data.len() || power_data[power_idx].entries == 0 {
         return FBR_STOP_SPAWNING;
     }
     let level = &power_data[power_idx];
     if entry_idx < 0 || entry_idx >= level.num_entries {
         return FBR_STOP_SPAWNING;
     }
-    // SAFETY: the table is a static, immutable array of `ShtEntry`.
-    let sht_entry = unsafe { &*level.entries.add(entry_idx as usize) };
+    let Some(sht_entry) = level.entries_slice().get(entry_idx as usize) else {
+        return FBR_STOP_SPAWNING;
+    };
 
     let mut shoot_bullet = false;
     if sht_entry.bullet_type == PlayerBulletType::PLAYER_LASER as u8 {

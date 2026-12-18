@@ -85,7 +85,7 @@ impl EffectManager {
     }
 
     /// `Effect *EffectManager::SpawnParticles(i32 effectId, D3DXVECTOR3 *pos,
-    /// i32 count, D3DCOLOR tint)`.
+    /// i32 count, D3DCOLOR tint)`. Returns a 1-based slot handle into `effects`.
     #[must_use]
     pub fn spawn_particles(
         &mut self,
@@ -93,7 +93,7 @@ impl EffectManager {
         pos: &D3DXVECTOR3,
         count: i32,
         tint: D3DCOLOR,
-    ) -> *mut Effect {
+    ) -> usize {
         let mut current = self.next_index.clamp(0, MAX_EFFECT_COUNT as i32) as usize;
         let mut count = count;
         let mut i = 0usize;
@@ -141,11 +141,21 @@ impl EffectManager {
         }
 
         if i >= MAX_EFFECT_COUNT {
-            &mut self.effects[MAX_EFFECT_COUNT] as *mut Effect
+            MAX_EFFECT_COUNT + 1
         } else {
-            &mut self.effects[current] as *mut Effect
+            current + 1
         }
     }
+
+    pub fn effect_mut(&mut self, handle: usize) -> Option<&mut Effect> {
+        let idx = handle.checked_sub(1)?;
+        self.effects.get_mut(idx)
+    }
+}
+
+pub fn with_effect<R>(handle: usize, f: impl FnOnce(&mut Effect) -> R) -> Option<R> {
+    let idx = handle.checked_sub(1)?;
+    effect_manager(|mgr| mgr.effects.get_mut(idx).map(f))
 }
 
 // `EffectManager g_EffectManager`, `ChainElem g_EffectManagerExecChain` and
@@ -581,7 +591,7 @@ mod tests {
         let mut mgr = EffectManager::default();
         let pos = D3DXVECTOR3::new(1.0, 2.0, 3.0);
         let p = mgr.spawn_particles(0, &pos, 2, crate::core::COLOR_WHITE);
-        assert!(!p.is_null());
+        assert_ne!(p, 0);
         assert_eq!(mgr.effects[0].in_use_flag, 1);
         assert_eq!(mgr.effects[1].in_use_flag, 1);
         assert_eq!(mgr.next_index, 2);
@@ -589,10 +599,10 @@ mod tests {
         // Fill every slot with one call; the pool then returns the dummy slot.
         let mut mgr = EffectManager::default();
         let p = mgr.spawn_particles(1, &pos, 1, crate::core::COLOR_WHITE);
-        assert!(!p.is_null());
+        assert_ne!(p, 0);
         assert_eq!(mgr.next_index, 1);
         let p = mgr.spawn_particles(1, &pos, MAX_EFFECT_COUNT as i32, crate::core::COLOR_WHITE);
-        assert!(!p.is_null());
+        assert_ne!(p, 0);
         assert!(mgr
             .effects
             .iter()

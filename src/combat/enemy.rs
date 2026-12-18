@@ -8,7 +8,7 @@
 
 use crate::compat::{BOOL, D3DCOLOR, D3DXVECTOR3, FALSE, TRUE};
 use crate::core::{FloatRect, ZunTimer, ZUN_PI};
-use crate::game::{is_valid_script_id, AnmVm, Effect, NO_SCRIPT};
+use crate::game::{is_valid_script_id, AnmVm, NO_SCRIPT};
 
 use super::ecl_manager::ExInsn;
 use super::shims::*;
@@ -52,6 +52,26 @@ pub struct EnemyShooter {
     pub unk_4a: u16,
     pub flags: u32,
     pub shoot_sfx: i32,
+}
+
+impl EnemyShooter {
+    pub const ZERO: Self = Self {
+        sprite: 0,
+        color: 0,
+        position: D3DXVECTOR3::new(0.0, 0.0, 0.0),
+        angle1: 0.0,
+        angle2: 0.0,
+        speed1: 0.0,
+        speed2: 0.0,
+        ex_floats: [0.0; 4],
+        ex_ints: [0; 5],
+        count1: 0,
+        count2: 0,
+        aim_mode: 0,
+        unk_4a: 0,
+        flags: 0,
+        shoot_sfx: 0,
+    };
 }
 
 impl Default for EnemyShooter {
@@ -168,6 +188,29 @@ pub struct EclContext {
     pub sub_id: u16,
     /// Implicit tail padding (2 bytes) to keep the C++ alignment.
     pub alignment_padding: [u8; 2],
+}
+
+impl EclContext {
+    pub const ZERO: Self = Self {
+        current_instr: 0,
+        time: ZunTimer { previous: 0, sub_frame: 0.0, current: 0 },
+        func_set_func: None,
+        int0: 0,
+        int1: 0,
+        int2: 0,
+        int3: 0,
+        float0: 0.0,
+        float1: 0.0,
+        float2: 0.0,
+        float3: 0.0,
+        counter0: 0,
+        counter1: 0,
+        counter2: 0,
+        counter3: 0,
+        compare_register: 0,
+        sub_id: 0,
+        alignment_padding: [0; 2],
+    };
 }
 
 impl Default for EclContext {
@@ -462,7 +505,7 @@ pub struct Enemy {
     pub anm_pose_left: i16,
     pub anm_pose_right: i16,
     pub move_limit: FloatRect,
-    pub spell_effects: [*mut Effect; MAX_ENEMY_SPELL_EFFECTS],
+    pub spell_effects: [usize; MAX_ENEMY_SPELL_EFFECTS],
     pub spell_effect_count: i32,
     pub spell_effect_radius: f32,
     pub life_callback_threshold: i32,
@@ -481,6 +524,74 @@ const _: () = assert!(std::mem::size_of::<EclContext>() == 0x4c);
 const _: () = assert!(std::mem::size_of::<EnemyFlags>() == 0x3);
 #[cfg(target_pointer_width = "32")]
 const _: () = assert!(std::mem::size_of::<Enemy>() == 0xec8);
+
+impl Enemy {
+    pub const ZERO: Self = Self {
+        primary_vm: AnmVm::ZERO,
+        vms: [AnmVm::ZERO; ENEMY_ANM_SLOTS],
+        current_context: EclContext::ZERO,
+        saved_context_stack: [EclContext::ZERO; MAX_ECL_STACK_DEPTH + 1],
+        stack_depth: 0,
+        unreferenced: [0; 4],
+        death_callback_sub: 0,
+        interrupts: [0; ENEMY_INTERRUPT_SLOTS],
+        pending_interrupt: 0,
+        position: D3DXVECTOR3::new(0.0, 0.0, 0.0),
+        hitbox_size: D3DXVECTOR3::new(0.0, 0.0, 0.0),
+        axis_speed: D3DXVECTOR3::new(0.0, 0.0, 0.0),
+        angle: 0.0,
+        angular_velocity: 0.0,
+        speed: 0.0,
+        acceleration: 0.0,
+        shoot_offset: D3DXVECTOR3::new(0.0, 0.0, 0.0),
+        move_interp_offset: D3DXVECTOR3::new(0.0, 0.0, 0.0),
+        move_interp_initial_pos: D3DXVECTOR3::new(0.0, 0.0, 0.0),
+        move_interp_time: ZunTimer { previous: 0, sub_frame: 0.0, current: 0 },
+        move_interp_duration: 0,
+        bullet_rank_speed_low: 0.0,
+        bullet_rank_speed_high: 0.0,
+        bullet_rank_amount1_low: 0,
+        bullet_rank_amount1_high: 0,
+        bullet_rank_amount2_low: 0,
+        bullet_rank_amount2_high: 0,
+        life: 0,
+        max_life: 0,
+        score: 0,
+        phase_timer: ZunTimer { previous: 0, sub_frame: 0.0, current: 0 },
+        color: 0,
+        bullet_props: EnemyShooter::ZERO,
+        shoot_interval: 0,
+        shoot_interval_timer: ZunTimer { previous: 0, sub_frame: 0.0, current: 0 },
+        laser_props: EnemyShooter::ZERO,
+        lasers: [0; MAX_LASERS_PER_ENEMY],
+        laser_store: 0,
+        death_particle: 0,
+        death_spark_particle: 0,
+        unk_particle: 0,
+        item_drop: 0,
+        boss_id: 0,
+        hit_effect_delay: 0,
+        alignment_padding: [0; 2],
+        transform_timer: ZunTimer { previous: 0, sub_frame: 0.0, current: 0 },
+        flags: EnemyFlags { bits: [0; 3] },
+        anm_pose_current: 0,
+        anm_pose_default: 0,
+        anm_pose_neutral_from_left: 0,
+        anm_pose_neutral_from_right: 0,
+        anm_pose_left: 0,
+        anm_pose_right: 0,
+        move_limit: FloatRect { left: 0.0, top: 0.0, right: 0.0, bottom: 0.0 },
+        spell_effects: [0; MAX_ENEMY_SPELL_EFFECTS],
+        spell_effect_count: 0,
+        spell_effect_radius: 0.0,
+        life_callback_threshold: 0,
+        life_callback_sub: 0,
+        timer_callback_threshold: 0,
+        timer_callback_sub: 0,
+        bat_wing_effect_angle: 0.0,
+        bat_wing_effect_timer: ZunTimer { previous: 0, sub_frame: 0.0, current: 0 },
+    };
+}
 
 impl Default for Enemy {
     fn default() -> Self {
@@ -539,7 +650,7 @@ impl Default for Enemy {
             anm_pose_left: 0,
             anm_pose_right: 0,
             move_limit: FloatRect::default(),
-            spell_effects: [std::ptr::null_mut(); MAX_ENEMY_SPELL_EFFECTS],
+            spell_effects: [0; MAX_ENEMY_SPELL_EFFECTS],
             spell_effect_count: 0,
             spell_effect_radius: 0.0,
             life_callback_threshold: 0,
@@ -668,22 +779,13 @@ impl Enemy {
     }
 }
 
-fn effect_mut(effect: *mut Effect) -> Option<&'static mut Effect> {
-    if effect.is_null() {
-        None
-    } else {
-        // SAFETY: the slot is a live `Effect` owned by `g_EffectManager`.
-        Some(unsafe { &mut *effect })
-    }
-}
-
 /// `void ResetSpellEffects(Enemy *enemy)`.
 pub fn ResetSpellEffects(enemy: &mut Enemy) {
     for i in 0..(enemy.spell_effect_count.max(0) as usize).min(MAX_ENEMY_SPELL_EFFECTS) {
-        if let Some(effect) = effect_mut(enemy.spell_effects[i]) {
+        crate::combat::shims::with_effect(enemy.spell_effects[i], |effect| {
             effect.is_fading_out = 1;
-        }
-        enemy.spell_effects[i] = std::ptr::null_mut();
+        });
+        enemy.spell_effects[i] = 0;
     }
     enemy.spell_effect_count = 0;
 }
@@ -691,13 +793,13 @@ pub fn ResetSpellEffects(enemy: &mut Enemy) {
 /// `void UpdateSpellEffects(Enemy *enemy)`.
 pub fn update_spell_effects(enemy: &mut Enemy) {
     for i in 0..(enemy.spell_effect_count.max(0) as usize).min(MAX_ENEMY_SPELL_EFFECTS) {
-        if let Some(effect) = effect_mut(enemy.spell_effects[i]) {
+        crate::combat::shims::with_effect(enemy.spell_effects[i], |effect| {
             effect.offset = enemy.position;
             if effect.radius < enemy.spell_effect_radius {
                 effect.radius += 0.3;
             }
             effect.angle = crate::core::reduce_angle_add(effect.angle, ZUN_PI / 100.0);
-        }
+        });
     }
 }
 

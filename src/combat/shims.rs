@@ -373,11 +373,15 @@ impl EffectManager {
         pos: &D3DXVECTOR3,
         count: i32,
         tint: D3DCOLOR,
-    ) -> *mut crate::game::Effect {
+    ) -> usize {
         crate::game::effect_manager::effect_manager(|m| {
             m.spawn_particles(effect_id, pos, count, tint)
         })
     }
+}
+
+pub fn with_effect<R>(handle: usize, f: impl FnOnce(&mut crate::game::Effect) -> R) -> Option<R> {
+    crate::game::effect_manager::with_effect(handle, f)
 }
 
 #[repr(C)]

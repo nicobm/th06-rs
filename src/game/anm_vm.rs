@@ -499,6 +499,26 @@ pub struct AnmVmBase {
 }
 
 impl AnmVmBase {
+    pub const ZERO: Self = Self {
+        rotation: Float3 { x: 0.0, y: 0.0, z: 0.0 },
+        angle_vel: Float3 { x: 0.0, y: 0.0, z: 0.0 },
+        scale_y: 0.0,
+        scale_x: 0.0,
+        scale_interp_final_y: 0.0,
+        scale_interp_final_x: 0.0,
+        uv_scroll: Float2 { x: 0.0, y: 0.0 },
+        script_time: ZunTimer { previous: 0, sub_frame: 0.0, current: 0 },
+        matrix: D3DXMATRIX { m: [[0.0; 4]; 4] },
+        color: 0,
+        flags: AnmVmFlags { bits: 0 },
+        color_interp_duration: 0,
+        scale_interp_duration: 0,
+        auto_rotate: 0,
+        pending_interrupt: 0,
+        pos_interp_duration: 0,
+        alignment_padding: [0; 2],
+    };
+
     /// Mirrors `AnmVmBase::Initialize()`.
     pub fn initialize(&mut self) {
         self.uv_scroll.x = 0.0;
@@ -583,7 +603,7 @@ pub struct AnmVm {
     pub alignment_padding: [u8; 2],
     pub script: usize,
     pub current_instruction: usize,
-    pub sprite: *mut AnmLoadedSprite,
+    pub sprite: usize,
     /// Only alpha is actually interpolated in practice.
     pub color_interp_initial: D3DCOLOR,
     pub color_interp_final: D3DCOLOR,
@@ -597,6 +617,34 @@ pub struct AnmVm {
     pub font_height: u8,
     /// `alignment_padding(0x2)` in the C++ struct.
     pub font_alignment_padding: [u8; 2],
+}
+
+impl AnmVm {
+    pub const ZERO: Self = Self {
+        base: AnmVmBase::ZERO,
+        pos: D3DXVECTOR3::new(0.0, 0.0, 0.0),
+        scale_interp_initial_y: 0.0,
+        scale_interp_initial_x: 0.0,
+        scale_interp_time: ZunTimer { previous: 0, sub_frame: 0.0, current: 0 },
+        sprite_id: 0,
+        base_sprite_id: 0,
+        script_id: 0,
+        alignment_padding: [0; 2],
+        script: 0,
+        current_instruction: 0,
+        sprite: 0,
+        color_interp_initial: 0,
+        color_interp_final: 0,
+        pos_interp_initial: D3DXVECTOR3::new(0.0, 0.0, 0.0),
+        pos_interp_final: D3DXVECTOR3::new(0.0, 0.0, 0.0),
+        offset: D3DXVECTOR3::new(0.0, 0.0, 0.0),
+        pos_interp_time: ZunTimer { previous: 0, sub_frame: 0.0, current: 0 },
+        time_of_last_sprite_set: 0,
+        color_interp_time: ZunTimer { previous: 0, sub_frame: 0.0, current: 0 },
+        font_width: 0,
+        font_height: 0,
+        font_alignment_padding: [0; 2],
+    };
 }
 
 impl Default for AnmVm {
@@ -615,7 +663,7 @@ impl Default for AnmVm {
             alignment_padding: [0; 2],
             script: 0,
             current_instruction: 0,
-            sprite: std::ptr::null_mut(),
+            sprite: 0,
             color_interp_initial: 0,
             color_interp_final: 0,
             pos_interp_initial: D3DXVECTOR3::default(),

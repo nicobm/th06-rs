@@ -99,11 +99,33 @@ const _: () = assert!(std::mem::size_of::<EnemyManager>() == 0xee5ec);
 #[cfg(target_pointer_width = "32")]
 const _: () = assert!(std::mem::size_of::<Spellcard>() == 0x14);
 
+impl EnemyManager {
+    pub const ZERO: Self = Self {
+        stg_enm_anm_filename: null_mut(),
+        stg_enm2_anm_filename: null_mut(),
+        enemy_template: Enemy::ZERO,
+        enemies: [Enemy::ZERO; MAX_ENEMY_COUNT + 1],
+        bosses: [0; MAX_BOSS_COUNT],
+        random_item_spawn_index: 0,
+        random_item_table_index: 0,
+        enemy_count: 0,
+        unreferenced0: [0; 4],
+        spellcard: Spellcard {
+            is_capturing: 0,
+            ticks_active: 0,
+            capture_score: 0,
+            id: 0,
+            used_bomb_tick: 0,
+        },
+        unreferenced1: [0; 4],
+        timeline_instr: 0,
+        timeline_time: ZunTimer { previous: 0, sub_frame: 0.0, current: 0 },
+    };
+}
+
 impl Default for EnemyManager {
     fn default() -> Self {
-        // SAFETY: `EnemyManager` is >1 MiB; `mem::zeroed()` zeroes the return
-        // slot in-place without overflowing 2 MiB test-thread stacks.
-        unsafe { std::mem::zeroed() }
+        Self::ZERO
     }
 }
 
@@ -173,7 +195,7 @@ impl EnemyManager {
 
     /// `EnemyManager::EnemyManager()` allocated directly on the heap.
     pub fn new_boxed() -> Box<Self> {
-        let mut this = Box::new(Self::default());
+        let mut this = Box::new(Self::ZERO);
         this.Initialize();
         this
     }

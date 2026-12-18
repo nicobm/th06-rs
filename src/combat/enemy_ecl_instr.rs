@@ -258,7 +258,7 @@ pub fn ExInsStage56Func4(enemy: &mut Enemy, cur_instr: usize) {
                     continue;
                 }
                 let height = bullet::sprite_height(&bullet.vm);
-                if bullet.vm.sprite.is_null()
+                if bullet.vm.sprite == 0
                     || height < MEDIUM
                     || bullet.color == BulletColor8::Green8 as i16
                     || with_rng(|rng| rng.get_random_u16() % 4 != 0)
@@ -398,15 +398,15 @@ pub fn ExInsBatWingEffect(enemy: &mut Enemy, _cur_instr: usize) {
             let effect = effect_manager(|mgr| {
                 mgr.SpawnParticles(PARTICLE_DIM_SPARK, &particle_pos, 1, COLOR_DEEPBLUE)
             });
-            if !effect.is_null() {
-                // SAFETY: `effect` was just spawned by `SpawnParticles`.
-                unsafe {
-                    (*effect).velocity.x =
-                        (with_rng(|rng| rng.get_random_f32_in_range(40.0)) - 20.0) / 60.0;
-                    (*effect).velocity.y = 8.0 * base_angle_modifier as f32 / 60.0 - (4.0 / 15.0);
-                    (*effect).velocity.z = 0.0;
-                    (*effect).acceleration = -(*effect).velocity / 120.0;
-                }
+            if effect != 0 {
+                let vx = (with_rng(|rng| rng.get_random_f32_in_range(40.0)) - 20.0) / 60.0;
+                let vy = 8.0 * base_angle_modifier as f32 / 60.0 - (4.0 / 15.0);
+                crate::combat::shims::with_effect(effect, |eff| {
+                    eff.velocity.x = vx;
+                    eff.velocity.y = vy;
+                    eff.velocity.z = 0.0;
+                    eff.acceleration = -eff.velocity / 120.0;
+                });
             }
         }
     }
@@ -491,7 +491,7 @@ pub fn ExInsStage6Func8(enemy: &mut Enemy, _cur_instr: usize) {
             if bullet.state == BulletState::Inactive || bullet.state == BulletState::Despawning {
                 continue;
             }
-            if bullet.vm.sprite.is_null() || bullet::sprite_height(&bullet.vm) < MEDIUM {
+            if bullet.vm.sprite == 0 || bullet::sprite_height(&bullet.vm) < MEDIUM {
                 continue;
             }
             let mut props = EnemyShooter::default();
@@ -523,7 +523,7 @@ pub fn ExInsStage6Func9(enemy: &mut Enemy, _cur_instr: usize) {
             if bullet.state == BulletState::Inactive || bullet.state == BulletState::Despawning {
                 continue;
             }
-            if bullet.vm.sprite.is_null()
+            if bullet.vm.sprite == 0
                 || bullet::sprite_height(&bullet.vm) >= MEDIUM
                 || bullet.speed != 0.0
             {
@@ -561,7 +561,7 @@ pub fn ExInsStage6Func11(enemy: &mut Enemy, _cur_instr: usize) {
             if bullet.state == BulletState::Inactive || bullet.state == BulletState::Despawning {
                 continue;
             }
-            if bullet.vm.sprite.is_null()
+            if bullet.vm.sprite == 0
                 || bullet::sprite_height(&bullet.vm) >= MEDIUM
                 || bullet.speed != 0.0
             {
@@ -693,7 +693,7 @@ pub fn ExInsStageXFunc15(enemy: &mut Enemy, cur_instr: usize) {
                 if bullet.state == BulletState::Inactive || bullet.state == BulletState::Despawning {
                     continue;
                 }
-                if bullet.vm.sprite.is_null() || bullet::sprite_height(&bullet.vm) < MEDIUM {
+                if bullet.vm.sprite == 0 || bullet::sprite_height(&bullet.vm) < MEDIUM {
                     continue;
                 }
                 bullet.pos
@@ -704,7 +704,7 @@ pub fn ExInsStageXFunc15(enemy: &mut Enemy, cur_instr: usize) {
                 if inner.state == BulletState::Inactive || inner.state == BulletState::Despawning {
                     continue;
                 }
-                if inner.vm.sprite.is_null()
+                if inner.vm.sprite == 0
                     || bullet::sprite_height(&inner.vm) >= MEDIUM
                     || inner.speed != 0.0
                 {

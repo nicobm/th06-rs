@@ -119,12 +119,12 @@ thread_local! {
 
 /// TODO(port): return the real sprite that `AnmManager::SetScript` installs.
 #[must_use]
-pub fn dummy_sprite() -> *mut AnmLoadedSprite {
-    DUMMY_SPRITE.with(|cell| {
-        // SAFETY: the thread-local sprite outlives every VM that points at
-        // it; callers only read `width`/`height`, never write through it.
-        cell.get()
-    })
+pub fn dummy_sprite() -> AnmLoadedSprite {
+    AnmLoadedSprite {
+        width: 1.0,
+        height: 1.0,
+        ..AnmLoadedSprite::default()
+    }
 }
 
 /// Reads a VM's sprite size without dereferencing a null pointer.
@@ -299,10 +299,7 @@ mod tests {
     #[test]
     fn dummy_sprite_has_unit_size() {
         let sprite = dummy_sprite();
-        // SAFETY: the leaked dummy sprite is process-lifetime and valid.
-        unsafe {
-            assert_eq!((*sprite).width, 1.0);
-            assert_eq!((*sprite).height, 1.0);
-        }
+        assert_eq!(sprite.width, 1.0);
+        assert_eq!(sprite.height, 1.0);
     }
 }
