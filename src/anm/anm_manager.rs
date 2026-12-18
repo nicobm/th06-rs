@@ -202,7 +202,7 @@ pub struct AnmManager {
     pub sprites: [AnmLoadedSprite; MAX_ANM_SPRITES],
     /// `unused_field(AnmVm)` in the header.
     pub unused_vm: [u8; 0x110],
-    pub textures: [*mut D3dTexture8Shim; MAX_TEXTURE_FILES + 8],
+    pub textures: [Option<Box<D3dTexture8Shim>>; MAX_TEXTURE_FILES + 8],
     pub texture_files: [Option<Vec<u8>>; MAX_TEXTURE_FILES],
     pub sprite_count: i32,
     pub scripts: [*mut AnmRawInstr; MAX_ANM_SCRIPTS],
@@ -700,18 +700,11 @@ impl AnmManager {
     #[must_use]
     pub fn texture_rgba(&self, texture_id: i32) -> Option<(u32, u32, &[u8])> {
         let index = valid_texture_index(texture_id)?;
-        let ptr = self.textures[index];
-        if ptr.is_null() {
-            return None;
-        }
-        // SAFETY: texture slots are owned by this manager and live as long as it.
-        unsafe {
-            let texture = &*ptr;
-            if texture.data.is_empty() {
-                None
-            } else {
-                Some((texture.width, texture.height, &texture.data))
-            }
+        let texture = self.textures[index].as_deref()?;
+        if texture.data.is_empty() {
+            None
+        } else {
+            Some((texture.width, texture.height, &texture.data))
         }
     }
 
@@ -722,7 +715,7 @@ impl AnmManager {
         let mut this = Box::new(Self {
             sprites: [AnmLoadedSprite::default(); MAX_ANM_SPRITES],
             unused_vm: [0; 0x110],
-            textures: [ptr::null_mut(); MAX_TEXTURE_FILES + 8],
+            textures: [const { None }; MAX_TEXTURE_FILES + 8],
             texture_files: [const { None }; MAX_TEXTURE_FILES],
             sprite_count: 0,
             scripts: [ptr::null_mut(); MAX_ANM_SCRIPTS],
@@ -764,8 +757,7 @@ impl AnmManager {
             unsafe { release_shim(surface) };
         }
         for texture in &mut self.textures {
-            // SAFETY: pointers come from `create_empty_texture` / `load_texture`.
-            unsafe { release_shim(texture) };
+            *texture = None;
         }
         for file in &mut self.texture_files {
             *file = None;
@@ -834,7 +826,7 @@ impl AnmManager {
             return FALSE;
         }
         match valid_texture_index(texture_id) {
-            Some(index) => (!self.textures[index].is_null()) as BOOL,
+            Some(index) => self.textures[index].is_some() as BOOL,
             None => FALSE,
         }
     }
@@ -978,7 +970,7 @@ impl AnmManager {
                 .saturating_mul(height as usize)
                 .saturating_mul(4)
         ];
-        self.textures[index] = Box::into_raw(Box::new(D3dTexture8Shim {
+        self.textures[index] = Some(Box::new(D3dTexture8Shim {
             format: texture_format_d3d8_mapping(texture_format),
             width,
             height,
@@ -1035,7 +1027,7 @@ impl AnmManager {
                 }
             }
         }
-        self.textures[index] = Box::into_raw(Box::new(D3dTexture8Shim {
+        self.textures[index] = Some(Box::new(D3dTexture8Shim {
             format: texture_format_d3d8_mapping(format),
             width: pixel_width,
             height: pixel_height,
@@ -1061,19 +1053,16 @@ impl AnmManager {
             Some(idx) => idx,
             None => return ZunResult::ZunError,
         };
-        if self.textures[index].is_null() {
+        let Some(dst) = self.textures[index].as_deref_mut() else {
             return ZunResult::ZunError;
-        }
-        // SAFETY: the texture pointer was allocated by this manager.
-        let format = unsafe { (*self.textures[index]).format };
+        };
+        let format = dst.format;
         if format != D3DFMT_A8R8G8B8 && format != D3DFMT_A4R4G4B4 && format != D3DFMT_A1R5G5B5 {
             fatal(TH_ERR_ANMMANAGER_UNK_TEX_FORMAT);
             return ZunResult::ZunError;
         }
         supervisor(|s| s.d3d_device.create_texture_calls += 1);
         if let Some((alpha_w, alpha_h, alpha_pixels)) = decode_image_rgba(&data) {
-            // SAFETY: checked non-null above; exclusive `&mut self` prevents aliasing.
-            let dst = unsafe { &mut *self.textures[index] };
             let copy_w = (dst.width.min(alpha_w)) as usize;
             let copy_h = (dst.height.min(alpha_h)) as usize;
             for y in 0..copy_h {
@@ -1100,8 +1089,7 @@ impl AnmManager {
             UPLOADED_ANM_GENS.with(|cell| cell.borrow_mut()[index] = 0);
             crate::platform::unload_texture(crate::platform::TextureKey::Anm(texture_id));
         }
-        // SAFETY: pointer was allocated by this manager's texture creators.
-        unsafe { release_shim(&mut self.textures[index]) };
+        self.textures[index] = None;
         self.texture_files[index] = None;
     }
 
@@ -1432,10 +1420,9 @@ impl AnmManager {
                 v[2].texture_v = uv_bottom;
                 v[3].texture_v = uv_bottom;
             });
-            let texture = match valid_texture_index(texture_id) {
-                Some(index) => self.textures[index],
-                None => ptr::null_mut(),
-            };
+            let texture = valid_texture_index(texture_id)
+                .and_then(|index| self.textures[index].as_deref())
+                .map_or(ptr::null_mut(), |t| t as *const D3dTexture8Shim as *mut D3dTexture8Shim);
             if self.current_texture != texture {
                 self.current_texture = texture;
                 supervisor(|s| s.d3d_device.set_texture(0, texture));
@@ -1520,10 +1507,7 @@ impl AnmManager {
     #[cfg(feature = "vulkan")]
     fn sync_anm_texture(&self, texture_id: i32) -> crate::platform::TextureKey {
         if let Some(index) = valid_texture_index(texture_id) {
-            let ptr = self.textures[index];
-            if !ptr.is_null() {
-                // SAFETY: `ptr` points into this manager's owned texture table.
-                let tex = unsafe { &*ptr };
+            if let Some(tex) = self.textures[index].as_deref() {
                 if tex.width > 0 && tex.height > 0 && !tex.data.is_empty() {
                     let key = crate::platform::TextureKey::Anm(texture_id);
                     let cached_gen = UPLOADED_ANM_GENS.with(|cell| cell.borrow()[index]);
@@ -1986,10 +1970,9 @@ impl AnmManager {
             m
         };
         supervisor(|s| s.d3d_device.set_transform(D3DTS_TEXTURE0, &texture_matrix));
-        let texture = match valid_texture_index(texture_id) {
-            Some(index) => self.textures[index],
-            None => ptr::null_mut(),
-        };
+        let texture = valid_texture_index(texture_id)
+            .and_then(|index| self.textures[index].as_deref())
+            .map_or(ptr::null_mut(), |t| t as *const D3dTexture8Shim as *mut D3dTexture8Shim);
         if self.current_texture != texture {
             self.current_texture = texture;
             supervisor(|s| s.d3d_device.set_texture(0, texture));
@@ -2463,10 +2446,7 @@ impl AnmManager {
         if font_height <= 0 {
             font_height = crate::game::DEFAULT_ANM_FONT_SIZE;
         }
-        let texture = match valid_texture_index(texture_id) {
-            Some(index) => self.textures[index],
-            None => ptr::null_mut(),
-        };
+        let texture = valid_texture_index(texture_id).and_then(|index| self.textures[index].as_deref_mut());
         text_helper_render_text_to_texture(
             x_pos,
             y_pos,
@@ -2797,7 +2777,7 @@ impl AnmManager {
             Some(idx) => idx,
             None => return,
         };
-        if self.textures[index].is_null() {
+        if self.textures[index].is_none() {
             return;
         }
         let mut back_buffer = supervisor(|s| s.d3d_device.get_back_buffer());

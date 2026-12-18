@@ -563,13 +563,11 @@ pub fn text_helper_render_text_to_texture(
     text_color: D3DCOLOR,
     shadow_color: D3DCOLOR,
     text: &str,
-    texture: *mut D3dTexture8Shim,
+    texture: Option<&mut D3dTexture8Shim>,
 ) {
-    if texture.is_null() {
+    let Some(tex) = texture else {
         return;
-    }
-    // SAFETY: `texture` belongs to `AnmManager::textures` and is non-null.
-    let tex = unsafe { &mut *texture };
+    };
     let tex_w = tex.width as usize;
     let tex_h = tex.height as usize;
     if tex_w == 0 || tex_h == 0 {
