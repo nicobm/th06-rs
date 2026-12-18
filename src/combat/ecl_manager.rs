@@ -960,7 +960,7 @@ pub const SPELLCARD_SCORE: [i32; 64] = [
 ];
 
 /// `ExInsn g_EclExInsn[]`.
-pub type ExInsn = Option<extern "C" fn(*mut Enemy, *mut EclRawInstr)>;
+pub type ExInsn = Option<fn(&mut Enemy, *mut EclRawInstr)>;
 pub static ECL_EX_INSN: [ExInsn; 17] = [
     Some(enemy_ecl_instr::ExInsCirnoRainbowBallJank),
     Some(enemy_ecl_instr::ExInsShootAtRandomArea),
@@ -1955,7 +1955,7 @@ pub fn run_ecl(enemy: &mut Enemy) -> ZunResult {
                     Some(EclOpcode::ExInsCall) => {
                         let idx = arg_i32(cur, 0) as usize;
                         if let Some(func) = ECL_EX_INSN.get(idx).copied().flatten() {
-                            func(enemy as *mut Enemy, cur);
+                            func(enemy, cur);
                         }
                     }
                     Some(EclOpcode::ExInsRepeat) => {
@@ -2130,7 +2130,7 @@ pub fn run_ecl(enemy: &mut Enemy) -> ZunResult {
             }
             update_pose(enemy);
             if let Some(func) = enemy.current_context.func_set_func {
-                func(enemy as *mut Enemy, null_mut());
+                func(enemy, null_mut());
             }
         }
 
