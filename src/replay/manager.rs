@@ -15,7 +15,7 @@ use crate::replay::file_format::{
     REPLAY_MAGIC, STAGE_COUNT,
 };
 use crate::replay::shims::*;
-use std::cell::UnsafeCell;
+use std::cell::Cell;
 use std::ffi::{c_char, CStr};
 use std::io::Write;
 
@@ -62,12 +62,9 @@ impl ReplayManager {
     }
 }
 
-struct ManagerPtr(UnsafeCell<*mut ReplayManager>);
-// SAFETY: th06 is single-threaded; all callers hold the logical mutable
-// ownership of the manager while it is in use, as in the C++ global.
-unsafe impl Sync for ManagerPtr {}
-
-static G_REPLAY_MANAGER: ManagerPtr = ManagerPtr(UnsafeCell::new(std::ptr::null_mut()));
+thread_local! {
+    static G_REPLAY_MANAGER: Cell<*mut ReplayManager> = const { Cell::new(std::ptr::null_mut()) };
+}
 
 /// The real game manager; the replay manager records/plays back its state.
 fn game_manager() -> &'static mut crate::system::game_manager::GameManager {
@@ -81,15 +78,11 @@ fn supervisor() -> &'static mut crate::system::supervisor::Supervisor {
 
 #[must_use]
 pub fn replay_manager() -> *mut ReplayManager {
-    // SAFETY: see the `Sync` impl on `ManagerPtr`.
-    unsafe { *G_REPLAY_MANAGER.0.get() }
+    G_REPLAY_MANAGER.with(Cell::get)
 }
 
 fn set_replay_manager(value: *mut ReplayManager) {
-    // SAFETY: see the `Sync` impl on `ManagerPtr`.
-    unsafe {
-        *G_REPLAY_MANAGER.0.get() = value;
-    }
+    G_REPLAY_MANAGER.with(|c| c.set(value));
 }
 
 fn new_manager() -> *mut ReplayManager {
@@ -117,12 +110,8 @@ fn alloc_replay_data() -> *mut ReplayData {
 }
 
 fn alloc_stage_buffer() -> *mut ReplayStageData {
-    // SAFETY: the buffer is raw bytes and the game only writes POD records
-    // into it; alignment 4 matches `ReplayStageData`.
-    unsafe {
-        let layout = std::alloc::Layout::from_size_align_unchecked(STAGE_REPLAY_BUFFER_SIZE, 4);
-        std::alloc::alloc_zeroed(layout) as *mut ReplayStageData
-    }
+    let buf = vec![0u32; STAGE_REPLAY_BUFFER_SIZE / 4].into_boxed_slice();
+    Box::into_raw(buf).cast::<ReplayStageData>()
 }
 
 /// `REPLAY_STAGE_DATA_SIZE(mgr, stage)`
@@ -144,11 +133,13 @@ fn free_stage_buffer(ptr: *mut u8) {
     if ptr.is_null() {
         return;
     }
-    // SAFETY: stage buffers are allocated by `alloc_stage_buffer` with this
-    // exact layout.
+    // SAFETY: stage buffers are allocated by `alloc_stage_buffer` as a
+    // `Box<[u32]>` of `STAGE_REPLAY_BUFFER_SIZE / 4` elements.
     unsafe {
-        let layout = std::alloc::Layout::from_size_align_unchecked(STAGE_REPLAY_BUFFER_SIZE, 4);
-        std::alloc::dealloc(ptr, layout);
+        drop(Box::from_raw(std::slice::from_raw_parts_mut(
+            ptr.cast::<u32>(),
+            STAGE_REPLAY_BUFFER_SIZE / 4,
+        )));
     }
 }
 
