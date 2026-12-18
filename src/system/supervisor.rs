@@ -260,6 +260,85 @@ impl GameConfiguration {
         }
     }
 
+    /// Decodes the 0x38-byte on-disk `th06.cfg` layout.
+    #[must_use]
+    pub fn from_bytes(data: &[u8]) -> Option<Self> {
+        if data.len() < 0x38 {
+            return None;
+        }
+        let i16_at = |off: usize| i16::from_le_bytes([data[off], data[off + 1]]);
+        let u32_at = |off: usize| {
+            u32::from_le_bytes([data[off], data[off + 1], data[off + 2], data[off + 3]])
+        };
+        Some(Self {
+            controller_mapping: ControllerMapping {
+                shoot_button: i16_at(0x00),
+                bomb_button: i16_at(0x02),
+                focus_button: i16_at(0x04),
+                menu_button: i16_at(0x06),
+                up_button: i16_at(0x08),
+                down_button: i16_at(0x0a),
+                left_button: i16_at(0x0c),
+                right_button: i16_at(0x0e),
+                skip_button: i16_at(0x10),
+            },
+            // 0x12..0x14: 2-byte alignment padding before `version`.
+            version: u32_at(0x14) as i32,
+            life_count: data[0x18],
+            bomb_count: data[0x19],
+            color_mode_16bit: data[0x1a],
+            music_mode: data[0x1b],
+            play_sounds: data[0x1c],
+            default_difficulty: data[0x1d],
+            windowed: data[0x1e],
+            frameskip_config: data[0x1f],
+            pad_x_axis: i16_at(0x20),
+            pad_y_axis: i16_at(0x22),
+            unreferenced: [u32_at(0x24), u32_at(0x28), u32_at(0x2c), u32_at(0x30)],
+            opts: GameConfigOpts {
+                bits: u32_at(0x34),
+            },
+        })
+    }
+
+    /// Encodes the 0x38-byte on-disk `th06.cfg` layout.
+    #[must_use]
+    pub fn to_bytes(&self) -> [u8; 0x38] {
+        let mut out = [0u8; 0x38];
+        let write_i16 = |buf: &mut [u8], off: usize, v: i16| {
+            buf[off..off + 2].copy_from_slice(&v.to_le_bytes());
+        };
+        let write_u32 = |buf: &mut [u8], off: usize, v: u32| {
+            buf[off..off + 4].copy_from_slice(&v.to_le_bytes());
+        };
+        write_i16(&mut out, 0x00, self.controller_mapping.shoot_button);
+        write_i16(&mut out, 0x02, self.controller_mapping.bomb_button);
+        write_i16(&mut out, 0x04, self.controller_mapping.focus_button);
+        write_i16(&mut out, 0x06, self.controller_mapping.menu_button);
+        write_i16(&mut out, 0x08, self.controller_mapping.up_button);
+        write_i16(&mut out, 0x0a, self.controller_mapping.down_button);
+        write_i16(&mut out, 0x0c, self.controller_mapping.left_button);
+        write_i16(&mut out, 0x0e, self.controller_mapping.right_button);
+        write_i16(&mut out, 0x10, self.controller_mapping.skip_button);
+        write_u32(&mut out, 0x14, self.version as u32);
+        out[0x18] = self.life_count;
+        out[0x19] = self.bomb_count;
+        out[0x1a] = self.color_mode_16bit;
+        out[0x1b] = self.music_mode;
+        out[0x1c] = self.play_sounds;
+        out[0x1d] = self.default_difficulty;
+        out[0x1e] = self.windowed;
+        out[0x1f] = self.frameskip_config;
+        write_i16(&mut out, 0x20, self.pad_x_axis);
+        write_i16(&mut out, 0x22, self.pad_y_axis);
+        write_u32(&mut out, 0x24, self.unreferenced[0]);
+        write_u32(&mut out, 0x28, self.unreferenced[1]);
+        write_u32(&mut out, 0x2c, self.unreferenced[2]);
+        write_u32(&mut out, 0x30, self.unreferenced[3]);
+        write_u32(&mut out, 0x34, self.opts.bits);
+        out
+    }
+
     /// The values written when the config file is missing or corrupted.
     pub fn set_defaults(&mut self, music_mode: MusicMode) {
         self.life_count = DEFAULT_LIFE_COUNT;
@@ -678,19 +757,17 @@ impl Supervisor {
         match bytes {
             Some(data) => {
                 set_read_file_size(data.len() as i32);
-                if data.len() < std::mem::size_of::<GameConfiguration>() {
-                    self.cfg.set_defaults(fallback_music);
-                    log(shims::ERR_CONFIG_CORRUPTED);
-                } else {
-                    // SAFETY: `data` is at least `size_of::<GameConfiguration>`
-                    // bytes and `GameConfiguration` is plain-old-data.
-                    let parsed = unsafe {
-                        std::ptr::read_unaligned(data.as_ptr() as *const GameConfiguration)
-                    };
-                    self.cfg = parsed;
-                    if is_config_corrupt(&self.cfg, data.len() as i32) {
+                match GameConfiguration::from_bytes(&data) {
+                    None => {
                         self.cfg.set_defaults(fallback_music);
                         log(shims::ERR_CONFIG_CORRUPTED);
+                    }
+                    Some(parsed) => {
+                        self.cfg = parsed;
+                        if is_config_corrupt(&self.cfg, data.len() as i32) {
+                            self.cfg.set_defaults(fallback_music);
+                            log(shims::ERR_CONFIG_CORRUPTED);
+                        }
                     }
                 }
                 *shims::controller_mapping() = self.cfg.controller_mapping;
@@ -741,14 +818,8 @@ impl Supervisor {
             log("Do not use DirectInput for pad and keyboard input.\n");
         }
 
-        // SAFETY: `GameConfiguration` is POD and the byte slice is only read.
-        let bytes = unsafe {
-            std::slice::from_raw_parts(
-                &self.cfg as *const GameConfiguration as *const u8,
-                std::mem::size_of::<GameConfiguration>(),
-            )
-        };
-        if file_system::write_data_to_file(path, bytes) != 0 {
+        let bytes = self.cfg.to_bytes();
+        if file_system::write_data_to_file(path, &bytes) != 0 {
             fatal(shims::ERR_FILE_CANNOT_BE_EXPORTED);
             fatal(shims::ERR_FOLDER_HAS_WRITE_PROTECT_OR_DISK_FULL);
             return ZunResult::ZunError;
