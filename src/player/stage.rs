@@ -304,6 +304,33 @@ impl Stage {
         }
     }
 
+    fn objects_slice(&self) -> &[*mut StdRawObject] {
+        if self.objects.is_null() || self.object_count <= 0 {
+            &[]
+        } else {
+            // SAFETY: `objects` has `object_count` entries allocated in `LoadStageData`.
+            unsafe { std::slice::from_raw_parts(self.objects, self.object_count as usize) }
+        }
+    }
+
+    fn objects_slice_mut(&mut self) -> &mut [*mut StdRawObject] {
+        if self.objects.is_null() || self.object_count <= 0 {
+            &mut []
+        } else {
+            // SAFETY: `objects` has `object_count` entries allocated in `LoadStageData`.
+            unsafe { std::slice::from_raw_parts_mut(self.objects, self.object_count as usize) }
+        }
+    }
+
+    fn quad_vms_slice_mut(&mut self) -> &mut [AnmVm] {
+        if self.quad_vms.is_null() || self.quad_count <= 0 {
+            &mut []
+        } else {
+            // SAFETY: `quad_vms` has `quad_count` entries allocated in `LoadStageData`.
+            unsafe { std::slice::from_raw_parts_mut(self.quad_vms, self.quad_count as usize) }
+        }
+    }
+
     /// `ZunResult LoadStageData(const char *anmpath, const char *stdpath)`
     /// (Stage.cpp:357).
     pub fn LoadStageData(&mut self, anm_path: &str, std_path: &str) -> ZunResult {
@@ -349,14 +376,12 @@ impl Stage {
         };
         self.objects = objects;
         let objects_in_file = unsafe { base.add(size_of::<StdRawHeader>()) };
-        for i in 0..self.object_count as usize {
+        for (i, slot) in self.objects_slice_mut().iter_mut().enumerate() {
             // SAFETY: `objects_in_file` holds `objectCount` 4-byte offsets;
             // `read_unaligned` tolerates any alignment of the file buffer.
             let offset = unsafe { *(objects_in_file.add(i * 4) as *const i32) };
             // SAFETY: `offset` is a byte offset from the STD file base.
-            let obj = unsafe { base.add(offset as usize) as *mut StdRawObject };
-            // SAFETY: `objects` has room for `objectCount` pointers.
-            unsafe { *objects.add(i) = obj };
+            *slot = unsafe { base.add(offset as usize) as *mut StdRawObject };
         }
 
         let quad_vms = match alloc_pod_array::<AnmVm>(self.quad_count as usize, AnmVm::default) {
@@ -367,8 +392,7 @@ impl Stage {
 
         let mut vm_idx = 0i32;
         for i in 0..self.object_count as usize {
-            // SAFETY: `objects` was filled above with pointers into the file.
-            let obj_ptr = unsafe { *objects.add(i) };
+            let obj_ptr = self.objects_slice()[i];
             if obj_ptr.is_null() {
                 continue;
             }
@@ -388,9 +412,9 @@ impl Stage {
                 let step = q.byte_size as isize;
                 // SAFETY: the quad is a mutable record in our own file buffer.
                 unsafe { (*quad).vm_idx = vm_idx as i16 };
-                // SAFETY: `vm_idx` was bounds-checked against `quadCount`.
-                let vm = unsafe { &mut *quad_vms.add(vm_idx as usize) };
-                anm_manager(|m| m.set_new_script(vm, script));
+                if let Some(vm) = self.quad_vms_slice_mut().get_mut(vm_idx as usize) {
+                    anm_manager(|m| m.set_new_script(vm, script));
+                }
                 vm_idx += 1;
                 // TODO(port): malformed data would hang the original too; stop
                 // stepping when `byteSize` is not positive.
@@ -407,9 +431,9 @@ impl Stage {
     /// `ZunResult UpdateObjects()` (Stage.cpp:401).
     pub fn UpdateObjects(&mut self) -> ZunResult {
         for i in 0..self.object_count as usize {
-            // SAFETY: `objects` has `objectCount` entries when a STD file is
-            // loaded; the caller checks that case before reaching here.
-            let obj_ptr = unsafe { *self.objects.add(i) };
+            let Some(&obj_ptr) = self.objects_slice().get(i) else {
+                continue;
+            };
             if obj_ptr.is_null() {
                 continue;
             }
@@ -429,23 +453,20 @@ impl Stage {
                 }
                 let step = q.byte_size as isize;
                 let vm_idx = q.vm_idx;
-                if !self.quad_vms.is_null()
-                    && vm_idx >= 0
-                    && (vm_idx as usize) < self.quad_count as usize
-                {
-                    // SAFETY: the index was checked against the VM array.
-                    let vm = unsafe { &mut *self.quad_vms.add(vm_idx as usize) };
-                    match q.r#type {
-                        0 | 1 => {
-                            // Type 1 is dead code in 1.02h but ran ANM too.
-                            anm_manager(|m| {
-                                let _ = m.run_anm(vm);
-                            });
+                if vm_idx >= 0 {
+                    if let Some(vm) = self.quad_vms_slice_mut().get_mut(vm_idx as usize) {
+                        match q.r#type {
+                            0 | 1 => {
+                                // Type 1 is dead code in 1.02h but ran ANM too.
+                                anm_manager(|m| {
+                                    let _ = m.run_anm(vm);
+                                });
+                            }
+                            _ => {}
                         }
-                        _ => {}
-                    }
-                    if !vm.current_instruction.is_null() {
-                        vms_running += 1;
+                        if !vm.current_instruction.is_null() {
+                            vms_running += 1;
+                        }
                     }
                 }
                 if step <= 0 {
@@ -479,13 +500,11 @@ impl Stage {
             if inst.id < 0 {
                 break;
             }
-            let obj_ptr =
-                if (inst.id as usize) < self.object_count as usize && !self.objects.is_null() {
-                    // SAFETY: the instance id indexes the object-pointer array.
-                    unsafe { *self.objects.add(inst.id as usize) }
-                } else {
-                    std::ptr::null_mut()
-                };
+            let obj_ptr = self
+                .objects_slice()
+                .get(inst.id as usize)
+                .copied()
+                .unwrap_or(std::ptr::null_mut());
             if !obj_ptr.is_null() {
                 // SAFETY: `obj_ptr` points into the loaded STD file buffer.
                 let obj = unsafe { &*obj_ptr };
@@ -620,15 +639,14 @@ impl Stage {
                             let step = quad.byte_size as isize;
                             if quad.r#type == 0 {
                                 let vm_idx = quad.vm_idx;
-                                if !self.quad_vms.is_null()
-                                    && vm_idx >= 0
-                                    && (vm_idx as usize) < self.quad_count as usize
+                                let stage_pos = self.position;
+                                if let Some(vm) = usize::try_from(vm_idx)
+                                    .ok()
+                                    .and_then(|idx| self.quad_vms_slice_mut().get_mut(idx))
                                 {
-                                    // SAFETY: the index was bounds-checked.
-                                    let vm = unsafe { &mut *self.quad_vms.add(vm_idx as usize) };
-                                    vm.pos.x = quad.position.x + inst.position.x - self.position.x;
-                                    vm.pos.y = quad.position.y + inst.position.y - self.position.y;
-                                    vm.pos.z = quad.position.z + inst.position.z - self.position.z;
+                                    vm.pos.x = quad.position.x + inst.position.x - stage_pos.x;
+                                    vm.pos.y = quad.position.y + inst.position.y - stage_pos.y;
+                                    vm.pos.z = quad.position.z + inst.position.z - stage_pos.z;
 
                                     let (sprite_width, sprite_height) = sprite_size(vm);
                                     if quad.size.x != 0.0 {
