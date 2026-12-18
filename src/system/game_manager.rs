@@ -671,16 +671,7 @@ pub extern "C" fn game_manager_added_callback(_arg: *mut c_void) -> ZunResult {
 
         for (i, entry) in mgr.catk.iter_mut().enumerate() {
             with_rng(|rng| {
-                // `sizeof(Catk) / sizeof(u16)` u16 words are randomized.
-                let words = std::mem::size_of::<Catk>() / 2;
-                // SAFETY: `Catk` is plain-old-data with no padding requirements
-                // beyond its `#[repr(C)]` layout, so its words can be written.
-                let raw = unsafe {
-                    std::slice::from_raw_parts_mut(entry as *mut Catk as *mut u16, words)
-                };
-                for word in raw.iter_mut() {
-                    *word = rng.get_random_u16();
-                }
+                entry.randomize_words(|| rng.get_random_u16());
             });
             entry.base.magic = CATK_MAGIC;
             entry.base.unk_len = std::mem::size_of::<Catk>() as u16;

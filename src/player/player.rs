@@ -1874,19 +1874,25 @@ pub fn Player_RegisterChain(unk: u8) -> ZunResult {
     player.unk_9e1 = unk;
 
     let chain: &mut Chain = crate::core::func_chain();
-    player.calc_chain = chain.create_elem(player_on_update as ChainCallback);
-    player.draw_chain = chain.create_elem(player_on_draw as ChainCallback);
-    player.draw_effects_chain = chain.create_elem(player_on_draw_effects as ChainCallback);
-    // SAFETY: the elements were just allocated by `create_elem` and are owned
-    // by the chain; the player lives for the whole session.
-    unsafe {
-        (*player.calc_chain).arg = player as *mut Player as *mut c_void;
-        (*player.draw_chain).arg = player as *mut Player as *mut c_void;
-        (*player.draw_effects_chain).arg = player as *mut Player as *mut c_void;
-        (*player.calc_chain).added_callback = Some(player_added_callback as ChainAddedCallback);
-        (*player.calc_chain).deleted_callback =
-            Some(player_deleted_callback as ChainDeletedCallback);
-    }
+    let player_ptr = player as *mut Player as *mut c_void;
+    player.calc_chain = chain.create_elem_with(
+        player_on_update as ChainCallback,
+        player_ptr,
+        Some(player_added_callback as ChainAddedCallback),
+        Some(player_deleted_callback as ChainDeletedCallback),
+    );
+    player.draw_chain = chain.create_elem_with(
+        player_on_draw as ChainCallback,
+        player_ptr,
+        None,
+        None,
+    );
+    player.draw_effects_chain = chain.create_elem_with(
+        player_on_draw_effects as ChainCallback,
+        player_ptr,
+        None,
+        None,
+    );
 
     // Copy the pointers before adding: `add_to_calc_chain` invokes the added
     // callback, which reborrows `g_Player()`. NLL ends the `player` borrow here

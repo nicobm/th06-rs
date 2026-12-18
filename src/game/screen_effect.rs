@@ -449,26 +449,21 @@ pub fn screen_effect_register_chain(
     effect_param2: u32,
     unused_effect_param: u32,
 ) -> *mut ScreenEffect {
-    let calc_chain: *mut ChainElem;
-    let mut draw_chain: *mut ChainElem = ptr::null_mut();
-
-    // `#pragma var_order(calcChain, drawChain, effect)`
-    match type_ {
-        t if t == ScreenEffectType::FadeIn as i32 => {
-            calc_chain = func_chain().create_elem(screen_effect_calc_fade_in_chain);
-            draw_chain = func_chain().create_elem(screen_effect_draw_fade_in_chain);
-        }
-        t if t == ScreenEffectType::Shake as i32 => {
-            calc_chain = func_chain().create_elem(screen_effect_shake_screen_chain);
-        }
-        t if t == ScreenEffectType::FadeOut as i32 => {
-            calc_chain = func_chain().create_elem(screen_effect_calc_fade_out_chain);
-            draw_chain = func_chain().create_elem(screen_effect_draw_fade_out_chain);
-        }
-        // The C++ switch has no `default`, so an unknown type dereferences a
-        // null chain. Returning null is the safe equivalent of that failure.
-        _ => return ptr::null_mut(),
-    }
+    let (calc_fn, draw_fn): (crate::core::ChainCallback, Option<crate::core::ChainCallback>) =
+        match type_ {
+            t if t == ScreenEffectType::FadeIn as i32 => (
+                screen_effect_calc_fade_in_chain,
+                Some(screen_effect_draw_fade_in_chain),
+            ),
+            t if t == ScreenEffectType::Shake as i32 => (screen_effect_shake_screen_chain, None),
+            t if t == ScreenEffectType::FadeOut as i32 => (
+                screen_effect_calc_fade_out_chain,
+                Some(screen_effect_draw_fade_out_chain),
+            ),
+            // The C++ switch has no `default`, so an unknown type dereferences a
+            // null chain. Returning null is the safe equivalent of that failure.
+            _ => return ptr::null_mut(),
+        };
 
     let effect = Box::into_raw(Box::new(ScreenEffect {
         type_,
@@ -476,17 +471,22 @@ pub fn screen_effect_register_chain(
         generic_param: effect_param1 as i32,
         shakiness_param: effect_param2 as i32,
         unused_param: unused_effect_param as i32,
-        calc_chain,
-        draw_chain,
         ..ScreenEffect::default()
     }));
+    let calc_chain = func_chain().create_elem_with(
+        calc_fn,
+        effect as *mut c_void,
+        Some(screen_effect_added_callback_chain),
+        Some(screen_effect_deleted_callback_chain),
+    );
+    let draw_chain = draw_fn
+        .map(|f| func_chain().create_elem_with(f, effect as *mut c_void, None, None))
+        .unwrap_or(ptr::null_mut());
 
-    // SAFETY: `calc_chain` was just allocated by `Chain::create_elem` and is
-    // uniquely owned here.
+    // SAFETY: `effect` is still the live allocation from this function.
     unsafe {
-        (*calc_chain).added_callback = Some(screen_effect_added_callback_chain);
-        (*calc_chain).deleted_callback = Some(screen_effect_deleted_callback_chain);
-        (*calc_chain).arg = effect as *mut c_void;
+        (*effect).calc_chain = calc_chain;
+        (*effect).draw_chain = draw_chain;
     }
 
     if func_chain().add_to_calc_chain(calc_chain, TH_CHAIN_PRIO_CALC_SCREENEFFECT)
@@ -496,11 +496,6 @@ pub fn screen_effect_register_chain(
     }
 
     if !draw_chain.is_null() {
-        // SAFETY: `draw_chain` was allocated above and has not been linked
-        // into a chain yet.
-        unsafe {
-            (*draw_chain).arg = effect as *mut c_void;
-        }
         func_chain().add_to_draw_chain(draw_chain, TH_CHAIN_PRIO_DRAW_SCREENEFFECT);
     }
 

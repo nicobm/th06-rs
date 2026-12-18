@@ -995,15 +995,8 @@ pub fn win_main(
         }
 
         {
-            let s = supervisor();
-            // SAFETY: `GameConfiguration` is POD and the slice only reads it.
-            let bytes = unsafe {
-                std::slice::from_raw_parts(
-                    &s.cfg as *const super::supervisor::GameConfiguration as *const u8,
-                    std::mem::size_of::<super::supervisor::GameConfiguration>(),
-                )
-            };
-            let _ = crate::core::file_system::write_data_to_file(CONFIG_FILE, bytes);
+            let bytes = supervisor().cfg.to_bytes();
+            let _ = crate::core::file_system::write_data_to_file(CONFIG_FILE, &bytes);
         }
         let window = *game_window();
         shims::system_parameters_info(

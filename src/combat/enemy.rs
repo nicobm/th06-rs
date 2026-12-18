@@ -669,16 +669,20 @@ impl Enemy {
     }
 }
 
+fn effect_mut(effect: *mut Effect) -> Option<&'static mut Effect> {
+    if effect.is_null() {
+        None
+    } else {
+        // SAFETY: the slot is a live `Effect` owned by `g_EffectManager`.
+        Some(unsafe { &mut *effect })
+    }
+}
+
 /// `void ResetSpellEffects(Enemy *enemy)`.
 pub fn ResetSpellEffects(enemy: &mut Enemy) {
     for i in 0..(enemy.spell_effect_count.max(0) as usize).min(MAX_ENEMY_SPELL_EFFECTS) {
-        let effect = enemy.spell_effects[i];
-        if effect.is_null() {
-            continue;
-        }
-        // SAFETY: the slot is a live `Effect` owned by `g_EffectManager`.
-        unsafe {
-            (*effect).is_fading_out = 1;
+        if let Some(effect) = effect_mut(enemy.spell_effects[i]) {
+            effect.is_fading_out = 1;
         }
         enemy.spell_effects[i] = std::ptr::null_mut();
     }
@@ -688,17 +692,12 @@ pub fn ResetSpellEffects(enemy: &mut Enemy) {
 /// `void UpdateSpellEffects(Enemy *enemy)`.
 pub fn update_spell_effects(enemy: &mut Enemy) {
     for i in 0..(enemy.spell_effect_count.max(0) as usize).min(MAX_ENEMY_SPELL_EFFECTS) {
-        let effect = enemy.spell_effects[i];
-        if effect.is_null() {
-            continue;
-        }
-        // SAFETY: the slot is a live `Effect` owned by `g_EffectManager`.
-        unsafe {
-            (*effect).offset = enemy.position;
-            if (*effect).radius < enemy.spell_effect_radius {
-                (*effect).radius += 0.3;
+        if let Some(effect) = effect_mut(enemy.spell_effects[i]) {
+            effect.offset = enemy.position;
+            if effect.radius < enemy.spell_effect_radius {
+                effect.radius += 0.3;
             }
-            (*effect).angle = crate::core::reduce_angle_add((*effect).angle, ZUN_PI / 100.0);
+            effect.angle = crate::core::reduce_angle_add(effect.angle, ZUN_PI / 100.0);
         }
     }
 }

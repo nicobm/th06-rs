@@ -526,14 +526,13 @@ pub fn music_room_register_chain() -> ZunResult {
         *room = MusicRoom::default();
     });
 
-    let calc = func_chain().create_elem(music_room_on_update_chain);
+    let calc = func_chain().create_elem_with(
+        music_room_on_update_chain,
+        std::ptr::null_mut(),
+        Some(music_room_added_callback_chain),
+        Some(music_room_deleted_callback_chain),
+    );
     let draw = func_chain().create_elem(music_room_on_draw_chain);
-
-    // SAFETY: `calc`/`draw` are freshly allocated and uniquely owned here.
-    unsafe {
-        (*calc).added_callback = Some(music_room_added_callback_chain);
-        (*calc).deleted_callback = Some(music_room_deleted_callback_chain);
-    }
     with_music_room(|room| {
         room.calc_chain = calc;
     });

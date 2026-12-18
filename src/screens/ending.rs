@@ -734,12 +734,12 @@ pub fn ending_register_chain() -> ZunResult {
     ENDING_STATE.with(|cell| {
         *cell.borrow_mut() = Some(Box::new(Ending::default()));
     });
-    let calc_chain = func_chain().create_elem(on_update_cb);
-    // SAFETY: `calc_chain` was just created by `create_elem`.
-    unsafe {
-        (*calc_chain).added_callback = Some(added_cb);
-        (*calc_chain).deleted_callback = Some(deleted_cb);
-    }
+    let calc_chain = func_chain().create_elem_with(
+        on_update_cb,
+        std::ptr::null_mut(),
+        Some(added_cb),
+        Some(deleted_cb),
+    );
     with_ending(|ending| {
         ending.calc_chain = calc_chain;
     });

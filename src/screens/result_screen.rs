@@ -165,6 +165,41 @@ impl Catk {
             captures: 0,
         }
     }
+
+    /// Randomizes all 32 `u16` words of the `#[repr(C)]` `Catk` record in layout
+    /// order, matching `GameManager::InitCatk`.
+    pub fn randomize_words(&mut self, mut next_u16: impl FnMut() -> u16) {
+        let lo_hi = |w: u16| -> [u8; 2] { w.to_le_bytes() };
+        let w0 = next_u16();
+        let w1 = next_u16();
+        self.base.magic = u32::from(w0) | (u32::from(w1) << 16);
+        self.base.length = next_u16();
+        self.base.unk_len = next_u16();
+        let [v, f] = lo_hi(next_u16());
+        self.base.version = v;
+        self.base.flag_9 = f;
+        self.base.alignment_padding = lo_hi(next_u16());
+
+        let c0 = next_u16();
+        let c1 = next_u16();
+        self.capture_score = (u32::from(c0) | (u32::from(c1) << 16)) as i32;
+        self.idx = next_u16();
+
+        let [nc, r0] = lo_hi(next_u16());
+        self.name_csum = nc;
+        let [r1, r2] = lo_hi(next_u16());
+        let [r3, r4] = lo_hi(next_u16());
+        self.recent_shot_types = [r0, r1, r2, r3, r4];
+
+        for chunk in self.name.chunks_exact_mut(2) {
+            let [a, b] = lo_hi(next_u16());
+            chunk[0] = a as c_char;
+            chunk[1] = b as c_char;
+        }
+        self.unreferenced = lo_hi(next_u16());
+        self.attempts = next_u16();
+        self.captures = next_u16();
+    }
 }
 impl Default for Catk {
     fn default() -> Self {
@@ -2316,12 +2351,12 @@ extern "C" fn deleted_cb(_arg: *mut c_void) -> ZunResult {
 pub fn result_screen_register_chain(unk: BOOL) -> ZunResult {
     let mut screen = Box::new(ResultScreen::new());
     crate::debug_print!("counat = {}", game_manager().gameplay_ticks);
-    let calc_chain = func_chain().create_elem(on_update_cb);
-    // SAFETY: `calc_chain` was just created by `create_elem`.
-    unsafe {
-        (*calc_chain).added_callback = Some(added_cb);
-        (*calc_chain).deleted_callback = Some(deleted_cb);
-    }
+    let calc_chain = func_chain().create_elem_with(
+        on_update_cb,
+        ptr::null_mut(),
+        Some(added_cb),
+        Some(deleted_cb),
+    );
     screen.calc_chain = calc_chain;
     if unk != FALSE {
         if game_manager().is_in_practice_mode == 0 {
