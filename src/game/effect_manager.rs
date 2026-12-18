@@ -153,10 +153,10 @@ impl EffectManager {
 thread_local! {
     pub static G_EFFECT_MANAGER: std::cell::UnsafeCell<EffectManager> =
         std::cell::UnsafeCell::new(EffectManager::default());
-    static EFFECT_MANAGER_EXEC_CHAIN: std::cell::UnsafeCell<ChainElem> =
-        std::cell::UnsafeCell::new(ChainElem::new());
-    static EFFECT_MANAGER_DRAW_CHAIN: std::cell::UnsafeCell<ChainElem> =
-        std::cell::UnsafeCell::new(ChainElem::new());
+    static EFFECT_MANAGER_EXEC_CHAIN: std::cell::RefCell<ChainElem> =
+        std::cell::RefCell::new(ChainElem::new());
+    static EFFECT_MANAGER_DRAW_CHAIN: std::cell::RefCell<ChainElem> =
+        std::cell::RefCell::new(ChainElem::new());
 }
 
 /// Applies `f` to the global `EffectManager`.
@@ -505,17 +505,14 @@ pub fn effect_manager_register_chain() -> ZunResult {
     effect_manager(|m| m.reset());
 
     let mgr_ptr = G_EFFECT_MANAGER.with(|m| m.get());
-    let exec_ptr = EFFECT_MANAGER_EXEC_CHAIN.with(|e| e.get());
-    let draw_ptr = EFFECT_MANAGER_DRAW_CHAIN.with(|e| e.get());
-
-    // SAFETY: these are thread-local statics that outlive every chain job;
-    // the chain never takes ownership of them (`is_heap_allocated == 0`).
-    unsafe {
-        (*exec_ptr).set_callback(effect_manager_on_update_chain);
-        (*exec_ptr).added_callback = Some(effect_manager_added_callback_chain);
-        (*exec_ptr).deleted_callback = Some(effect_manager_deleted_callback_chain);
-        (*exec_ptr).arg = mgr_ptr as *mut c_void;
-    }
+    let exec_ptr = EFFECT_MANAGER_EXEC_CHAIN.with(|e| {
+        let mut elem = e.borrow_mut();
+        elem.set_callback(effect_manager_on_update_chain);
+        elem.added_callback = Some(effect_manager_added_callback_chain);
+        elem.deleted_callback = Some(effect_manager_deleted_callback_chain);
+        elem.arg = mgr_ptr as *mut c_void;
+        e.as_ptr()
+    });
 
     if func_chain().add_to_calc_chain(exec_ptr, TH_CHAIN_PRIO_CALC_EFFECTMANAGER)
         != ZunResult::ZunSuccess
@@ -523,11 +520,12 @@ pub fn effect_manager_register_chain() -> ZunResult {
         return ZunResult::ZunError;
     }
 
-    // SAFETY: see above.
-    unsafe {
-        (*draw_ptr).set_callback(effect_manager_on_draw_chain);
-        (*draw_ptr).arg = mgr_ptr as *mut c_void;
-    }
+    let draw_ptr = EFFECT_MANAGER_DRAW_CHAIN.with(|e| {
+        let mut elem = e.borrow_mut();
+        elem.set_callback(effect_manager_on_draw_chain);
+        elem.arg = mgr_ptr as *mut c_void;
+        e.as_ptr()
+    });
     func_chain().add_to_draw_chain(draw_ptr, TH_CHAIN_PRIO_DRAW_EFFECTMANAGER);
 
     ZunResult::ZunSuccess
@@ -535,8 +533,8 @@ pub fn effect_manager_register_chain() -> ZunResult {
 
 /// `void EffectManager_CutChain()`
 pub fn effect_manager_cut_chain() {
-    let exec_ptr = EFFECT_MANAGER_EXEC_CHAIN.with(|e| e.get());
-    let draw_ptr = EFFECT_MANAGER_DRAW_CHAIN.with(|e| e.get());
+    let exec_ptr = EFFECT_MANAGER_EXEC_CHAIN.with(std::cell::RefCell::as_ptr);
+    let draw_ptr = EFFECT_MANAGER_DRAW_CHAIN.with(std::cell::RefCell::as_ptr);
     let chain = func_chain();
     chain.cut(exec_ptr);
     chain.cut(draw_ptr);

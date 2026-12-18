@@ -559,11 +559,11 @@ thread_local! {
     pub static BULLET_MANAGER: std::cell::UnsafeCell<Box<BulletManager>> =
         std::cell::UnsafeCell::new(Box::new(BulletManager::default()));
     /// `g_BulletManagerCalcChainElem`.
-    static CALC_CHAIN_ELEM: std::cell::UnsafeCell<ChainElem> =
-        std::cell::UnsafeCell::new(ChainElem::new());
+    static CALC_CHAIN_ELEM: std::cell::RefCell<ChainElem> =
+        std::cell::RefCell::new(ChainElem::new());
     /// `g_BulletManagerDrawChainElem`.
-    static DRAW_CHAIN_ELEM: std::cell::UnsafeCell<ChainElem> =
-        std::cell::UnsafeCell::new(ChainElem::new());
+    static DRAW_CHAIN_ELEM: std::cell::RefCell<ChainElem> =
+        std::cell::RefCell::new(ChainElem::new());
 }
 
 /// Applies `f` to `g_BulletManager`.
@@ -1684,41 +1684,33 @@ pub fn register_chain(bullet_anm_path: *const c_char) -> ZunResult {
         mgr as *mut BulletManager
     });
 
-    let result = CALC_CHAIN_ELEM.with(|cell| {
-        // SAFETY: single-threaded chain registration.
-        let elem = unsafe { &mut *cell.get() };
+    let calc_ptr = CALC_CHAIN_ELEM.with(|cell| {
+        let mut elem = cell.borrow_mut();
         elem.set_callback(on_update);
         elem.added_callback = Some(added_callback);
         elem.deleted_callback = Some(deleted_callback);
         elem.arg = mgr_ptr as *mut c_void;
-        func_chain().add_to_calc_chain(elem as *mut ChainElem, TH_CHAIN_PRIO_CALC_BULLETMANAGER)
+        cell.as_ptr()
     });
+    let result = func_chain().add_to_calc_chain(calc_ptr, TH_CHAIN_PRIO_CALC_BULLETMANAGER);
     if result != ZunResult::ZunSuccess {
         return result;
     }
 
-    DRAW_CHAIN_ELEM.with(|cell| {
-        // SAFETY: single-threaded chain registration.
-        let elem = unsafe { &mut *cell.get() };
+    let draw_ptr = DRAW_CHAIN_ELEM.with(|cell| {
+        let mut elem = cell.borrow_mut();
         elem.set_callback(on_draw);
         elem.arg = mgr_ptr as *mut c_void;
-        func_chain().add_to_draw_chain(elem as *mut ChainElem, TH_CHAIN_PRIO_DRAW_BULLETMANAGER)
+        cell.as_ptr()
     });
+    func_chain().add_to_draw_chain(draw_ptr, TH_CHAIN_PRIO_DRAW_BULLETMANAGER);
     ZunResult::ZunSuccess
 }
 
 /// `void BulletManager_CutChain()`.
 pub fn cut_chain() {
-    CALC_CHAIN_ELEM.with(|cell| {
-        // SAFETY: single-threaded chain teardown.
-        let ptr = unsafe { &mut *cell.get() as *mut ChainElem };
-        func_chain().cut(ptr);
-    });
-    DRAW_CHAIN_ELEM.with(|cell| {
-        // SAFETY: single-threaded chain teardown.
-        let ptr = unsafe { &mut *cell.get() as *mut ChainElem };
-        func_chain().cut(ptr);
-    });
+    func_chain().cut(CALC_CHAIN_ELEM.with(std::cell::RefCell::as_ptr));
+    func_chain().cut(DRAW_CHAIN_ELEM.with(std::cell::RefCell::as_ptr));
 }
 
 /// A tiny no-op stand-in for the D3D types used by `Laser` drawing.

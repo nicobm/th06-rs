@@ -423,11 +423,11 @@ thread_local! {
     pub static ENEMY_MANAGER: std::cell::UnsafeCell<Box<EnemyManager>> =
         std::cell::UnsafeCell::new(EnemyManager::new_boxed());
     /// `g_EnemyManagerCalcChain`.
-    static CALC_CHAIN: std::cell::UnsafeCell<ChainElem> =
-        std::cell::UnsafeCell::new(ChainElem::new());
+    static CALC_CHAIN: std::cell::RefCell<ChainElem> =
+        std::cell::RefCell::new(ChainElem::new());
     /// `g_EnemyDrawChain`.
-    static DRAW_CHAIN: std::cell::UnsafeCell<ChainElem> =
-        std::cell::UnsafeCell::new(ChainElem::new());
+    static DRAW_CHAIN: std::cell::RefCell<ChainElem> =
+        std::cell::RefCell::new(ChainElem::new());
 }
 
 pub fn enemy_manager<R>(f: impl FnOnce(&mut EnemyManager) -> R) -> R {
@@ -851,41 +851,33 @@ pub fn register_chain(stg_enm1: *const c_char, stg_enm2: *const c_char) -> ZunRe
         mgr.stg_enm2_anm_filename = stg_enm2;
         mgr as *mut EnemyManager
     });
-    let result = CALC_CHAIN.with(|cell| {
-        // SAFETY: single-threaded chain registration.
-        let elem = unsafe { &mut *cell.get() };
+    let calc_ptr = CALC_CHAIN.with(|cell| {
+        let mut elem = cell.borrow_mut();
         elem.set_callback(on_update);
         elem.added_callback = Some(added_callback);
         elem.deleted_callback = Some(deleted_callback);
         elem.arg = ptr as *mut c_void;
-        func_chain().add_to_calc_chain(elem as *mut ChainElem, TH_CHAIN_PRIO_CALC_ENEMYMANAGER)
+        cell.as_ptr()
     });
+    let result = func_chain().add_to_calc_chain(calc_ptr, TH_CHAIN_PRIO_CALC_ENEMYMANAGER);
     if result != ZunResult::ZunSuccess {
         return result;
     }
 
-    DRAW_CHAIN.with(|cell| {
-        // SAFETY: single-threaded chain registration.
-        let elem = unsafe { &mut *cell.get() };
+    let draw_ptr = DRAW_CHAIN.with(|cell| {
+        let mut elem = cell.borrow_mut();
         elem.set_callback(on_draw);
         elem.arg = ptr as *mut c_void;
-        func_chain().add_to_draw_chain(elem as *mut ChainElem, TH_CHAIN_PRIO_DRAW_ENEMYMANAGER)
+        cell.as_ptr()
     });
+    func_chain().add_to_draw_chain(draw_ptr, TH_CHAIN_PRIO_DRAW_ENEMYMANAGER);
     ZunResult::ZunSuccess
 }
 
 /// `void EnemyManager_CutChain()`.
 pub fn cut_chain() {
-    CALC_CHAIN.with(|cell| {
-        // SAFETY: single-threaded chain teardown.
-        let ptr = unsafe { &mut *cell.get() as *mut ChainElem };
-        func_chain().cut(ptr);
-    });
-    DRAW_CHAIN.with(|cell| {
-        // SAFETY: single-threaded chain teardown.
-        let ptr = unsafe { &mut *cell.get() as *mut ChainElem };
-        func_chain().cut(ptr);
-    });
+    func_chain().cut(CALC_CHAIN.with(std::cell::RefCell::as_ptr));
+    func_chain().cut(DRAW_CHAIN.with(std::cell::RefCell::as_ptr));
 }
 
 #[cfg(test)]
