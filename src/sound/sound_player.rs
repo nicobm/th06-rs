@@ -9,12 +9,12 @@ use std::ffi::CString;
 use std::ptr;
 
 use crate::audio::dsound_shim::{
-    safe_release, DSBCAPS_CTRLPOSITIONNOTIFY, DSBCAPS_CTRLVOLUME, DSBCAPS_GETCURRENTPOSITION2,
-    DSBCAPS_GLOBALFOCUS, DSBCAPS_LOCSOFTWARE, DSBPLAY_LOOPING, DSBUFFERDESC, GUID, WAVEFORMATEX,
-    WAVE_FORMAT_PCM,
+    DirectSoundBuffer, DSBCAPS_CTRLPOSITIONNOTIFY, DSBCAPS_CTRLVOLUME,
+    DSBCAPS_GETCURRENTPOSITION2, DSBCAPS_GLOBALFOCUS, DSBCAPS_LOCSOFTWARE, DSBPLAY_LOOPING,
+    DSBUFFERDESC, GUID, WAVEFORMATEX, WAVE_FORMAT_PCM,
 };
 use crate::audio::{CSoundManager, CStreamingSound, CWaveFile, WAVEFILE_READ};
-use crate::compat::{c_void, failed, DWORD, FALSE, HANDLE, HWND, LPSTR, TRUE};
+use crate::compat::{failed, DWORD, FALSE, HANDLE, HWND, LPSTR, TRUE};
 use crate::core::ZunResult;
 
 use super::shims as dev;
@@ -327,10 +327,10 @@ pub struct SoundPlayer {
     pub dsoundHdl: crate::audio::LPDIRECTSOUND,
     /// `unreferenced_fields(0x4)` — possibly a primary sound buffer.
     pub unused_004: [u8; 4],
-    pub soundBuffers: [crate::audio::LPDIRECTSOUNDBUFFER; SOUND_EFFECT_COUNT],
-    pub duplicateSoundBuffers: [crate::audio::LPDIRECTSOUNDBUFFER; SOUND_EFFECT_COUNT],
+    pub soundBuffers: [Option<Box<DirectSoundBuffer>>; SOUND_EFFECT_COUNT],
+    pub duplicateSoundBuffers: [Option<Box<DirectSoundBuffer>>; SOUND_EFFECT_COUNT],
     pub unk408: [i32; SOUND_EFFECT_COUNT],
-    pub initSoundBuffer: crate::audio::LPDIRECTSOUNDBUFFER,
+    pub initSoundBuffer: Option<Box<DirectSoundBuffer>>,
     pub gameWindow: HWND,
     pub manager: Option<Box<CSoundManager>>,
     pub backgroundMusicThreadId: DWORD,
@@ -352,10 +352,10 @@ impl Default for SoundPlayer {
         Self {
             dsoundHdl: ptr::null_mut(),
             unused_004: [0; 4],
-            soundBuffers: [ptr::null_mut(); SOUND_EFFECT_COUNT],
-            duplicateSoundBuffers: [ptr::null_mut(); SOUND_EFFECT_COUNT],
+            soundBuffers: std::array::from_fn(|_| None),
+            duplicateSoundBuffers: std::array::from_fn(|_| None),
             unk408: [-1; SOUND_EFFECT_COUNT],
-            initSoundBuffer: ptr::null_mut(),
+            initSoundBuffer: None,
             gameWindow: ptr::null_mut(),
             manager: None,
             backgroundMusicThreadId: 0,
@@ -444,50 +444,15 @@ impl SoundPlayer {
         }
         // SAFETY: `dsoundHdl` was checked above; the out param is a field.
         if failed(unsafe {
-            (*self.dsoundHdl).CreateSoundBuffer(
-                &bufDesc,
-                &mut self.initSoundBuffer,
-                ptr::null_mut(),
-            )
+            (*self.dsoundHdl).create_sound_buffer_box(&bufDesc, &mut self.initSoundBuffer)
         }) {
             return ZunResult::ZunError;
         }
-        if self.initSoundBuffer.is_null() {
+        let Some(buf) = self.initSoundBuffer.as_deref_mut() else {
             return ZunResult::ZunError;
-        }
-        let mut audioBuffer1Start: *mut c_void = ptr::null_mut();
-        let mut audioBuffer1Len: DWORD = 0;
-        let mut audioBuffer2Start: *mut c_void = ptr::null_mut();
-        let mut audioBuffer2Len: DWORD = 0;
-        // SAFETY: the buffer was created above; all out params are locals.
-        if failed(unsafe {
-            (*self.initSoundBuffer).Lock(
-                0,
-                BACKGROUND_MUSIC_BUFFER_SIZE,
-                &mut audioBuffer1Start,
-                &mut audioBuffer1Len,
-                &mut audioBuffer2Start,
-                &mut audioBuffer2Len,
-                0,
-            )
-        }) {
-            return ZunResult::ZunError;
-        }
-        // SAFETY: the locked region is `BACKGROUND_MUSIC_BUFFER_SIZE` bytes.
-        unsafe {
-            ptr::write_bytes(
-                audioBuffer1Start.cast::<u8>(),
-                0,
-                BACKGROUND_MUSIC_BUFFER_SIZE as usize,
-            );
-            (*self.initSoundBuffer).Unlock(
-                audioBuffer1Start,
-                audioBuffer1Len,
-                audioBuffer2Start,
-                audioBuffer2Len,
-            );
-            (*self.initSoundBuffer).Play(0, 0, DSBPLAY_LOOPING);
-        }
+        };
+        buf.data.fill(0);
+        buf.Play(0, 0, DSBPLAY_LOOPING);
 
         dev::set_timer(game_window, 0, 250, None);
         self.gameWindow = game_window;
@@ -503,17 +468,17 @@ impl SoundPlayer {
         if self.manager.is_none() {
             return ZunResult::ZunSuccess;
         }
-        for i in 0..SOUND_EFFECT_COUNT {
-            safe_release(&mut self.duplicateSoundBuffers[i]);
-            safe_release(&mut self.soundBuffers[i]);
+        for slot in &mut self.duplicateSoundBuffers {
+            *slot = None;
+        }
+        for slot in &mut self.soundBuffers {
+            *slot = None;
         }
         dev::kill_timer(self.gameWindow, 1);
         self.StopBGM();
         self.dsoundHdl = ptr::null_mut();
-        if !self.initSoundBuffer.is_null() {
-            // SAFETY: slot was created in `InitializeDSound` and not yet freed.
-            unsafe { (*self.initSoundBuffer).Stop() };
-            safe_release(&mut self.initSoundBuffer);
+        if let Some(mut buf) = self.initSoundBuffer.take() {
+            buf.Stop();
         }
         self.backgroundMusic = None;
         self.manager = None;
@@ -525,7 +490,7 @@ impl SoundPlayer {
         if self.manager.is_none() || idx >= SOUND_EFFECT_COUNT {
             return ZunResult::ZunSuccess;
         }
-        safe_release(&mut self.soundBuffers[idx]);
+        self.soundBuffers[idx] = None;
 
         let bytes = match crate::core::file_system::open_path(path, FALSE) {
             Some(bytes) => bytes,
@@ -579,47 +544,16 @@ impl SoundPlayer {
         }
         // SAFETY: `dsoundHdl` was checked above; the out param is an owned slot.
         let hr = unsafe {
-            (*self.dsoundHdl).CreateSoundBuffer(
-                &dsBuffer,
-                &mut self.soundBuffers[idx],
-                ptr::null_mut(),
-            )
+            (*self.dsoundHdl).create_sound_buffer_box(&dsBuffer, &mut self.soundBuffers[idx])
         };
-        if failed(hr) || self.soundBuffers[idx].is_null() {
+        if failed(hr) {
             return ZunResult::ZunError;
         }
-        let mut audioPtr1: *mut c_void = ptr::null_mut();
-        let mut audioSize1: DWORD = 0;
-        let mut audioPtr2: *mut c_void = ptr::null_mut();
-        let mut audioSize2: DWORD = 0;
-        // SAFETY: the buffer was just created; all out params are locals.
-        if failed(unsafe {
-            (*self.soundBuffers[idx]).Lock(
-                0,
-                format_size as DWORD,
-                &mut audioPtr1,
-                &mut audioSize1,
-                &mut audioPtr2,
-                &mut audioSize2,
-                0,
-            )
-        }) {
+        let Some(buf) = self.soundBuffers[idx].as_deref_mut() else {
             return ZunResult::ZunError;
-        }
-        // SAFETY: `audioPtr1`/`audioPtr2` point into the locked region with
-        // `audioSize1`/`audioSize2` writable bytes; `wav_bytes` is the file data.
-        unsafe {
-            if !audioPtr1.is_null() {
-                let n = (audioSize1 as usize).min(wav_bytes.len());
-                ptr::copy_nonoverlapping(wav_bytes.as_ptr(), audioPtr1.cast::<u8>(), n);
-            }
-            if audioSize2 != 0 && !audioPtr2.is_null() {
-                let tail = wav_bytes.get(audioSize1 as usize..).unwrap_or(&[]);
-                let n = (audioSize2 as usize).min(tail.len());
-                ptr::copy_nonoverlapping(tail.as_ptr(), audioPtr2.cast::<u8>(), n);
-            }
-            (*self.soundBuffers[idx]).Unlock(audioPtr1, audioSize1, audioPtr2, audioSize2);
-        }
+        };
+        let n = buf.data.len().min(wav_bytes.len());
+        buf.data[..n].copy_from_slice(&wav_bytes[..n]);
         ZunResult::ZunSuccess
     }
 
@@ -800,19 +734,19 @@ impl SoundPlayer {
         let sound_effects = G_SOUND_EFFECTS;
         for (i, effect) in sound_effects.iter().enumerate() {
             let idx = effect.fileIdx as usize;
-            if idx >= SOUND_EFFECT_COUNT || self.soundBuffers[idx].is_null() {
+            if idx >= SOUND_EFFECT_COUNT || self.soundBuffers[idx].is_none() {
                 continue;
             }
-            // SAFETY: `dsoundHdl` was checked and both slots are owned here.
+            // SAFETY: `dsoundHdl` was checked above.
             unsafe {
-                (*self.dsoundHdl).DuplicateSoundBuffer(
-                    self.soundBuffers[idx],
+                (*self.dsoundHdl).duplicate_sound_buffer_box(
+                    self.soundBuffers[idx].as_deref(),
                     &mut self.duplicateSoundBuffers[i],
                 );
-                if !self.duplicateSoundBuffers[i].is_null() {
-                    (*self.duplicateSoundBuffers[i]).SetCurrentPosition(0);
-                    (*self.duplicateSoundBuffers[i]).SetVolume(effect.volume as i32);
-                }
+            }
+            if let Some(dup) = self.duplicateSoundBuffers[i].as_deref_mut() {
+                dup.SetCurrentPosition(0);
+                dup.SetVolume(effect.volume as i32);
             }
         }
         ZunResult::ZunSuccess
@@ -867,15 +801,10 @@ impl SoundPlayer {
                     crate::audio::output::play_sfx(eff.fileIdx as usize, eff.volume as i32);
                 }
             }
-            if self.duplicateSoundBuffers[sndBufIdx].is_null() {
-                continue;
-            }
-            // SAFETY: the slot was checked above and is owned by this player.
-            unsafe {
-                let buffer = self.duplicateSoundBuffers[sndBufIdx];
-                (*buffer).Stop();
-                (*buffer).SetCurrentPosition(0);
-                (*buffer).Play(0, 0, 0);
+            if let Some(buffer) = self.duplicateSoundBuffers[sndBufIdx].as_deref_mut() {
+                buffer.Stop();
+                buffer.SetCurrentPosition(0);
+                buffer.Play(0, 0, 0);
             }
         }
     }

@@ -459,6 +459,27 @@ impl DirectSound8 {
         S_OK
     }
 
+    pub fn create_sound_buffer_box(
+        &self,
+        dsbd: &DSBUFFERDESC,
+        out: &mut Option<Box<DirectSoundBuffer>>,
+    ) -> HRESULT {
+        *out = Some(Box::new(DirectSoundBuffer {
+            data: vec![0u8; dsbd.dwBufferBytes as usize],
+        }));
+        S_OK
+    }
+
+    pub fn duplicate_sound_buffer_box(
+        &self,
+        src: Option<&DirectSoundBuffer>,
+        out: &mut Option<Box<DirectSoundBuffer>>,
+    ) -> HRESULT {
+        let data = src.map_or_else(Vec::new, |s| s.data.clone());
+        *out = Some(Box::new(DirectSoundBuffer { data }));
+        S_OK
+    }
+
     pub fn DuplicateSoundBuffer(
         &mut self,
         src: LPDIRECTSOUNDBUFFER,
