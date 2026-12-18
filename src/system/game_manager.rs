@@ -725,8 +725,8 @@ pub extern "C" fn game_manager_added_callback(_arg: *mut c_void) -> ZunResult {
     let _ = s.load_pbg3(super::supervisor::CM_PBG3_INDEX, shims::CM_DAT_FILE);
     let _ = s.load_pbg3(super::supervisor::ST_PBG3_INDEX, shims::ST_DAT_FILE);
     if mgr.is_in_replay == TRUE {
-        let path = shims::to_c_string(&shims_c_string(mgr.replay_path)).unwrap_or_default();
-        if shims::replay_register_chain(1, path.as_ptr()).is_error() {
+        let path = shims_c_string(mgr.replay_path);
+        if shims::replay_register_chain(1, &path).is_error() {
             failed_to_load_replay = true;
         }
         while {
@@ -779,8 +779,7 @@ pub extern "C" fn game_manager_added_callback(_arg: *mut c_void) -> ZunResult {
         return ZunResult::ZunError;
     }
     if mgr.is_in_replay == FALSE {
-        let replay_path = shims::to_c_string("replay/th6_00.rpy").unwrap_or_default();
-        let _ = shims::replay_register_chain(0, replay_path.as_ptr());
+        let _ = shims::replay_register_chain(0, "replay/th6_00.rpy");
     }
     if mgr.demo_mode == 0 {
         let song1 = shims::stage_song_path(1);

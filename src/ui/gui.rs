@@ -1246,12 +1246,8 @@ impl Gui {
                     d3d.set_render_state(D3DRS_ZWRITEENABLE, FALSE as u32);
                 }
                 d3d.set_vertex_shader(D3DFVF_DIFFUSE | D3DFVF_XYZRHW);
-                d3d.draw_primitive_up(
-                    D3DPT_TRIANGLESTRIP,
-                    2,
-                    vertices.as_ptr() as *const c_void,
-                    size_of::<VertexDiffuseXyzrwh>(),
-                );
+                let quad = vertices.map(|v| (v.position.x, v.position.y, v.position.z, v.diffuse));
+        d3d.draw_primitive_up(D3DPT_TRIANGLESTRIP, 2, &quad);
                 anm.clear_vertex_shader();
                 anm.clear_color_op();
                 anm.clear_blend_mode();
@@ -1798,12 +1794,8 @@ impl GuiImpl {
             d3d.set_render_state(D3DRS_ZWRITEENABLE, FALSE as u32);
         }
         d3d.set_vertex_shader(D3DFVF_DIFFUSE | D3DFVF_XYZRHW);
-        d3d.draw_primitive_up(
-            D3DPT_TRIANGLESTRIP,
-            2,
-            vertices.as_ptr() as *const c_void,
-            size_of::<VertexDiffuseXyzrwh>(),
-        );
+        let quad = vertices.map(|v| (v.position.x, v.position.y, v.position.z, v.diffuse));
+        d3d.draw_primitive_up(D3DPT_TRIANGLESTRIP, 2, &quad);
         anm.clear_vertex_shader();
         anm.clear_color_op();
         anm.clear_blend_mode();

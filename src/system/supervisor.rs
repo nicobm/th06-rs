@@ -1227,12 +1227,7 @@ pub extern "C" fn supervisor_on_draw(_arg: *mut c_void) -> ChainCallbackResult {
 /// `EnumGameControllerDevicesCallback` for DirectInput. TODO(port): the shim
 /// reports no attached devices, so the callback is never invoked in this build.
 #[allow(dead_code)]
-fn enum_game_controller_devices_callback(_device: *const c_void, context: *mut c_void) -> BOOL {
-    if context.is_null() {
-        return TRUE;
-    }
-    // SAFETY: `context` points at the supervisor's controller slot.
-    let s = unsafe { &mut *(context as *mut Supervisor) };
+fn enum_game_controller_devices_callback(_device: *const c_void, s: &mut Supervisor) -> BOOL {
     if s.controller.is_none() {
         let mut device: Option<Box<DinputDeviceShim>> = None;
         let result = match s.dinput_iface.as_deref() {

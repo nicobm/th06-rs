@@ -11,7 +11,7 @@
 //! available through `src/lib.rs`, then remove the duplicate definitions.
 
 use std::cell::{Cell, UnsafeCell};
-use std::ffi::{c_char, c_void, CStr, CString};
+use std::ffi::{c_char, c_void, CString};
 
 use crate::compat::{
     BOOL, DWORD, FALSE, HANDLE, HINSTANCE, HRESULT, HWND, LPARAM, LRESULT, MSG, TRUE, UINT,
@@ -512,22 +512,10 @@ impl D3dDeviceShim {
         &mut self,
         primitive_type: u32,
         count: u32,
-        vertices: *const c_void,
-        stride: usize,
+        vertices: &[(f32, f32, f32, crate::compat::D3DCOLOR)],
     ) {
-        queue_d3d_primitive_up(primitive_type, count, vertices, stride);
+        queue_d3d_primitive_up(primitive_type, count, vertices);
     }
-}
-
-#[cfg(feature = "vulkan")]
-#[repr(C)]
-#[derive(Clone, Copy)]
-struct RawVertexDiffuseXyzrwh {
-    x: f32,
-    y: f32,
-    z: f32,
-    w: f32,
-    diffuse: crate::compat::D3DCOLOR,
 }
 
 #[cfg(feature = "vulkan")]
@@ -538,28 +526,15 @@ const D3DPT_TRIANGLESTRIP_RAW: u32 = 5;
 pub fn queue_d3d_primitive_up(
     primitive_type: u32,
     count: u32,
-    vertices: *const c_void,
-    stride: usize,
+    vertices: &[(f32, f32, f32, crate::compat::D3DCOLOR)],
 ) {
     #[cfg(feature = "vulkan")]
-    if primitive_type == D3DPT_TRIANGLESTRIP_RAW
-        && count == 2
-        && !vertices.is_null()
-        && stride == std::mem::size_of::<RawVertexDiffuseXyzrwh>()
-    {
-        // SAFETY: callers pass 4 contiguous `VertexDiffuseXyzrwh` records (stride 20).
-        let raw =
-            unsafe { std::slice::from_raw_parts(vertices as *const RawVertexDiffuseXyzrwh, 4) };
-        let quad = [
-            (raw[0].x, raw[0].y, raw[0].z, raw[0].diffuse),
-            (raw[1].x, raw[1].y, raw[1].z, raw[1].diffuse),
-            (raw[2].x, raw[2].y, raw[2].z, raw[2].diffuse),
-            (raw[3].x, raw[3].y, raw[3].z, raw[3].diffuse),
-        ];
+    if primitive_type == D3DPT_TRIANGLESTRIP_RAW && count == 2 && vertices.len() >= 4 {
+        let quad = [vertices[0], vertices[1], vertices[2], vertices[3]];
         crate::platform::queue_colored_rect_xyzrwh(&quad, false);
     }
     #[cfg(not(feature = "vulkan"))]
-    let _ = (primitive_type, count, vertices, stride);
+    let _ = (primitive_type, count, vertices);
 }
 
 thread_local! {
@@ -1277,11 +1252,7 @@ pub fn bullet_manager_cut_chain() {
 /// invoked from inside `register_chain`, so the `CString`s only need to live
 /// for the duration of this call.
 pub fn enemy_manager_register_chain(anm1: Option<&str>, anm2: Option<&str>) -> ZunResult {
-    let first = anm1.and_then(to_c_string);
-    let second = anm2.and_then(to_c_string);
-    let first_ptr = first.as_ref().map_or(std::ptr::null(), |s| s.as_ptr());
-    let second_ptr = second.as_ref().map_or(std::ptr::null(), |s| s.as_ptr());
-    crate::combat::enemy_manager::register_chain(first_ptr, second_ptr)
+    crate::combat::enemy_manager::register_chain(anm1, anm2)
 }
 /// Delegates to `EnemyManager_CutChain` in `src/combat/enemy_manager.rs`.
 pub fn enemy_manager_cut_chain() {
@@ -1319,7 +1290,7 @@ pub fn screen_effect_set_viewport(color: crate::compat::D3DCOLOR) {
 pub fn screen_effect_fade_out(duration: u32, color: crate::compat::D3DCOLOR) {
     let _ = crate::game::screen_effect::screen_effect_fade_out(duration, color);
 }
-pub fn replay_register_chain(mode: i32, path: *const c_char) -> ZunResult {
+pub fn replay_register_chain(mode: i32, path: &str) -> ZunResult {
     crate::replay::register_chain(mode, path)
 }
 pub fn save_replay(path: &str, name: &str) {
@@ -1346,8 +1317,13 @@ pub fn copy_c_string<const N: usize>(dst: &mut [c_char; N], src: &str) {
 /// Compares a fixed `char[N]` against a UTF-8 string, matching `strcmp == 0`.
 #[must_use]
 pub fn c_string_eq<const N: usize>(buf: &[c_char; N], src: &str) -> bool {
-    // SAFETY: `buf` is always NUL-terminated by `copy_c_string` (or zeroed).
-    unsafe { CStr::from_ptr(buf.as_ptr()) }.to_bytes() == src.as_bytes()
+    let len = buf.iter().position(|&b| b == 0).unwrap_or(N);
+    let src_bytes = src.as_bytes();
+    len == src_bytes.len()
+        && buf[..len]
+            .iter()
+            .zip(src_bytes.iter())
+            .all(|(&a, &b)| a as u8 == b)
 }
 
 /// Converts a Rust string to an owned C string; `None` when it contains NUL.

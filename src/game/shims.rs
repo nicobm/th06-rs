@@ -223,15 +223,13 @@ impl D3dDeviceShim {
         &mut self,
         primitive_type: u32,
         primitive_count: u32,
-        vertices: *const crate::compat::c_void,
-        vertex_stride: u32,
+        vertices: &[crate::game::VertexDiffuseXyzrwh],
     ) {
-        crate::system::shims::queue_d3d_primitive_up(
-            primitive_type,
-            primitive_count,
-            vertices,
-            vertex_stride as usize,
-        );
+        let quad: Vec<_> = vertices
+            .iter()
+            .map(|v| (v.position.x, v.position.y, v.position.z, v.diffuse))
+            .collect();
+        crate::system::shims::queue_d3d_primitive_up(primitive_type, primitive_count, &quad);
     }
 }
 

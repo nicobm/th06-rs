@@ -751,31 +751,13 @@ fn draw_impl(mgr: &mut EnemyManager) -> ChainCallbackResult {
     ChainCallbackResult::Continue
 }
 
+thread_local! {
+    static ENEMY_STAGE_ANM_PATHS: std::cell::RefCell<(Option<String>, Option<String>)> =
+        const { std::cell::RefCell::new((None, None)) };
+}
+
 extern "C" fn added_callback(_arg: *mut c_void) -> ZunResult {
-    let (first, second) = enemy_manager(|mgr| {
-        let first = if mgr.stg_enm_anm_filename.is_null() {
-            None
-        } else {
-            // SAFETY: the filename is a NUL-terminated string passed to
-            // `EnemyManager_RegisterChain`.
-            Some(
-                unsafe { std::ffi::CStr::from_ptr(mgr.stg_enm_anm_filename) }
-                    .to_string_lossy()
-                    .into_owned(),
-            )
-        };
-        let second = if mgr.stg_enm2_anm_filename.is_null() {
-            None
-        } else {
-            // SAFETY: see `first`.
-            Some(
-                unsafe { std::ffi::CStr::from_ptr(mgr.stg_enm2_anm_filename) }
-                    .to_string_lossy()
-                    .into_owned(),
-            )
-        };
-        (first, second)
-    });
+    let (first, second) = ENEMY_STAGE_ANM_PATHS.with(|cell| cell.borrow().clone());
     for (file, path) in [(8i32, first), (9i32, second)] {
         if let Some(path) = path {
             if path.is_empty() || path == "dummy" {
@@ -811,11 +793,17 @@ extern "C" fn deleted_callback(_arg: *mut c_void) -> ZunResult {
 }
 
 /// `ZunResult EnemyManager_RegisterChain(const char *, const char *)`.
-pub fn register_chain(stg_enm1: *const c_char, stg_enm2: *const c_char) -> ZunResult {
+pub fn register_chain(stg_enm1: Option<&str>, stg_enm2: Option<&str>) -> ZunResult {
+    ENEMY_STAGE_ANM_PATHS.with(|cell| {
+        *cell.borrow_mut() = (
+            stg_enm1.map(ToOwned::to_owned),
+            stg_enm2.map(ToOwned::to_owned),
+        );
+    });
     let ptr = enemy_manager(|mgr| {
         mgr.Initialize();
-        mgr.stg_enm_anm_filename = stg_enm1;
-        mgr.stg_enm2_anm_filename = stg_enm2;
+        mgr.stg_enm_anm_filename = null_mut();
+        mgr.stg_enm2_anm_filename = null_mut();
         mgr as *mut EnemyManager
     });
     let calc_ptr = CALC_CHAIN.with(|cell| {

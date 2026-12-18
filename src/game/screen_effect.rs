@@ -200,14 +200,8 @@ pub fn screen_effect_draw_rect(rect: &FloatRect, rect_color: D3DCOLOR) {
             .set_render_state(D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA);
         sup.d3d_device
             .set_vertex_shader(D3DFVF_DIFFUSE | D3DFVF_XYZRHW);
-        // `vertices` is alive for the whole call; the shim does not retain
-        // the pointer (a real D3D8 device copies the vertices immediately).
-        sup.d3d_device.draw_primitive_up(
-            D3DPT_TRIANGLESTRIP,
-            2,
-            vertices.as_ptr() as *const c_void,
-            std::mem::size_of::<VertexDiffuseXyzrwh>() as u32,
-        );
+        sup.d3d_device
+            .draw_primitive_up(D3DPT_TRIANGLESTRIP, 2, &vertices);
     });
 
     anm_manager(|anm| {

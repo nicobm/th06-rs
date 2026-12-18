@@ -853,22 +853,12 @@ impl MidiOutput {
 // `static MidiOutput g_MidiOutput;` — the default timer callback needs to
 // reach the live instance; C++ passes `this` through `dwUser` instead.
 thread_local! {
-    static G_MIDI_OUTPUT: RefCell<Option<*mut MidiOutput>> = const { RefCell::new(None) };
-}
-
-/// Registers the global `MidiOutput` used by the shimmed timer callback.
-pub fn set_global_midi_output(output: *mut MidiOutput) {
-    G_MIDI_OUTPUT.with(|cell| *cell.borrow_mut() = Some(output));
+    static G_MIDI_OUTPUT: RefCell<Option<MidiOutput>> = const { RefCell::new(None) };
 }
 
 /// Applies `f` to the global `MidiOutput`, if one is registered.
 pub fn with_midi_output<R>(f: impl FnOnce(&mut MidiOutput) -> R) -> Option<R> {
-    G_MIDI_OUTPUT.with(|cell| {
-        let ptr = (*cell.borrow())?;
-        // SAFETY: registration is done by the owner of `MidiOutput`; the
-        // shimmed timer never fires while a mutable borrow is active.
-        Some(f(unsafe { &mut *ptr }))
-    })
+    G_MIDI_OUTPUT.with(|cell| cell.borrow_mut().as_mut().map(f))
 }
 
 #[cfg(test)]

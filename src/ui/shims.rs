@@ -9,7 +9,6 @@
 //! ported, then delete the duplicate definitions in this file.
 
 use std::cell::UnsafeCell;
-use std::ffi::c_void;
 
 use crate::compat::{BOOL, D3DCOLOR, D3DVIEWPORT8, FALSE, TRUE};
 use crate::core::{built_since, color_rgb, Float2, ZunResult, BUILD_ORDER_102G};
@@ -183,10 +182,13 @@ impl D3dDeviceShim {
         &mut self,
         primitive_type: u32,
         count: u32,
-        vertices: *const c_void,
-        stride: usize,
+        vertices: &[VertexDiffuseXyzrwh],
     ) {
-        crate::system::shims::queue_d3d_primitive_up(primitive_type, count, vertices, stride);
+        let quad: Vec<_> = vertices
+            .iter()
+            .map(|v| (v.position.x, v.position.y, v.position.z, v.diffuse))
+            .collect();
+        crate::system::shims::queue_d3d_primitive_up(primitive_type, count, &quad);
     }
 }
 

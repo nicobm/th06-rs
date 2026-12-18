@@ -32,7 +32,7 @@ use crate::core::ZunResult;
 
 pub type HMIDIOUT = *mut c_void;
 pub type DWORD_PTR = usize;
-pub type LPTIMECALLBACK = Option<unsafe extern "C" fn(UINT, UINT, DWORD_PTR, DWORD_PTR, DWORD_PTR)>;
+pub type LPTIMECALLBACK = Option<extern "C" fn(UINT, UINT, DWORD_PTR, DWORD_PTR, DWORD_PTR)>;
 
 pub const MMSYSERR_NOERROR: UINT = 0;
 /// `MIDI_MAPPER` is `-1` cast to a `UINT`.
@@ -208,7 +208,7 @@ pub fn set_timer(
     _hWnd: *mut c_void,
     _n_id_event: UINT,
     _u_elapse: UINT,
-    _lp_timer_proc: Option<unsafe extern "C" fn(*mut c_void, UINT, usize, DWORD)>,
+    _lp_timer_proc: Option<extern "C" fn(*mut c_void, UINT, usize, DWORD)>,
 ) -> UINT {
     1
 }

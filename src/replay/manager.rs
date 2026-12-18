@@ -16,7 +16,7 @@ use crate::replay::file_format::{
 };
 use crate::replay::shims::*;
 use std::cell::RefCell;
-use std::ffi::{c_char, CStr};
+use std::ffi::c_char;
 use std::io::Write;
 
 pub const STAGE_REPLAY_BUFFER_SIZE: usize = 0x69780;
@@ -446,7 +446,7 @@ extern "C" fn deleted_callback(_arg: *mut c_void) -> ZunResult {
 }
 
 /// `ReplayManager_RegisterChain`
-pub fn register_chain(replay_mode: i32, replay_path: *const c_char) -> ZunResult {
+pub fn register_chain(replay_mode: i32, replay_path: &str) -> ZunResult {
     let sup = supervisor();
     if sup.framerate_multiplier < 0.99 && replay_mode == 0 {
         return ZunResult::ZunSuccess;
@@ -455,65 +455,48 @@ pub fn register_chain(replay_mode: i32, replay_path: *const c_char) -> ZunResult
 
     let exists = G_REPLAY_STATE.with(|cell| cell.borrow().is_some());
     if !exists {
-        let path_str = if replay_path.is_null() {
-            String::new()
-        } else {
-            // SAFETY: caller passes a NUL-terminated path string when registering playback.
-            unsafe { CStr::from_ptr(replay_path) }
-                .to_str()
-                .unwrap_or("")
-                .to_owned()
-        };
-        let mut new_state = new_replay_state(replay_mode, path_str);
+        let mut new_state = new_replay_state(replay_mode, replay_path.to_owned());
         let chain = func_chain();
-        // SAFETY: `Chain::create_elem` returns freshly allocated `ChainElem`s owned by `func_chain()`.
-        unsafe {
-            match replay_mode {
-                0 => {
-                    new_state.manager.calc_chain = chain.create_elem(on_update_record);
-                    (*new_state.manager.calc_chain).added_callback = Some(added_callback_record);
-                    (*new_state.manager.calc_chain).deleted_callback = Some(deleted_callback);
-                    new_state.manager.draw_chain = chain.create_elem(on_draw);
-                    if chain
-                        .add_to_calc_chain(
-                            new_state.manager.calc_chain,
-                            TH_CHAIN_PRIO_CALC_REPLAYMANAGER_RECORD,
-                        )
-                        .is_error()
-                    {
-                        return ZunResult::ZunError;
-                    }
-                    new_state.manager.calc_chain_playback_skip_dialog = std::ptr::null_mut();
-                }
-                1 => {
-                    new_state.manager.calc_chain = chain.create_elem(on_update_playback);
-                    (*new_state.manager.calc_chain).added_callback = Some(added_callback_playback);
-                    (*new_state.manager.calc_chain).deleted_callback = Some(deleted_callback);
-                    new_state.manager.draw_chain = chain.create_elem(on_draw);
-                    if chain
-                        .add_to_calc_chain(
-                            new_state.manager.calc_chain,
-                            TH_CHAIN_PRIO_CALC_REPLAYMANAGER_PLAYBACK,
-                        )
-                        .is_error()
-                    {
-                        return ZunResult::ZunError;
-                    }
-                    new_state.manager.calc_chain_playback_skip_dialog =
-                        chain.create_elem(on_update_playback_fast_forward);
-                    let _ = chain.add_to_calc_chain(
-                        new_state.manager.calc_chain_playback_skip_dialog,
-                        TH_CHAIN_PRIO_CALC_REPLAYMANAGER_PLAYBACK_FAST_FORWARD,
-                    );
-                }
-                _ => return ZunResult::ZunError,
-            }
-            let _ = chain.add_to_draw_chain(
-                new_state.manager.draw_chain,
-                TH_CHAIN_PRIO_DRAW_REPLAYMANAGER,
+        let (calc_chain, draw_chain, calc_prio, skip_dialog) = match replay_mode {
+            0 => (
+                chain.create_elem_with(
+                    on_update_record,
+                    std::ptr::null_mut(),
+                    Some(added_callback_record),
+                    Some(deleted_callback),
+                ),
+                chain.create_elem(on_draw),
+                TH_CHAIN_PRIO_CALC_REPLAYMANAGER_RECORD,
+                std::ptr::null_mut(),
+            ),
+            1 => (
+                chain.create_elem_with(
+                    on_update_playback,
+                    std::ptr::null_mut(),
+                    Some(added_callback_playback),
+                    Some(deleted_callback),
+                ),
+                chain.create_elem(on_draw),
+                TH_CHAIN_PRIO_CALC_REPLAYMANAGER_PLAYBACK,
+                chain.create_elem(on_update_playback_fast_forward),
+            ),
+            _ => return ZunResult::ZunError,
+        };
+        new_state.manager.calc_chain = calc_chain;
+        new_state.manager.draw_chain = draw_chain;
+        new_state.manager.calc_chain_playback_skip_dialog = skip_dialog;
+        G_REPLAY_STATE.with(|cell| *cell.borrow_mut() = Some(new_state));
+
+        if chain.add_to_calc_chain(calc_chain, calc_prio).is_error() {
+            return ZunResult::ZunError;
+        }
+        if !skip_dialog.is_null() {
+            let _ = chain.add_to_calc_chain(
+                skip_dialog,
+                TH_CHAIN_PRIO_CALC_REPLAYMANAGER_PLAYBACK_FAST_FORWARD,
             );
         }
-        G_REPLAY_STATE.with(|cell| *cell.borrow_mut() = Some(new_state));
+        let _ = chain.add_to_draw_chain(draw_chain, TH_CHAIN_PRIO_DRAW_REPLAYMANAGER);
     } else if replay_mode == 0 {
         return added_callback_record(std::ptr::null_mut());
     } else if replay_mode == 1 {
