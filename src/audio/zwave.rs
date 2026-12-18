@@ -17,26 +17,23 @@ pub const WAVEFILE_READ: DWORD = 1;
 pub const WAVEFILE_WRITE: DWORD = 2;
 
 /// `DSUtil_StopSound(s)`
-pub fn DSUtil_StopSound(s: *mut CSound) {
-    if !s.is_null() {
-        // SAFETY: the caller owns a live `CSound` or passes null.
-        unsafe { (*s).Stop() };
+pub fn DSUtil_StopSound(s: Option<&mut CSound>) {
+    if let Some(s) = s {
+        s.Stop();
     }
 }
 
 /// `DSUtil_PlaySound(s)`
-pub fn DSUtil_PlaySound(s: *mut CSound) {
-    if !s.is_null() {
-        // SAFETY: the caller owns a live `CSound` or passes null.
-        unsafe { (*s).Play(0, 0) };
+pub fn DSUtil_PlaySound(s: Option<&mut CSound>) {
+    if let Some(s) = s {
+        s.Play(0, 0);
     }
 }
 
 /// `DSUtil_PlaySoundLooping(s)`
-pub fn DSUtil_PlaySoundLooping(s: *mut CSound) {
-    if !s.is_null() {
-        // SAFETY: the caller owns a live `CSound` or passes null.
-        unsafe { (*s).Play(0, DSBPLAY_LOOPING) };
+pub fn DSUtil_PlaySoundLooping(s: Option<&mut CSound>) {
+    if let Some(s) = s {
+        s.Play(0, DSBPLAY_LOOPING);
     }
 }
 
@@ -560,8 +557,7 @@ impl CSound {
             return CO_E_NOTINITIALIZED;
         }
 
-        // SAFETY: `pDSB` is non-null; `RestoreBuffer` tolerates a null out param.
-        let mut hr = unsafe { self.RestoreBuffer(pDSB, null_mut()) };
+        let mut hr = self.RestoreBuffer(pDSB, None);
         if failed(hr) {
             return dxtrace_err("RestoreBuffer", hr);
         }
@@ -658,23 +654,21 @@ impl CSound {
         S_OK
     }
 
-    /// # Safety
-    /// `pDSB` must be a live DirectSound buffer; `pbWasRestored`, if non-null,
-    /// must point to a writable `BOOL`.
-    pub unsafe fn RestoreBuffer(
+    pub fn RestoreBuffer(
         &self,
         pDSB: LPDIRECTSOUNDBUFFER,
-        pbWasRestored: *mut BOOL,
+        mut pbWasRestored: Option<&mut BOOL>,
     ) -> HRESULT {
         if pDSB.is_null() {
             return CO_E_NOTINITIALIZED;
         }
-        if !pbWasRestored.is_null() {
-            *pbWasRestored = FALSE;
+        if let Some(ref mut restored) = pbWasRestored {
+            **restored = FALSE;
         }
 
         let mut dwStatus: DWORD = 0;
-        let mut hr = (*pDSB).GetStatus(&mut dwStatus);
+        // SAFETY: `pDSB` is a live DirectSound buffer.
+        let mut hr = unsafe { (*pDSB).GetStatus(&mut dwStatus) };
         if failed(hr) {
             return dxtrace_err("GetStatus", hr);
         }
@@ -683,19 +677,21 @@ impl CSound {
             // Since the app could have just been activated, DirectSound may not
             // be giving us control yet; sleep and retry as the original does.
             loop {
-                hr = (*pDSB).Restore();
+                // SAFETY: `pDSB` is a live DirectSound buffer.
+                hr = unsafe { (*pDSB).Restore() };
                 if hr == DSERR_BUFFERLOST {
                     std::thread::sleep(std::time::Duration::from_millis(10));
                 }
                 // The C++ `while (hr = pDSB->Restore())` calls Restore again.
-                hr = (*pDSB).Restore();
+                // SAFETY: `pDSB` is a live DirectSound buffer.
+                hr = unsafe { (*pDSB).Restore() };
                 if hr == 0 {
                     break;
                 }
             }
 
-            if !pbWasRestored.is_null() {
-                *pbWasRestored = TRUE;
+            if let Some(restored) = pbWasRestored {
+                *restored = TRUE;
             }
             S_OK
         } else {
@@ -787,8 +783,7 @@ impl CSound {
         }
 
         let mut bRestored: BOOL = FALSE;
-        // SAFETY: `pDSB` is non-null and `bRestored` is a local.
-        let mut hr = unsafe { self.RestoreBuffer(pDSB, &mut bRestored) };
+        let mut hr = self.RestoreBuffer(pDSB, Some(&mut bRestored));
         if failed(hr) {
             return dxtrace_err("RestoreBuffer", hr);
         }
@@ -975,11 +970,10 @@ impl CStreamingSound {
 
         // Restore the buffer if it was lost.
         let mut bRestored: BOOL = FALSE;
-        // SAFETY: slot 0 is live; `bRestored` is a local out param.
-        let mut hr = unsafe {
-            self.base
-                .RestoreBuffer(*self.base.m_apDSBuffer, &mut bRestored)
-        };
+        let mut hr = self
+            .base
+            // SAFETY: slot 0 is live.
+            .RestoreBuffer(unsafe { *self.base.m_apDSBuffer }, Some(&mut bRestored));
         if failed(hr) {
             crate::debug_print!("error : RestoreBuffer in HandleWaveStreamNotification\n");
             return dxtrace_err("RestoreBuffer", hr);
@@ -1166,11 +1160,10 @@ impl CStreamingSound {
         self.m_bFillNextNotificationWithSilence = FALSE;
 
         let mut bRestored: BOOL = FALSE;
-        // SAFETY: checked slot 0 and local out param above.
-        let mut hr = unsafe {
-            self.base
-                .RestoreBuffer(*self.base.m_apDSBuffer, &mut bRestored)
-        };
+        let mut hr = self
+            .base
+            // SAFETY: checked slot 0 above.
+            .RestoreBuffer(unsafe { *self.base.m_apDSBuffer }, Some(&mut bRestored));
         if failed(hr) {
             return dxtrace_err("RestoreBuffer", hr);
         }
