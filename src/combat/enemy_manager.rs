@@ -485,13 +485,6 @@ pub fn enemy_manager<R>(f: impl FnOnce(&mut EnemyManager) -> R) -> R {
     ENEMY_MANAGER.with(|cell| f(unsafe { (&mut *cell.get()).as_mut() }))
 }
 
-/// Returns a stable raw pointer to the global manager, as the C++ callbacks
-/// receive via `ChainElem::arg`.
-fn manager_ptr() -> *mut EnemyManager {
-    // SAFETY: single-threaded game session; `ENEMY_MANAGER` outlives callbacks.
-    ENEMY_MANAGER.with(|cell| unsafe { (&mut *cell.get()).as_mut() as *mut EnemyManager })
-}
-
 // ---------------------------------------------------------------------------
 // Timeline argument readers
 // ---------------------------------------------------------------------------
@@ -537,24 +530,18 @@ fn randomize_pos(mut pos: D3DXVECTOR3) -> D3DXVECTOR3 {
 /// `Enemy::HandleTimerCallback`: kill all non-boss enemies and run any pending
 /// death callbacks.
 pub fn kill_nonboss_enemies() {
-    let mgr = manager_ptr();
-    // SAFETY: `mgr` is the boxed global; this loop only touches its enemy
-    // slots through raw pointers, like the original C++.
-    unsafe {
-        for i in 0..MAX_ENEMY_COUNT {
-            let e = std::ptr::addr_of_mut!((*mgr).enemies[i]);
-            if !(*e).flags.is_slot_occupied() || (*e).flags.is_boss() {
+    enemy_manager(|mgr| {
+        for e in &mut mgr.enemies[..MAX_ENEMY_COUNT] {
+            if !e.flags.is_slot_occupied() || e.flags.is_boss() {
                 continue;
             }
-            (*e).life = 0;
-            if !(*e).flags.is_interactable()
-                && super::enemy::IS_VALID_SUB_ID((*e).death_callback_sub)
-            {
-                ecl_manager::set_context_sub(&mut *e, (*e).death_callback_sub as i16);
-                (*e).death_callback_sub = NO_SUB;
+            e.life = 0;
+            if !e.flags.is_interactable() && super::enemy::IS_VALID_SUB_ID(e.death_callback_sub) {
+                ecl_manager::set_context_sub(e, e.death_callback_sub as i16);
+                e.death_callback_sub = NO_SUB;
             }
         }
-    }
+    });
 }
 
 // ---------------------------------------------------------------------------
@@ -908,13 +895,12 @@ extern "C" fn deleted_callback(_arg: *mut c_void) -> ZunResult {
 
 /// `ZunResult EnemyManager_RegisterChain(const char *, const char *)`.
 pub fn register_chain(stg_enm1: *const c_char, stg_enm2: *const c_char) -> ZunResult {
-    let ptr = manager_ptr();
-    // SAFETY: the boxed global lives for the whole thread.
-    unsafe {
-        (*ptr).Initialize();
-        (*ptr).stg_enm_anm_filename = stg_enm1;
-        (*ptr).stg_enm2_anm_filename = stg_enm2;
-    }
+    let ptr = enemy_manager(|mgr| {
+        mgr.Initialize();
+        mgr.stg_enm_anm_filename = stg_enm1;
+        mgr.stg_enm2_anm_filename = stg_enm2;
+        mgr as *mut EnemyManager
+    });
     let result = CALC_CHAIN.with(|cell| {
         // SAFETY: single-threaded chain registration.
         let elem = unsafe { &mut *cell.get() };

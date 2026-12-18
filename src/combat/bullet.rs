@@ -1688,14 +1688,11 @@ const ANM_OFFSET_BULLET4_VALUE: i32 = 0x29a;
 /// `ZunResult BulletManager_RegisterChain(const char *bulletAnmPath)`.
 pub fn register_chain(bullet_anm_path: *const c_char) -> ZunResult {
     set_effects_color_table(!IsHardwareBlendingDisabled());
-    // SAFETY: single-threaded game session; `BULLET_MANAGER` outlives every chain callback.
-    let mgr_ptr =
-        BULLET_MANAGER.with(|cell| unsafe { (&mut *cell.get()).as_mut() as *mut BulletManager });
-    // SAFETY: the boxed `g_BulletManager` outlives every chain callback.
-    unsafe {
-        (*mgr_ptr).Reset();
-        (*mgr_ptr).bullet_anm_path = bullet_anm_path;
-    }
+    let mgr_ptr = bullet_manager(|mgr| {
+        mgr.Reset();
+        mgr.bullet_anm_path = bullet_anm_path;
+        mgr as *mut BulletManager
+    });
 
     let result = CALC_CHAIN_ELEM.with(|cell| {
         // SAFETY: single-threaded chain registration.

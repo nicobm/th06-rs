@@ -121,9 +121,17 @@ pub struct Catk {
 
 impl Default for Catk {
     fn default() -> Self {
-        // SAFETY: all fields are POD arrays/scalars; `[u8; 34]` also has a
-        // valid all-zero representation.
-        unsafe { std::mem::zeroed() }
+        Self {
+            base: [0; 0xc],
+            capture_score: 0,
+            idx: 0,
+            name_csum: 0,
+            recent_shot_types: [0; 5],
+            name: [0; 34],
+            unreferenced: [0; 2],
+            attempts: 0,
+            captures: 0,
+        }
     }
 }
 
