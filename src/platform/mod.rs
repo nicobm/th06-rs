@@ -94,10 +94,25 @@ pub struct GpuVertex {
 
 const _: () = assert!(std::mem::size_of::<GpuVertex>() == 64);
 
-fn vertices_as_bytes(verts: &[GpuVertex]) -> &[u8] {
-    // SAFETY: `GpuVertex` is `#[repr(C)]` composed solely of `f32` values with
-    // no padding bytes.
-    unsafe { std::slice::from_raw_parts(verts.as_ptr() as *const u8, std::mem::size_of_val(verts)) }
+fn vertices_as_bytes(verts: &[GpuVertex]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(verts.len() * std::mem::size_of::<GpuVertex>());
+    for v in verts {
+        for f in v.clip_pos {
+            out.extend_from_slice(&f.to_le_bytes());
+        }
+        for f in v.uv {
+            out.extend_from_slice(&f.to_le_bytes());
+        }
+        for f in v.color {
+            out.extend_from_slice(&f.to_le_bytes());
+        }
+        for f in v.fog_color_op {
+            out.extend_from_slice(&f.to_le_bytes());
+        }
+        out.extend_from_slice(&v.fog_factor.to_le_bytes());
+        out.extend_from_slice(&v._pad.to_le_bytes());
+    }
+    out
 }
 
 /// Identifies a cached GPU texture.
@@ -1542,7 +1557,7 @@ fn fs_textured(input: VertexOutput) -> @location(0) vec4f {
                 self.vertex_buffer_capacity = next_cap;
             }
             if let Some(buf) = self.vertex_buffer.as_ref() {
-                self.queue.write_buffer(buf, 0, bytes);
+                self.queue.write_buffer(buf, 0, &bytes);
             }
         }
         let vertex_buffer = if all_vertices.is_empty() {

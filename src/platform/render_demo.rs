@@ -6,7 +6,7 @@
 
 use std::cell::RefCell;
 
-use crate::anm::{current_draw_vertices, sprite_texture_id, G_ANM_MANAGER};
+use crate::anm::{anm_manager, current_draw_vertices, sprite_texture_id};
 use crate::game::{AnmVm, ANM_OFFSET_TITLE01};
 use crate::platform;
 
@@ -22,9 +22,7 @@ thread_local! {
 }
 
 fn prepare() -> Option<Demo> {
-    G_ANM_MANAGER.with(|cell| {
-        // SAFETY: single-threaded demo setup.
-        let manager = unsafe { &mut *cell.get() };
+    anm_manager(|manager| {
         if manager
             .load_anm(0, "data/title01.anm", ANM_OFFSET_TITLE01)
             .is_error()

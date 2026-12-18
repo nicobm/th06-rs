@@ -1223,21 +1223,19 @@ impl CWaveFile {
                         return E_FAIL;
                     }
                     for _ in 0..self.m_loopStartPoint {
-                        if mmioinfoIn.pchNext == mmioinfoIn.pchEndRead {
+                        if mmioinfoIn.pos == mmioinfoIn.end {
                             if mmio_advance(hmmio, &mut mmioinfoIn, 0) != 0 {
                                 crate::debug_print!(
                                     "error : mmioAdvance in CWaveFile::ResetFile\n"
                                 );
                                 return E_FAIL;
                             }
-                            if mmioinfoIn.pchNext == mmioinfoIn.pchEndRead {
+                            if mmioinfoIn.pos == mmioinfoIn.end {
                                 crate::debug_print!("error : mmioinfoIn.pchNext == mmioinfoIn.pchEndRead in CWaveFile::ResetFile\n");
                                 return E_FAIL;
                             }
                         }
-                        // SAFETY: `pchNext` points into the buffered data and
-                        // the loop is bounded by the loop-start offset.
-                        unsafe { mmioinfoIn.pchNext = mmioinfoIn.pchNext.add(1) };
+                        mmioinfoIn.pos += 1;
                     }
                     self.m_ck.cksize = self
                         .m_ck
@@ -1292,22 +1290,19 @@ impl CWaveFile {
         self.m_ck.cksize -= cbDataIn;
 
         for dst in &mut buffer[..cbDataIn as usize] {
-            if mmioinfoIn.pchNext == mmioinfoIn.pchEndRead {
+            if mmioinfoIn.pos == mmioinfoIn.end {
                 if mmio_advance(hmmio, &mut mmioinfoIn, MMIO_READ) != 0 {
                     crate::debug_print!("error :\t{}:{}\n", file!(), line!());
                     return dxtrace_err("mmioAdvance", E_FAIL);
                 }
-                if mmioinfoIn.pchNext == mmioinfoIn.pchEndRead {
+                if mmioinfoIn.pos == mmioinfoIn.end {
                     crate::debug_print!("error :\t{}:{}\n", file!(), line!());
                     return dxtrace_err("mmioinfoIn.pchNext", E_FAIL);
                 }
             }
 
-            // SAFETY: `pchNext < pchEndRead` points to the next buffered byte.
-            unsafe {
-                *dst = *mmioinfoIn.pchNext.cast::<u8>();
-                mmioinfoIn.pchNext = mmioinfoIn.pchNext.add(1);
-            }
+            *dst = hmmio.data[mmioinfoIn.pos];
+            mmioinfoIn.pos += 1;
         }
 
         if mmio_set_info(hmmio, &mmioinfoIn, 0) != 0 {

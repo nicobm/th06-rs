@@ -182,6 +182,8 @@ pub struct MMIOINFO {
     pub dwReserved1: DWORD,
     pub dwReserved2: DWORD,
     pub hmmio: HMMIO,
+    pub pos: usize,
+    pub end: usize,
 }
 
 const _: () = assert!(std::mem::size_of::<WAVEFORMAT>() == 14);
@@ -348,27 +350,18 @@ pub fn mmio_ascend(file: &mut MmioFile, ckinfo: &mut MMCKINFO, _flags: UINT) -> 
 
 pub fn mmio_get_info(file: &mut MmioFile, info: &mut MMIOINFO, _flags: UINT) -> MMRESULT {
     let hmmio = file as *mut MmioFile;
-    let base = file.data.as_mut_ptr();
     info.cchBuffer = file.data.len() as LONG;
-    info.pchBuffer = base.cast::<c_char>();
-    // SAFETY: `file.pos` is clamped to `file.data.len()`, so both pointers are
-    // within (or one past) the allocated slice.
-    unsafe {
-        info.pchNext = base.add(file.pos).cast::<c_char>();
-        info.pchEndRead = base.add(file.data.len()).cast::<c_char>();
-        info.pchEndWrite = base.add(file.data.len()).cast::<c_char>();
-    }
+    info.pos = file.pos;
+    info.end = file.data.len();
     info.hmmio = hmmio;
     0
 }
 
 pub fn mmio_set_info(file: &mut MmioFile, info: &MMIOINFO, _flags: UINT) -> MMRESULT {
-    // SAFETY: `pchNext` was produced by `mmio_get_info` for this handle.
-    let used = unsafe { info.pchNext.offset_from(info.pchBuffer) };
-    if used < 0 || used as usize > file.data.len() {
+    if info.pos > file.data.len() {
         return MMIOERR_CANNOTSEEK;
     }
-    file.pos = used as usize;
+    file.pos = info.pos;
     0
 }
 
