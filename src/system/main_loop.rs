@@ -178,24 +178,17 @@ pub fn check_directx_version() -> bool {
 
 /// `GameWindow_Present`.
 pub fn game_window_present() {
-    let present_failed = {
-        let s = supervisor();
-        if s.d3d_device.is_null() {
-            false
-        } else {
-            // SAFETY: the device is owned by the supervisor and outlives this call.
-            unsafe { crate::compat::failed((*s.d3d_device).present()) }
-        }
-    };
+    let present_failed = supervisor()
+        .d3d_device
+        .as_deref_mut()
+        .is_some_and(|dev| crate::compat::failed(dev.present()));
     if present_failed {
         shims::anm_manager(|anm| anm.release_current_surfaces());
         {
             let s = supervisor();
-            // SAFETY: the device is owned by the supervisor.
-            if !s.d3d_device.is_null() {
-                unsafe {
-                    let _ = (*s.d3d_device).reset(&s.present_parameters);
-                };
+            let params = s.present_parameters;
+            if let Some(dev) = s.d3d_device.as_deref_mut() {
+                let _ = dev.reset(&params);
             }
         }
         game_window_init_d3d_device();
@@ -271,25 +264,22 @@ pub fn game_window_render(window: &mut GameWindow) -> RenderResult {
                         minZ: 0.0,
                         maxZ: 1.0,
                     };
-                    if !s.d3d_device.is_null() {
-                        // SAFETY: the device is owned by the supervisor.
-                        unsafe {
-                            (*s.d3d_device).set_viewport(&viewport);
-                            (*s.d3d_device).clear(
-                                0,
-                                std::ptr::null(),
-                                shims::D3DCLEAR_TARGET | shims::D3DCLEAR_ZBUFFER,
-                                shims::stage(|stage| stage.sky_fog_color),
-                                1.0,
-                                0,
-                            );
-                            (*s.d3d_device).set_viewport(&s.viewport);
-                        }
+                    let vp = s.viewport;
+                    if let Some(dev) = s.d3d_device.as_deref_mut() {
+                        dev.set_viewport(&viewport);
+                        dev.clear(
+                            0,
+                            std::ptr::null(),
+                            shims::D3DCLEAR_TARGET | shims::D3DCLEAR_ZBUFFER,
+                            shims::stage(|stage| stage.sky_fog_color),
+                            1.0,
+                            0,
+                        );
+                        dev.set_viewport(&vp);
                     }
                 }
-                if !s.d3d_device.is_null() {
-                    // SAFETY: the device is owned by the supervisor.
-                    unsafe { (*s.d3d_device).begin_scene() };
+                if let Some(dev) = s.d3d_device.as_deref_mut() {
+                    dev.begin_scene();
                 }
                 #[cfg(feature = "vulkan")]
                 {
@@ -306,12 +296,9 @@ pub fn game_window_render(window: &mut GameWindow) -> RenderResult {
                 let res = func_chain().run_draw_chain();
                 #[cfg(feature = "vulkan")]
                 crate::platform::end_frame();
-                if !s.d3d_device.is_null() {
-                    // SAFETY: the device is owned by the supervisor.
-                    unsafe {
-                        (*s.d3d_device).end_scene();
-                        (*s.d3d_device).set_texture(0, std::ptr::null_mut());
-                    }
+                if let Some(dev) = s.d3d_device.as_deref_mut() {
+                    dev.end_scene();
+                    dev.set_texture(0, std::ptr::null_mut());
                 }
                 let _ = res;
             }
@@ -321,9 +308,9 @@ pub fn game_window_render(window: &mut GameWindow) -> RenderResult {
             s.viewport.y = 0;
             s.viewport.width = GAME_WINDOW_WIDTH as u32;
             s.viewport.height = GAME_WINDOW_HEIGHT as u32;
-            if !s.d3d_device.is_null() {
-                // SAFETY: the device is owned by the supervisor.
-                unsafe { (*s.d3d_device).set_viewport(&s.viewport) };
+            let vp = s.viewport;
+            if let Some(dev) = s.d3d_device.as_deref_mut() {
+                dev.set_viewport(&vp);
             }
             let res = func_chain().run_calc_chain();
             shims::sound_player(|player| player.play_sounds());
@@ -455,8 +442,8 @@ pub fn game_window_init_d3d_interface() -> i32 {
     0
 }
 
-fn create_shim_device() -> *mut D3dDeviceShim {
-    Box::into_raw(Box::new(D3dDeviceShim::default()))
+fn create_shim_device() -> Option<Box<D3dDeviceShim>> {
+    Some(Box::new(D3dDeviceShim::default()))
 }
 
 /// `GameWindow_CreateGameWindow`.
@@ -618,7 +605,7 @@ pub fn game_window_init_d3d_rendering() -> i32 {
         if crate::compat::succeeded(hardware) {
             log(shims::USING_TL_HAL_MODE);
             s.has_d3d_hardware_vertex_processing = TRUE as u8;
-            if s.d3d_device.is_null() {
+            if s.d3d_device.is_none() {
                 s.d3d_device = create_shim_device();
             }
             break 'device;
@@ -643,7 +630,7 @@ pub fn game_window_init_d3d_rendering() -> i32 {
         if crate::compat::succeeded(software) {
             log(shims::USING_HAL_MODE);
             s.has_d3d_hardware_vertex_processing = FALSE as u8;
-            if s.d3d_device.is_null() {
+            if s.d3d_device.is_none() {
                 s.d3d_device = create_shim_device();
             }
             break 'device;
@@ -680,15 +667,18 @@ pub fn game_window_init_d3d_rendering() -> i32 {
     );
     s.projection_matrix =
         d3dx_matrix_perspective_fov_lh(field_of_view_y, aspect_ratio, 100.0, 10000.0);
-    if !s.d3d_device.is_null() {
-        // SAFETY: the device is owned by the supervisor.
-        unsafe {
-            (*s.d3d_device).set_transform(shims::D3DTS_VIEW, &s.view_matrix);
-            (*s.d3d_device).set_transform(shims::D3DTS_PROJECTION, &s.projection_matrix);
-            (*s.d3d_device).get_viewport(&mut s.viewport);
-            (*s.d3d_device).get_device_caps(&mut s.d3d_caps);
-        }
+    let view = s.view_matrix;
+    let proj = s.projection_matrix;
+    let mut vp = s.viewport;
+    let mut caps = s.d3d_caps;
+    if let Some(dev) = s.d3d_device.as_deref_mut() {
+        dev.set_transform(shims::D3DTS_VIEW, &view);
+        dev.set_transform(shims::D3DTS_PROJECTION, &proj);
+        dev.get_viewport(&mut vp);
+        dev.get_device_caps(&mut caps);
     }
+    s.viewport = vp;
+    s.d3d_caps = caps;
     if s.is_hardware_blending_disabled() == FALSE
         && s.d3d_caps.TextureOpCaps & shims::D3DTEXOPCAPS_ADD == 0
     {
@@ -750,7 +740,7 @@ fn create_device_ref(
         }
     };
     if crate::compat::succeeded(result) {
-        if s.d3d_device.is_null() {
+        if s.d3d_device.is_none() {
             s.d3d_device = create_shim_device();
         }
         true
@@ -786,42 +776,60 @@ fn retry_device(
 /// `GameWindow_InitD3dDevice`. All D3D state calls are documented no-ops.
 pub fn game_window_init_d3d_device() {
     let s = supervisor();
-    if s.d3d_device.is_null() {
-        return;
-    }
-    // SAFETY: the device is owned by the supervisor and outlives these calls.
-    let device = unsafe { &mut *s.d3d_device };
     let depth = if s.is_depth_test_disabled() == FALSE {
         TRUE
     } else {
         FALSE
     };
-    device.set_render_state(shims::D3DRS_ZENABLE, depth as DWORD);
-    device.set_render_state(shims::D3DRS_LIGHTING, FALSE as DWORD);
-    device.set_render_state(shims::D3DRS_CULLMODE, shims::D3DCULL_NONE);
-    device.set_render_state(shims::D3DRS_ALPHABLENDENABLE, TRUE as DWORD);
     let shade = if s.is_shading_disabled() == FALSE {
         shims::D3DSHADE_GOURAUD
     } else {
         shims::D3DSHADE_FLAT
     };
-    device.set_render_state(shims::D3DRS_SHADEMODE, shade);
-    device.set_render_state(shims::D3DRS_SRCBLEND, shims::D3DBLEND_SRCALPHA);
-    device.set_render_state(shims::D3DRS_DESTBLEND, shims::D3DBLEND_INVSRCALPHA);
     let zfunc = if s.is_depth_test_disabled() == FALSE {
         shims::D3DCMP_LESSEQUAL
     } else {
         shims::D3DCMP_ALWAYS
     };
-    device.set_render_state(shims::D3DRS_ZFUNC, zfunc);
-    device.set_render_state(shims::D3DRS_ALPHATESTENABLE, TRUE as DWORD);
-    device.set_render_state(shims::D3DRS_ALPHAREF, 4);
-    device.set_render_state(shims::D3DRS_ALPHAFUNC, shims::D3DCMP_GREATEREQUAL);
     let fog = if s.is_fog_disabled() == FALSE {
         TRUE
     } else {
         FALSE
     };
+    let alpha_op = if s.is_color_compositing_disabled() == FALSE {
+        shims::D3DTOP_MODULATE
+    } else {
+        shims::D3DTOP_SELECTARG1
+    };
+    let alpha_arg2 = if s.is_vertex_buffer_disabled() == FALSE {
+        shims::D3DTA_TFACTOR
+    } else {
+        shims::D3DTA_DIFFUSE
+    };
+    let color_op = if s.is_color_compositing_disabled() == FALSE {
+        shims::D3DTOP_MODULATE
+    } else {
+        shims::D3DTOP_SELECTARG1
+    };
+    let color_arg2 = if s.is_vertex_buffer_disabled() == FALSE {
+        shims::D3DTA_TFACTOR
+    } else {
+        shims::D3DTA_DIFFUSE
+    };
+    let Some(device) = s.d3d_device.as_deref_mut() else {
+        return;
+    };
+    device.set_render_state(shims::D3DRS_ZENABLE, depth as DWORD);
+    device.set_render_state(shims::D3DRS_LIGHTING, FALSE as DWORD);
+    device.set_render_state(shims::D3DRS_CULLMODE, shims::D3DCULL_NONE);
+    device.set_render_state(shims::D3DRS_ALPHABLENDENABLE, TRUE as DWORD);
+    device.set_render_state(shims::D3DRS_SHADEMODE, shade);
+    device.set_render_state(shims::D3DRS_SRCBLEND, shims::D3DBLEND_SRCALPHA);
+    device.set_render_state(shims::D3DRS_DESTBLEND, shims::D3DBLEND_INVSRCALPHA);
+    device.set_render_state(shims::D3DRS_ZFUNC, zfunc);
+    device.set_render_state(shims::D3DRS_ALPHATESTENABLE, TRUE as DWORD);
+    device.set_render_state(shims::D3DRS_ALPHAREF, 4);
+    device.set_render_state(shims::D3DRS_ALPHAFUNC, shims::D3DCMP_GREATEREQUAL);
     device.set_render_state(shims::D3DRS_FOGENABLE, fog as DWORD);
     device.set_render_state(shims::D3DRS_FOGDENSITY, 1.0f32.to_bits());
     device.set_render_state(shims::D3DRS_FOGTABLEMODE, shims::D3DFOG_LINEAR);
@@ -829,31 +837,11 @@ pub fn game_window_init_d3d_device() {
     device.set_render_state(shims::D3DRS_FOGSTART, 1000.0f32.to_bits());
     device.set_render_state(shims::D3DRS_FOGEND, 5000.0f32.to_bits());
 
-    let alpha_op = if s.is_color_compositing_disabled() == FALSE {
-        shims::D3DTOP_MODULATE
-    } else {
-        shims::D3DTOP_SELECTARG1
-    };
     device.set_texture_stage_state(0, shims::D3DTSS_ALPHAOP, alpha_op);
     device.set_texture_stage_state(0, shims::D3DTSS_ALPHAARG1, shims::D3DTA_TEXTURE);
-    let alpha_arg2 = if s.is_vertex_buffer_disabled() == FALSE {
-        shims::D3DTA_TFACTOR
-    } else {
-        shims::D3DTA_DIFFUSE
-    };
     device.set_texture_stage_state(0, shims::D3DTSS_ALPHAARG2, alpha_arg2);
-    let color_op = if s.is_color_compositing_disabled() == FALSE {
-        shims::D3DTOP_MODULATE
-    } else {
-        shims::D3DTOP_SELECTARG1
-    };
     device.set_texture_stage_state(0, shims::D3DTSS_COLOROP, color_op);
     device.set_texture_stage_state(0, shims::D3DTSS_COLORARG1, shims::D3DTA_TEXTURE);
-    let color_arg2 = if s.is_vertex_buffer_disabled() == FALSE {
-        shims::D3DTA_TFACTOR
-    } else {
-        shims::D3DTA_DIFFUSE
-    };
     device.set_texture_stage_state(0, shims::D3DTSS_COLORARG2, color_arg2);
     device.set_texture_stage_state(0, shims::D3DTSS_MIPFILTER, shims::D3DTEXF_NONE);
     device.set_texture_stage_state(0, shims::D3DTSS_MAGFILTER, shims::D3DTEXF_LINEAR);
@@ -979,15 +967,10 @@ pub fn win_main(
                     shims::translate_message(&msg);
                     let _ = shims::dispatch_message(&msg);
                 } else {
-                    let coop = {
-                        let s = supervisor();
-                        if s.d3d_device.is_null() {
-                            shims::D3D_OK
-                        } else {
-                            // SAFETY: the device is owned by the supervisor.
-                            unsafe { (*s.d3d_device).test_cooperative_level() }
-                        }
-                    };
+                    let coop = supervisor()
+                        .d3d_device
+                        .as_deref_mut()
+                        .map_or(shims::D3D_OK, |dev| dev.test_cooperative_level());
                     if coop == shims::D3D_OK {
                         render_result = game_window_render(game_window());
                         if render_result != RenderResult::KeepRunning {
@@ -997,12 +980,10 @@ pub fn win_main(
                         shims::anm_manager(|anm| anm.release_current_surfaces());
                         let reset = {
                             let s = supervisor();
-                            if s.d3d_device.is_null() {
-                                crate::compat::E_FAIL
-                            } else {
-                                // SAFETY: the device is owned by the supervisor.
-                                unsafe { (*s.d3d_device).reset(&s.present_parameters) }
-                            }
+                            let params = s.present_parameters;
+                            s.d3d_device
+                                .as_deref_mut()
+                                .map_or(crate::compat::E_FAIL, |dev| dev.reset(&params))
                         };
                         if reset != shims::D3D_OK {
                             break 'pump;
@@ -1017,14 +998,7 @@ pub fn win_main(
         func_chain().release();
         shims::sound_player(|player| player.release());
         // TODO(port): delete `g_AnmManager` once it is heap allocated.
-        {
-            let s = supervisor();
-            if !s.d3d_device.is_null() {
-                // SAFETY: the device was allocated with Box by the D3D shim.
-                unsafe { drop(Box::from_raw(s.d3d_device)) };
-                s.d3d_device = std::ptr::null_mut();
-            }
-        }
+        supervisor().d3d_device = None;
         {
             let window = game_window();
             let _ = shims::show_window(window.window, 0);

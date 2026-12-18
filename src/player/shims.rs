@@ -186,20 +186,15 @@ pub fn sound_player<R>(f: impl FnOnce(&mut crate::sound::sound_player::SoundPlay
 
 /// `IDirect3DDevice8::SetRenderState` on the live device, when one exists.
 pub fn d3d_set_render_state(state: u32, value: u32) {
-    let s = crate::system::supervisor::supervisor();
-    if !s.d3d_device.is_null() {
-        // SAFETY: the device is owned by the supervisor and the game is
-        // single-threaded.
-        unsafe { (*s.d3d_device).set_render_state(state, value) };
+    if let Some(dev) = crate::system::supervisor::supervisor().d3d_device.as_deref_mut() {
+        dev.set_render_state(state, value);
     }
 }
 
 /// `IDirect3DDevice8::SetViewport` on the live device, when one exists.
 pub fn d3d_set_viewport(viewport: &D3DVIEWPORT8) {
-    let s = crate::system::supervisor::supervisor();
-    if !s.d3d_device.is_null() {
-        // SAFETY: see `d3d_set_render_state`.
-        unsafe { (*s.d3d_device).set_viewport(viewport) };
+    if let Some(dev) = crate::system::supervisor::supervisor().d3d_device.as_deref_mut() {
+        dev.set_viewport(viewport);
     }
 }
 

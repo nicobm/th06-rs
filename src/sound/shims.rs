@@ -720,7 +720,7 @@ pub fn supervisor<R>(f: impl FnOnce(&mut SupervisorShim) -> R) -> R {
     SOUND_SUPERVISOR.with(|cell| {
         // SAFETY: single-threaded runtime; UnsafeCell avoids nested RefCell borrows.
         let s = unsafe { &mut *cell.get() };
-        if !real.d3d_device.is_null() {
+        if real.d3d_device.is_some() {
             s.hwnd_game_window = real.hwnd_game_window;
             s.cfg.music_mode = real.cfg.music_mode;
             s.cfg.play_sounds = real.cfg.play_sounds;

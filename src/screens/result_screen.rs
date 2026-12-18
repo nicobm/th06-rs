@@ -1860,8 +1860,10 @@ fn on_draw(result: &mut ResultScreen) -> ChainCallbackResult {
         sup.viewport.y = 0;
         sup.viewport.width = GAME_WINDOW_WIDTH as u32;
         sup.viewport.height = GAME_WINDOW_HEIGHT as u32;
-        // SAFETY: `d3d_device` is owned by the supervisor and outlives this call.
-        unsafe { (*sup.d3d_device).set_viewport(&sup.viewport) };
+        let vp = sup.viewport;
+        if let Some(dev) = sup.d3d_device.as_deref_mut() {
+            dev.set_viewport(&vp);
+        }
     }
     anm_manager().copy_surface_to_back_buffer(0, 0, 0, 0, 0);
     for vm in result.vms.iter_mut() {

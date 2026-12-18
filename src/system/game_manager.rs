@@ -496,19 +496,17 @@ pub extern "C" fn game_manager_on_update(arg: *mut c_void) -> ChainCallbackResul
     s.viewport.maxZ = 1.0;
 
     setup_camera(0.0);
-    if !s.d3d_device.is_null() {
-        // SAFETY: the device is owned by the supervisor and outlives this call.
-        unsafe {
-            (*s.d3d_device).set_viewport(&s.viewport);
-            (*s.d3d_device).clear(
-                0,
-                std::ptr::null(),
-                shims::D3DCLEAR_ZBUFFER,
-                shims::stage(|stage| stage.sky_fog_color),
-                1.0,
-                0,
-            );
-        }
+    let vp = s.viewport;
+    if let Some(dev) = s.d3d_device.as_deref_mut() {
+        dev.set_viewport(&vp);
+        dev.clear(
+            0,
+            std::ptr::null(),
+            shims::D3DCLEAR_ZBUFFER,
+            shims::stage(|stage| stage.sky_fog_color),
+            1.0,
+            0,
+        );
     }
 
     if mgr.is_in_game_menu == 1 || mgr.is_in_game_menu == 2 || mgr.is_in_retry_menu != 0 {
@@ -594,12 +592,11 @@ pub fn setup_camera(extra_render_distance: f32) {
     mgr.camera_distance = camera_distance.abs();
     s.projection_matrix =
         d3dx_matrix_perspective_fov_lh(fov, aspect_ratio, 100.0, 10000.0 + extra_render_distance);
-    if !s.d3d_device.is_null() {
-        // SAFETY: the device is owned by the supervisor and outlives this call.
-        unsafe {
-            (*s.d3d_device).set_transform(shims::D3DTS_VIEW, &s.view_matrix);
-            (*s.d3d_device).set_transform(shims::D3DTS_PROJECTION, &s.projection_matrix);
-        }
+    let view = s.view_matrix;
+    let proj = s.projection_matrix;
+    if let Some(dev) = s.d3d_device.as_deref_mut() {
+        dev.set_transform(shims::D3DTS_VIEW, &view);
+        dev.set_transform(shims::D3DTS_PROJECTION, &proj);
     }
 }
 
@@ -620,12 +617,11 @@ pub fn setup_camera_stage_background(extra_render_distance: f32) {
     mgr.camera_distance = camera_distance.abs();
     s.projection_matrix =
         d3dx_matrix_perspective_fov_lh(fov, aspect_ratio, 100.0, 10000.0 + extra_render_distance);
-    if !s.d3d_device.is_null() {
-        // SAFETY: the device is owned by the supervisor and outlives this call.
-        unsafe {
-            (*s.d3d_device).set_transform(shims::D3DTS_VIEW, &s.view_matrix);
-            (*s.d3d_device).set_transform(shims::D3DTS_PROJECTION, &s.projection_matrix);
-        }
+    let view = s.view_matrix;
+    let proj = s.projection_matrix;
+    if let Some(dev) = s.d3d_device.as_deref_mut() {
+        dev.set_transform(shims::D3DTS_VIEW, &view);
+        dev.set_transform(shims::D3DTS_PROJECTION, &proj);
     }
 }
 
@@ -638,9 +634,8 @@ pub extern "C" fn game_manager_added_callback(_arg: *mut c_void) -> ZunResult {
     let s = supervisor();
     let mgr = game_manager();
     let mut failed_to_load_replay = false;
-    if !s.d3d_device.is_null() {
-        // SAFETY: the device is owned by the supervisor.
-        unsafe { (*s.d3d_device).resource_manager_discard_bytes(0) };
+    if let Some(dev) = s.d3d_device.as_deref_mut() {
+        dev.resource_manager_discard_bytes(0);
     }
 
     if s.cur_state != SupervisorState::NextStage as i32 {
@@ -836,9 +831,8 @@ fn shims_c_string(buffer: [c_char; 256]) -> String {
 pub extern "C" fn game_manager_deleted_callback(_arg: *mut c_void) -> ZunResult {
     let s = supervisor();
     let mgr = game_manager();
-    if !s.d3d_device.is_null() {
-        // SAFETY: the device is owned by the supervisor.
-        unsafe { (*s.d3d_device).resource_manager_discard_bytes(0) };
+    if let Some(dev) = s.d3d_device.as_deref_mut() {
+        dev.resource_manager_discard_bytes(0);
     }
     if mgr.demo_mode == 0 {
         let _ = s.stop_audio();

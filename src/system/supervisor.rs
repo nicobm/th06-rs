@@ -411,7 +411,7 @@ pub fn timer_decrement_with(
 pub struct Supervisor {
     pub h_instance: HINSTANCE,
     pub d3d_iface: *mut D3dInterfaceShim,
-    pub d3d_device: *mut D3dDeviceShim,
+    pub d3d_device: Option<Box<D3dDeviceShim>>,
     pub dinput_iface: *mut DinputShim,
     pub keyboard: *mut DinputDeviceShim,
     pub controller: *mut DinputDeviceShim,
@@ -459,7 +459,7 @@ impl Supervisor {
         Self {
             h_instance: std::ptr::null_mut(),
             d3d_iface: std::ptr::null_mut(),
-            d3d_device: std::ptr::null_mut(),
+            d3d_device: None,
             dinput_iface: std::ptr::null_mut(),
             keyboard: std::ptr::null_mut(),
             controller: std::ptr::null_mut(),
@@ -920,22 +920,17 @@ fn return_to_menu_from_game(s: &mut Supervisor) -> Option<ChainCallbackResult> {
     reinit_main_menu(s, false)
 }
 
-fn d3d_device_discard(s: &Supervisor) {
-    if s.d3d_device.is_null() {
-        return;
+fn d3d_device_discard(s: &mut Supervisor) {
+    if let Some(dev) = s.d3d_device.as_deref_mut() {
+        dev.resource_manager_discard_bytes(0);
     }
-    // SAFETY: the device is owned by this supervisor.
-    unsafe { (*s.d3d_device).resource_manager_discard_bytes(0) };
 }
 
 fn d3d_device_present_and_reset(s: &mut Supervisor) {
-    if s.d3d_device.is_null() {
-        return;
-    }
-    // SAFETY: the device is owned by this supervisor.
-    unsafe {
-        if crate::compat::failed((*s.d3d_device).present()) {
-            let _ = (*s.d3d_device).reset(&s.present_parameters);
+    let params = s.present_parameters;
+    if let Some(dev) = s.d3d_device.as_deref_mut() {
+        if crate::compat::failed(dev.present()) {
+            let _ = dev.reset(&params);
         }
     }
 }

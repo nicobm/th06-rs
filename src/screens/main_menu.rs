@@ -2434,8 +2434,9 @@ fn added(menu: &mut MainMenu) -> ZunResult {
 }
 
 fn deleted(menu: &mut MainMenu) -> ZunResult {
-    // SAFETY: `d3d_device` is owned by the supervisor and outlives this call.
-    unsafe { (*supervisor().d3d_device).resource_manager_discard_bytes(0) };
+    if let Some(dev) = supervisor().d3d_device.as_deref_mut() {
+        dev.resource_manager_discard_bytes(0);
+    }
     let anm = anm_manager();
     for i in AnmFileIdx::AnmFileTitle01 as i32..=AnmFileIdx::AnmFileSelect01 as i32 {
         anm.unload_anm(i);
@@ -2474,8 +2475,10 @@ pub fn main_menu_register_chain(is_demo: BOOL) -> ZunResult {
     game_manager().is_in_game_menu = 0;
     crate::debug_print!(
         "VRAM = {}",
-        // SAFETY: `d3d_device` is owned by the supervisor and outlives this call.
-        unsafe { (*supervisor().d3d_device).get_available_texture_mem() }
+        supervisor()
+            .d3d_device
+            .as_deref_mut()
+            .map_or(0, |dev| dev.get_available_texture_mem())
     );
     menu.game_state = if is_demo != FALSE {
         MenuState::ReplayLoad as i32

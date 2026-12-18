@@ -572,10 +572,11 @@ thread_local! {
 /// in asset-less unit tests).
 #[must_use]
 pub fn d3d_device_mut() -> &'static mut D3dDeviceShim {
-    let ptr = crate::system::supervisor::supervisor().d3d_device;
-    if !ptr.is_null() {
-        // SAFETY: single-threaded runtime owns `Supervisor::d3d_device`.
-        return unsafe { &mut *ptr };
+    if let Some(dev) = crate::system::supervisor::supervisor()
+        .d3d_device
+        .as_deref_mut()
+    {
+        return dev;
     }
     FALLBACK_D3D_DEVICE.with(|cell| {
         // SAFETY: single-threaded thread-local access.
@@ -616,7 +617,7 @@ impl D3dInterfaceShim {
         _window: HWND,
         _behavior: DWORD,
         _params: &D3dPresentParameters,
-        _out: &mut *mut D3dDeviceShim,
+        _out: &mut Option<Box<D3dDeviceShim>>,
     ) -> HRESULT {
         self.create_device_result
     }
