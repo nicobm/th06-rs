@@ -185,28 +185,20 @@ impl D3dDeviceShim {
 
     pub fn create_image_surface(&mut self, width: u32, height: u32) -> *mut D3dSurface8Shim {
         self.create_surface_calls += 1;
-        let surface = alloc_shim::<D3dSurface8Shim>();
-        if !surface.is_null() {
-            // SAFETY: `alloc_shim` returned a live, unaliased surface shim.
-            unsafe {
-                (*surface).width = width;
-                (*surface).height = height;
-            }
-        }
-        surface
+        Box::into_raw(Box::new(D3dSurface8Shim {
+            width,
+            height,
+            ..D3dSurface8Shim::default()
+        }))
     }
 
     pub fn create_render_target(&mut self, width: u32, height: u32) -> *mut D3dSurface8Shim {
         self.create_surface_calls += 1;
-        let surface = alloc_shim::<D3dSurface8Shim>();
-        if !surface.is_null() {
-            // SAFETY: `alloc_shim` returned a live, unaliased surface shim.
-            unsafe {
-                (*surface).width = width;
-                (*surface).height = height;
-            }
-        }
-        surface
+        Box::into_raw(Box::new(D3dSurface8Shim {
+            width,
+            height,
+            ..D3dSurface8Shim::default()
+        }))
     }
 
     pub fn get_back_buffer(&mut self) -> *mut D3dSurface8Shim {

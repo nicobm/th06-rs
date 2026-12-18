@@ -899,8 +899,12 @@ pub struct EclManagerExtraData {
 
 impl Default for EclManagerExtraData {
     fn default() -> Self {
-        // SAFETY: every field is a POD array.
-        unsafe { std::mem::zeroed() }
+        Self {
+            unreferenced0: [0; 0x80],
+            star_angle_table: [0.0; 6],
+            unreferenced1: [0; 0x68],
+            coords: [D3DXVECTOR3::default(); 8],
+        }
     }
 }
 
