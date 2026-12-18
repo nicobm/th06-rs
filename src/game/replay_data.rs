@@ -45,19 +45,6 @@ impl ReplayStageData {
     pub fn replay_inputs_ptr(&self) -> *const ReplayInputData {
         self.replay_inputs.as_ptr()
     }
-
-    /// Views `count` trailing replay inputs.
-    ///
-    /// # Safety
-    /// `count` initialized, contiguous `ReplayInputData` values must follow
-    /// this header directly in memory, and the backing buffer must outlive the
-    /// returned slice.
-    #[must_use]
-    pub unsafe fn replay_inputs(&self, count: usize) -> &[ReplayInputData] {
-        // SAFETY: caller guarantees `count` initialized entries follow the
-        // header and the replay buffer outlives the returned slice.
-        std::slice::from_raw_parts(self.replay_inputs.as_ptr(), count)
-    }
 }
 
 impl Default for ReplayStageData {
