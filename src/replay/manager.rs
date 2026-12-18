@@ -15,7 +15,7 @@ use crate::replay::file_format::{
     REPLAY_MAGIC, STAGE_COUNT,
 };
 use crate::replay::shims::*;
-use std::cell::Cell;
+use std::cell::RefCell;
 use std::ffi::{c_char, CStr};
 use std::io::Write;
 
@@ -62,8 +62,77 @@ impl ReplayManager {
     }
 }
 
+struct ReplayState {
+    manager: ReplayManager,
+    replay_path: String,
+    has_data: bool,
+    header: ReplayFileHeader,
+    stage_records: [Option<StageRecord>; STAGE_COUNT],
+    playback_image: Vec<u8>,
+    playback_stage_offsets: [usize; STAGE_COUNT],
+    current_stage: usize,
+    current_input_idx: usize,
+}
+
+#[derive(Clone)]
+struct StageRecord {
+    header: ReplayStageData,
+    inputs: Vec<ReplayInputData>,
+}
+
+impl StageRecord {
+    fn to_bytes(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(
+            ReplayStageData::HEADER_SIZE + self.inputs.len() * std::mem::size_of::<ReplayInputData>(),
+        );
+        out.extend_from_slice(&self.header.score.to_le_bytes());
+        out.extend_from_slice(&self.header.random_seed.to_le_bytes());
+        out.extend_from_slice(&self.header.point_items_collected.to_le_bytes());
+        out.push(self.header.power);
+        out.push(self.header.lives_remaining as u8);
+        out.push(self.header.bombs_remaining as u8);
+        out.push(self.header.rank);
+        out.push(self.header.full_power_score_idx as u8);
+        out.extend_from_slice(&self.header.alignment_padding);
+        for input in &self.inputs {
+            out.extend_from_slice(&input.frame_num.to_le_bytes());
+            out.extend_from_slice(&input.input_key.to_le_bytes());
+            out.extend_from_slice(&input.alignment_padding);
+        }
+        out
+    }
+}
+
+fn read_stage_header(bytes: &[u8], off: usize) -> Option<ReplayStageData> {
+    let b = bytes.get(off..off + ReplayStageData::HEADER_SIZE)?;
+    Some(ReplayStageData {
+        score: i32::from_le_bytes([b[0], b[1], b[2], b[3]]),
+        random_seed: i16::from_le_bytes([b[4], b[5]]),
+        point_items_collected: i16::from_le_bytes([b[6], b[7]]),
+        power: b[8],
+        lives_remaining: b[9] as i8,
+        bombs_remaining: b[10] as i8,
+        rank: b[11],
+        full_power_score_idx: b[12] as i8,
+        alignment_padding: [b[13], b[14], b[15]],
+        replay_inputs: [],
+    })
+}
+
+fn read_input_at(bytes: &[u8], stage_off: usize, idx: usize) -> Option<ReplayInputData> {
+    let off = stage_off
+        .checked_add(ReplayStageData::HEADER_SIZE)?
+        .checked_add(idx.checked_mul(8)?)?;
+    let b = bytes.get(off..off + 8)?;
+    Some(ReplayInputData {
+        frame_num: i32::from_le_bytes([b[0], b[1], b[2], b[3]]),
+        input_key: u16::from_le_bytes([b[4], b[5]]),
+        alignment_padding: [b[6], b[7]],
+    })
+}
+
 thread_local! {
-    static G_REPLAY_MANAGER: Cell<*mut ReplayManager> = const { Cell::new(std::ptr::null_mut()) };
+    static G_REPLAY_STATE: RefCell<Option<ReplayState>> = const { RefCell::new(None) };
 }
 
 /// The real game manager; the replay manager records/plays back its state.
@@ -76,70 +145,36 @@ fn supervisor() -> &'static mut crate::system::supervisor::Supervisor {
     crate::system::supervisor::supervisor()
 }
 
-#[must_use]
-pub fn replay_manager() -> *mut ReplayManager {
-    G_REPLAY_MANAGER.with(Cell::get)
+fn with_replay_state<R>(f: impl FnOnce(&mut ReplayState) -> R) -> Option<R> {
+    G_REPLAY_STATE.with(|cell| cell.borrow_mut().as_mut().map(f))
 }
 
-fn set_replay_manager(value: *mut ReplayManager) {
-    G_REPLAY_MANAGER.with(|c| c.set(value));
-}
-
-fn new_manager() -> *mut ReplayManager {
-    let mgr = Box::new(ReplayManager {
-        frame_num: 0,
-        replay_data: std::ptr::null_mut(),
-        replay_mode: 0,
-        replay_path: std::ptr::null(),
-        unreferenced: [0; 0x34],
-        unk44: 0,
-        padding: [0; 2],
-        replay_inputs: std::ptr::null_mut(),
-        replay_input_stage_bookmarks: [std::ptr::null_mut(); STAGE_COUNT],
-        calc_chain: std::ptr::null_mut(),
-        draw_chain: std::ptr::null_mut(),
-        calc_chain_playback_skip_dialog: std::ptr::null_mut(),
-        replay_file_image: std::ptr::null_mut(),
-        replay_file_image_len: 0,
-    });
-    Box::into_raw(mgr)
-}
-
-fn alloc_replay_data() -> *mut ReplayData {
-    Box::into_raw(Box::new(ReplayData::default()))
-}
-
-fn alloc_stage_buffer() -> *mut ReplayStageData {
-    let buf = vec![0u32; STAGE_REPLAY_BUFFER_SIZE / 4].into_boxed_slice();
-    Box::into_raw(buf).cast::<ReplayStageData>()
-}
-
-/// `REPLAY_STAGE_DATA_SIZE(mgr, stage)`
-fn replay_stage_data_size(mgr: &ReplayManager, stage: usize) -> isize {
-    if mgr.replay_data.is_null() {
-        return 0;
-    }
-    // SAFETY: `stage` is bounded by STAGE_COUNT and the bookmark belongs to
-    // this manager's replay data.
-    unsafe {
-        let data = &*mgr.replay_data;
-        let end = mgr.replay_input_stage_bookmarks[stage] as isize;
-        let start = data.stage_replay_data[stage] as isize;
-        end - start
-    }
-}
-
-fn free_stage_buffer(ptr: *mut u8) {
-    if ptr.is_null() {
-        return;
-    }
-    // SAFETY: stage buffers are allocated by `alloc_stage_buffer` as a
-    // `Box<[u32]>` of `STAGE_REPLAY_BUFFER_SIZE / 4` elements.
-    unsafe {
-        drop(Box::from_raw(std::slice::from_raw_parts_mut(
-            ptr.cast::<u32>(),
-            STAGE_REPLAY_BUFFER_SIZE / 4,
-        )));
+fn new_replay_state(replay_mode: i32, replay_path: String) -> ReplayState {
+    ReplayState {
+        manager: ReplayManager {
+            frame_num: 0,
+            replay_data: std::ptr::null_mut(),
+            replay_mode,
+            replay_path: std::ptr::null(),
+            unreferenced: [0; 0x34],
+            unk44: 0,
+            padding: [0; 2],
+            replay_inputs: std::ptr::null_mut(),
+            replay_input_stage_bookmarks: [std::ptr::null_mut(); STAGE_COUNT],
+            calc_chain: std::ptr::null_mut(),
+            draw_chain: std::ptr::null_mut(),
+            calc_chain_playback_skip_dialog: std::ptr::null_mut(),
+            replay_file_image: std::ptr::null_mut(),
+            replay_file_image_len: 0,
+        },
+        replay_path,
+        has_data: false,
+        header: ReplayFileHeader::default(),
+        stage_records: std::array::from_fn(|_| None),
+        playback_image: Vec::new(),
+        playback_stage_offsets: [0; STAGE_COUNT],
+        current_stage: 0,
+        current_input_idx: 0,
     }
 }
 
@@ -173,59 +208,69 @@ pub fn validate_replay_data(bytes: &mut [u8]) -> ZunResult {
 }
 
 /// `ReplayManager_OnUpdateRecord`
-extern "C" fn on_update_record(arg: *mut c_void) -> ChainCallbackResult {
-    // SAFETY: the chain element's `arg` is the manager, see `register_chain`.
-    unsafe {
-        let mgr = &mut *(arg as *mut ReplayManager);
+extern "C" fn on_update_record(_arg: *mut c_void) -> ChainCallbackResult {
+    with_replay_state(|state| {
         if game_manager().is_in_gameplay == 0 {
-            return ChainCallbackResult::Continue;
+            return;
         }
         // `IS_PRESSED` is a bitmask expression in C++, not a boolean.
         let inputs = crate::core::cur_frame_input() & button::TH_BUTTON_REPLAY_CAPTURE;
-        if !mgr.replay_inputs.is_null() && inputs != (*mgr.replay_inputs).input_key {
-            mgr.replay_inputs = mgr.replay_inputs.add(1);
-            let stage = stage_index_from_current();
-            mgr.replay_input_stage_bookmarks[stage] = mgr.replay_inputs.add(1);
-            (*mgr.replay_inputs).frame_num = mgr.frame_num;
-            (*mgr.replay_inputs).input_key = inputs;
+        let stage = state.current_stage;
+        if let Some(record) = state.stage_records.get_mut(stage).and_then(|s| s.as_mut()) {
+            let last_key = record.inputs.last().map(|i| i.input_key);
+            if last_key.is_some_and(|k| k != inputs) {
+                record.inputs.push(ReplayInputData {
+                    frame_num: state.manager.frame_num,
+                    input_key: inputs,
+                    alignment_padding: [0; 2],
+                });
+            }
         }
-        mgr.frame_num += 1;
-    }
+        state.manager.frame_num += 1;
+    });
     ChainCallbackResult::Continue
 }
 
-extern "C" fn on_update_playback_fast_forward(arg: *mut c_void) -> ChainCallbackResult {
-    // SAFETY: see `on_update_record`.
-    unsafe {
-        let mgr = &mut *(arg as *mut ReplayManager);
+extern "C" fn on_update_playback_fast_forward(_arg: *mut c_void) -> ChainCallbackResult {
+    let restart = with_replay_state(|state| {
         if game_manager().is_in_gameplay == 0 {
-            return ChainCallbackResult::Continue;
+            return false;
         }
         let gui = crate::ui::gui::gui();
-        if gui.is_msg_active() != 0 && gui.is_dialogue_skippable() != 0 && mgr.frame_num % 3 != 2 {
-            return ChainCallbackResult::RestartFromFirstJob;
-        }
+        gui.is_msg_active() != 0 && gui.is_dialogue_skippable() != 0 && state.manager.frame_num % 3 != 2
+    })
+    .unwrap_or(false);
+    if restart {
+        ChainCallbackResult::RestartFromFirstJob
+    } else {
+        ChainCallbackResult::Continue
     }
-    ChainCallbackResult::Continue
 }
 
-extern "C" fn on_update_playback(arg: *mut c_void) -> ChainCallbackResult {
-    // SAFETY: see `on_update_record`.
-    unsafe {
-        let mgr = &mut *(arg as *mut ReplayManager);
+extern "C" fn on_update_playback(_arg: *mut c_void) -> ChainCallbackResult {
+    with_replay_state(|state| {
         if game_manager().is_in_gameplay == 0 {
-            return ChainCallbackResult::Continue;
+            return;
         }
-        while !mgr.replay_inputs.is_null() && mgr.frame_num >= (*mgr.replay_inputs.add(1)).frame_num
-        {
-            mgr.replay_inputs = mgr.replay_inputs.add(1);
+        let stage_off = state.playback_stage_offsets[state.current_stage];
+        if stage_off != 0 {
+            while let Some(next_inp) =
+                read_input_at(&state.playback_image, stage_off, state.current_input_idx + 1)
+            {
+                if state.manager.frame_num >= next_inp.frame_num {
+                    state.current_input_idx += 1;
+                } else {
+                    break;
+                }
+            }
         }
         let captured =
             crate::core::cur_frame_input() & (0xffff & !button::TH_BUTTON_REPLAY_CAPTURE);
-        let replayed = if mgr.replay_inputs.is_null() {
-            0
+        let replayed = if stage_off != 0 {
+            read_input_at(&state.playback_image, stage_off, state.current_input_idx)
+                .map_or(0, |inp| inp.input_key)
         } else {
-            (*mgr.replay_inputs).input_key
+            0
         };
         let current = captured | replayed;
         let previous = crate::core::previous_frame_keys();
@@ -245,8 +290,8 @@ extern "C" fn on_update_playback(arg: *mut c_void) -> ChainCallbackResult {
             set_count_frames_inputs_were_held(0);
         }
         set_frame_input(previous, current, eighth);
-        mgr.frame_num += 1;
-    }
+        state.manager.frame_num += 1;
+    });
     ChainCallbackResult::Continue
 }
 
@@ -259,86 +304,65 @@ fn stage_index_from_current() -> usize {
     stage_index(StageNumber::try_from(stage).unwrap_or(StageNumber::DummyStage))
 }
 
-extern "C" fn added_callback_record(arg: *mut c_void) -> ZunResult {
-    // SAFETY: see `on_update_record`.
-    unsafe {
-        let mgr = &mut *(arg as *mut ReplayManager);
-        mgr.frame_num = 0;
-        if mgr.replay_data.is_null() {
-            mgr.replay_data = alloc_replay_data();
-            if mgr.replay_data.is_null() {
-                return ZunResult::ZunError;
-            }
-            let data = &mut *mgr.replay_data;
-            data.magic[0..4].copy_from_slice(&[
-                b'T' as c_char,
-                b'6' as c_char,
-                b'R' as c_char,
-                b'P' as c_char,
-            ]);
-            let (ch, shot) = {
+extern "C" fn added_callback_record(_arg: *mut c_void) -> ZunResult {
+    with_replay_state(|state| {
+        state.manager.frame_num = 0;
+        if !state.has_data {
+            state.has_data = true;
+            state.header = ReplayFileHeader::default();
+            state.header.magic = *REPLAY_MAGIC;
+            let (ch, shot, diff) = {
                 let g = game_manager();
-                (g.character as i32, g.shot_type as i32)
+                (g.character as i32, g.shot_type as i32, g.difficulty as u8)
             };
-            data.shottype_id = shottype_id(ch, shot) as u8;
-            data.version = crate::core::GAME_VERSION as u16;
-            data.difficulty = game_manager().difficulty as u8;
-            data.name[0..4].copy_from_slice(&[
-                b'N' as c_char,
-                b'O' as c_char,
-                b' ' as c_char,
-                b'N' as c_char,
-            ]);
-            for slot in data.stage_replay_data.iter_mut() {
-                *slot = std::ptr::null_mut();
-            }
+            state.header.shottype_id = shottype_id(ch, shot) as u8;
+            state.header.version = crate::core::GAME_VERSION as u16;
+            state.header.difficulty = diff;
+            state.header.name[0..4].copy_from_slice(b"NO N");
+            state.stage_records = std::array::from_fn(|_| None);
         } else {
             let stage = stage_index_from_current();
             if stage == 0 || stage > STAGE_COUNT {
                 return ZunResult::ZunError;
             }
-            let old = (*mgr.replay_data).stage_replay_data[stage - 1];
-            if old.is_null() {
+            let Some(old) = state.stage_records[stage - 1].as_mut() else {
                 return ZunResult::ZunError;
-            }
-            (*old).score = game_manager().score as i32;
+            };
+            old.header.score = game_manager().score as i32;
         }
         let stage = stage_index_from_current();
-        if !(*mgr.replay_data).stage_replay_data[stage].is_null() {
+        if state.stage_records[stage].is_some() {
             crate::debug_print!("error : replay.cpp");
         }
-        let buffer = alloc_stage_buffer();
-        if buffer.is_null() {
-            return ZunResult::ZunError;
-        }
-        (*mgr.replay_data).stage_replay_data[stage] = buffer;
         let mgr_state = game_manager();
-        {
-            let s = &mut *buffer;
-            s.bombs_remaining = mgr_state.bombs_remaining;
-            s.lives_remaining = mgr_state.lives_remaining;
-            s.power = mgr_state.current_power as u8;
-            s.rank = mgr_state.rank as u8;
-            s.point_items_collected = mgr_state.point_items_collected as i16;
-            s.random_seed = mgr_state.random_seed as i16;
-            s.full_power_score_idx = mgr_state.full_power_score_idx;
-            mgr.replay_inputs = s.replay_inputs.as_mut_ptr();
-        }
-        (*mgr.replay_inputs).frame_num = 0;
-        (*mgr.replay_inputs).input_key = 0;
-        mgr.unk44 = 0;
-    }
-    ZunResult::ZunSuccess
+        let mut header = ReplayStageData::default();
+        header.bombs_remaining = mgr_state.bombs_remaining;
+        header.lives_remaining = mgr_state.lives_remaining;
+        header.power = mgr_state.current_power as u8;
+        header.rank = mgr_state.rank as u8;
+        header.point_items_collected = mgr_state.point_items_collected as i16;
+        header.random_seed = mgr_state.random_seed as i16;
+        header.full_power_score_idx = mgr_state.full_power_score_idx;
+        state.stage_records[stage] = Some(StageRecord {
+            header,
+            inputs: vec![ReplayInputData {
+                frame_num: 0,
+                input_key: 0,
+                alignment_padding: [0; 2],
+            }],
+        });
+        state.current_stage = stage;
+        state.manager.unk44 = 0;
+        ZunResult::ZunSuccess
+    })
+    .unwrap_or(ZunResult::ZunError)
 }
 
-extern "C" fn added_callback_playback(arg: *mut c_void) -> ZunResult {
-    // SAFETY: see `on_update_record`.
-    unsafe {
-        let mgr = &mut *(arg as *mut ReplayManager);
-        mgr.frame_num = 0;
-        if mgr.replay_data.is_null() {
-            let path = CStr::from_ptr(mgr.replay_path).to_str().unwrap_or("");
-            let bytes = match crate::core::file_system::open_path(path, 1) {
+extern "C" fn added_callback_playback(_arg: *mut c_void) -> ZunResult {
+    with_replay_state(|state| {
+        state.manager.frame_num = 0;
+        if !state.has_data {
+            let bytes = match crate::core::file_system::open_path(&state.replay_path, 1) {
                 Some(bytes) => bytes,
                 None => return ZunResult::ZunError,
             };
@@ -346,76 +370,43 @@ extern "C" fn added_callback_playback(arg: *mut c_void) -> ZunResult {
             if file_size < REPLAY_HEADER_SIZE {
                 return ZunResult::ZunError;
             }
-            // Keep the raw (de-obfuscated) file image in its own allocation:
-            // the 32-bit `.rpy` layout stores stage records at u32 offsets,
-            // while the host `ReplayData` header is larger than 0x50 bytes.
-            let image_layout = std::alloc::Layout::from_size_align_unchecked(file_size, 4);
-            let image = std::alloc::alloc_zeroed(image_layout);
-            if image.is_null() {
-                return ZunResult::ZunError;
-            }
-            std::ptr::copy_nonoverlapping(bytes.as_ptr(), image, file_size);
+            let mut file_mut = bytes;
             crate::core::set_read_file_size(file_size as i32);
-            let file_mut = std::slice::from_raw_parts_mut(image, file_size);
-            if validate_replay_data(file_mut) != ZunResult::ZunSuccess {
-                std::alloc::dealloc(image, image_layout);
+            if validate_replay_data(&mut file_mut) != ZunResult::ZunSuccess {
                 return ZunResult::ZunError;
             }
-            let file = std::slice::from_raw_parts(image, file_size);
-            let header = match ReplayFileHeader::from_bytes(file) {
-                Some(header) => header,
-                None => {
-                    std::alloc::dealloc(image, image_layout);
-                    return ZunResult::ZunError;
-                }
+            let Some(header) = ReplayFileHeader::from_bytes(&file_mut) else {
+                return ZunResult::ZunError;
             };
-            let ptr = alloc_replay_data();
-            if ptr.is_null() {
-                std::alloc::dealloc(image, image_layout);
-                return ZunResult::ZunError;
-            }
-            let data = &mut *ptr;
-            data.magic = header.magic.map(|b| b as c_char);
-            data.version = header.version;
-            data.shottype_id = header.shottype_id;
-            data.difficulty = header.difficulty;
-            data.checksum = header.checksum;
-            data.rng_value_1 = header.rng_value_1;
-            data.rng_value_2 = header.rng_value_2;
-            data.key = header.key as i8;
-            data.rng_value_3 = header.rng_value_3 as i8;
-            data.date = header.date.map(|b| b as c_char);
-            data.name = header.name.map(|b| b as c_char);
-            data.score = header.score;
-            data.slowdown_rate_2 = header.slowdown_rate_2;
-            data.slowdown_rate = header.slowdown_rate;
-            data.slowdown_rate_3 = header.slowdown_rate_3;
-            let base = image as usize;
+            let mut stage_offsets = [0usize; STAGE_COUNT];
             for (slot, offset) in header.stage_replay_data.iter().enumerate() {
                 let start = *offset as usize;
-                data.stage_replay_data[slot] = if start == 0
+                stage_offsets[slot] = if start == 0
                     || start.saturating_add(ReplayStageData::HEADER_SIZE) > file_size
                 {
-                    std::ptr::null_mut()
+                    0
                 } else {
-                    (base + start) as *mut ReplayStageData
+                    start
                 };
             }
-            mgr.replay_data = ptr;
-            mgr.replay_file_image = image;
-            mgr.replay_file_image_len = file_size;
+            state.header = header;
+            state.playback_image = file_mut;
+            state.playback_stage_offsets = stage_offsets;
+            state.has_data = true;
         }
         let stage = stage_index_from_current();
-        if stage >= STAGE_COUNT || (*mgr.replay_data).stage_replay_data[stage].is_null() {
+        if stage >= STAGE_COUNT || state.playback_stage_offsets[stage] == 0 {
             return ZunResult::ZunError;
         }
-        let data = &*mgr.replay_data;
-        let replay_data = &*data.stage_replay_data[stage];
+        let stage_off = state.playback_stage_offsets[stage];
+        let Some(replay_data) = read_stage_header(&state.playback_image, stage_off) else {
+            return ZunResult::ZunError;
+        };
         {
             let g = game_manager();
-            g.character = (data.shottype_id as i32 / 2) as u8;
-            g.shot_type = (data.shottype_id as i32 % 2) as u8;
-            g.difficulty = data.difficulty as i32;
+            g.character = (state.header.shottype_id as i32 / 2) as u8;
+            g.shot_type = (state.header.shottype_id as i32 % 2) as u8;
+            g.difficulty = state.header.difficulty as i32;
             g.point_items_collected = replay_data.point_items_collected as u16;
             g.random_seed = replay_data.random_seed as u16;
             g.rank = replay_data.rank as i32;
@@ -423,46 +414,34 @@ extern "C" fn added_callback_playback(arg: *mut c_void) -> ZunResult {
             g.bombs_remaining = replay_data.bombs_remaining;
             g.current_power = replay_data.power as u16;
             g.full_power_score_idx = replay_data.full_power_score_idx;
-            if g.current_stage >= StageNumber::Stage2 as i32
-                && !data.stage_replay_data[stage.wrapping_sub(1)].is_null()
-            {
-                g.score = (*data.stage_replay_data[stage - 1]).score as u32;
-                g.gui_score = g.score;
+            if g.current_stage >= StageNumber::Stage2 as i32 {
+                let prev_off = state.playback_stage_offsets[stage.wrapping_sub(1)];
+                if prev_off != 0 {
+                    if let Some(prev_stage) = read_stage_header(&state.playback_image, prev_off) {
+                        g.score = prev_stage.score as u32;
+                        g.gui_score = g.score;
+                    }
+                }
             }
         }
-        mgr.replay_inputs = replay_data.replay_inputs.as_ptr() as *mut ReplayInputData;
+        state.current_stage = stage;
+        state.current_input_idx = 0;
         crate::core::init_rng(replay_data.random_seed as u16);
-    }
-    ZunResult::ZunSuccess
+        ZunResult::ZunSuccess
+    })
+    .unwrap_or(ZunResult::ZunError)
 }
 
-extern "C" fn deleted_callback(arg: *mut c_void) -> ZunResult {
-    // SAFETY: see `on_update_record`.
-    unsafe {
-        let mgr = &mut *(arg as *mut ReplayManager);
-        func_chain().cut(mgr.draw_chain);
-        mgr.draw_chain = std::ptr::null_mut();
-        if !mgr.calc_chain_playback_skip_dialog.is_null() {
-            func_chain().cut(mgr.calc_chain_playback_skip_dialog);
-            mgr.calc_chain_playback_skip_dialog = std::ptr::null_mut();
+extern "C" fn deleted_callback(_arg: *mut c_void) -> ZunResult {
+    with_replay_state(|state| {
+        func_chain().cut(state.manager.draw_chain);
+        state.manager.draw_chain = std::ptr::null_mut();
+        if !state.manager.calc_chain_playback_skip_dialog.is_null() {
+            func_chain().cut(state.manager.calc_chain_playback_skip_dialog);
+            state.manager.calc_chain_playback_skip_dialog = std::ptr::null_mut();
         }
-        let old = replay_manager();
-        if !old.is_null() {
-            if !(*old).replay_data.is_null() {
-                drop(Box::from_raw((*old).replay_data));
-                (*old).replay_data = std::ptr::null_mut();
-            }
-            if !(*old).replay_file_image.is_null() {
-                let image_layout =
-                    std::alloc::Layout::from_size_align_unchecked((*old).replay_file_image_len, 4);
-                std::alloc::dealloc((*old).replay_file_image, image_layout);
-                (*old).replay_file_image = std::ptr::null_mut();
-                (*old).replay_file_image_len = 0;
-            }
-            drop(Box::from_raw(old));
-            set_replay_manager(std::ptr::null_mut());
-        }
-    }
+    });
+    G_REPLAY_STATE.with(|cell| *cell.borrow_mut() = None);
     ZunResult::ZunSuccess
 }
 
@@ -474,188 +453,171 @@ pub fn register_chain(replay_mode: i32, replay_path: *const c_char) -> ZunResult
     }
     sup.framerate_multiplier = 1.0;
 
-    if replay_manager().is_null() {
-        let mgr = new_manager();
-        set_replay_manager(mgr);
-        // SAFETY: the manager was just allocated and is exclusively ours.
+    let exists = G_REPLAY_STATE.with(|cell| cell.borrow().is_some());
+    if !exists {
+        let path_str = if replay_path.is_null() {
+            String::new()
+        } else {
+            // SAFETY: caller passes a NUL-terminated path string when registering playback.
+            unsafe { CStr::from_ptr(replay_path) }
+                .to_str()
+                .unwrap_or("")
+                .to_owned()
+        };
+        let mut new_state = new_replay_state(replay_mode, path_str);
+        let chain = func_chain();
+        // SAFETY: `Chain::create_elem` returns freshly allocated `ChainElem`s owned by `func_chain()`.
         unsafe {
-            (*mgr).replay_mode = replay_mode;
-            (*mgr).replay_path = replay_path;
-            let chain = func_chain();
             match replay_mode {
                 0 => {
-                    (*mgr).calc_chain = chain.create_elem(on_update_record);
-                    (*(*mgr).calc_chain).added_callback = Some(added_callback_record);
-                    (*(*mgr).calc_chain).deleted_callback = Some(deleted_callback);
-                    (*mgr).draw_chain = chain.create_elem(on_draw);
-                    (*(*mgr).calc_chain).arg = mgr as *mut c_void;
+                    new_state.manager.calc_chain = chain.create_elem(on_update_record);
+                    (*new_state.manager.calc_chain).added_callback = Some(added_callback_record);
+                    (*new_state.manager.calc_chain).deleted_callback = Some(deleted_callback);
+                    new_state.manager.draw_chain = chain.create_elem(on_draw);
                     if chain
                         .add_to_calc_chain(
-                            (*mgr).calc_chain,
+                            new_state.manager.calc_chain,
                             TH_CHAIN_PRIO_CALC_REPLAYMANAGER_RECORD,
                         )
                         .is_error()
                     {
                         return ZunResult::ZunError;
                     }
-                    (*mgr).calc_chain_playback_skip_dialog = std::ptr::null_mut();
+                    new_state.manager.calc_chain_playback_skip_dialog = std::ptr::null_mut();
                 }
                 1 => {
-                    (*mgr).calc_chain = chain.create_elem(on_update_playback);
-                    (*(*mgr).calc_chain).added_callback = Some(added_callback_playback);
-                    (*(*mgr).calc_chain).deleted_callback = Some(deleted_callback);
-                    (*mgr).draw_chain = chain.create_elem(on_draw);
-                    (*(*mgr).calc_chain).arg = mgr as *mut c_void;
+                    new_state.manager.calc_chain = chain.create_elem(on_update_playback);
+                    (*new_state.manager.calc_chain).added_callback = Some(added_callback_playback);
+                    (*new_state.manager.calc_chain).deleted_callback = Some(deleted_callback);
+                    new_state.manager.draw_chain = chain.create_elem(on_draw);
                     if chain
                         .add_to_calc_chain(
-                            (*mgr).calc_chain,
+                            new_state.manager.calc_chain,
                             TH_CHAIN_PRIO_CALC_REPLAYMANAGER_PLAYBACK,
                         )
                         .is_error()
                     {
                         return ZunResult::ZunError;
                     }
-                    (*mgr).calc_chain_playback_skip_dialog =
+                    new_state.manager.calc_chain_playback_skip_dialog =
                         chain.create_elem(on_update_playback_fast_forward);
-                    (*(*mgr).calc_chain_playback_skip_dialog).arg = mgr as *mut c_void;
                     let _ = chain.add_to_calc_chain(
-                        (*mgr).calc_chain_playback_skip_dialog,
+                        new_state.manager.calc_chain_playback_skip_dialog,
                         TH_CHAIN_PRIO_CALC_REPLAYMANAGER_PLAYBACK_FAST_FORWARD,
                     );
                 }
                 _ => return ZunResult::ZunError,
             }
-            (*(*mgr).draw_chain).arg = mgr as *mut c_void;
-            let _ = chain.add_to_draw_chain((*mgr).draw_chain, TH_CHAIN_PRIO_DRAW_REPLAYMANAGER);
+            let _ = chain.add_to_draw_chain(
+                new_state.manager.draw_chain,
+                TH_CHAIN_PRIO_DRAW_REPLAYMANAGER,
+            );
         }
+        G_REPLAY_STATE.with(|cell| *cell.borrow_mut() = Some(new_state));
     } else if replay_mode == 0 {
-        return added_callback_record(replay_manager() as *mut c_void);
+        return added_callback_record(std::ptr::null_mut());
     } else if replay_mode == 1 {
-        return added_callback_playback(replay_manager() as *mut c_void);
+        return added_callback_playback(std::ptr::null_mut());
     }
     ZunResult::ZunSuccess
 }
 
 /// `StopRecordingReplay`
 pub fn stop_recording_replay() {
-    let mgr = replay_manager();
-    if mgr.is_null() {
-        return;
-    }
-    // SAFETY: the manager is alive for the duration of the call.
-    unsafe {
-        let mgr = &mut *mgr;
-        if !mgr.replay_inputs.is_null() {
-            mgr.replay_inputs = mgr.replay_inputs.add(1);
-            (*mgr.replay_inputs).frame_num = mgr.frame_num;
-            (*mgr.replay_inputs).input_key = 0;
-            mgr.replay_inputs = mgr.replay_inputs.add(1);
-            (*mgr.replay_inputs).frame_num = 9_999_999;
-            (*mgr.replay_inputs).input_key = 0;
-            let stage = stage_index_from_current();
-            mgr.replay_input_stage_bookmarks[stage] = mgr.replay_inputs.add(1);
+    with_replay_state(|state| {
+        let stage = state.current_stage;
+        if let Some(record) = state.stage_records.get_mut(stage).and_then(|s| s.as_mut()) {
+            record.inputs.push(ReplayInputData {
+                frame_num: state.manager.frame_num,
+                input_key: 0,
+                alignment_padding: [0; 2],
+            });
+            record.inputs.push(ReplayInputData {
+                frame_num: 9_999_999,
+                input_key: 0,
+                alignment_padding: [0; 2],
+            });
         }
-    }
+    });
 }
 
 /// `SaveReplay`: writes the same obfuscated/checksummed file layout.
 pub fn save_replay(replay_path: &str, replay_name: &str) {
-    let mgr = replay_manager();
-    if mgr.is_null() {
-        return;
-    }
-    // SAFETY: the manager is alive for the duration of the call.
-    unsafe {
-        if (*mgr).get_mode() == 0 {
-            let data = (*mgr).replay_data;
-            if !data.is_null() {
-                if !replay_path.is_empty() {
-                    let mut copy: ReplayData = *data;
-                    stop_recording_replay();
-                    let mut stage_pos = REPLAY_HEADER_SIZE as u32;
-                    for (i, slot) in copy.stage_replay_data.iter_mut().enumerate() {
-                        if !(*data).stage_replay_data[i].is_null() {
-                            *slot = stage_pos as *mut ReplayStageData;
-                            stage_pos =
-                                stage_pos.wrapping_add(replay_stage_data_size(&*mgr, i) as u32);
-                        }
-                    }
-                    let mgr_state = game_manager();
-                    copy.score = mgr_state.gui_score as i32;
-                    let sup = supervisor();
-                    let mut slow_down =
-                        (sup.effective_total_frame_time / sup.target_total_frame_time - 0.5) * 2.0;
-                    slow_down = slow_down.clamp(0.0, 1.0);
-                    copy.slowdown_rate = (1.0 - slow_down) * 100.0;
-                    copy.slowdown_rate_2 = copy.slowdown_rate + 1.12;
-                    copy.slowdown_rate_3 = copy.slowdown_rate + 2.34;
-
-                    let stage = stage_index_from_current();
-                    if !(*data).stage_replay_data[stage].is_null() {
-                        (*(*data).stage_replay_data[stage]).score = mgr_state.score as i32;
-                    }
-                    for (dst, src) in copy.name.iter_mut().zip(replay_name.as_bytes().iter()) {
-                        *dst = *src as c_char;
-                    }
-                    crate::core::with_rng(|rng| {
-                        copy.key = (rng.get_random_u16_in_range(128) as i8).wrapping_add(64);
-                        copy.rng_value_3 = rng.get_random_u16_in_range(256) as i8;
-                        copy.rng_value_1 = rng.get_random_u16_in_range(256) as u8;
-                        copy.rng_value_2 = rng.get_random_u16_in_range(256) as u8;
+    let calc_chain = with_replay_state(|state| {
+        if state.manager.get_mode() == 0 && state.has_data {
+            if !replay_path.is_empty() {
+                let stage = state.current_stage;
+                if let Some(record) = state.stage_records.get_mut(stage).and_then(|s| s.as_mut()) {
+                    record.inputs.push(ReplayInputData {
+                        frame_num: state.manager.frame_num,
+                        input_key: 0,
+                        alignment_padding: [0; 2],
                     });
+                    record.inputs.push(ReplayInputData {
+                        frame_num: 9_999_999,
+                        input_key: 0,
+                        alignment_padding: [0; 2],
+                    });
+                }
 
-                    let mut header = ReplayFileHeader {
-                        magic: *REPLAY_MAGIC,
-                        version: copy.version,
-                        shottype_id: copy.shottype_id,
-                        difficulty: copy.difficulty,
-                        checksum: copy.checksum,
-                        rng_value_1: copy.rng_value_1,
-                        rng_value_2: copy.rng_value_2,
-                        key: copy.key as u8,
-                        rng_value_3: copy.rng_value_3 as u8,
-                        date: copy.date.map(|c| c as u8),
-                        name: copy.name.map(|c| c as u8),
-                        score: copy.score,
-                        slowdown_rate_2: copy.slowdown_rate_2,
-                        slowdown_rate: copy.slowdown_rate,
-                        slowdown_rate_3: copy.slowdown_rate_3,
-                        stage_replay_data: copy.stage_replay_data.map(|ptr| ptr as usize as u32),
-                    };
-                    let mut image: Vec<u8> = header.to_bytes().to_vec();
-                    for i in 0..STAGE_COUNT {
-                        if !(*data).stage_replay_data[i].is_null() {
-                            let size = replay_stage_data_size(&*mgr, i);
-                            if size > 0 {
-                                let bytes = std::slice::from_raw_parts(
-                                    (*data).stage_replay_data[i] as *const u8,
-                                    size as usize,
-                                );
-                                image.extend_from_slice(bytes);
-                            }
+                let mut header = state.header.clone();
+                let mut stage_pos = REPLAY_HEADER_SIZE as u32;
+                let mut stage_blobs: Vec<Vec<u8>> = Vec::new();
+                for (i, slot) in header.stage_replay_data.iter_mut().enumerate() {
+                    if let Some(record) = state.stage_records[i].as_mut() {
+                        if i == stage_index_from_current() {
+                            record.header.score = game_manager().score as i32;
                         }
-                    }
-                    let checksum = replay_checksum(&image);
-                    header.checksum = checksum as i32;
-                    image[OFF_CHECKSUM..OFF_CHECKSUM + 4].copy_from_slice(&checksum.to_le_bytes());
-                    replay_obfuscate(&mut image, header.key, false);
-
-                    if let Ok(mut file) = std::fs::File::create(replay_path) {
-                        let _ = file.write_all(&image);
+                        let blob = record.to_bytes();
+                        *slot = stage_pos;
+                        stage_pos = stage_pos.wrapping_add(blob.len() as u32);
+                        stage_blobs.push(blob);
+                    } else {
+                        *slot = 0;
                     }
                 }
-                for i in 0..STAGE_COUNT {
-                    if !(*data).stage_replay_data[i].is_null() {
-                        free_stage_buffer((*data).stage_replay_data[i] as *mut u8);
-                        (*data).stage_replay_data[i] = std::ptr::null_mut();
-                    }
+                let mgr_state = game_manager();
+                header.score = mgr_state.gui_score as i32;
+                let sup = supervisor();
+                let mut slow_down =
+                    (sup.effective_total_frame_time / sup.target_total_frame_time - 0.5) * 2.0;
+                slow_down = slow_down.clamp(0.0, 1.0);
+                header.slowdown_rate = (1.0 - slow_down) * 100.0;
+                header.slowdown_rate_2 = header.slowdown_rate + 1.12;
+                header.slowdown_rate_3 = header.slowdown_rate + 2.34;
+
+                for (dst, src) in header.name.iter_mut().zip(replay_name.as_bytes().iter()) {
+                    *dst = *src;
+                }
+                crate::core::with_rng(|rng| {
+                    header.key = (rng.get_random_u16_in_range(128) as i8).wrapping_add(64) as u8;
+                    header.rng_value_3 = rng.get_random_u16_in_range(256) as u8;
+                    header.rng_value_1 = rng.get_random_u16_in_range(256) as u8;
+                    header.rng_value_2 = rng.get_random_u16_in_range(256) as u8;
+                });
+
+                let mut image: Vec<u8> = header.to_bytes().to_vec();
+                for blob in stage_blobs {
+                    image.extend_from_slice(&blob);
+                }
+                let checksum = replay_checksum(&image);
+                header.checksum = checksum as i32;
+                image[OFF_CHECKSUM..OFF_CHECKSUM + 4].copy_from_slice(&checksum.to_le_bytes());
+                replay_obfuscate(&mut image, header.key, false);
+
+                if let Ok(mut file) = std::fs::File::create(replay_path) {
+                    let _ = file.write_all(&image);
                 }
             }
+            state.stage_records = std::array::from_fn(|_| None);
         }
+        state.manager.calc_chain
+    });
+    if let Some(calc_chain) = calc_chain {
         // Matches `ReplayManager.cpp`: always cut the replay chain (both
         // recording and demo/replay playback) so a subsequent normal run never
         // inherits a leftover playback chain.
-        func_chain().cut((*mgr).calc_chain);
+        func_chain().cut(calc_chain);
     }
 }
 
