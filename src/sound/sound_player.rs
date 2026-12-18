@@ -843,7 +843,7 @@ pub fn sound_player_background_music_player_thread(_lpThreadParameter: HANDLE) -
                 });
             }
             dev::WAIT_OBJECT_0_PLUS_1 => {
-                let mut msg: crate::compat::MSG = unsafe { std::mem::zeroed() };
+                let mut msg = crate::compat::MSG::default();
                 while dev::peek_message(&mut msg, ptr::null_mut(), 0, 0, crate::compat::PM_REMOVE)
                     != 0
                 {

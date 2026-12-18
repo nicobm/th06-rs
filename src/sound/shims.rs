@@ -164,24 +164,16 @@ pub fn midi_out_unprepare_header(_hmo: HMIDIOUT, _pmh: *mut MIDIHDR, _cb_mdh: UI
 
 /// TODO(port): no driver caps; leaves the name buffer empty.
 #[must_use]
-pub fn midi_out_get_dev_caps(_u_device_id: u32, caps: *mut MIDIOUTCAPS, _cb_caps: UINT) -> UINT {
-    if !caps.is_null() {
-        // SAFETY: caller supplied a writable `MIDIOUTCAPS` (or null, checked).
-        unsafe { *caps = MIDIOUTCAPS::default() };
-    }
+pub fn midi_out_get_dev_caps(_u_device_id: u32, caps: &mut MIDIOUTCAPS, _cb_caps: UINT) -> UINT {
+    *caps = MIDIOUTCAPS::default();
     MMSYSERR_NOERROR
 }
 
 // Multimedia timer shims.
 #[must_use]
-pub fn time_get_dev_caps(caps: *mut TIMECAPS, _cb_caps: UINT) -> UINT {
-    if !caps.is_null() {
-        // SAFETY: caller supplied a writable `TIMECAPS` (or null, checked).
-        unsafe {
-            (*caps).wPeriodMin = 1;
-            (*caps).wPeriodMax = 1000;
-        }
-    }
+pub fn time_get_dev_caps(caps: &mut TIMECAPS, _cb_caps: UINT) -> UINT {
+    caps.wPeriodMin = 1;
+    caps.wPeriodMax = 1000;
     MMSYSERR_NOERROR
 }
 // TODO(port): timers never fire without a real message loop.
@@ -289,17 +281,13 @@ pub fn msg_wait_for_multiple_objects(
 /// TODO(port): no messages are ever queued.
 #[must_use]
 pub fn peek_message(
-    msg: *mut MSG,
+    msg: &mut MSG,
     _hWnd: *mut c_void,
     _filter_min: UINT,
     _filter_max: UINT,
     _remove_msg: UINT,
 ) -> BOOL {
-    if msg.is_null() {
-        return FALSE;
-    }
-    // SAFETY: the caller supplied a writable MSG or null (checked above).
-    unsafe { (*msg).message = 0 };
+    msg.message = 0;
     FALSE
 }
 
