@@ -431,7 +431,7 @@ pub fn game_window_window_proc(_hwnd: HWND, msg: UINT, wparam: WPARAM, lparam: L
 /// `GameWindow_InitD3dInterface`.
 pub fn game_window_init_d3d_interface() -> i32 {
     let iface = shims::direct3d_create8(shims::D3D_SDK_VERSION);
-    if iface.is_null() {
+    if iface.is_none() {
         GAME_ERROR_CONTEXT.with(|ctx| {
             ctx.borrow_mut()
                 .fatal("Direct3D object could not be created for some reason\n")
@@ -512,11 +512,8 @@ pub fn game_window_init_d3d_rendering() -> i32 {
     let mut using_d3d_hal = true;
     let mut present_params = shims::D3dPresentParameters::default();
     let mut display_format: u32 = 0;
-    if !s.d3d_iface.is_null() {
-        // SAFETY: the interface is owned by the supervisor.
-        unsafe {
-            (*s.d3d_iface).get_adapter_display_mode(shims::D3DADAPTER_DEFAULT, &mut display_format)
-        };
+    if let Some(iface) = s.d3d_iface.as_deref() {
+        iface.get_adapter_display_mode(shims::D3DADAPTER_DEFAULT, &mut display_format);
     }
 
     if s.cfg.windowed == 0 {
@@ -578,29 +575,21 @@ pub fn game_window_init_d3d_rendering() -> i32 {
                 continue 'device;
             }
             fatal(shims::ERR_D3D_INIT_FAILED);
-            if !s.d3d_iface.is_null() {
-                // The D3D shim hands out a process-wide static interface, so it
-                // must not be freed here.
-                s.d3d_iface = std::ptr::null_mut();
-            }
+            s.d3d_iface = None;
             return 1;
         }
 
         let window = game_window().window;
-        // SAFETY: the interface is owned by the supervisor.
-        let hardware = if s.d3d_iface.is_null() {
-            crate::compat::E_FAIL
-        } else {
-            unsafe {
-                (*s.d3d_iface).create_device(
-                    0,
-                    shims::D3DDEVTYPE_HAL,
-                    window,
-                    shims::D3DCREATE_HARDWARE_VERTEXPROCESSING,
-                    &present_params,
-                    &mut s.d3d_device,
-                )
-            }
+        let hardware = match s.d3d_iface.as_deref() {
+            None => crate::compat::E_FAIL,
+            Some(iface) => iface.create_device(
+                0,
+                shims::D3DDEVTYPE_HAL,
+                window,
+                shims::D3DCREATE_HARDWARE_VERTEXPROCESSING,
+                &present_params,
+                &mut s.d3d_device,
+            ),
         };
         if crate::compat::succeeded(hardware) {
             log(shims::USING_TL_HAL_MODE);
@@ -612,20 +601,16 @@ pub fn game_window_init_d3d_rendering() -> i32 {
         }
         log(shims::ERR_TL_HAL_UNAVAILABLE);
 
-        // SAFETY: the interface is owned by the supervisor.
-        let software = if s.d3d_iface.is_null() {
-            crate::compat::E_FAIL
-        } else {
-            unsafe {
-                (*s.d3d_iface).create_device(
-                    0,
-                    shims::D3DDEVTYPE_HAL,
-                    window,
-                    shims::D3DCREATE_SOFTWARE_VERTEXPROCESSING,
-                    &present_params,
-                    &mut s.d3d_device,
-                )
-            }
+        let software = match s.d3d_iface.as_deref() {
+            None => crate::compat::E_FAIL,
+            Some(iface) => iface.create_device(
+                0,
+                shims::D3DDEVTYPE_HAL,
+                window,
+                shims::D3DCREATE_SOFTWARE_VERTEXPROCESSING,
+                &present_params,
+                &mut s.d3d_device,
+            ),
         };
         if crate::compat::succeeded(software) {
             log(shims::USING_HAL_MODE);
@@ -647,11 +632,7 @@ pub fn game_window_init_d3d_rendering() -> i32 {
             continue 'device;
         }
         fatal(shims::ERR_D3D_INIT_FAILED);
-        if !s.d3d_iface.is_null() {
-            // The D3D shim hands out a process-wide static interface, so it
-            // must not be freed here.
-            s.d3d_iface = std::ptr::null_mut();
-        }
+        s.d3d_iface = None;
         return 1;
     }
 
@@ -691,24 +672,23 @@ pub fn game_window_init_d3d_rendering() -> i32 {
         log(shims::ERR_CANT_FORCE_60FPS_NO_ASYNC_FLIP);
         s.cfg.opts.set(7, FALSE); // force60Fps
     }
-    if s.is_16bit_color_mode() == FALSE && using_d3d_hal && !s.d3d_iface.is_null() {
-        // SAFETY: the interface is owned by the supervisor.
-        let ok = unsafe {
-            (*s.d3d_iface).check_device_format(
+    if s.is_16bit_color_mode() == FALSE && using_d3d_hal {
+        if let Some(iface) = s.d3d_iface.as_deref() {
+            let ok = iface.check_device_format(
                 0,
                 shims::D3DDEVTYPE_HAL,
                 present_params.BackBufferFormat,
                 0,
                 shims::D3DRTYPE_TEXTURE,
                 shims::D3DFMT_A8R8G8B8,
-            )
-        } == shims::D3D_OK;
-        if ok {
-            s.color_mode_16_bits = TRUE as u8;
-        } else {
-            s.color_mode_16_bits = FALSE as u8;
-            s.cfg.opts.set(2, TRUE); // force16bitColorMode
-            log(shims::ERR_D3DFMT_A8R8G8B8_UNSUPPORTED);
+            ) == shims::D3D_OK;
+            if ok {
+                s.color_mode_16_bits = TRUE as u8;
+            } else {
+                s.color_mode_16_bits = FALSE as u8;
+                s.cfg.opts.set(2, TRUE); // force16bitColorMode
+                log(shims::ERR_D3DFMT_A8R8G8B8_UNSUPPORTED);
+            }
         }
     }
     game_window_init_d3d_device();
@@ -724,20 +704,16 @@ fn create_device_ref(
     params: &shims::D3dPresentParameters,
 ) -> bool {
     let window = game_window().window;
-    // SAFETY: the interface is owned by the supervisor.
-    let result = if s.d3d_iface.is_null() {
-        crate::compat::E_FAIL
-    } else {
-        unsafe {
-            (*s.d3d_iface).create_device(
-                0,
-                shims::D3DDEVTYPE_REF,
-                window,
-                shims::D3DCREATE_SOFTWARE_VERTEXPROCESSING,
-                params,
-                &mut s.d3d_device,
-            )
-        }
+    let result = match s.d3d_iface.as_deref() {
+        None => crate::compat::E_FAIL,
+        Some(iface) => iface.create_device(
+            0,
+            shims::D3DDEVTYPE_REF,
+            window,
+            shims::D3DCREATE_SOFTWARE_VERTEXPROCESSING,
+            params,
+            &mut s.d3d_device,
+        ),
     };
     if crate::compat::succeeded(result) {
         if s.d3d_device.is_none() {
@@ -1050,11 +1026,7 @@ pub fn win_main(
         );
         {
             let s = supervisor();
-            if !s.d3d_iface.is_null() {
-                // The D3D shim hands out a process-wide static interface, so
-                // it must not be freed here.
-                s.d3d_iface = std::ptr::null_mut();
-            }
+            s.d3d_iface = None;
         }
         let _ = shims::show_cursor(TRUE);
         flush();

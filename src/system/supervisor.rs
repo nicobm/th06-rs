@@ -410,7 +410,7 @@ pub fn timer_decrement_with(
 #[repr(C)]
 pub struct Supervisor {
     pub h_instance: HINSTANCE,
-    pub d3d_iface: *mut D3dInterfaceShim,
+    pub d3d_iface: Option<Box<D3dInterfaceShim>>,
     pub d3d_device: Option<Box<D3dDeviceShim>>,
     pub dinput_iface: Option<Box<DinputShim>>,
     pub keyboard: Option<Box<DinputDeviceShim>>,
@@ -458,7 +458,7 @@ impl Supervisor {
     pub const fn new() -> Self {
         Self {
             h_instance: std::ptr::null_mut(),
-            d3d_iface: std::ptr::null_mut(),
+            d3d_iface: None,
             d3d_device: None,
             dinput_iface: None,
             keyboard: None,

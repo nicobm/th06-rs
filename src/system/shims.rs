@@ -816,16 +816,11 @@ thread_local! {
     static WIN32_TIME: Cell<Option<DWORD>> = const { Cell::new(None) };
     static WIN32_LAST_ERROR: Cell<DWORD> = const { Cell::new(0) };
     static WIN32_MUTEX: Cell<HANDLE> = const { Cell::new(std::ptr::null_mut()) };
-    static D3D_IFACE: Cell<*mut D3dInterfaceShim> = const { Cell::new(std::ptr::null_mut()) };
+    static D3D_IFACE: Cell<Option<D3dInterfaceShim>> = const { Cell::new(None) };
     static CONTROLLER_INPUT: Cell<u16> = const { Cell::new(0) };
 }
 
 static DUMMY_MUTEX: u8 = 0;
-static DUMMY_INTERFACE: D3dInterfaceShim = D3dInterfaceShim {
-    create_device_result: D3D_OK,
-    check_device_format_result: D3D_OK,
-    display_format: D3DFMT_X8R8G8B8,
-};
 static DUMMY_WINDOW: u8 = 0;
 
 /// Monotonic millisecond clock (`timeGetTime`), with an optional test override.
@@ -970,20 +965,14 @@ pub fn get_system_metrics(_index: i32) -> i32 {
 
 /// TODO(port): `Direct3DCreate8`. Returns a dummy interface by default.
 #[must_use]
-pub fn direct3d_create8(_version: UINT) -> *mut D3dInterfaceShim {
-    D3D_IFACE.with(|c| {
-        let ptr = if c.get().is_null() {
-            &DUMMY_INTERFACE as *const D3dInterfaceShim as *mut D3dInterfaceShim
-        } else {
-            c.get()
-        };
-        c.set(ptr);
-        ptr
-    })
+pub fn direct3d_create8(_version: UINT) -> Option<Box<D3dInterfaceShim>> {
+    Some(Box::new(
+        D3D_IFACE.with(|c| c.get().unwrap_or_default()),
+    ))
 }
 /// Overrides the interface returned by [`direct3d_create8`].
-pub fn set_d3d_interface(ptr: *mut D3dInterfaceShim) {
-    D3D_IFACE.with(|c| c.set(ptr));
+pub fn set_d3d_interface(iface: Option<D3dInterfaceShim>) {
+    D3D_IFACE.with(|c| c.set(iface));
 }
 
 /// Reads live Wayland keyboard bits (or the test override when set).
