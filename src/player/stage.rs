@@ -329,7 +329,10 @@ impl Stage {
         // header, *inside* the file allocation. A separate correctly aligned
         // buffer is used here because a Rust pointer is 8 bytes on 64-bit
         // hosts while an STD file stores 4-byte relative offsets.
-        let objects = match alloc_pod_array::<*mut StdRawObject>(self.object_count as usize) {
+        let objects = match alloc_pod_array::<*mut StdRawObject>(
+            self.object_count as usize,
+            std::ptr::null_mut,
+        ) {
             Some(ptr) => ptr,
             None => return ZunResult::ZunError,
         };
@@ -345,7 +348,7 @@ impl Stage {
             unsafe { *objects.add(i) = obj };
         }
 
-        let quad_vms = match alloc_pod_array::<AnmVm>(self.quad_count as usize) {
+        let quad_vms = match alloc_pod_array::<AnmVm>(self.quad_count as usize, AnmVm::default) {
             Some(ptr) => ptr,
             None => return ZunResult::ZunError,
         };

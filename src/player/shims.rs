@@ -12,7 +12,7 @@
 //! D3D draw/state calls are deliberately documented no-ops here; gameplay
 //! state computed around them is untouched.
 
-use std::alloc::Layout;
+use std::any::Any;
 use std::cell::{RefCell, UnsafeCell};
 use std::ffi::c_char;
 
@@ -131,12 +131,7 @@ pub fn dummy_sprite() -> *mut AnmLoadedSprite {
 /// TODO(port): the real manager always sets a sprite with every script.
 #[must_use]
 pub fn sprite_size(vm: &AnmVm) -> (f32, f32) {
-    if vm.sprite.is_null() {
-        (1.0, 1.0)
-    } else {
-        // SAFETY: `sprite` is owned by the ANM manager and outlives the VM.
-        unsafe { ((*vm.sprite).width, (*vm.sprite).height) }
-    }
+    crate::anm::anm_manager::sprite_ref(vm).map_or((1.0, 1.0), |s| (s.width, s.height))
 }
 
 // ---------------------------------------------------------------------------
@@ -231,17 +226,8 @@ pub fn setup_camera_stage_background(extra_render_distance: f32) {
 // `Stage_DeletedCallback` (`ZUN_SAFE_FREE` in the original).
 // ---------------------------------------------------------------------------
 
-struct StageBuffer {
-    ptr: *mut u8,
-    layout: Layout,
-}
-
 thread_local! {
-    static STAGE_BUFFERS: RefCell<Vec<StageBuffer>> = const { RefCell::new(Vec::new()) };
-}
-
-fn register_buffer(ptr: *mut u8, layout: Layout) {
-    STAGE_BUFFERS.with(|buffers| buffers.borrow_mut().push(StageBuffer { ptr, layout }));
+    static STAGE_BUFFERS: RefCell<Vec<Box<dyn Any>>> = const { RefCell::new(Vec::new()) };
 }
 
 /// TODO(port): `FileSystem::OpenPath` returns an owning `Vec<u8>` in the port;
@@ -251,47 +237,36 @@ pub fn alloc_std_file(bytes: &[u8]) -> Option<*mut u8> {
     if bytes.is_empty() {
         return None;
     }
-    let layout = Layout::from_size_align(bytes.len(), 4).ok()?;
-    // SAFETY: `layout` has a non-zero size because `bytes` is not empty.
-    let ptr = unsafe { std::alloc::alloc(layout) };
-    if ptr.is_null() {
-        return None;
+    let mut words = vec![0u32; bytes.len().div_ceil(4)];
+    for (dst, chunk) in words.iter_mut().zip(bytes.chunks(4)) {
+        let mut b = [0u8; 4];
+        b[..chunk.len()].copy_from_slice(chunk);
+        *dst = u32::from_le_bytes(b);
     }
-    // SAFETY: `ptr` was just allocated with `layout` and `bytes.len()` bytes
-    // fit in it; the two regions do not overlap.
-    unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), ptr, bytes.len()) };
-    register_buffer(ptr, layout);
+    let mut boxed = words.into_boxed_slice();
+    let ptr = boxed.as_mut_ptr() as *mut u8;
+    STAGE_BUFFERS.with(|buffers| buffers.borrow_mut().push(Box::new(boxed)));
     Some(ptr)
 }
 
-/// Allocates a zeroed, properly aligned array of POD values.
-///
-/// # Safety
-/// `T` must be a plain-old-data type for which an all-zero bit pattern is
-/// valid (all types in `Stage`/`AnmVm` qualify).
-pub fn alloc_pod_array<T>(count: usize) -> Option<*mut T> {
+/// Allocates a properly aligned array initialized by `init`.
+pub fn alloc_pod_array<T: 'static>(count: usize, init: impl FnMut() -> T) -> Option<*mut T> {
     if count == 0 {
         return None;
     }
-    let layout = Layout::array::<T>(count).ok()?;
-    // SAFETY: `layout` is guaranteed non-zero-sized because `count > 0` and
-    // all `T` used here have a non-zero size.
-    let ptr = unsafe { std::alloc::alloc_zeroed(layout) } as *mut T;
-    if ptr.is_null() {
-        return None;
-    }
-    register_buffer(ptr as *mut u8, layout);
+    let mut boxed: Box<[T]> = std::iter::repeat_with(init)
+        .take(count)
+        .collect::<Vec<T>>()
+        .into_boxed_slice();
+    let ptr = boxed.as_mut_ptr();
+    STAGE_BUFFERS.with(|buffers| buffers.borrow_mut().push(Box::new(boxed)));
     Some(ptr)
 }
 
 /// Frees every buffer registered by [`alloc_std_file`] / [`alloc_pod_array`].
 pub fn free_stage_buffers() {
     STAGE_BUFFERS.with(|buffers| {
-        for buffer in buffers.borrow_mut().drain(..) {
-            // SAFETY: each pointer/layout pair came from one of the two
-            // allocation helpers above and is deallocated exactly once here.
-            unsafe { std::alloc::dealloc(buffer.ptr, buffer.layout) };
-        }
+        buffers.borrow_mut().clear();
     });
 }
 
