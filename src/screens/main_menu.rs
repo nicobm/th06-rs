@@ -836,10 +836,10 @@ impl MainMenu {
                             }
                         }
                         if i < STAGE_COUNT {
-                            // SAFETY: `stage_replay_data[i]` points into `state().replay_buffers`.
-                            let stage = unsafe { &*replay.stage_replay_data[i] };
-                            gm.lives_remaining = stage.lives_remaining;
-                            gm.bombs_remaining = stage.bombs_remaining;
+                            if let Some(stage) = shims::get_replay_stage(replay.stage_replay_data[i]) {
+                                gm.lives_remaining = stage.lives_remaining;
+                                gm.bombs_remaining = stage.bombs_remaining;
+                            }
                         }
                     }
                     gm.current_stage = self.cursor;
@@ -938,25 +938,21 @@ impl MainMenu {
                             crate::core::COLOR_GREY
                         };
                     }
-                    // SAFETY: `stage` points into `state().replay_buffers`.
-                    unsafe {
-                        let stage = replay.stage_replay_data[i];
-                        if stage.is_null() {
-                            ascii_manager().add_format_text(
-                                &self.vms[vm_index].pos,
-                                "%s ---------",
-                                &[FormatArg::Str(STAGE_LIST[i].as_bytes().to_vec())],
-                            );
-                        } else {
-                            ascii_manager().add_format_text(
-                                &self.vms[vm_index].pos,
-                                "%s %9d",
-                                &[
-                                    FormatArg::Str(STAGE_LIST[i].as_bytes().to_vec()),
-                                    FormatArg::Int((*stage).score),
-                                ],
-                            );
-                        }
+                    if let Some(stage) = shims::get_replay_stage(replay.stage_replay_data[i]) {
+                        ascii_manager().add_format_text(
+                            &self.vms[vm_index].pos,
+                            "%s %9d",
+                            &[
+                                FormatArg::Str(STAGE_LIST[i].as_bytes().to_vec()),
+                                FormatArg::Int(stage.score),
+                            ],
+                        );
+                    } else {
+                        ascii_manager().add_format_text(
+                            &self.vms[vm_index].pos,
+                            "%s ---------",
+                            &[FormatArg::Str(STAGE_LIST[i].as_bytes().to_vec())],
+                        );
                     }
                 }
             }

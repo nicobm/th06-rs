@@ -527,12 +527,40 @@ pub fn time_end_period(_period: u32) {}
 // Replay-file helpers.
 // ---------------------------------------------------------------------------
 
+thread_local! {
+    static REPLAY_STAGE_CACHE: std::cell::RefCell<Vec<ReplayStageData>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+fn parse_replay_stage_header(bytes: &[u8], off: usize) -> Option<ReplayStageData> {
+    let b = bytes.get(off..off + ReplayStageData::HEADER_SIZE)?;
+    Some(ReplayStageData {
+        score: i32::from_le_bytes([b[0], b[1], b[2], b[3]]),
+        random_seed: i16::from_le_bytes([b[4], b[5]]),
+        point_items_collected: i16::from_le_bytes([b[6], b[7]]),
+        power: b[8],
+        lives_remaining: b[9] as i8,
+        bombs_remaining: b[10] as i8,
+        rank: b[11],
+        full_power_score_idx: b[12] as i8,
+        alignment_padding: [b[13], b[14], b[15]],
+        replay_inputs: [],
+    })
+}
+
+/// Looks up a parsed [`ReplayStageData`] header by the handle stored in
+/// `ReplayData::stage_replay_data`.
+#[must_use]
+pub fn get_replay_stage(handle: *const ReplayStageData) -> Option<ReplayStageData> {
+    let idx = (handle as usize).checked_sub(1)?;
+    REPLAY_STAGE_CACHE.with(|cache| cache.borrow().get(idx).copied())
+}
+
 /// TODO(port): replace with the real file object returned by `FileSystem::OpenPath`.
 ///
-/// Validation de-obfuscates the bytes in place, so the buffer is kept alive for
-/// as long as the menu holds pointers into it.
+/// Validation de-obfuscates the bytes in place.
 pub struct ReplayFileBuffer {
-    words: Vec<u32>,
+    bytes: Vec<u8>,
     pub len: usize,
     pub path: String,
 }
@@ -544,35 +572,21 @@ impl ReplayFileBuffer {
         let bytes = file_system::open_path(path, TRUE)?;
         let len = bytes.len();
         set_read_file_size(len as i32);
-        let mut words = vec![0u32; len.div_ceil(4)];
-        for (dst, chunk) in words.iter_mut().zip(bytes.chunks(4)) {
-            let mut b = [0u8; 4];
-            b[..chunk.len()].copy_from_slice(chunk);
-            *dst = u32::from_le_bytes(b);
-        }
         Some(Self {
-            words,
+            bytes,
             len,
             path: path.to_string(),
         })
     }
 
-    /// Pointer consumed by `ValidateReplayData`.
-    #[must_use]
-    pub fn as_mut_replay_ptr(&mut self) -> *mut ReplayData {
-        self.words.as_mut_ptr() as *mut ReplayData
-    }
-
     /// The (possibly de-obfuscated) file bytes.
     #[must_use]
     pub fn bytes(&self) -> &[u8] {
-        // SAFETY: the backing `Vec<u32>` stores initialized bytes for `len`
-        // bytes and outlives the returned slice.
-        unsafe { std::slice::from_raw_parts(self.words.as_ptr() as *const u8, self.len) }
+        &self.bytes
     }
 
     /// Copies the validated header into a `ReplayData` and resolves its seven
-    /// stage-data offsets against this buffer, like `OFFSET_PTR` in C++.
+    /// stage-data handles against `REPLAY_STAGE_CACHE`.
     #[must_use]
     pub fn to_replay_data(&self) -> Option<ReplayData> {
         let header = ReplayFileHeader::from_bytes(self.bytes())?;
@@ -592,14 +606,18 @@ impl ReplayFileBuffer {
         data.slowdown_rate_2 = header.slowdown_rate_2;
         data.slowdown_rate = header.slowdown_rate;
         data.slowdown_rate_3 = header.slowdown_rate_3;
-        let base = self.words.as_ptr() as usize;
         for (slot, offset) in header.stage_replay_data.iter().enumerate() {
-            // SAFETY: validated offsets are relative to the start of this
-            // buffer; a zero offset means "no stage data" (null in C++).
             data.stage_replay_data[slot] = if *offset == 0 {
                 ptr::null_mut()
+            } else if let Some(stage) = parse_replay_stage_header(self.bytes(), *offset as usize) {
+                let handle = REPLAY_STAGE_CACHE.with(|cache| {
+                    let mut list = cache.borrow_mut();
+                    list.push(stage);
+                    list.len()
+                });
+                handle as *mut ReplayStageData
             } else {
-                (base + *offset as usize) as *mut ReplayStageData
+                ptr::null_mut()
             };
         }
         Some(data)
@@ -609,11 +627,7 @@ impl ReplayFileBuffer {
     #[must_use]
     pub fn validate(&mut self) -> ZunResult {
         let len = (read_file_size().max(0) as usize).min(self.len);
-        // SAFETY: `self.words` holds at least `self.len` initialized bytes.
-        let bytes = unsafe {
-            std::slice::from_raw_parts_mut(self.words.as_mut_ptr().cast::<u8>(), len)
-        };
-        validate_replay_data(bytes)
+        validate_replay_data(&mut self.bytes[..len])
     }
 }
 
