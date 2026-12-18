@@ -9,7 +9,7 @@
 //! ported, then delete the duplicate definitions in this file.
 
 use std::cell::UnsafeCell;
-use std::ffi::{c_char, c_void, CStr};
+use std::ffi::c_void;
 
 use crate::compat::{BOOL, D3DCOLOR, D3DVIEWPORT8, FALSE, TRUE};
 use crate::core::{built_since, color_rgb, Float2, ZunResult, BUILD_ORDER_102G};
@@ -353,28 +353,19 @@ impl AnmManagerShim {
         crate::anm::anm_manager(|m| m.unload_anm(idx));
     }
 
-    pub fn set_script(&mut self, vm: *mut AnmVm, script: i32) {
+    pub fn set_script(&mut self, vm: &mut AnmVm, script: i32) {
         self.last_script = script;
-        if !vm.is_null() {
-            // SAFETY: caller passes a live `AnmVm`.
-            crate::anm::anm_manager(|m| m.set_script(unsafe { &mut *vm }, script));
-        }
+        crate::anm::anm_manager(|m| m.set_script(vm, script));
     }
 
-    pub fn set_sprite(&mut self, vm: *mut AnmVm, sprite: i32) {
+    pub fn set_sprite(&mut self, vm: &mut AnmVm, sprite: i32) {
         self.last_sprite = sprite;
-        if !vm.is_null() {
-            // SAFETY: caller passes a live `AnmVm`.
-            let _ = crate::anm::anm_manager(|m| m.set_sprite(unsafe { &mut *vm }, sprite));
-        }
+        let _ = crate::anm::anm_manager(|m| m.set_sprite(vm, sprite));
     }
 
-    pub fn set_new_sprite(&mut self, vm: *mut AnmVm, sprite: i32) {
+    pub fn set_new_sprite(&mut self, vm: &mut AnmVm, sprite: i32) {
         self.last_sprite = sprite;
-        if !vm.is_null() {
-            // SAFETY: caller passes a live `AnmVm`.
-            crate::anm::anm_manager(|m| m.set_new_sprite(unsafe { &mut *vm }, sprite));
-        }
+        crate::anm::anm_manager(|m| m.set_new_sprite(vm, sprite));
     }
 
     #[must_use]
@@ -383,83 +374,56 @@ impl AnmManagerShim {
         crate::anm::anm_manager(|m| m.get_sprite(sprite))
     }
 
-    pub fn run_anm(&mut self, vm: *mut AnmVm) -> i32 {
-        if vm.is_null() {
-            return self.run_anm_result;
-        }
-        // SAFETY: caller passes a live `AnmVm`.
-        crate::anm::anm_manager(|m| m.run_anm(unsafe { &mut *vm }))
+    pub fn run_anm(&mut self, vm: &mut AnmVm) -> i32 {
+        crate::anm::anm_manager(|m| m.run_anm(vm))
     }
 
-    pub fn draw_2d(&mut self, vm: *mut AnmVm) -> ZunResult {
-        if vm.is_null() {
-            return ZunResult::ZunSuccess;
-        }
-        // SAFETY: caller passes a live `AnmVm`.
-        crate::anm::anm_manager(|m| m.draw_2d(unsafe { &*vm }))
+    pub fn draw_2d(&mut self, vm: &AnmVm) -> ZunResult {
+        crate::anm::anm_manager(|m| m.draw_2d(vm))
     }
-    pub fn draw_2d_rotated(&mut self, vm: *mut AnmVm) -> ZunResult {
-        if vm.is_null() {
-            return ZunResult::ZunSuccess;
-        }
-        // SAFETY: caller passes a live `AnmVm`.
-        crate::anm::anm_manager(|m| m.draw_2d_rotated(unsafe { &*vm }))
+    pub fn draw_2d_rotated(&mut self, vm: &AnmVm) -> ZunResult {
+        crate::anm::anm_manager(|m| m.draw_2d_rotated(vm))
     }
-    pub fn draw_3d(&mut self, vm: *mut AnmVm) -> ZunResult {
-        if vm.is_null() {
-            return ZunResult::ZunSuccess;
-        }
-        // SAFETY: caller passes a live `AnmVm`.
-        crate::anm::anm_manager(|m| m.draw_3d(unsafe { &*vm }))
+    pub fn draw_3d(&mut self, vm: &AnmVm) -> ZunResult {
+        crate::anm::anm_manager(|m| m.draw_3d(vm))
     }
 
     pub fn draw_text_to_texture_left(
         &mut self,
-        vm: *mut AnmVm,
+        vm: &mut AnmVm,
         text_color: D3DCOLOR,
         shadow_color: D3DCOLOR,
         fmt: &str,
         args: &[FormatArg<'_>],
     ) {
-        if !vm.is_null() {
-            let text = format_text(fmt, args);
-            // SAFETY: caller passes a live `AnmVm`.
-            crate::anm::anm_manager(|m| {
-                m.draw_text_to_texture_left(unsafe { &mut *vm }, text_color, shadow_color, &text)
-            });
-        }
+        let text = format_text(fmt, args);
+        crate::anm::anm_manager(|m| m.draw_text_to_texture_left(vm, text_color, shadow_color, &text));
     }
     pub fn draw_text_to_texture_center(
         &mut self,
-        vm: *mut AnmVm,
+        vm: &mut AnmVm,
         text_color: D3DCOLOR,
         shadow_color: D3DCOLOR,
         fmt: &str,
         args: &[FormatArg<'_>],
     ) {
-        if !vm.is_null() {
-            let text = format_text(fmt, args);
-            // SAFETY: caller passes a live `AnmVm`.
-            crate::anm::anm_manager(|m| {
-                m.draw_text_to_texture_center(unsafe { &mut *vm }, text_color, shadow_color, &text)
-            });
-        }
+        let text = format_text(fmt, args);
+        crate::anm::anm_manager(|m| {
+            m.draw_text_to_texture_center(vm, text_color, shadow_color, &text)
+        });
     }
     pub fn draw_text_to_texture_right(
         &mut self,
-        vm: *mut AnmVm,
+        vm: &mut AnmVm,
         text_color: D3DCOLOR,
         shadow_color: D3DCOLOR,
         fmt: &str,
         args: &[FormatArg<'_>],
     ) {
-        if !vm.is_null() {
-            let text = format_text(fmt, args);
-            // SAFETY: caller passes a live `AnmVm`.
-            crate::anm::anm_manager(|m| {
-                m.draw_text_to_texture_right(unsafe { &mut *vm }, text_color, shadow_color, &text)
-            });
-        }
+        let text = format_text(fmt, args);
+        crate::anm::anm_manager(|m| {
+            m.draw_text_to_texture_right(vm, text_color, shadow_color, &text)
+        });
     }
 
     pub fn request_back_buffer_copy(&mut self, file: i32, x: f32, y: f32, width: f32, height: f32) {
@@ -834,18 +798,6 @@ pub const fn empty_chain_elem() -> crate::core::ChainElem {
     }
 }
 
-/// Reads a NUL-terminated string argument from a message/script blob.
-///
-/// # Safety
-/// `ptr` must point to a NUL-terminated C string that stays alive for the
-/// returned string's lifetime.
-#[must_use]
-pub unsafe fn c_string_arg(ptr: *const u8) -> String {
-    // SAFETY: caller guarantees a valid NUL-terminated string at `ptr`.
-    let bytes = unsafe { CStr::from_ptr(ptr as *const c_char) }.to_bytes();
-    crate::compat::decode_shift_jis(bytes)
-}
-
 /// COLOR_RGB(COLOR_GUI_1) style helper, kept here so both UI modules agree.
 #[must_use]
 pub const fn text_color(color: D3DCOLOR) -> D3DCOLOR {
@@ -907,7 +859,8 @@ mod tests {
         assert_eq!(sup.life_count, 2);
         assert!(!sup.should_force_redraw_frames());
         let mut anm = AnmManagerShim::new();
-        assert_eq!(anm.run_anm(std::ptr::null_mut()), SCRIPT_STOPPED);
+        let mut vm = AnmVm::default();
+        assert_eq!(anm.run_anm(&mut vm), SCRIPT_STOPPED);
     }
 
     #[test]

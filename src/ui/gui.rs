@@ -9,7 +9,6 @@
 //! `SoundPlayer` implementations; MSG script execution; ANM rendering.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
 use std::ffi::c_void;
 #[cfg(all(test, target_pointer_width = "32"))]
 use std::mem::size_of;
@@ -32,7 +31,7 @@ use crate::game::{
 };
 use crate::ui::ascii_manager::ascii_manager;
 use crate::ui::shims::{
-    self, c_string_arg, sound_player, supervisor, Character, Difficulty, FormatArg, Global,
+    self, sound_player, supervisor, Character, Difficulty, FormatArg, Global,
     SoundIdx, StageNumber, VertexDiffuseXyzrwh, D3DCMP_ALWAYS, D3DCMP_LESSEQUAL, D3DFVF_DIFFUSE,
     D3DFVF_XYZRHW, D3DPT_TRIANGLESTRIP, D3DRS_ZFUNC, D3DRS_ZWRITEENABLE, D3DTA_DIFFUSE,
     D3DTA_TEXTURE, D3DTOP_MODULATE, D3DTOP_SELECTARG1, D3DTSS_ALPHAARG1, D3DTSS_ALPHAOP,
@@ -194,8 +193,10 @@ const _: () = assert!(size_of::<MsgRawHeader>() == 0x4);
 #[repr(C)]
 #[derive(Clone, Debug, Default)]
 pub struct MsgVm {
-    pub msg_file: *mut MsgRawHeader,
-    pub current_instr: *mut MsgRawInstr,
+    /// Non-zero when a MSG file is loaded in `MSG_FILE_DATA`.
+    pub msg_file: usize,
+    /// Byte offset of the current instruction in `MSG_FILE_DATA` (0 = none).
+    pub current_instr: usize,
     pub current_msg_id: i32,
     pub script_timer: ZunTimer,
     pub frames_elapsed_during_pause: i32,
@@ -268,9 +269,8 @@ const _: () = assert!(size_of::<GuiImpl>() == 0x2c44);
 #[repr(C)]
 pub struct Gui {
     pub redraw_frames: GuiRedrawCounters,
-    /// C++ field `impl`; a raw pointer because `GuiImpl` is owned by the
-    /// chain's added/deleted callbacks.
-    pub r#impl: *mut GuiImpl,
+    /// C++ field `impl`; owned by the chain's added/deleted callbacks.
+    pub r#impl: Option<Box<GuiImpl>>,
     pub bomb_name_bar_length: f32,
     pub spellcard_name_bar_length: f32,
     pub boss_ui_alpha: u32,
@@ -293,7 +293,7 @@ impl Gui {
     pub const fn new() -> Self {
         Self {
             redraw_frames: GuiRedrawCounters { bits: 0 },
-            r#impl: std::ptr::null_mut(),
+            r#impl: None,
             bomb_name_bar_length: 0.0,
             spellcard_name_bar_length: 0.0,
             boss_ui_alpha: 0,
@@ -309,42 +309,33 @@ impl Gui {
 
     /// Allocates the `GuiImpl` if `RegisterChain` has not done so yet.
     fn ensure_impl(&mut self) {
-        if self.r#impl.is_null() {
-            self.r#impl = Box::into_raw(Box::new(GuiImpl::default()));
+        if self.r#impl.is_none() {
+            self.r#impl = Some(Box::new(GuiImpl::default()));
         }
     }
 
-    /// SAFETY helper: borrow the implementation pointer set by `ensure_impl`.
-    /// The returned lifetime is intentionally not tied to `&self`: callers
-    /// still need to read/write the other `Gui` fields while using it.
-    fn imp(&self) -> &'static mut GuiImpl {
-        // SAFETY: `r#impl` is either null (checked by callers via `ensure_impl`)
-        // or a `Box<GuiImpl>` that is only freed by `Gui_DeletedCallback`. The
-        // game is single-threaded and never holds two of these borrows across
-        // a call that re-enters the GUI.
-        unsafe { &mut *self.r#impl }
+    fn imp(&mut self) -> &mut GuiImpl {
+        self.r#impl.as_deref_mut().expect("GuiImpl not initialized")
     }
 
     #[must_use]
     pub fn is_stage_finished(&self) -> BOOL {
-        if self.r#impl.is_null() {
+        let Some(imp) = self.r#impl.as_deref() else {
             return FALSE;
-        }
-        // SAFETY: see `imp()`; the pointer is live while the GUI is registered.
-        let imp = unsafe { &*self.r#impl };
+        };
         (is_valid_sprite_id(imp.stage_result_screen.sprite_id as i32)
             && imp.stage_result_screen.is_stopped() != 0) as BOOL
     }
 
     pub fn end_player_spellcard(&mut self) {
-        if self.r#impl.is_null() {
+        if self.r#impl.is_none() {
             return;
         }
         self.imp().bomb_spellcard_name.pending_interrupt = 1;
     }
 
     pub fn end_enemy_spellcard(&mut self) {
-        if self.r#impl.is_null() {
+        if self.r#impl.is_none() {
             return;
         }
         self.imp().enemy_spellcard_name.pending_interrupt = 1;
@@ -352,16 +343,14 @@ impl Gui {
 
     #[must_use]
     pub fn is_dialogue_skippable(&self) -> BOOL {
-        if self.r#impl.is_null() {
+        let Some(imp) = self.r#impl.as_deref() else {
             return FALSE;
-        }
-        // SAFETY: see `imp()`.
-        let imp = unsafe { &*self.r#impl };
+        };
         i32::from(imp.msg.dialogue_skippable)
     }
 
     pub fn show_bonus_score(&mut self, bonus_score: u32) {
-        if self.r#impl.is_null() {
+        if self.r#impl.is_none() {
             return;
         }
         let text = &mut self.imp().bonus_score;
@@ -372,7 +361,7 @@ impl Gui {
     }
 
     pub fn show_full_power_mode(&mut self, fmt_arg: i32) {
-        if self.r#impl.is_null() {
+        if self.r#impl.is_none() {
             return;
         }
         let text = &mut self.imp().full_power_mode;
@@ -383,7 +372,7 @@ impl Gui {
     }
 
     pub fn show_spellcard_bonus(&mut self, spellcard_score: u32) {
-        if self.r#impl.is_null() {
+        if self.r#impl.is_none() {
             return;
         }
         let text = &mut self.imp().spell_card_bonus;
@@ -394,7 +383,7 @@ impl Gui {
     }
 
     pub fn show_bomb_name_portrait(&mut self, sprite: u32, bomb_name: &str) {
-        if self.r#impl.is_null() {
+        if self.r#impl.is_none() {
             return;
         }
         let anm = shims::anm_manager();
@@ -424,7 +413,7 @@ impl Gui {
     }
 
     pub fn show_spellcard(&mut self, spellcard_sprite: i32, spellcard_name: &str) {
-        if self.r#impl.is_null() {
+        if self.r#impl.is_none() {
             return;
         }
         let anm = shims::anm_manager();
@@ -460,9 +449,7 @@ impl Gui {
         let gm = shims::game_manager();
         if sup.is_not_loading_next_stage() != FALSE {
             self.ensure_impl();
-            // SAFETY: `r#impl` points to a live `GuiImpl` allocated above; the
-            // struct has no `Drop` glue, so zeroing it matches ZERO_MEMORY.
-            unsafe { std::ptr::write_bytes(self.r#impl, 0, 1) };
+            *self.imp() = GuiImpl::default();
             if anm.load_anm(
                 AnmFileIdx::AnmFileFront as i32,
                 "data/front.anm",
@@ -814,29 +801,28 @@ impl Gui {
         {
             return ZunResult::ZunError;
         }
-        let boxed = bytes.into_boxed_slice();
-        let base = boxed.as_ptr() as usize;
-        let msg_file = base as *mut MsgRawHeader;
-        let mut instrs = Vec::with_capacity(num_instrs as usize);
+        let mut instr_offsets = Vec::with_capacity(num_instrs as usize);
         for i in 0..num_instrs as usize {
             let pos = MsgRawInstr::HEADER_SIZE + i * 4;
             let offset =
-                i32::from_le_bytes([boxed[pos], boxed[pos + 1], boxed[pos + 2], boxed[pos + 3]]);
-            let ptr = if offset >= 0 && (offset as usize) < boxed.len() {
-                (base + offset as usize) as *mut MsgRawInstr
+                i32::from_le_bytes([bytes[pos], bytes[pos + 1], bytes[pos + 2], bytes[pos + 3]]);
+            if offset >= 0 && (offset as usize) < bytes.len() {
+                instr_offsets.push(offset as usize);
             } else {
-                std::ptr::null_mut()
-            };
-            instrs.push(ptr);
+                instr_offsets.push(0);
+            }
         }
-        MSG_FILE_BUFFERS.with(|map| {
-            map.borrow_mut().insert(base, (boxed, instrs));
+        MSG_FILE_DATA.with(|cell| {
+            *cell.borrow_mut() = Some(MsgFileData {
+                bytes,
+                instr_offsets,
+            });
         });
         {
             let imp = self.ensure_impl_then_imp();
-            imp.msg.msg_file = msg_file;
+            imp.msg.msg_file = 1;
             imp.msg.current_msg_id = NO_SCRIPT;
-            imp.msg.current_instr = std::ptr::null_mut();
+            imp.msg.current_instr = 0;
         }
         ZunResult::ZunSuccess
     }
@@ -847,22 +833,22 @@ impl Gui {
     }
 
     pub fn free_msg_file(&mut self) {
-        if self.r#impl.is_null() {
+        if self.r#impl.is_none() {
             return;
         }
         let imp = self.imp();
-        if imp.msg.msg_file.is_null() {
+        if imp.msg.msg_file == 0 {
             return;
         }
-        let key = imp.msg.msg_file as usize;
-        imp.msg.msg_file = std::ptr::null_mut();
-        MSG_FILE_BUFFERS.with(|map| {
-            map.borrow_mut().remove(&key);
+        imp.msg.msg_file = 0;
+        imp.msg.current_instr = 0;
+        MSG_FILE_DATA.with(|cell| {
+            *cell.borrow_mut() = None;
         });
     }
 
     pub fn msg_read(&mut self, msg_id: i32) {
-        if self.r#impl.is_null() {
+        if self.r#impl.is_none() {
             return;
         }
         self.imp().msg_read(msg_id);
@@ -873,11 +859,9 @@ impl Gui {
 
     #[must_use]
     pub fn msg_wait(&self) -> BOOL {
-        if self.r#impl.is_null() {
+        let Some(imp) = self.r#impl.as_deref() else {
             return FALSE;
-        }
-        // SAFETY: see `imp()`; the pointer is live while the GUI is registered.
-        let imp = unsafe { &*self.r#impl };
+        };
         if imp.msg.ignore_wait_counter > 0 {
             return FALSE;
         }
@@ -886,17 +870,15 @@ impl Gui {
 
     #[must_use]
     pub fn is_msg_active(&self) -> BOOL {
-        if self.r#impl.is_null() {
+        let Some(imp) = self.r#impl.as_deref() else {
             return FALSE;
-        }
-        // SAFETY: see `imp()`.
-        let imp = unsafe { &*self.r#impl };
+        };
         (is_valid_script_id(imp.msg.current_msg_id)) as BOOL
     }
 
     /// `Gui::UpdateStageElements()` — run all VMs and update the HUD state.
     pub fn update_stage_elements(&mut self) {
-        let imp = self.imp();
+        let imp = self.r#impl.as_deref_mut().expect("GuiImpl not initialized");
         let anm = shims::anm_manager();
         let gm = shims::game_manager();
         let msg_id = imp.msg.current_msg_id;
@@ -1010,7 +992,7 @@ impl Gui {
 
     /// `Gui::DrawStageElements()`.
     pub fn draw_stage_elements(&mut self) {
-        let imp = self.imp();
+        let imp = self.r#impl.as_deref_mut().expect("GuiImpl not initialized");
         let anm = shims::anm_manager();
         let gm = shims::game_manager();
         if imp.stage_name_sprite.is_visible() != FALSE {
@@ -1083,7 +1065,7 @@ impl Gui {
 
     /// `Gui::DrawGameScene()` — HUD icons, health bar and score text.
     pub fn draw_game_scene(&mut self) {
-        let imp = self.imp();
+        let imp = self.r#impl.as_deref_mut().expect("GuiImpl not initialized");
         let anm = shims::anm_manager();
         let gm = shims::game_manager();
         if !is_valid_script_id(imp.msg.current_msg_id)
@@ -1409,11 +1391,14 @@ pub fn calculate_stage_score(
     score
 }
 
+struct MsgFileData {
+    bytes: Vec<u8>,
+    instr_offsets: Vec<usize>,
+}
+
 thread_local! {
-    /// Owns the byte buffers and relocated 64-bit instruction tables behind
-    /// `MsgVm::msg_file`.
-    static MSG_FILE_BUFFERS: RefCell<HashMap<usize, (Box<[u8]>, Vec<*mut MsgRawInstr>)>> =
-        RefCell::new(HashMap::new());
+    /// Owns the byte buffer and instruction offset table behind `MsgVm::msg_file`.
+    static MSG_FILE_DATA: RefCell<Option<MsgFileData>> = const { RefCell::new(None) };
 }
 
 // ---------------------------------------------------------------------------
@@ -1421,43 +1406,48 @@ thread_local! {
 // instruction's argument block; all access is unaligned like the C++ cast.
 // ---------------------------------------------------------------------------
 
-/// SAFETY: `args` must point to at least `num * 4 + 4` readable argument bytes.
 #[must_use]
-unsafe fn int_arg(args: *const u8, num: usize) -> i32 {
-    // SAFETY: caller guarantees the argument block is initialized.
-    unsafe { std::ptr::read_unaligned(args.add(num * size_of::<i32>()) as *const i32) }
+fn int_arg(args: &[u8], num: usize) -> i32 {
+    let at = num * std::mem::size_of::<i32>();
+    args.get(at..at + 4)
+        .map_or(0, |b| i32::from_le_bytes([b[0], b[1], b[2], b[3]]))
 }
 
-/// SAFETY: `args` must point to at least `num + 1` readable argument bytes.
 #[must_use]
-unsafe fn byte_arg(args: *const u8, num: usize) -> u8 {
-    // SAFETY: caller guarantees the argument block is initialized.
-    unsafe { *args.add(num) }
+fn byte_arg(args: &[u8], num: usize) -> u8 {
+    args.get(num).copied().unwrap_or(0)
 }
 
-/// SAFETY: `args` must point to at least `num * 2 + 2` readable argument bytes.
 #[must_use]
-unsafe fn short_arg(args: *const u8, num: usize) -> i16 {
-    // SAFETY: caller guarantees the argument block is initialized.
-    unsafe { std::ptr::read_unaligned(args.add(num * size_of::<i16>()) as *const i16) }
+fn short_arg(args: &[u8], num: usize) -> i16 {
+    let at = num * std::mem::size_of::<i16>();
+    args.get(at..at + 2)
+        .map_or(0, |b| i16::from_le_bytes([b[0], b[1]]))
+}
+
+#[must_use]
+fn c_string_slice(args: &[u8], start: usize) -> String {
+    let Some(tail) = args.get(start..) else {
+        return String::new();
+    };
+    let end = tail.iter().position(|&b| b == 0).unwrap_or(tail.len());
+    crate::compat::decode_shift_jis(&tail[..end])
 }
 
 impl GuiImpl {
     pub fn msg_read(&mut self, msg_id: i32) {
-        if unsafe { self.msg_file_num_instrs() } <= msg_id {
+        if self.msg_file_num_instrs() <= msg_id {
             return;
         }
         let msg_file = self.msg.msg_file;
-        // SAFETY: `msg` contains only POD data and raw pointers, no `Drop`
-        // glue, so zeroing it matches ZERO_MEMORY(&this->msg).
-        unsafe { std::ptr::write_bytes(&mut self.msg as *mut MsgVm, 0, 1) };
+        self.msg = MsgVm::default();
         self.msg.current_msg_id = msg_id;
         self.msg.msg_file = msg_file;
-        self.msg.current_instr = MSG_FILE_BUFFERS.with(|map| {
-            map.borrow()
-                .get(&(msg_file as usize))
-                .and_then(|(_, table)| table.get(msg_id as usize).copied())
-                .unwrap_or(std::ptr::null_mut())
+        self.msg.current_instr = MSG_FILE_DATA.with(|cell| {
+            cell.borrow()
+                .as_ref()
+                .and_then(|data| usize::try_from(msg_id).ok().and_then(|i| data.instr_offsets.get(i).copied()))
+                .unwrap_or(0)
         });
         self.msg.dialogue_lines[0].script_id = NO_SCRIPT as i16;
         self.msg.dialogue_lines[1].script_id = NO_SCRIPT as i16;
@@ -1495,56 +1485,72 @@ impl GuiImpl {
         }
     }
 
-    /// SAFETY: `msg_file` must be a live header when a message is active.
-    unsafe fn msg_file_num_instrs(&self) -> i32 {
-        if self.msg.msg_file.is_null() {
+    fn msg_file_num_instrs(&self) -> i32 {
+        if self.msg.msg_file == 0 {
             return 0;
         }
-        // SAFETY: caller guarantees the header is live.
-        unsafe { (*self.msg.msg_file).num_instrs }
+        MSG_FILE_DATA.with(|cell| {
+            cell.borrow()
+                .as_ref()
+                .map_or(0, |data| data.instr_offsets.len() as i32)
+        })
     }
 
     pub fn run_msg(&mut self) -> ZunResult {
-        if !is_valid_script_id(self.msg.current_msg_id) || self.msg.current_instr.is_null() {
+        if !is_valid_script_id(self.msg.current_msg_id) || self.msg.current_instr == 0 {
             return ZunResult::ZunError;
         }
         if self.msg.ignore_wait_counter > 0 {
             self.msg.ignore_wait_counter -= 1;
         }
         if self.msg.dialogue_skippable != 0 && is_pressed(button::TH_BUTTON_SKIP) {
-            // SAFETY: `current_instr` was checked above.
-            let time = unsafe { (*self.msg.current_instr).time as i32 };
-            self.msg.script_timer.set_current(time);
+            let time = MSG_FILE_DATA.with(|cell| {
+                cell.borrow().as_ref().and_then(|data| {
+                    let off = self.msg.current_instr;
+                    data.bytes
+                        .get(off..off + 2)
+                        .map(|b| i16::from_le_bytes([b[0], b[1]]) as i32)
+                })
+            });
+            if let Some(time) = time {
+                self.msg.script_timer.set_current(time);
+            }
         }
 
         let anm = shims::anm_manager();
         let gm = shims::game_manager();
         let mut skip_time = false;
         'msg_loop: loop {
-            // SAFETY: `current_instr` is checked at the top of every iteration.
-            if self.msg.current_instr.is_null() {
+            if self.msg.current_instr == 0 {
                 return ZunResult::ZunError;
             }
-            // SAFETY: the null check immediately above guarantees a live
-            // instruction; the MSG buffer is owned by `MSG_FILE_BUFFERS`.
-            let (time, opcode, arg_size) = unsafe {
-                let instr = &*self.msg.current_instr;
-                (instr.time as i32, instr.opcode, instr.arg_size)
+            let Some((time, opcode, arg_size, args)) = MSG_FILE_DATA.with(|cell| {
+                let borrow = cell.borrow();
+                let data = borrow.as_ref()?;
+                let off = self.msg.current_instr;
+                let hdr = data.bytes.get(off..off + MsgRawInstr::HEADER_SIZE)?;
+                let time = i16::from_le_bytes([hdr[0], hdr[1]]) as i32;
+                let opcode = hdr[2];
+                let arg_size = hdr[3];
+                let args_start = off + MsgRawInstr::HEADER_SIZE;
+                let args_end = (args_start + arg_size as usize).min(data.bytes.len());
+                // Copy full tail if arg_size is smaller than a C-string, or just the needed slice.
+                let tail_end = args_end.max(data.bytes.len().min(args_start + 256));
+                let args = data.bytes.get(args_start..tail_end).unwrap_or(&[]).to_vec();
+                Some((time, opcode, arg_size, args))
+            }) else {
+                return ZunResult::ZunError;
             };
             if self.msg.script_timer.current < time {
                 break 'msg_loop;
             }
-            // SAFETY: the argument block has `arg_size` bytes following the
-            // 4-byte header in the loaded MSG file.
-            let args = unsafe { (*self.msg.current_instr).args_ptr() };
             match MsgOpcode::try_from_raw(opcode) {
                 Some(MsgOpcode::MsgDelete) => {
                     self.msg.current_msg_id = NO_SCRIPT;
                     return ZunResult::ZunError;
                 }
                 Some(MsgOpcode::PortraitAnmScript) => {
-                    // SAFETY: see `args` above.
-                    let (who, script) = unsafe { (short_arg(args, 0), short_arg(args, 1)) };
+                    let (who, script) = (short_arg(&args, 0), short_arg(&args, 1));
                     let base = AnmScriptFace::AnmScriptFaceStart as i32;
                     let script_id = script as i32 + if who == 0 { base } else { base + 2 };
                     if (who as usize) < self.msg.portraits.len() {
@@ -1552,8 +1558,7 @@ impl GuiImpl {
                     }
                 }
                 Some(MsgOpcode::PortraitAnmSprite) => {
-                    // SAFETY: see `args` above.
-                    let (who, sprite) = unsafe { (short_arg(args, 0), short_arg(args, 1)) };
+                    let (who, sprite) = (short_arg(&args, 0), short_arg(&args, 1));
                     let base = AnmScriptFace::AnmScriptFaceStart as i32;
                     let sprite_id = sprite as i32 + if who == 0 { base } else { base + 8 };
                     if (who as usize) < self.msg.portraits.len() {
@@ -1561,8 +1566,7 @@ impl GuiImpl {
                     }
                 }
                 Some(MsgOpcode::TextDialogue) => {
-                    // SAFETY: see `args` above.
-                    let (color_idx, line_idx) = unsafe { (short_arg(args, 0), short_arg(args, 1)) };
+                    let (color_idx, line_idx) = (short_arg(&args, 0), short_arg(&args, 1));
                     let color = (color_idx as usize).min(self.msg.text_colors.len() - 1);
                     let line = line_idx as usize;
                     if line < self.msg.dialogue_lines.len() {
@@ -1583,8 +1587,7 @@ impl GuiImpl {
                         );
                         self.msg.dialogue_lines[line].font_width = self.msg.font_size as u8;
                         self.msg.dialogue_lines[line].font_height = self.msg.font_size as u8;
-                        // SAFETY: STRING_ARG(4) points at a NUL-terminated string.
-                        let text = unsafe { c_string_arg(args.add(4)) };
+                        let text = c_string_slice(&args, 4);
                         anm.draw_text_to_texture_left(
                             &mut self.msg.dialogue_lines[line],
                             self.msg.text_colors[color],
@@ -1597,7 +1600,7 @@ impl GuiImpl {
                 }
                 Some(MsgOpcode::Wait) => {
                     if self.msg.dialogue_skippable == 0 || !is_pressed(button::TH_BUTTON_SKIP) {
-                        let wait = unsafe { int_arg(args, 0) };
+                        let wait = int_arg(&args, 0);
                         if !was_pressed(button::TH_BUTTON_SHOOT)
                             || self.msg.frames_elapsed_during_pause < 8
                         {
@@ -1612,8 +1615,7 @@ impl GuiImpl {
                     }
                 }
                 Some(MsgOpcode::AnmInterrupt) => {
-                    // SAFETY: see `args` above.
-                    let (who, interrupt) = unsafe { (short_arg(args, 0), byte_arg(args, 2)) };
+                    let (who, interrupt) = (short_arg(&args, 0), byte_arg(&args, 2));
                     if who >= 0 {
                         if (who as usize) < self.msg.portraits.len() {
                             self.msg.portraits[who as usize].pending_interrupt = interrupt as i16;
@@ -1629,7 +1631,7 @@ impl GuiImpl {
                     self.msg.ignore_wait_counter += 1;
                 }
                 Some(MsgOpcode::Music) => {
-                    let music_idx = unsafe { int_arg(args, 0) };
+                    let music_idx = int_arg(&args, 0);
                     anm.set_script(
                         &mut self.song_name_sprite,
                         AnmScriptText::AnmScriptTextSongName as i32,
@@ -1654,8 +1656,7 @@ impl GuiImpl {
                     }
                 }
                 Some(MsgOpcode::TextIntro) => {
-                    // SAFETY: see `args` above.
-                    let (color_idx, line_idx) = unsafe { (short_arg(args, 0), short_arg(args, 1)) };
+                    let (color_idx, line_idx) = (short_arg(&args, 0), short_arg(&args, 1));
                     let color = (color_idx as usize).min(self.msg.text_colors.len() - 1);
                     let line = line_idx as usize;
                     if line < self.msg.intro_lines.len() {
@@ -1663,8 +1664,7 @@ impl GuiImpl {
                             &mut self.msg.intro_lines[line],
                             AnmScriptText::AnmScriptTextIntroLines as i32 + line_idx as i32,
                         );
-                        // SAFETY: STRING_ARG(4) points at a NUL-terminated string.
-                        let text = unsafe { c_string_arg(args.add(4)) };
+                        let text = c_string_slice(&args, 4);
                         anm.draw_text_to_texture_right(
                             &mut self.msg.intro_lines[line],
                             self.msg.text_colors[color],
@@ -1726,15 +1726,12 @@ impl GuiImpl {
                     break 'msg_loop;
                 }
                 Some(MsgOpcode::MsgFlagWaitSkippable) => {
-                    self.msg.dialogue_skippable = unsafe { byte_arg(args, 0) };
+                    self.msg.dialogue_skippable = byte_arg(&args, 0);
                 }
                 None => {}
             }
             // `currentInstr = OFFSET_PTR(currentInstr + 1, argSize)`.
-            let next = (self.msg.current_instr as usize
-                + MsgRawInstr::HEADER_SIZE
-                + arg_size as usize) as *mut MsgRawInstr;
-            self.msg.current_instr = next;
+            self.msg.current_instr += MsgRawInstr::HEADER_SIZE + arg_size as usize;
         }
         if !skip_time {
             self.msg.script_timer.tick();
@@ -1827,9 +1824,8 @@ impl GuiImpl {
 
 #[allow(non_snake_case)] // C++ function names are preserved verbatim.
 #[must_use]
-pub extern "C" fn Gui_OnUpdate(arg: *mut c_void) -> ChainCallbackResult {
-    // SAFETY: `arg` was set to `&g_Gui` by `Gui_RegisterChain`.
-    let gui = unsafe { &mut *(arg as *mut Gui) };
+pub extern "C" fn Gui_OnUpdate(_arg: *mut c_void) -> ChainCallbackResult {
+    let gui = gui();
     if shims::game_manager().is_time_stopped != 0 {
         return ChainCallbackResult::Continue;
     }
@@ -1840,9 +1836,8 @@ pub extern "C" fn Gui_OnUpdate(arg: *mut c_void) -> ChainCallbackResult {
 
 #[allow(non_snake_case)] // C++ function names are preserved verbatim.
 #[must_use]
-pub extern "C" fn Gui_OnDraw(arg: *mut c_void) -> ChainCallbackResult {
-    // SAFETY: `arg` was set to `&g_Gui` by `Gui_RegisterChain`.
-    let gui = unsafe { &mut *(arg as *mut Gui) };
+pub extern "C" fn Gui_OnDraw(_arg: *mut c_void) -> ChainCallbackResult {
+    let gui = gui();
     shims::d3d_device().set_render_state(D3DRS_ZFUNC, D3DCMP_ALWAYS);
     let finished = { gui.imp().finished_stage };
     if finished != FALSE {
@@ -1984,21 +1979,18 @@ pub extern "C" fn Gui_OnDraw(arg: *mut c_void) -> ChainCallbackResult {
 
 #[allow(non_snake_case)] // C++ function names are preserved verbatim.
 #[must_use]
-pub extern "C" fn Gui_AddedCallback(arg: *mut c_void) -> ZunResult {
-    // SAFETY: `arg` was set to `&g_Gui` by `Gui_RegisterChain`.
-    let gui = unsafe { &mut *(arg as *mut Gui) };
-    gui.actual_added_callback()
+pub extern "C" fn Gui_AddedCallback(_arg: *mut c_void) -> ZunResult {
+    gui().actual_added_callback()
 }
 
 #[allow(non_snake_case)] // C++ function names are preserved verbatim.
 #[must_use]
-pub extern "C" fn Gui_DeletedCallback(arg: *mut c_void) -> ZunResult {
+pub extern "C" fn Gui_DeletedCallback(_arg: *mut c_void) -> ZunResult {
     let anm = shims::anm_manager();
     anm.unload_anm(AnmFileIdx::AnmFileFaceStageA as i32);
     anm.unload_anm(AnmFileIdx::AnmFileFaceStageB as i32);
     anm.unload_anm(AnmFileIdx::AnmFileFaceStageC as i32);
-    // SAFETY: `arg` was set to `&g_Gui` by `Gui_RegisterChain`.
-    let gui = unsafe { &mut *(arg as *mut Gui) };
+    let gui = gui();
     gui.free_msg_file();
     if supervisor().is_not_loading_next_stage() != FALSE {
         anm.unload_anm(AnmFileIdx::AnmFileFront as i32);
@@ -2006,12 +1998,7 @@ pub extern "C" fn Gui_DeletedCallback(arg: *mut c_void) -> ZunResult {
         anm.unload_anm(AnmFileIdx::AnmFileFaceCharaA as i32);
         anm.unload_anm(AnmFileIdx::AnmFileFaceCharaB as i32);
         anm.unload_anm(AnmFileIdx::AnmFileFaceCharaC as i32);
-        if !gui.r#impl.is_null() {
-            // SAFETY: `impl` came from `Box::into_raw` in `ensure_impl` /
-            // `Gui_RegisterChain` and is never reused after this callback.
-            unsafe { drop(Box::from_raw(gui.r#impl)) };
-            gui.r#impl = std::ptr::null_mut();
-        }
+        gui.r#impl = None;
     }
     ZunResult::ZunSuccess
 }
@@ -2035,16 +2022,12 @@ pub fn gui_draw_chain() -> &'static mut ChainElem {
 
 #[must_use]
 pub fn gui_register_chain() -> ZunResult {
-    let gui_ptr = gui() as *mut Gui;
+    let gui_ref = gui();
     if supervisor().is_not_loading_next_stage() != FALSE {
-        // SAFETY: `gui_ptr` points at the static `g_Gui`; zeroing 1 struct
-        // matches ZERO_MEMORY(gui) in the C++ registration code.
-        unsafe { std::ptr::write_bytes(gui_ptr, 0, 1) };
-        // SAFETY: the allocated `GuiImpl` is owned by the chain callbacks.
-        unsafe {
-            (*gui_ptr).r#impl = Box::into_raw(Box::new(GuiImpl::default()));
-        }
+        *gui_ref = Gui::new();
+        gui_ref.r#impl = Some(Box::new(GuiImpl::default()));
     }
+    let gui_ptr = gui_ref as *mut Gui;
     let exec = gui_exec_chain();
     exec.set_callback(Gui_OnUpdate);
     exec.added_callback = Some(Gui_AddedCallback as ChainAddedCallback);
@@ -2169,7 +2152,7 @@ mod tests {
     #[test]
     fn gui_new_is_zeroed() {
         let gui = Gui::new();
-        assert!(gui.r#impl.is_null());
+        assert!(gui.r#impl.is_none());
         assert_eq!(gui.redraw_frames.bits, 0);
         assert_eq!(gui.boss_present, false);
     }
