@@ -826,7 +826,7 @@ pub fn ScreenEffect_RegisterChain(
     effect_param1: u32,
     effect_param2: u32,
     unused_effect_param: u32,
-) -> *mut crate::game::screen_effect::ScreenEffect {
+) -> usize {
     crate::game::screen_effect::screen_effect_register_chain(
         effect_type,
         duration,

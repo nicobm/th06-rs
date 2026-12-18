@@ -69,6 +69,12 @@ impl Default for ScreenEffect {
 // `ScreenEffect g_ScreenEffect; // UNUSED FOREVER`
 thread_local! {
     pub static G_SCREEN_EFFECT: RefCell<ScreenEffect> = RefCell::new(ScreenEffect::default());
+    static SCREEN_EFFECTS: RefCell<Vec<Option<ScreenEffect>>> = const { RefCell::new(Vec::new()) };
+}
+
+fn with_effect<R>(arg: *mut c_void, f: impl FnOnce(&mut ScreenEffect) -> R) -> Option<R> {
+    let idx = (arg as usize).checked_sub(1)?;
+    SCREEN_EFFECTS.with(|cell| cell.borrow_mut().get_mut(idx)?.as_mut().map(f))
 }
 
 // TODO(port): these D3D8 constants belong in `crate::compat` once the
@@ -157,9 +163,8 @@ pub fn screen_effect_calc_fade_in(effect: &mut ScreenEffect) -> ChainCallbackRes
 }
 
 extern "C" fn screen_effect_calc_fade_in_chain(arg: *mut c_void) -> ChainCallbackResult {
-    // SAFETY: `arg` is the `ScreenEffect` allocated by `register_chain` and
-    // installed as this chain element's argument.
-    screen_effect_calc_fade_in(unsafe { &mut *(arg as *mut ScreenEffect) })
+    with_effect(arg, screen_effect_calc_fade_in)
+        .unwrap_or(ChainCallbackResult::ContinueAndRemoveJob)
 }
 
 /// `void ScreenEffect_DrawRect(FloatRect *rect, D3DCOLOR rectColor)`
@@ -249,8 +254,8 @@ pub fn screen_effect_calc_fade_out(effect: &mut ScreenEffect) -> ChainCallbackRe
 }
 
 extern "C" fn screen_effect_calc_fade_out_chain(arg: *mut c_void) -> ChainCallbackResult {
-    // SAFETY: see `screen_effect_calc_fade_in_chain`.
-    screen_effect_calc_fade_out(unsafe { &mut *(arg as *mut ScreenEffect) })
+    with_effect(arg, screen_effect_calc_fade_out)
+        .unwrap_or(ChainCallbackResult::ContinueAndRemoveJob)
 }
 
 /// The fade rectangle used by `ScreenEffect_DrawFadeIn`.
@@ -284,8 +289,7 @@ pub fn screen_effect_draw_fade_in(effect: &mut ScreenEffect) -> ChainCallbackRes
 }
 
 extern "C" fn screen_effect_draw_fade_in_chain(arg: *mut c_void) -> ChainCallbackResult {
-    // SAFETY: `arg` is the `ScreenEffect` owned by this chain element.
-    screen_effect_draw_fade_in(unsafe { &mut *(arg as *mut ScreenEffect) })
+    with_effect(arg, screen_effect_draw_fade_in).unwrap_or(ChainCallbackResult::Continue)
 }
 
 /// The fade rectangle used by `ScreenEffect_DrawFadeOut`.
@@ -311,8 +315,7 @@ pub fn screen_effect_draw_fade_out(effect: &mut ScreenEffect) -> ChainCallbackRe
 }
 
 extern "C" fn screen_effect_draw_fade_out_chain(arg: *mut c_void) -> ChainCallbackResult {
-    // SAFETY: `arg` is the `ScreenEffect` owned by this chain element.
-    screen_effect_draw_fade_out(unsafe { &mut *(arg as *mut ScreenEffect) })
+    with_effect(arg, screen_effect_draw_fade_out).unwrap_or(ChainCallbackResult::Continue)
 }
 
 /// The interpolated shake magnitude, lifted out of the original inline
@@ -395,8 +398,8 @@ pub fn screen_effect_shake_screen(effect: &mut ScreenEffect) -> ChainCallbackRes
 }
 
 extern "C" fn screen_effect_shake_screen_chain(arg: *mut c_void) -> ChainCallbackResult {
-    // SAFETY: `arg` is the `ScreenEffect` owned by this chain element.
-    screen_effect_shake_screen(unsafe { &mut *(arg as *mut ScreenEffect) })
+    with_effect(arg, screen_effect_shake_screen)
+        .unwrap_or(ChainCallbackResult::ContinueAndRemoveJob)
 }
 
 /// `static ZunResult ScreenEffect_AddedCallback(ScreenEffect *effect)`
@@ -407,40 +410,35 @@ pub fn screen_effect_added_callback(effect: &mut ScreenEffect) -> ZunResult {
 }
 
 extern "C" fn screen_effect_added_callback_chain(arg: *mut c_void) -> ZunResult {
-    // SAFETY: `arg` is the `ScreenEffect` owned by this chain element.
-    screen_effect_added_callback(unsafe { &mut *(arg as *mut ScreenEffect) })
+    with_effect(arg, screen_effect_added_callback).unwrap_or(ZunResult::ZunSuccess)
 }
 
 /// `static ZunResult ScreenEffect_DeletedCallback(ScreenEffect *effect)`
 #[must_use]
-pub fn screen_effect_deleted_callback(effect: *mut ScreenEffect) -> ZunResult {
-    if effect.is_null() {
+pub fn screen_effect_deleted_callback(slot_handle: usize) -> ZunResult {
+    let Some(idx) = slot_handle.checked_sub(1) else {
         return ZunResult::ZunSuccess;
-    }
-    // SAFETY: `effect` is the heap-allocated object from `register_chain`
-    // whose chain element is being destroyed.
-    unsafe {
-        if !(*effect).calc_chain.is_null() {
-            (*(*effect).calc_chain).deleted_callback = None;
+    };
+    let taken = SCREEN_EFFECTS.with(|cell| {
+        let mut list = cell.borrow_mut();
+        list.get_mut(idx).and_then(Option::take)
+    });
+    if let Some(effect) = taken {
+        if !effect.draw_chain.is_null() {
+            func_chain().cut(effect.draw_chain);
         }
-        if !(*effect).draw_chain.is_null() {
-            func_chain().cut((*effect).draw_chain);
-            (*effect).draw_chain = ptr::null_mut();
-        }
-        drop(Box::from_raw(effect));
     }
     ZunResult::ZunSuccess
 }
 
 extern "C" fn screen_effect_deleted_callback_chain(arg: *mut c_void) -> ZunResult {
-    screen_effect_deleted_callback(arg as *mut ScreenEffect)
+    screen_effect_deleted_callback(arg as usize)
 }
 
 /// `ScreenEffect *ScreenEffect_RegisterChain(i32 type, u32 duration, ...)`.
 ///
 /// The four arguments after `type_` are `effectParam1`, `effectParam2` and
-/// the unused parameter, matching the C++ signature. On allocation/chain
-/// failure the C++ function returns `NULL`.
+/// the unused parameter, matching the C++ signature. Returns `0` on failure.
 #[must_use]
 pub fn screen_effect_register_chain(
     type_: i32,
@@ -448,7 +446,7 @@ pub fn screen_effect_register_chain(
     effect_param1: u32,
     effect_param2: u32,
     unused_effect_param: u32,
-) -> *mut ScreenEffect {
+) -> usize {
     let (calc_fn, draw_fn): (crate::core::ChainCallback, Option<crate::core::ChainCallback>) =
         match type_ {
             t if t == ScreenEffectType::FadeIn as i32 => (
@@ -461,50 +459,60 @@ pub fn screen_effect_register_chain(
                 Some(screen_effect_draw_fade_out_chain),
             ),
             // The C++ switch has no `default`, so an unknown type dereferences a
-            // null chain. Returning null is the safe equivalent of that failure.
-            _ => return ptr::null_mut(),
+            // null chain. Returning 0 is the safe equivalent of that failure.
+            _ => return 0,
         };
 
-    let effect = Box::into_raw(Box::new(ScreenEffect {
-        type_,
-        duration: duration as i32,
-        generic_param: effect_param1 as i32,
-        shakiness_param: effect_param2 as i32,
-        unused_param: unused_effect_param as i32,
-        ..ScreenEffect::default()
-    }));
+    let slot_handle = SCREEN_EFFECTS.with(|cell| {
+        let mut list = cell.borrow_mut();
+        let entry = ScreenEffect {
+            type_,
+            duration: duration as i32,
+            generic_param: effect_param1 as i32,
+            shakiness_param: effect_param2 as i32,
+            unused_param: unused_effect_param as i32,
+            ..ScreenEffect::default()
+        };
+        if let Some(idx) = list.iter().position(Option::is_none) {
+            list[idx] = Some(entry);
+            idx + 1
+        } else {
+            list.push(Some(entry));
+            list.len()
+        }
+    });
+    let arg = slot_handle as *mut c_void;
     let calc_chain = func_chain().create_elem_with(
         calc_fn,
-        effect as *mut c_void,
+        arg,
         Some(screen_effect_added_callback_chain),
         Some(screen_effect_deleted_callback_chain),
     );
     let draw_chain = draw_fn
-        .map(|f| func_chain().create_elem_with(f, effect as *mut c_void, None, None))
+        .map(|f| func_chain().create_elem_with(f, arg, None, None))
         .unwrap_or(ptr::null_mut());
 
-    // SAFETY: `effect` is still the live allocation from this function.
-    unsafe {
-        (*effect).calc_chain = calc_chain;
-        (*effect).draw_chain = draw_chain;
-    }
+    with_effect(arg, |effect| {
+        effect.calc_chain = calc_chain;
+        effect.draw_chain = draw_chain;
+    });
 
     if func_chain().add_to_calc_chain(calc_chain, TH_CHAIN_PRIO_CALC_SCREENEFFECT)
         != ZunResult::ZunSuccess
     {
-        return ptr::null_mut();
+        return 0;
     }
 
     if !draw_chain.is_null() {
         func_chain().add_to_draw_chain(draw_chain, TH_CHAIN_PRIO_DRAW_SCREENEFFECT);
     }
 
-    effect
+    slot_handle
 }
 
 /// `SCREEN_EFFECT_FADE_OUT(duration, color)`
 #[must_use]
-pub fn screen_effect_fade_out(duration: u32, color: D3DCOLOR) -> *mut ScreenEffect {
+pub fn screen_effect_fade_out(duration: u32, color: D3DCOLOR) -> usize {
     screen_effect_register_chain(
         ScreenEffectType::FadeOut as i32,
         duration,
@@ -516,7 +524,7 @@ pub fn screen_effect_fade_out(duration: u32, color: D3DCOLOR) -> *mut ScreenEffe
 
 /// `SCREEN_EFFECT_FADE_IN(duration, color)`
 #[must_use]
-pub fn screen_effect_fade_in(duration: u32, color: D3DCOLOR) -> *mut ScreenEffect {
+pub fn screen_effect_fade_in(duration: u32, color: D3DCOLOR) -> usize {
     screen_effect_register_chain(
         ScreenEffectType::FadeIn as i32,
         duration,

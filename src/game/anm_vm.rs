@@ -142,34 +142,6 @@ impl AnmRawInstr {
     pub fn args_ptr(&self) -> *const u8 {
         self.args.as_ptr()
     }
-
-    /// Views the argument bytes trailing this instruction.
-    ///
-    /// # Safety
-    /// `self` must point into an ANM instruction buffer with `args_size`
-    /// initialized bytes directly after the 4-byte header, and the buffer must
-    /// remain valid for the returned slice's lifetime.
-    #[must_use]
-    pub unsafe fn args(&self) -> &[u8] {
-        // SAFETY: caller guarantees `args_size` initialized bytes follow the
-        // header, and the backing script buffer outlives the returned slice.
-        std::slice::from_raw_parts(self.args.as_ptr(), self.args_size as usize)
-    }
-
-    /// Reinterprets the start of an ANM instruction blob as a header.
-    ///
-    /// # Safety
-    /// `bytes` must start at a naturally aligned (`align_of::<AnmRawInstr>()`)
-    /// instruction boundary inside an ANM script and be at least
-    /// [`Self::HEADER_SIZE`] bytes long.
-    #[must_use]
-    pub unsafe fn from_bytes(bytes: &[u8]) -> Option<&Self> {
-        if bytes.len() < Self::HEADER_SIZE {
-            return None;
-        }
-        // SAFETY: caller guarantees alignment and at least HEADER_SIZE bytes.
-        Some(&*(bytes.as_ptr() as *const Self))
-    }
 }
 
 /// `enum AnmVmFlagsEnum` — single-bit masks used by scripts.
