@@ -83,7 +83,7 @@ pub struct EnemyManager {
     pub enemy_template: Enemy,
     /// +1 dummy slot so failed spawns never return null.
     pub enemies: [Enemy; MAX_ENEMY_COUNT + 1],
-    pub bosses: [*mut Enemy; MAX_BOSS_COUNT],
+    pub bosses: [usize; MAX_BOSS_COUNT],
     pub random_item_spawn_index: u16,
     pub random_item_table_index: u16,
     pub enemy_count: i32,
@@ -116,7 +116,7 @@ impl EnemyManager {
         for enemy in &mut self.enemies {
             *enemy = Enemy::default();
         }
-        self.bosses.fill(null_mut());
+        self.bosses.fill(0);
         self.random_item_spawn_index = 0;
         self.random_item_table_index = 0;
         self.enemy_count = 0;
@@ -361,11 +361,11 @@ impl EnemyManager {
                             ecl_manager::timeline_u32(self.timeline_instr, 0) as usize,
                             ecl_manager::timeline_u32(self.timeline_instr, 1) as i32,
                         );
-                        if let Some(boss) = self.bosses.get(id).copied() {
-                            if !boss.is_null() {
-                                // SAFETY: raw ECL pointers and thread-local globals stay live for
-                                // the duration of this call; see the module-level notes above.
-                                unsafe { (*boss).pending_interrupt = sub };
+                        if let Some(&slot) = self.bosses.get(id) {
+                            if let Some(idx) = slot.checked_sub(1) {
+                                if let Some(boss) = self.enemies.get_mut(idx) {
+                                    boss.pending_interrupt = sub;
+                                }
                             }
                         }
                     }
@@ -374,12 +374,14 @@ impl EnemyManager {
                     }
                     Some(TimelineOpcode::BossWait) => {
                         let id = instr.arg0 as usize;
-                        if let Some(boss) = self.bosses.get(id).copied() {
-                            // SAFETY: raw ECL pointers and thread-local globals stay live for
-                            // the duration of this call; see the module-level notes above.
-                            if !boss.is_null() && unsafe { (*boss).flags.is_slot_occupied() } {
-                                self.timeline_time.decrement(1);
-                                return;
+                        if let Some(&slot) = self.bosses.get(id) {
+                            if let Some(idx) = slot.checked_sub(1) {
+                                if let Some(boss) = self.enemies.get(idx) {
+                                    if boss.flags.is_slot_occupied() {
+                                        self.timeline_time.decrement(1);
+                                        return;
+                                    }
+                                }
                             }
                         }
                     }

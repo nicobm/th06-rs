@@ -1870,68 +1870,67 @@ pub fn run_ecl(enemy: &mut Enemy) -> ZunResult {
                     }
                     Some(EclOpcode::LaserRotate) => {
                         let id = arg_i32(cur, 0) as usize;
-                        if let Some(laser) = enemy.lasers.get(id).copied() {
-                            if !laser.is_null() {
-                                let delta = EclGetVarFloat(enemy, arg_f32(cur, 1), None).as_f32();
-                                // SAFETY: `laser` is a live `Laser` slot owned by `BulletManager`.
-                                unsafe { (*laser).angle += delta };
-                            }
+                        if let Some(&handle) = enemy.lasers.get(id) {
+                            let delta = EclGetVarFloat(enemy, arg_f32(cur, 1), None).as_f32();
+                            bullet::with_laser(handle, |laser| laser.angle += delta);
                         }
                     }
                     Some(EclOpcode::LaserRotateFromPlayer) => {
                         let id = arg_i32(cur, 0) as usize;
-                        if let Some(laser) = enemy.lasers.get(id).copied() {
-                            if !laser.is_null() {
-                                // SAFETY: `laser` is a live `Laser` slot owned by `BulletManager`.
-                                let pos = unsafe { (*laser).pos };
+                        if let Some(&handle) = enemy.lasers.get(id) {
+                            if let Some(pos) = bullet::with_laser(handle, |laser| laser.pos) {
                                 let angle = player(|p| p.AngleToPlayer(&pos))
                                     + EclGetVarFloat(enemy, arg_f32(cur, 1), None).as_f32();
-                                // SAFETY: `laser` is a live `Laser` slot owned by `BulletManager`.
-                                unsafe { (*laser).angle = angle };
+                                bullet::with_laser(handle, |laser| laser.angle = angle);
                             }
                         }
                     }
                     Some(EclOpcode::LaserOffset) => {
                         let args = arg_struct::<EclRawInstrLaserOffsetArgs>(cur, 0);
                         let id = args.laser_id as usize;
-                        if let Some(laser) = enemy.lasers.get(id).copied() {
-                            if !laser.is_null() {
-                                // SAFETY: `laser` is a live `Laser` slot owned by `BulletManager`.
-                                unsafe { (*laser).pos = enemy.position + args.offset };
-                            }
+                        if let Some(&handle) = enemy.lasers.get(id) {
+                            bullet::with_laser(handle, |laser| {
+                                laser.pos = enemy.position + args.offset;
+                            });
                         }
                     }
                     Some(EclOpcode::LaserTest) => {
                         let id = arg_i32(cur, 0) as usize;
-                        let active = enemy.lasers.get(id).copied().is_some_and(|p| {
-                            // SAFETY: `p` is a live `Laser` slot owned by `BulletManager`.
-                            !p.is_null() && unsafe { (*p).in_use } != FALSE
-                        });
+                        let active = enemy
+                            .lasers
+                            .get(id)
+                            .copied()
+                            .and_then(|h| bullet::with_laser(h, |l| l.in_use != FALSE))
+                            .unwrap_or(false);
                         enemy.current_context.compare_register = if active { 0 } else { 1 };
                     }
                     Some(EclOpcode::LaserCancel) => {
                         let id = arg_i32(cur, 0) as usize;
-                        if let Some(laser) = enemy.lasers.get(id).copied() {
-                            if !laser.is_null() {
-                                // SAFETY: `laser` is a live `Laser` slot owned by `BulletManager`.
-                                unsafe {
-                                    if (*laser).in_use != FALSE
-                                        && (*laser).state < crate::combat::bullet::LaserState::Despawning
-                                    {
-                                        (*laser).state = crate::combat::bullet::LaserState::Despawning;
-                                        (*laser).timer.set_current(0);
-                                    }
+                        if let Some(&handle) = enemy.lasers.get(id) {
+                            bullet::with_laser(handle, |laser| {
+                                if laser.in_use != FALSE
+                                    && laser.state < crate::combat::bullet::LaserState::Despawning
+                                {
+                                    laser.state = crate::combat::bullet::LaserState::Despawning;
+                                    laser.timer.set_current(0);
                                 }
-                            }
+                            });
                         }
                     }
                     Some(EclOpcode::LaserClearAll) => {
-                        enemy.lasers.fill(null_mut());
+                        enemy.lasers.fill(0);
                     }
                     Some(EclOpcode::BossSet) => {
                         let id = arg_i32(cur, 0);
                         if id >= 0 {
-                            enemy_manager(|mgr| mgr.bosses[id as usize] = enemy as *mut Enemy);
+                            enemy_manager(|mgr| {
+                                let ptr: *const Enemy = enemy;
+                                if let Some(slot) =
+                                    mgr.enemies.iter().position(|e| std::ptr::eq(e, ptr))
+                                {
+                                    mgr.bosses[id as usize] = slot + 1;
+                                }
+                            });
                             gui(|g| {
                                 g.SetBossPresent(TRUE);
                                 g.boss_health_bar_value = 1.0;
@@ -1943,7 +1942,7 @@ pub fn run_ecl(enemy: &mut Enemy) -> ZunResult {
                             enemy_manager(|mgr| {
                                 let id = enemy.boss_id as usize;
                                 if id < mgr.bosses.len() {
-                                    mgr.bosses[id] = null_mut();
+                                    mgr.bosses[id] = 0;
                                 }
                             });
                             enemy.flags.set_is_boss(false);

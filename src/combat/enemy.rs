@@ -10,7 +10,6 @@ use crate::compat::{BOOL, D3DCOLOR, D3DXVECTOR3, FALSE, TRUE};
 use crate::core::{FloatRect, ZunTimer, ZUN_PI};
 use crate::game::{is_valid_script_id, AnmVm, Effect, NO_SCRIPT};
 
-use super::bullet::Laser;
 use super::ecl_manager::ExInsn;
 use super::shims::*;
 use super::{bullet, ecl_manager, enemy_manager};
@@ -445,7 +444,7 @@ pub struct Enemy {
     pub shoot_interval: i32,
     pub shoot_interval_timer: ZunTimer,
     pub laser_props: EnemyShooter,
-    pub lasers: [*mut Laser; MAX_LASERS_PER_ENEMY],
+    pub lasers: [usize; MAX_LASERS_PER_ENEMY],
     pub laser_store: i32,
     pub death_particle: u8,
     pub death_spark_particle: u8,
@@ -522,7 +521,7 @@ impl Default for Enemy {
             shoot_interval: 0,
             shoot_interval_timer: ZunTimer::default(),
             laser_props: EnemyShooter::default(),
-            lasers: [std::ptr::null_mut(); MAX_LASERS_PER_ENEMY],
+            lasers: [0; MAX_LASERS_PER_ENEMY],
             laser_store: 0,
             death_particle: 0,
             death_spark_particle: 0,

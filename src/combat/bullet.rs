@@ -8,7 +8,6 @@
 #![allow(non_snake_case)]
 
 use std::ffi::c_char;
-use std::ptr::null_mut;
 
 use crate::compat::{c_void, BOOL, D3DCOLOR, D3DXVECTOR3, FALSE, TRUE};
 use crate::core::{
@@ -853,8 +852,8 @@ impl BulletManager {
     }
 
     /// `Laser *BulletManager::SpawnLaserPattern(EnemyShooter *)`.
-    pub fn SpawnLaserPattern(&mut self, bullet_props: &EnemyShooter) -> *mut Laser {
-        for laser in self.lasers.iter_mut() {
+    pub fn SpawnLaserPattern(&mut self, bullet_props: &EnemyShooter) -> usize {
+        for (idx, laser) in self.lasers.iter_mut().enumerate() {
             if laser.in_use != FALSE {
                 continue;
             }
@@ -893,13 +892,11 @@ impl BulletManager {
             } else {
                 LaserState::StartDelay
             };
-            return laser as *mut Laser;
+            return idx + 1;
         }
         // The original returns the slot past the end (a dummy pointer) when
         // every slot is occupied. Rust's `last()` is the closest stand-in.
-        self.lasers
-            .last_mut()
-            .map_or(null_mut(), |l| l as *mut Laser)
+        self.lasers.len()
     }
 
     /// `void BulletManager::DespawnBullets(BOOL spawnCancelItems)`.
@@ -1576,8 +1573,13 @@ pub fn spawn_bullet_pattern(props: &EnemyShooter) -> ZunResult {
     bullet_manager(|mgr| mgr.SpawnBulletPattern(props))
 }
 
-pub fn spawn_laser_pattern(props: &EnemyShooter) -> *mut Laser {
+pub fn spawn_laser_pattern(props: &EnemyShooter) -> usize {
     bullet_manager(|mgr| mgr.SpawnLaserPattern(props))
+}
+
+pub fn with_laser<R>(handle: usize, f: impl FnOnce(&mut Laser) -> R) -> Option<R> {
+    let idx = handle.checked_sub(1)?;
+    bullet_manager(|mgr| mgr.lasers.get_mut(idx).map(f))
 }
 
 // ---------------------------------------------------------------------------
