@@ -439,7 +439,7 @@ pub struct Supervisor {
     pub midi_output: Option<Box<MidiOutputShim>>,
     pub effective_total_frame_time: f32,
     pub target_total_frame_time: f32,
-    pub pbg3_archives: [*mut Pbg3Archive; PBG3_ARCHIVE_COUNT],
+    pub pbg3_archives: [Option<Box<Pbg3Archive>>; PBG3_ARCHIVE_COUNT],
     pub pbg3_archive_names: [[c_char; PBG3_ARCHIVE_NAME_LEN]; PBG3_ARCHIVE_COUNT],
     pub has_d3d_hardware_vertex_processing: u8,
     pub lockable_backbuffer: u8,
@@ -523,7 +523,7 @@ impl Supervisor {
             midi_output: None,
             effective_total_frame_time: 0.0,
             target_total_frame_time: 0.0,
-            pbg3_archives: [std::ptr::null_mut(); PBG3_ARCHIVE_COUNT],
+            pbg3_archives: [const { None }; PBG3_ARCHIVE_COUNT],
             pbg3_archive_names: [[0; PBG3_ARCHIVE_NAME_LEN]; PBG3_ARCHIVE_COUNT],
             has_d3d_hardware_vertex_processing: 0,
             lockable_backbuffer: 0,
@@ -619,17 +619,11 @@ impl Supervisor {
             return;
         }
         let slot = idx as usize;
-        if self.pbg3_archives[slot].is_null() {
-            return;
+        if let Some(mut archive) = self.pbg3_archives[slot].take() {
+            // TODO(port): the original calls Release() explicitly and the PBG3
+            // destructor calls it again (double free). Only one release is done.
+            archive.Release();
         }
-        // TODO(port): the original calls Release() explicitly and the PBG3
-        // destructor calls it again (double free). Only one release is done.
-        // SAFETY: the slot was allocated with Box in `load_pbg3`.
-        unsafe {
-            (*self.pbg3_archives[slot]).Release();
-            drop(Box::from_raw(self.pbg3_archives[slot]));
-        }
-        self.pbg3_archives[slot] = std::ptr::null_mut();
     }
 
     /// `Supervisor::LoadPbg3`; returns `TRUE` on failure, like the original.
@@ -638,30 +632,29 @@ impl Supervisor {
             return TRUE;
         }
         let slot = idx as usize;
-        if self.pbg3_archives[slot].is_null()
+        if self.pbg3_archives[slot].is_none()
             || !c_string_eq(&self.pbg3_archive_names[slot], filename)
         {
             self.release_pbg3(idx);
-            self.pbg3_archives[slot] = Box::into_raw(Box::new(Pbg3Archive::new()));
+            let mut archive = Box::new(Pbg3Archive::new());
             crate::debug_print!("{} open ...\n", filename);
             let resolved = crate::assets::resolve_path(filename);
             let path_name = resolved
                 .as_deref()
                 .and_then(std::path::Path::to_str)
                 .unwrap_or(filename);
-            // SAFETY: `pbg3_archives[slot]` was just allocated with Box.
-            let load_result = unsafe { (*self.pbg3_archives[slot]).Load(path_name) };
+            let load_result = archive.Load(path_name);
             if load_result != FALSE {
                 copy_c_string(&mut self.pbg3_archive_names[slot], filename);
                 let ver_path = format!("ver{ver:04x}.dat", ver = GAME_VERSION);
-                // SAFETY: the archive is alive and owns its entry table.
-                let res = unsafe { (*self.pbg3_archives[slot]).FindEntry(&ver_path) };
+                let res = archive.FindEntry(&ver_path);
+                self.pbg3_archives[slot] = Some(archive);
                 if res < 0 {
                     fatal(shims::ERR_WRONG_DATA_VERSION);
                     return TRUE;
                 }
             } else {
-                self.release_pbg3(idx);
+                archive.Release();
             }
         }
         FALSE
@@ -1311,9 +1304,8 @@ fn release_dinput_interface(s: &mut Supervisor) {
 pub extern "C" fn supervisor_added_callback(_arg: *mut c_void) -> ZunResult {
     let s = supervisor();
     for archive in s.pbg3_archives.iter_mut() {
-        *archive = std::ptr::null_mut();
+        *archive = None;
     }
-    shims::set_pbg3_arc_list(s.pbg3_archives.as_mut_ptr());
     if s.load_pbg3(IN_PBG3_INDEX, shims::IN_DAT_FILE) != FALSE {
         return ZunResult::ZunError;
     }

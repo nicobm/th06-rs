@@ -17,7 +17,6 @@ use crate::compat::{
     BOOL, DWORD, FALSE, HANDLE, HINSTANCE, HRESULT, HWND, LPARAM, LRESULT, MSG, TRUE, UINT,
 };
 use crate::core::{ChainElem, ZunResult};
-use crate::pbg3::Pbg3Archive;
 
 // ---------------------------------------------------------------------------
 // Single-thread global holder (same model as `crate::core::chain::GlobalChain`
@@ -1390,26 +1389,6 @@ static G_CONTROLLER_MAPPING: Global<crate::core::ControllerMapping> =
 #[must_use]
 pub fn controller_mapping() -> &'static mut crate::core::ControllerMapping {
     G_CONTROLLER_MAPPING.get()
-}
-
-// ---------------------------------------------------------------------------
-// PBG3 archive registry (`g_Pbg3ArcList`).
-// ---------------------------------------------------------------------------
-
-struct Pbg3ArcList(UnsafeCell<*mut *mut Pbg3Archive>);
-// SAFETY: th06 is single-threaded; the list points into `g_Supervisor`'s
-// archive array and is only used while that global is borrowed.
-unsafe impl Sync for Pbg3ArcList {}
-static G_PBG3_ARC_LIST: Pbg3ArcList = Pbg3ArcList(UnsafeCell::new(std::ptr::null_mut()));
-
-#[must_use]
-pub fn pbg3_arc_list() -> *mut *mut Pbg3Archive {
-    // SAFETY: see the `Sync` impl above.
-    unsafe { *G_PBG3_ARC_LIST.0.get() }
-}
-pub fn set_pbg3_arc_list(list: *mut *mut Pbg3Archive) {
-    // SAFETY: see the `Sync` impl above.
-    unsafe { *G_PBG3_ARC_LIST.0.get() = list }
 }
 
 #[cfg(test)]
