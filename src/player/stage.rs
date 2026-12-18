@@ -1167,6 +1167,15 @@ extern "C" fn stage_deleted_callback(_arg: *mut c_void) -> ZunResult {
     Stage_DeletedCallback(g_Stage())
 }
 
+thread_local! {
+    static STAGE_CALC_HANDLE: std::cell::Cell<*mut ChainElem> =
+        const { std::cell::Cell::new(std::ptr::null_mut()) };
+    static STAGE_HIGH_HANDLE: std::cell::Cell<*mut ChainElem> =
+        const { std::cell::Cell::new(std::ptr::null_mut()) };
+    static STAGE_LOW_HANDLE: std::cell::Cell<*mut ChainElem> =
+        const { std::cell::Cell::new(std::ptr::null_mut()) };
+}
+
 /// `ZunResult Stage_RegisterChain(u32 stage)` (Stage.cpp:312).
 pub fn Stage_RegisterChain(stage: u32) -> ZunResult {
     let stg = g_Stage();
@@ -1174,18 +1183,14 @@ pub fn Stage_RegisterChain(stage: u32) -> ZunResult {
     stg.std_file = std::ptr::null_mut();
     stg.tick_count.set_current(0);
     stg.stage = stage;
-    // Keep only a raw pointer across `add_to_calc_chain`: it invokes the
-    // added callback, which reborrows `g_Stage()` in the original too.
-    let stg_ptr: *mut Stage = stg;
 
-    let calc_ptr = G_STAGE_CALC_CHAIN.with(|cell| {
-        let mut calc = cell.borrow_mut();
-        calc.set_callback(stage_on_update as ChainCallback);
-        calc.added_callback = Some(stage_added_callback as ChainAddedCallback);
-        calc.deleted_callback = Some(stage_deleted_callback as ChainDeletedCallback);
-        calc.arg = stg_ptr as *mut c_void;
-        cell.as_ptr()
-    });
+    let calc_ptr = crate::core::func_chain().create_elem_with(
+        stage_on_update as ChainCallback,
+        std::ptr::null_mut(),
+        Some(stage_added_callback as ChainAddedCallback),
+        Some(stage_deleted_callback as ChainDeletedCallback),
+    );
+    STAGE_CALC_HANDLE.with(|c| c.set(calc_ptr));
     if crate::core::func_chain()
         .add_to_calc_chain(calc_ptr, TH_CHAIN_PRIO_CALC_STAGE)
         .is_error()
@@ -1193,20 +1198,22 @@ pub fn Stage_RegisterChain(stage: u32) -> ZunResult {
         return ZunResult::ZunError;
     }
 
-    let high_ptr = G_STAGE_DRAW_HIGH_PRIO_CHAIN.with(|cell| {
-        let mut high = cell.borrow_mut();
-        high.set_callback(stage_on_draw_high_prio as ChainCallback);
-        high.arg = stg_ptr as *mut c_void;
-        cell.as_ptr()
-    });
+    let high_ptr = crate::core::func_chain().create_elem_with(
+        stage_on_draw_high_prio as ChainCallback,
+        std::ptr::null_mut(),
+        None,
+        None,
+    );
+    STAGE_HIGH_HANDLE.with(|c| c.set(high_ptr));
     crate::core::func_chain().add_to_draw_chain(high_ptr, TH_CHAIN_PRIO_DRAW_HIGH_PRIO_STAGE);
 
-    let low_ptr = G_STAGE_ON_DRAW_LOW_PRIO_CHAIN.with(|cell| {
-        let mut low = cell.borrow_mut();
-        low.set_callback(stage_on_draw_low_prio as ChainCallback);
-        low.arg = stg_ptr as *mut c_void;
-        cell.as_ptr()
-    });
+    let low_ptr = crate::core::func_chain().create_elem_with(
+        stage_on_draw_low_prio as ChainCallback,
+        std::ptr::null_mut(),
+        None,
+        None,
+    );
+    STAGE_LOW_HANDLE.with(|c| c.set(low_ptr));
     crate::core::func_chain().add_to_draw_chain(low_ptr, TH_CHAIN_PRIO_DRAW_LOW_PRIO_STAGE);
     ZunResult::ZunSuccess
 }
@@ -1228,9 +1235,9 @@ pub fn Stage_DeletedCallback(s: &mut Stage) -> ZunResult {
 /// `void Stage_CutChain()` (Stage.cpp:349).
 pub fn Stage_CutChain() {
     let chain = crate::core::func_chain();
-    chain.cut(G_STAGE_CALC_CHAIN.with(std::cell::RefCell::as_ptr));
-    chain.cut(G_STAGE_DRAW_HIGH_PRIO_CHAIN.with(std::cell::RefCell::as_ptr));
-    chain.cut(G_STAGE_ON_DRAW_LOW_PRIO_CHAIN.with(std::cell::RefCell::as_ptr));
+    chain.cut(STAGE_CALC_HANDLE.with(|c| c.replace(std::ptr::null_mut())));
+    chain.cut(STAGE_HIGH_HANDLE.with(|c| c.replace(std::ptr::null_mut())));
+    chain.cut(STAGE_LOW_HANDLE.with(|c| c.replace(std::ptr::null_mut())));
 }
 
 // ---------------------------------------------------------------------------

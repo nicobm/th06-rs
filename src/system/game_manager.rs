@@ -840,41 +840,44 @@ pub extern "C" fn game_manager_deleted_callback(_arg: *mut c_void) -> ZunResult 
     ZunResult::ZunSuccess
 }
 
+thread_local! {
+    static GM_CALC_HANDLE: std::cell::Cell<*mut ChainElem> =
+        const { std::cell::Cell::new(std::ptr::null_mut()) };
+    static GM_DRAW_HANDLE: std::cell::Cell<*mut ChainElem> =
+        const { std::cell::Cell::new(std::ptr::null_mut()) };
+}
+
 /// `GameManager_RegisterChain`.
 pub fn register_chain() -> ZunResult {
     let mgr = game_manager();
-    let calc = game_mgr_calc_chain_elem();
-    calc.set_callback(game_manager_on_update as ChainCallback);
-    calc.added_callback = Some(game_manager_added_callback as ChainAddedCallback);
-    calc.deleted_callback = Some(game_manager_deleted_callback as ChainDeletedCallback);
-    calc.arg = mgr as *mut GameManager as *mut c_void;
     mgr.game_frames = 0;
+    let arg = mgr as *mut GameManager as *mut c_void;
 
     let chain_mgr = func_chain();
+    let calc = chain_mgr.create_elem_with(
+        game_manager_on_update as ChainCallback,
+        arg,
+        Some(game_manager_added_callback as ChainAddedCallback),
+        Some(game_manager_deleted_callback as ChainDeletedCallback),
+    );
+    GM_CALC_HANDLE.with(|c| c.set(calc));
     if chain_mgr
-        .add_to_calc_chain(
-            calc as *mut ChainElem,
-            crate::core::TH_CHAIN_PRIO_CALC_GAMEMANAGER,
-        )
+        .add_to_calc_chain(calc, crate::core::TH_CHAIN_PRIO_CALC_GAMEMANAGER)
         .is_error()
     {
         return ZunResult::ZunError;
     }
-    let draw = game_manager_on_draw_chain();
-    draw.set_callback(game_manager_on_draw as ChainCallback);
-    draw.arg = mgr as *mut GameManager as *mut c_void;
-    let _ = chain_mgr.add_to_draw_chain(
-        draw as *mut ChainElem,
-        crate::core::TH_CHAIN_PRIO_DRAW_GAMEMANAGER,
-    );
+    let draw = chain_mgr.create_elem_with(game_manager_on_draw as ChainCallback, arg, None, None);
+    GM_DRAW_HANDLE.with(|c| c.set(draw));
+    let _ = chain_mgr.add_to_draw_chain(draw, crate::core::TH_CHAIN_PRIO_DRAW_GAMEMANAGER);
     ZunResult::ZunSuccess
 }
 
 /// `GameManager_CutChain`.
 pub fn cut_chain() {
     let chain_mgr = func_chain();
-    chain_mgr.cut(game_mgr_calc_chain_elem() as *mut ChainElem);
-    chain_mgr.cut(game_manager_on_draw_chain() as *mut ChainElem);
+    chain_mgr.cut(GM_CALC_HANDLE.with(|c| c.replace(std::ptr::null_mut())));
+    chain_mgr.cut(GM_DRAW_HANDLE.with(|c| c.replace(std::ptr::null_mut())));
 }
 
 #[cfg(test)]

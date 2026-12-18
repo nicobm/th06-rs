@@ -1006,39 +1006,41 @@ pub fn ascii_mgr_draw_popups_chain() -> &'static mut ChainElem {
     G_ASCII_MGR_DRAW_POPUPS_CHAIN.get()
 }
 
+thread_local! {
+    static ASCII_CALC_HANDLE: std::cell::Cell<*mut ChainElem> =
+        const { std::cell::Cell::new(std::ptr::null_mut()) };
+    static ASCII_MENUS_HANDLE: std::cell::Cell<*mut ChainElem> =
+        const { std::cell::Cell::new(std::ptr::null_mut()) };
+}
+
 #[must_use]
 pub fn ascii_manager_register_chain() -> ZunResult {
     let mgr = ascii_manager() as *mut AsciiManager;
-    let calc = ascii_mgr_calc_chain();
-    calc.set_callback(AsciiManager_OnUpdate);
-    calc.added_callback = Some(AsciiManager_AddedCallback as ChainAddedCallback);
-    calc.deleted_callback = Some(AsciiManager_DeletedCallback as ChainDeletedCallback);
-    calc.arg = mgr as *mut c_void;
-    if func_chain().add_to_calc_chain(calc as *mut ChainElem, TH_CHAIN_PRIO_CALC_ASCIIMANAGER)
+    let calc = func_chain().create_elem_with(
+        AsciiManager_OnUpdate,
+        mgr as *mut c_void,
+        Some(AsciiManager_AddedCallback as ChainAddedCallback),
+        Some(AsciiManager_DeletedCallback as ChainDeletedCallback),
+    );
+    ASCII_CALC_HANDLE.with(|c| c.set(calc));
+    if func_chain().add_to_calc_chain(calc, TH_CHAIN_PRIO_CALC_ASCIIMANAGER)
         != ZunResult::ZunSuccess
     {
         return ZunResult::ZunError;
     }
-    let menus = ascii_mgr_draw_menus_chain();
-    menus.set_callback(AsciiManager_OnDrawMenus);
-    menus.arg = mgr as *mut c_void;
-    func_chain().add_to_draw_chain(
-        menus as *mut ChainElem,
-        TH_CHAIN_PRIO_DRAW_ASCIIMANAGER_MENUS,
-    );
-    let popups = ascii_mgr_draw_popups_chain();
-    popups.set_callback(AsciiManager_OnDrawPopups);
-    popups.arg = mgr as *mut c_void;
-    func_chain().add_to_draw_chain(
-        popups as *mut ChainElem,
-        TH_CHAIN_PRIO_DRAW_ASCIIMANAGER_POPUPS,
-    );
+    let menus =
+        func_chain().create_elem_with(AsciiManager_OnDrawMenus, mgr as *mut c_void, None, None);
+    ASCII_MENUS_HANDLE.with(|c| c.set(menus));
+    func_chain().add_to_draw_chain(menus, TH_CHAIN_PRIO_DRAW_ASCIIMANAGER_MENUS);
+    let popups =
+        func_chain().create_elem_with(AsciiManager_OnDrawPopups, mgr as *mut c_void, None, None);
+    func_chain().add_to_draw_chain(popups, TH_CHAIN_PRIO_DRAW_ASCIIMANAGER_POPUPS);
     ZunResult::ZunSuccess
 }
 
 pub fn ascii_manager_cut_chain() {
-    func_chain().cut(ascii_mgr_calc_chain() as *mut ChainElem);
-    func_chain().cut(ascii_mgr_draw_menus_chain() as *mut ChainElem);
+    func_chain().cut(ASCII_CALC_HANDLE.with(|c| c.replace(std::ptr::null_mut())));
+    func_chain().cut(ASCII_MENUS_HANDLE.with(|c| c.replace(std::ptr::null_mut())));
     // Faithful to the original: the popup chain element is never cut.
 }
 

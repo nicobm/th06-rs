@@ -509,20 +509,25 @@ extern "C" fn effect_manager_deleted_callback_chain(_arg: *mut c_void) -> ZunRes
     effect_manager_deleted_callback()
 }
 
+thread_local! {
+    static EFFECT_EXEC_HANDLE: std::cell::Cell<*mut ChainElem> =
+        const { std::cell::Cell::new(std::ptr::null_mut()) };
+    static EFFECT_DRAW_HANDLE: std::cell::Cell<*mut ChainElem> =
+        const { std::cell::Cell::new(std::ptr::null_mut()) };
+}
+
 /// `ZunResult EffectManager_RegisterChain()`
 #[must_use]
 pub fn effect_manager_register_chain() -> ZunResult {
     effect_manager(|m| m.reset());
 
-    let mgr_ptr = G_EFFECT_MANAGER.with(|m| m.get());
-    let exec_ptr = EFFECT_MANAGER_EXEC_CHAIN.with(|e| {
-        let mut elem = e.borrow_mut();
-        elem.set_callback(effect_manager_on_update_chain);
-        elem.added_callback = Some(effect_manager_added_callback_chain);
-        elem.deleted_callback = Some(effect_manager_deleted_callback_chain);
-        elem.arg = mgr_ptr as *mut c_void;
-        e.as_ptr()
-    });
+    let exec_ptr = func_chain().create_elem_with(
+        effect_manager_on_update_chain,
+        std::ptr::null_mut(),
+        Some(effect_manager_added_callback_chain),
+        Some(effect_manager_deleted_callback_chain),
+    );
+    EFFECT_EXEC_HANDLE.with(|c| c.set(exec_ptr));
 
     if func_chain().add_to_calc_chain(exec_ptr, TH_CHAIN_PRIO_CALC_EFFECTMANAGER)
         != ZunResult::ZunSuccess
@@ -530,12 +535,13 @@ pub fn effect_manager_register_chain() -> ZunResult {
         return ZunResult::ZunError;
     }
 
-    let draw_ptr = EFFECT_MANAGER_DRAW_CHAIN.with(|e| {
-        let mut elem = e.borrow_mut();
-        elem.set_callback(effect_manager_on_draw_chain);
-        elem.arg = mgr_ptr as *mut c_void;
-        e.as_ptr()
-    });
+    let draw_ptr = func_chain().create_elem_with(
+        effect_manager_on_draw_chain,
+        std::ptr::null_mut(),
+        None,
+        None,
+    );
+    EFFECT_DRAW_HANDLE.with(|c| c.set(draw_ptr));
     func_chain().add_to_draw_chain(draw_ptr, TH_CHAIN_PRIO_DRAW_EFFECTMANAGER);
 
     ZunResult::ZunSuccess
@@ -543,11 +549,9 @@ pub fn effect_manager_register_chain() -> ZunResult {
 
 /// `void EffectManager_CutChain()`
 pub fn effect_manager_cut_chain() {
-    let exec_ptr = EFFECT_MANAGER_EXEC_CHAIN.with(std::cell::RefCell::as_ptr);
-    let draw_ptr = EFFECT_MANAGER_DRAW_CHAIN.with(std::cell::RefCell::as_ptr);
     let chain = func_chain();
-    chain.cut(exec_ptr);
-    chain.cut(draw_ptr);
+    chain.cut(EFFECT_EXEC_HANDLE.with(|c| c.replace(std::ptr::null_mut())));
+    chain.cut(EFFECT_DRAW_HANDLE.with(|c| c.replace(std::ptr::null_mut())));
 }
 
 #[cfg(test)]

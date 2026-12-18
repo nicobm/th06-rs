@@ -1677,42 +1677,43 @@ extern "C" fn deleted_callback(_arg: *mut c_void) -> ZunResult {
 const ANM_OFFSET_BULLET3_VALUE: i32 = 0x200;
 const ANM_OFFSET_BULLET4_VALUE: i32 = 0x29a;
 
+thread_local! {
+    static BULLET_CALC_HANDLE: std::cell::Cell<*mut ChainElem> =
+        const { std::cell::Cell::new(std::ptr::null_mut()) };
+    static BULLET_DRAW_HANDLE: std::cell::Cell<*mut ChainElem> =
+        const { std::cell::Cell::new(std::ptr::null_mut()) };
+}
+
 /// `ZunResult BulletManager_RegisterChain(const char *bulletAnmPath)`.
 pub fn register_chain(bullet_anm_path: *const c_char) -> ZunResult {
     set_effects_color_table(!IsHardwareBlendingDisabled());
-    let mgr_ptr = bullet_manager(|mgr| {
+    bullet_manager(|mgr| {
         mgr.Reset();
         mgr.bullet_anm_path = bullet_anm_path;
-        mgr as *mut BulletManager
     });
 
-    let calc_ptr = CALC_CHAIN_ELEM.with(|cell| {
-        let mut elem = cell.borrow_mut();
-        elem.set_callback(on_update);
-        elem.added_callback = Some(added_callback);
-        elem.deleted_callback = Some(deleted_callback);
-        elem.arg = mgr_ptr as *mut c_void;
-        cell.as_ptr()
-    });
+    let calc_ptr = func_chain().create_elem_with(
+        on_update,
+        std::ptr::null_mut(),
+        Some(added_callback),
+        Some(deleted_callback),
+    );
+    BULLET_CALC_HANDLE.with(|c| c.set(calc_ptr));
     let result = func_chain().add_to_calc_chain(calc_ptr, TH_CHAIN_PRIO_CALC_BULLETMANAGER);
     if result != ZunResult::ZunSuccess {
         return result;
     }
 
-    let draw_ptr = DRAW_CHAIN_ELEM.with(|cell| {
-        let mut elem = cell.borrow_mut();
-        elem.set_callback(on_draw);
-        elem.arg = mgr_ptr as *mut c_void;
-        cell.as_ptr()
-    });
+    let draw_ptr = func_chain().create_elem_with(on_draw, std::ptr::null_mut(), None, None);
+    BULLET_DRAW_HANDLE.with(|c| c.set(draw_ptr));
     func_chain().add_to_draw_chain(draw_ptr, TH_CHAIN_PRIO_DRAW_BULLETMANAGER);
     ZunResult::ZunSuccess
 }
 
 /// `void BulletManager_CutChain()`.
 pub fn cut_chain() {
-    func_chain().cut(CALC_CHAIN_ELEM.with(std::cell::RefCell::as_ptr));
-    func_chain().cut(DRAW_CHAIN_ELEM.with(std::cell::RefCell::as_ptr));
+    func_chain().cut(BULLET_CALC_HANDLE.with(|c| c.replace(std::ptr::null_mut())));
+    func_chain().cut(BULLET_DRAW_HANDLE.with(|c| c.replace(std::ptr::null_mut())));
 }
 
 /// A tiny no-op stand-in for the D3D types used by `Laser` drawing.

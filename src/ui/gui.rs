@@ -2012,6 +2012,13 @@ pub fn gui_draw_chain() -> &'static mut ChainElem {
     G_GUI_DRAW_CHAIN.get()
 }
 
+thread_local! {
+    static GUI_EXEC_HANDLE: std::cell::Cell<*mut ChainElem> =
+        const { std::cell::Cell::new(std::ptr::null_mut()) };
+    static GUI_DRAW_HANDLE: std::cell::Cell<*mut ChainElem> =
+        const { std::cell::Cell::new(std::ptr::null_mut()) };
+}
+
 #[must_use]
 pub fn gui_register_chain() -> ZunResult {
     let gui_ref = gui();
@@ -2020,26 +2027,25 @@ pub fn gui_register_chain() -> ZunResult {
         gui_ref.r#impl = Some(Box::new(GuiImpl::default()));
     }
     let gui_ptr = gui_ref as *mut Gui;
-    let exec = gui_exec_chain();
-    exec.set_callback(Gui_OnUpdate);
-    exec.added_callback = Some(Gui_AddedCallback as ChainAddedCallback);
-    exec.deleted_callback = Some(Gui_DeletedCallback as ChainDeletedCallback);
-    exec.arg = gui_ptr as *mut c_void;
-    if func_chain().add_to_calc_chain(exec as *mut ChainElem, TH_CHAIN_PRIO_CALC_GUI)
-        != ZunResult::ZunSuccess
-    {
+    let exec = func_chain().create_elem_with(
+        Gui_OnUpdate,
+        gui_ptr as *mut c_void,
+        Some(Gui_AddedCallback as ChainAddedCallback),
+        Some(Gui_DeletedCallback as ChainDeletedCallback),
+    );
+    GUI_EXEC_HANDLE.with(|c| c.set(exec));
+    if func_chain().add_to_calc_chain(exec, TH_CHAIN_PRIO_CALC_GUI) != ZunResult::ZunSuccess {
         return ZunResult::ZunError;
     }
-    let draw = gui_draw_chain();
-    draw.set_callback(Gui_OnDraw);
-    draw.arg = gui_ptr as *mut c_void;
-    func_chain().add_to_draw_chain(draw as *mut ChainElem, TH_CHAIN_PRIO_DRAW_GUI);
+    let draw = func_chain().create_elem_with(Gui_OnDraw, gui_ptr as *mut c_void, None, None);
+    GUI_DRAW_HANDLE.with(|c| c.set(draw));
+    func_chain().add_to_draw_chain(draw, TH_CHAIN_PRIO_DRAW_GUI);
     ZunResult::ZunSuccess
 }
 
 pub fn gui_cut_chain() {
-    func_chain().cut(gui_exec_chain() as *mut ChainElem);
-    func_chain().cut(gui_draw_chain() as *mut ChainElem);
+    func_chain().cut(GUI_EXEC_HANDLE.with(|c| c.replace(std::ptr::null_mut())));
+    func_chain().cut(GUI_DRAW_HANDLE.with(|c| c.replace(std::ptr::null_mut())));
 }
 
 #[cfg(test)]

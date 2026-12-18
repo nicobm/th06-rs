@@ -814,6 +814,13 @@ extern "C" fn deleted_callback(_arg: *mut c_void) -> ZunResult {
     ZunResult::ZunSuccess
 }
 
+thread_local! {
+    static ENEMY_CALC_HANDLE: std::cell::Cell<*mut ChainElem> =
+        const { std::cell::Cell::new(std::ptr::null_mut()) };
+    static ENEMY_DRAW_HANDLE: std::cell::Cell<*mut ChainElem> =
+        const { std::cell::Cell::new(std::ptr::null_mut()) };
+}
+
 /// `ZunResult EnemyManager_RegisterChain(const char *, const char *)`.
 pub fn register_chain(stg_enm1: Option<&str>, stg_enm2: Option<&str>) -> ZunResult {
     ENEMY_STAGE_ANM_PATHS.with(|cell| {
@@ -822,39 +829,33 @@ pub fn register_chain(stg_enm1: Option<&str>, stg_enm2: Option<&str>) -> ZunResu
             stg_enm2.map(ToOwned::to_owned),
         );
     });
-    let ptr = enemy_manager(|mgr| {
+    enemy_manager(|mgr| {
         mgr.Initialize();
         mgr.stg_enm_anm_filename = null_mut();
         mgr.stg_enm2_anm_filename = null_mut();
-        mgr as *mut EnemyManager
     });
-    let calc_ptr = CALC_CHAIN.with(|cell| {
-        let mut elem = cell.borrow_mut();
-        elem.set_callback(on_update);
-        elem.added_callback = Some(added_callback);
-        elem.deleted_callback = Some(deleted_callback);
-        elem.arg = ptr as *mut c_void;
-        cell.as_ptr()
-    });
+    let calc_ptr = func_chain().create_elem_with(
+        on_update,
+        std::ptr::null_mut(),
+        Some(added_callback),
+        Some(deleted_callback),
+    );
+    ENEMY_CALC_HANDLE.with(|c| c.set(calc_ptr));
     let result = func_chain().add_to_calc_chain(calc_ptr, TH_CHAIN_PRIO_CALC_ENEMYMANAGER);
     if result != ZunResult::ZunSuccess {
         return result;
     }
 
-    let draw_ptr = DRAW_CHAIN.with(|cell| {
-        let mut elem = cell.borrow_mut();
-        elem.set_callback(on_draw);
-        elem.arg = ptr as *mut c_void;
-        cell.as_ptr()
-    });
+    let draw_ptr = func_chain().create_elem_with(on_draw, std::ptr::null_mut(), None, None);
+    ENEMY_DRAW_HANDLE.with(|c| c.set(draw_ptr));
     func_chain().add_to_draw_chain(draw_ptr, TH_CHAIN_PRIO_DRAW_ENEMYMANAGER);
     ZunResult::ZunSuccess
 }
 
 /// `void EnemyManager_CutChain()`.
 pub fn cut_chain() {
-    func_chain().cut(CALC_CHAIN.with(std::cell::RefCell::as_ptr));
-    func_chain().cut(DRAW_CHAIN.with(std::cell::RefCell::as_ptr));
+    func_chain().cut(ENEMY_CALC_HANDLE.with(|c| c.replace(std::ptr::null_mut())));
+    func_chain().cut(ENEMY_DRAW_HANDLE.with(|c| c.replace(std::ptr::null_mut())));
 }
 
 #[cfg(test)]

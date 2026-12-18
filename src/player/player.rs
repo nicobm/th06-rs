@@ -14,7 +14,7 @@ use std::ffi::c_void;
 use crate::compat::{BOOL, D3DXVECTOR3, FALSE, TRUE};
 use crate::core::{
     built_since, button, color_set_alpha, cur_frame_input, is_pressed, radians, ramp_down, ramp_up,
-    reduce_angle_add, set_vec_corners, zun_min, zun_square, Chain, ChainAddedCallback,
+    reduce_angle_add, set_vec_corners, zun_min, zun_square, ChainAddedCallback,
     ChainCallback, ChainCallbackResult, ChainDeletedCallback, ChainElem, Float2, ZunResult,
     ZunTimer, BUILD_ORDER_102B, TH_CHAIN_PRIO_CALC_PLAYER, TH_CHAIN_PRIO_DRAW_HIGH_PRIO_PLAYER,
     TH_CHAIN_PRIO_DRAW_LOW_PRIO_PLAYER,
@@ -1874,7 +1874,7 @@ pub fn Player_RegisterChain(unk: u8) -> ZunResult {
     player.state_timer.set_current(0);
     player.unk_9e1 = unk;
 
-    let chain: &mut Chain = crate::core::func_chain();
+    let chain = crate::core::func_chain();
     let player_ptr = player as *mut Player as *mut c_void;
     player.calc_chain = chain.create_elem_with(
         player_on_update as ChainCallback,
