@@ -19,7 +19,7 @@ use crate::core::{
 use crate::game::{AnmFileIdx, AnmScriptText, AnmVm, ANM_OFFSET_STAFF01};
 
 use super::shims::{
-    self, anm_manager, game_manager, supervisor, ALL_CLEARED, ED_PBG3_INDEX,
+    self, anm_manager, with_game_manager, with_supervisor, ALL_CLEARED, ED_PBG3_INDEX,
     GAME_WINDOW_HEIGHT, GAME_WINDOW_WIDTH, TH_ED_DAT_FILE,
 };
 
@@ -235,18 +235,19 @@ fn clear_all_scripts(ending: &mut Ending) {
 
 /// `hasSeenEnding` lookup shared by the `F` opcode and the added callback.
 fn all_cleared() -> BOOL {
-    let gm = game_manager();
-    for shottype in 0..4 {
-        for difficulty in 0..4 {
-            let clrd = &gm.clrd[shottype];
-            if clrd.stages_cleared_without_continues[difficulty] == ALL_CLEARED as u8
-                || clrd.stages_cleared[difficulty] == ALL_CLEARED as u8
-            {
-                return TRUE;
+    with_game_manager(|gm| {
+        for shottype in 0..4 {
+            for difficulty in 0..4 {
+                let clrd = &gm.clrd[shottype];
+                if clrd.stages_cleared_without_continues[difficulty] == ALL_CLEARED as u8
+                    || clrd.stages_cleared[difficulty] == ALL_CLEARED as u8
+                {
+                    return TRUE;
+                }
             }
         }
-    }
-    FALSE
+        FALSE
+    })
 }
 
 impl Ending {
@@ -419,12 +420,12 @@ impl Ending {
                                 self.end_file_data_ptr + 1,
                             ))
                             .into_owned();
-                            supervisor().play_audio(&path);
+                            let _ = crate::system::supervisor::play_audio(&path);
                         }
                         Some(EndOpcode::MusicFadeOut) => {
                             self.end_file_data_ptr += 1;
                             let frames = self.read_end_file_parameter() as f32;
-                            supervisor().fade_out_music(frames);
+                            let _ = crate::system::supervisor::fade_out_music(frames);
                         }
                         Some(EndOpcode::SetDelay) => {
                             self.end_file_data_ptr += 1;
@@ -625,10 +626,14 @@ fn on_draw(ending: &mut Ending) -> ChainCallbackResult {
 }
 
 fn added(ending: &mut Ending) -> ZunResult {
-    let _unused_shottype = game_manager().current_shottype();
-    game_manager().is_game_completed = 1;
-    supervisor().is_in_ending = TRUE;
-    supervisor().load_pbg3(ED_PBG3_INDEX, TH_ED_DAT_FILE);
+    with_game_manager(|gm| {
+        let _unused_shottype = gm.current_shottype();
+        gm.is_game_completed = 1;
+    });
+    with_supervisor(|s| {
+        s.is_in_ending = TRUE;
+        s.load_pbg3(ED_PBG3_INDEX, TH_ED_DAT_FILE);
+    });
     let anm = anm_manager();
     anm.load_anm(
         AnmFileIdx::AnmFileStaff01 as i32,
@@ -650,28 +655,25 @@ fn added(ending: &mut Ending) -> ZunResult {
     anm.clear_blend_mode();
     anm.clear_vertex_shader();
 
-    let shottype = game_manager().current_shottype() as usize;
     ending.has_seen_ending = FALSE;
-    let gm = game_manager();
-    if gm.continues_used == 0 {
-        if gm.clrd[shottype].stages_cleared_without_continues[gm.difficulty as usize]
-            == ALL_CLEARED as u8
-        {
+    let (character, shot_type, difficulty, continues_used) = with_game_manager(|gm| {
+        let shottype = gm.current_shottype() as usize;
+        if gm.continues_used == 0 {
+            if gm.clrd[shottype].stages_cleared_without_continues[gm.difficulty as usize]
+                == ALL_CLEARED as u8
+            {
+                ending.has_seen_ending = TRUE;
+            }
+            gm.clrd[shottype].stages_cleared_without_continues[gm.difficulty as usize] =
+                ALL_CLEARED as u8;
+        } else if gm.clrd[shottype].stages_cleared[gm.difficulty as usize] == ALL_CLEARED as u8 {
             ending.has_seen_ending = TRUE;
         }
-        gm.clrd[shottype].stages_cleared_without_continues[gm.difficulty as usize] =
-            ALL_CLEARED as u8;
-    } else {
-        if gm.clrd[shottype].stages_cleared[gm.difficulty as usize] == ALL_CLEARED as u8 {
-            ending.has_seen_ending = TRUE;
-        }
-    }
-    gm.clrd[shottype].stages_cleared[gm.difficulty as usize] = ALL_CLEARED as u8;
-    let character = gm.character;
-    let shot_type = gm.shot_type;
-    let difficulty = gm.difficulty;
+        gm.clrd[shottype].stages_cleared[gm.difficulty as usize] = ALL_CLEARED as u8;
+        (gm.character, gm.shot_type, gm.difficulty, gm.continues_used)
+    });
 
-    if difficulty == 0 || (game_manager().continues_used != 0) {
+    if difficulty == 0 || continues_used != 0 {
         let path = if character == 0 {
             "data/end00b.end"
         } else {
@@ -700,14 +702,16 @@ fn deleted(ending: &mut Ending) -> ZunResult {
     anm.unload_anm(AnmFileIdx::AnmFileStaff01 as i32);
     anm.unload_anm(AnmFileIdx::AnmFileStaff02 as i32);
     anm.unload_anm(AnmFileIdx::AnmFileStaff03 as i32);
-    supervisor().cur_state = shims::SUPERVISOR_STATE_RESULTSCREEN_FROMGAME;
+    with_supervisor(|s| s.cur_state = shims::SUPERVISOR_STATE_RESULTSCREEN_FROMGAME);
     anm.unload_surface(0);
     ending.end_file_data.clear();
     ending.end_file_data_ptr = 0;
     func_chain().cut(ending.draw_chain);
     ending.draw_chain = ptr::null_mut();
-    supervisor().is_in_ending = FALSE;
-    supervisor().release_pbg3(ED_PBG3_INDEX);
+    with_supervisor(|s| {
+        s.is_in_ending = FALSE;
+        s.release_pbg3(ED_PBG3_INDEX);
+    });
     ZunResult::ZunSuccess
 }
 

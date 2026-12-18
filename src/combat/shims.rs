@@ -210,18 +210,28 @@ impl Default for GameManager {
 
 impl GameManager {
     pub fn AddScore(&mut self, points: i32) {
-        self.score = self.score.wrapping_add(points as u32);
-        crate::system::game_manager::game_manager().add_score(points);
+        self.score = crate::system::game_manager::with_game_manager(|real| {
+            real.add_score(points);
+            real.score
+        });
     }
 
     pub fn IncreaseSubrank(&mut self, amount: i32) {
-        self.sub_rank += amount;
-        crate::system::game_manager::game_manager().increase_subrank(amount);
+        let (rank, sub_rank) = crate::system::game_manager::with_game_manager(|real| {
+            real.increase_subrank(amount);
+            (real.rank, real.sub_rank)
+        });
+        self.rank = rank;
+        self.sub_rank = sub_rank;
     }
 
     pub fn DecreaseSubrank(&mut self, amount: i32) {
-        self.sub_rank -= amount;
-        crate::system::game_manager::game_manager().decrease_subrank(amount);
+        let (rank, sub_rank) = crate::system::game_manager::with_game_manager(|real| {
+            real.decrease_subrank(amount);
+            (real.rank, real.sub_rank)
+        });
+        self.rank = rank;
+        self.sub_rank = sub_rank;
     }
 
     #[must_use]
@@ -429,7 +439,7 @@ impl D3dDeviceShim {
     pub fn SetRenderState(&mut self, state: u32, value: u32) {
         self.last_render_state = state;
         self.last_render_value = value;
-        crate::system::shims::d3d_device_mut().set_render_state(state, value);
+        crate::system::shims::with_d3d_device(|d| d.set_render_state(state, value));
     }
 }
 
@@ -523,58 +533,63 @@ pub fn player<R>(f: impl FnOnce(&mut Player) -> R) -> R {
     crate::player::player::with_player(f)
 }
 pub fn game_manager<R>(f: impl FnOnce(&mut GameManager) -> R) -> R {
-    let real = crate::system::game_manager::game_manager();
     GAME_MANAGER.with(|cell| {
         let mut g = cell.borrow_mut();
-        g.score = real.score;
-        g.difficulty = real.difficulty;
-        g.graze_in_stage = real.graze_in_stage;
-        g.graze_in_total = real.graze_in_total;
-        g.is_in_replay = real.is_in_replay;
-        g.deaths = real.deaths;
-        g.bombs_used = real.bombs_used;
-        g.spellcards_captured = real.spellcards_captured;
-        g.is_time_stopped = real.is_time_stopped as BOOL;
-        for (dst, src) in g.catk.iter_mut().zip(real.catk.iter()) {
-            copy_catk_to_shim(src, dst);
-        }
-        g.current_power = i32::from(real.current_power);
-        g.point_items_collected_in_stage = i32::from(real.point_items_collected_in_stage);
-        g.point_items_collected = i32::from(real.point_items_collected);
-        g.lives_remaining = i32::from(real.lives_remaining);
-        g.bombs_remaining = i32::from(real.bombs_remaining);
-        g.character = i32::from(real.character);
-        g.shot_type = i32::from(real.shot_type);
-        g.gameplay_ticks = real.gameplay_ticks;
-        g.current_stage = real.current_stage;
-        g.game_region_position = real.game_region_position;
-        g.game_region_size = real.game_region_size;
-        g.player_movement_area_size = real.player_movement_area_size;
-        g.rank = real.rank;
-        g.sub_rank = real.sub_rank;
+        crate::system::game_manager::with_game_manager(|real| {
+            g.score = real.score;
+            g.difficulty = real.difficulty;
+            g.graze_in_stage = real.graze_in_stage;
+            g.graze_in_total = real.graze_in_total;
+            g.is_in_replay = real.is_in_replay;
+            g.deaths = real.deaths;
+            g.bombs_used = real.bombs_used;
+            g.spellcards_captured = real.spellcards_captured;
+            g.is_time_stopped = real.is_time_stopped as BOOL;
+            for (dst, src) in g.catk.iter_mut().zip(real.catk.iter()) {
+                copy_catk_to_shim(src, dst);
+            }
+            g.current_power = i32::from(real.current_power);
+            g.point_items_collected_in_stage = i32::from(real.point_items_collected_in_stage);
+            g.point_items_collected = i32::from(real.point_items_collected);
+            g.lives_remaining = i32::from(real.lives_remaining);
+            g.bombs_remaining = i32::from(real.bombs_remaining);
+            g.character = i32::from(real.character);
+            g.shot_type = i32::from(real.shot_type);
+            g.gameplay_ticks = real.gameplay_ticks;
+            g.current_stage = real.current_stage;
+            g.game_region_position = real.game_region_position;
+            g.game_region_size = real.game_region_size;
+            g.player_movement_area_size = real.player_movement_area_size;
+            g.rank = real.rank;
+            g.sub_rank = real.sub_rank;
+        });
 
         let res = f(&mut g);
 
-        real.score = g.score;
-        real.difficulty = g.difficulty;
-        real.graze_in_stage = g.graze_in_stage;
-        real.graze_in_total = g.graze_in_total;
-        real.deaths = g.deaths;
-        real.bombs_used = g.bombs_used;
-        real.spellcards_captured = g.spellcards_captured;
-        real.is_time_stopped = (g.is_time_stopped != FALSE) as i8;
-        for (src, dst) in g.catk.iter().zip(real.catk.iter_mut()) {
-            copy_catk_from_shim(src, dst);
-        }
-        real.current_power = g.current_power.clamp(0, i32::from(u16::MAX)) as u16;
-        real.point_items_collected_in_stage = g
-            .point_items_collected_in_stage
-            .clamp(0, i32::from(u16::MAX)) as u16;
-        real.point_items_collected = g.point_items_collected.clamp(0, i32::from(u16::MAX)) as u16;
-        real.lives_remaining = g.lives_remaining.clamp(-128, 127) as i8;
-        real.bombs_remaining = g.bombs_remaining.clamp(-128, 127) as i8;
-        real.rank = g.rank;
-        real.sub_rank = g.sub_rank;
+        crate::system::game_manager::with_game_manager(|real| {
+            real.score = g.score;
+            real.difficulty = g.difficulty;
+            real.graze_in_stage = g.graze_in_stage;
+            real.graze_in_total = g.graze_in_total;
+            real.deaths = g.deaths;
+            real.bombs_used = g.bombs_used;
+            real.spellcards_captured = g.spellcards_captured;
+            real.is_time_stopped = (g.is_time_stopped != FALSE) as i8;
+            for (src, dst) in g.catk.iter().zip(real.catk.iter_mut()) {
+                copy_catk_from_shim(src, dst);
+            }
+            real.current_power = g.current_power.clamp(0, i32::from(u16::MAX)) as u16;
+            real.point_items_collected_in_stage = g
+                .point_items_collected_in_stage
+                .clamp(0, i32::from(u16::MAX)) as u16;
+            real.point_items_collected =
+                g.point_items_collected.clamp(0, i32::from(u16::MAX)) as u16;
+            real.lives_remaining = g.lives_remaining.clamp(-128, 127) as i8;
+            real.bombs_remaining = g.bombs_remaining.clamp(-128, 127) as i8;
+            real.gameplay_ticks = g.gameplay_ticks;
+            real.rank = g.rank;
+            real.sub_rank = g.sub_rank;
+        });
         res
     })
 }
@@ -625,15 +640,20 @@ pub fn stage<R>(f: impl FnOnce(&mut Stage) -> R) -> R {
     res
 }
 pub fn supervisor<R>(f: impl FnOnce(&mut SupervisorShim) -> R) -> R {
-    let real = crate::system::supervisor::supervisor();
+    let (game_speed, hw_vp) = crate::system::supervisor::with_supervisor(|real| {
+        (
+            if real.game_speed == 0.0 {
+                1.0
+            } else {
+                real.game_speed
+            },
+            real.has_d3d_hardware_vertex_processing as BOOL,
+        )
+    });
     SUPERVISOR.with(|cell| {
         let mut s = cell.borrow_mut();
-        s.game_speed = if real.game_speed == 0.0 {
-            1.0
-        } else {
-            real.game_speed
-        };
-        s.has_d3d_hardware_vertex_processing = real.has_d3d_hardware_vertex_processing as BOOL;
+        s.game_speed = game_speed;
+        s.has_d3d_hardware_vertex_processing = hw_vp;
         f(&mut s)
     })
 }
@@ -911,22 +931,24 @@ pub const TH_ERR_ECLMANAGER_ENEMY_DATA_CORRUPT: &str = "eclmanager: enemy data c
 
 #[must_use]
 pub fn IsNotLoadingNextStage() -> bool {
-    crate::system::supervisor::supervisor().is_not_loading_next_stage() != FALSE
+    crate::system::supervisor::with_supervisor(|s| s.is_not_loading_next_stage() != FALSE)
 }
 
 #[must_use]
 pub fn HasD3dHardwareVertexProcessing() -> bool {
-    i32::from(crate::system::supervisor::supervisor().has_d3d_hardware_vertex_processing) != FALSE
+    crate::system::supervisor::with_supervisor(|s| {
+        i32::from(s.has_d3d_hardware_vertex_processing) != FALSE
+    })
 }
 
 #[must_use]
 pub fn IsHardwareBlendingDisabled() -> bool {
-    crate::system::supervisor::supervisor().is_hardware_blending_disabled() != FALSE
+    crate::system::supervisor::with_supervisor(|s| s.is_hardware_blending_disabled() != FALSE)
 }
 
 #[must_use]
 pub fn game_speed() -> f32 {
-    let gs = crate::system::supervisor::supervisor().game_speed;
+    let gs = crate::system::supervisor::with_supervisor(|s| s.game_speed);
     if gs == 0.0 {
         1.0
     } else {

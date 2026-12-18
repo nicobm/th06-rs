@@ -263,18 +263,18 @@ impl Default for SupervisorShim {
 impl SupervisorShim {
     #[must_use]
     pub fn is_color_compositing_disabled(&self) -> BOOL {
-        crate::system::supervisor::supervisor().is_color_compositing_disabled()
+        crate::system::supervisor::with_supervisor(|s| s.is_color_compositing_disabled())
     }
 
     #[must_use]
     pub fn is_depth_test_disabled(&self) -> BOOL {
-        crate::system::supervisor::supervisor().is_depth_test_disabled()
+        crate::system::supervisor::with_supervisor(|s| s.is_depth_test_disabled())
     }
 
     pub fn play_audio(&mut self, path: &[u8]) {
         let len = path.iter().position(|&b| b == 0).unwrap_or(path.len());
         let s = String::from_utf8_lossy(&path[..len]);
-        let _ = crate::system::supervisor::supervisor().play_audio(&s);
+        let _ = crate::system::supervisor::play_audio(&s);
     }
 }
 
@@ -324,13 +324,13 @@ impl Default for GameManagerShim {
 
 impl GameManagerShim {
     pub fn add_score(&mut self, score: i32) {
-        crate::system::game_manager::game_manager().add_score(score);
+        crate::system::game_manager::with_game_manager(|g| g.add_score(score));
     }
     pub fn increase_subrank(&mut self, amount: i32) {
-        crate::system::game_manager::game_manager().increase_subrank(amount);
+        crate::system::game_manager::with_game_manager(|g| g.increase_subrank(amount));
     }
     pub fn decrease_subrank(&mut self, amount: i32) {
-        crate::system::game_manager::game_manager().decrease_subrank(amount);
+        crate::system::game_manager::with_game_manager(|g| g.decrease_subrank(amount));
     }
 }
 
@@ -467,47 +467,63 @@ pub fn anm_manager<R>(f: impl FnOnce(&mut AnmManager) -> R) -> R {
 }
 
 pub fn supervisor<R>(f: impl FnOnce(&mut SupervisorShim) -> R) -> R {
-    let real = crate::system::supervisor::supervisor();
-    SUPERVISOR_SHIM.with(|cell| {
+    let (viewport, game_speed, cur_state, color_disabled, depth_disabled) =
+        crate::system::supervisor::with_supervisor(|real| {
+            (
+                real.viewport,
+                real.game_speed,
+                real.cur_state,
+                real.is_color_compositing_disabled(),
+                real.is_depth_test_disabled(),
+            )
+        });
+    let (res, new_viewport, new_cur_state) = SUPERVISOR_SHIM.with(|cell| {
         let mut s = cell.borrow_mut();
-        s.viewport = real.viewport;
-        s.game_speed = real.game_speed;
-        s.cur_state = real.cur_state;
-        s.color_compositing_disabled = real.is_color_compositing_disabled();
-        s.depth_test_disabled = real.is_depth_test_disabled();
+        s.viewport = viewport;
+        s.game_speed = game_speed;
+        s.cur_state = cur_state;
+        s.color_compositing_disabled = color_disabled;
+        s.depth_test_disabled = depth_disabled;
         let res = f(&mut s);
-        real.viewport = s.viewport;
-        real.cur_state = s.cur_state;
-        res
-    })
+        (res, s.viewport, s.cur_state)
+    });
+    crate::system::supervisor::with_supervisor(|real| {
+        real.viewport = new_viewport;
+        real.cur_state = new_cur_state;
+    });
+    res
 }
 
 pub fn game_manager<R>(f: impl FnOnce(&mut GameManagerShim) -> R) -> R {
-    let real = crate::system::game_manager::game_manager();
     GAME_MANAGER_SHIM.with(|cell| {
         let mut g = cell.borrow_mut();
-        g.game_region_position = real.game_region_position;
-        g.game_region_size = real.game_region_size;
-        g.is_time_stopped = real.is_time_stopped as BOOL;
-        g.current_stage = real.current_stage;
-        g.difficulty = real.difficulty;
-        g.current_power = i32::from(real.current_power);
-        g.full_power_score_idx = i32::from(real.full_power_score_idx);
-        g.bombs_remaining = i32::from(real.bombs_remaining);
-        g.lives_remaining = i32::from(real.lives_remaining);
-        g.point_items_collected_in_stage = i32::from(real.point_items_collected_in_stage);
-        g.point_items_collected = i32::from(real.point_items_collected);
-        g.graze_in_stage = real.graze_in_stage;
+        crate::system::game_manager::with_game_manager(|real| {
+            g.game_region_position = real.game_region_position;
+            g.game_region_size = real.game_region_size;
+            g.is_time_stopped = real.is_time_stopped as BOOL;
+            g.current_stage = real.current_stage;
+            g.difficulty = real.difficulty;
+            g.current_power = i32::from(real.current_power);
+            g.full_power_score_idx = i32::from(real.full_power_score_idx);
+            g.bombs_remaining = i32::from(real.bombs_remaining);
+            g.lives_remaining = i32::from(real.lives_remaining);
+            g.point_items_collected_in_stage = i32::from(real.point_items_collected_in_stage);
+            g.point_items_collected = i32::from(real.point_items_collected);
+            g.graze_in_stage = real.graze_in_stage;
+        });
         let res = f(&mut g);
-        real.current_power = g.current_power.clamp(0, i32::from(u16::MAX)) as u16;
-        real.full_power_score_idx = g.full_power_score_idx.clamp(-128, 127) as i8;
-        real.bombs_remaining = g.bombs_remaining.clamp(-128, 127) as i8;
-        real.lives_remaining = g.lives_remaining.clamp(-128, 127) as i8;
-        real.point_items_collected_in_stage = g
-            .point_items_collected_in_stage
-            .clamp(0, i32::from(u16::MAX)) as u16;
-        real.point_items_collected = g.point_items_collected.clamp(0, i32::from(u16::MAX)) as u16;
-        real.graze_in_stage = g.graze_in_stage;
+        crate::system::game_manager::with_game_manager(|real| {
+            real.current_power = g.current_power.clamp(0, i32::from(u16::MAX)) as u16;
+            real.full_power_score_idx = g.full_power_score_idx.clamp(-128, 127) as i8;
+            real.bombs_remaining = g.bombs_remaining.clamp(-128, 127) as i8;
+            real.lives_remaining = g.lives_remaining.clamp(-128, 127) as i8;
+            real.point_items_collected_in_stage = g
+                .point_items_collected_in_stage
+                .clamp(0, i32::from(u16::MAX)) as u16;
+            real.point_items_collected =
+                g.point_items_collected.clamp(0, i32::from(u16::MAX)) as u16;
+            real.graze_in_stage = g.graze_in_stage;
+        });
         res
     })
 }

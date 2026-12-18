@@ -31,8 +31,9 @@ use crate::game::{
 };
 use crate::ui::ascii_manager::with_ascii_manager;
 use crate::ui::shims::{
-    self, sound_player, supervisor, Character, Difficulty, FormatArg,
-    SoundIdx, StageNumber, VertexDiffuseXyzrwh, D3DCMP_ALWAYS, D3DCMP_LESSEQUAL, D3DFVF_DIFFUSE,
+    self, sound_player, with_d3d_device, with_game_manager, with_supervisor, Character, Difficulty,
+    FormatArg, SoundIdx, StageNumber, VertexDiffuseXyzrwh, D3DCMP_ALWAYS, D3DCMP_LESSEQUAL,
+    D3DFVF_DIFFUSE,
     D3DFVF_XYZRHW, D3DPT_TRIANGLESTRIP, D3DRS_ZFUNC, D3DRS_ZWRITEENABLE, D3DTA_DIFFUSE,
     D3DTA_TEXTURE, D3DTOP_MODULATE, D3DTOP_SELECTARG1, D3DTSS_ALPHAARG1, D3DTSS_ALPHAOP,
     D3DTSS_COLORARG1, D3DTSS_COLOROP,
@@ -407,7 +408,7 @@ impl Gui {
         self.bomb_name_bar_length =
             bomb_name.len() as f32 * DEFAULT_ANM_FONT_SIZE as f32 / 2.0 + 16.0;
         if crate::core::built_since(crate::core::BUILD_ORDER_102G) {
-            supervisor().force_redraw_frames = 3;
+            with_supervisor(|s| s.force_redraw_frames = 3);
         }
         sound_player().play_sound_id(SoundIdx::SoundSpellcard as i32);
     }
@@ -444,10 +445,10 @@ impl Gui {
 
     /// `Gui::ActualAddedCallback()` — load all ANM/MSG data for this stage.
     pub fn actual_added_callback(&mut self) -> ZunResult {
-        let sup = supervisor();
+        let not_loading_next = with_supervisor(|s| s.is_not_loading_next_stage() != FALSE);
         let anm = shims::anm_manager();
-        let gm = shims::game_manager();
-        if sup.is_not_loading_next_stage() != FALSE {
+        let (character, stage_num) = with_game_manager(|gm| (gm.character as i32, gm.current_stage));
+        if not_loading_next {
             self.ensure_impl();
             *self.imp() = GuiImpl::default();
             if anm.load_anm(
@@ -467,7 +468,7 @@ impl Gui {
                 return ZunResult::ZunError;
             }
             self.imp().stage_result_screen.sprite_id = NO_SPRITE as i16;
-            match gm.character as i32 {
+            match character {
                 value if value == Character::Reimu as i32 => {
                     if anm.load_anm(
                         AnmFileIdx::AnmFileFaceCharaA as i32,
@@ -530,7 +531,6 @@ impl Gui {
             self.imp().stage_result_screen.pending_interrupt = 1;
         }
 
-        let stage_num = gm.current_stage;
         match stage_num {
             value if value == StageNumber::Stage1 as i32 => {
                 if anm.load_anm(
@@ -690,7 +690,7 @@ impl Gui {
             }
         }
 
-        if sup.is_not_loading_next_stage() != FALSE {
+        if with_supervisor(|sup| sup.is_not_loading_next_stage() != FALSE) {
             for (i, vm) in self.imp().vms.iter_mut().enumerate() {
                 anm.set_script(vm, ANM_SCRIPT_FRONT_START + i as i32);
             }
@@ -853,7 +853,7 @@ impl Gui {
         }
         self.imp().msg_read(msg_id);
         if crate::core::built_since(crate::core::BUILD_ORDER_102G) {
-            supervisor().force_redraw_frames = 3;
+            with_supervisor(|s| s.force_redraw_frames = 3);
         }
     }
 
@@ -880,7 +880,6 @@ impl Gui {
     pub fn update_stage_elements(&mut self) {
         let imp = self.r#impl.as_deref_mut().expect("GuiImpl not initialized");
         let anm = shims::anm_manager();
-        let gm = shims::game_manager();
         let msg_id = imp.msg.current_msg_id;
         for (i, vm) in imp.vms.iter_mut().enumerate() {
             if i == 19 && !is_valid_script_id(msg_id) {
@@ -974,18 +973,22 @@ impl Gui {
             imp.spell_card_bonus.timer.increment(1);
         }
         if imp.finished_stage == TRUE {
-            let stage_score = calculate_stage_score(
-                gm.current_stage,
-                gm.graze_in_stage,
-                gm.current_power as i32,
-                gm.point_items_collected_in_stage as i32,
-                gm.get_lives(),
-                gm.get_bombs(),
-                gm.difficulty,
-                supervisor().cfg.life_count,
-            );
+            let life_count = with_supervisor(|s| s.cfg.life_count);
+            let stage_score = with_game_manager(|gm| {
+                let score = calculate_stage_score(
+                    gm.current_stage,
+                    gm.graze_in_stage,
+                    gm.current_power as i32,
+                    gm.point_items_collected_in_stage as i32,
+                    gm.get_lives(),
+                    gm.get_bombs(),
+                    gm.difficulty,
+                    life_count,
+                );
+                gm.add_score(score);
+                score
+            });
             imp.stage_score = stage_score as u32;
-            gm.add_score(stage_score);
             imp.finished_stage += 1;
         }
     }
@@ -994,24 +997,31 @@ impl Gui {
     pub fn draw_stage_elements(&mut self) {
         let imp = self.r#impl.as_deref_mut().expect("GuiImpl not initialized");
         let anm = shims::anm_manager();
-        let gm = shims::game_manager();
+        let (demo_mode, current_stage, region_pos, region_size) = with_game_manager(|gm| {
+            (
+                gm.demo_mode,
+                gm.current_stage,
+                gm.game_region_position,
+                gm.game_region_size,
+            )
+        });
         if imp.stage_name_sprite.is_visible() != FALSE {
             let mut stage_text_pos = D3DXVECTOR3::new(168.0, 198.0, 0.0);
-            if gm.demo_mode == 0 {
+            if demo_mode == 0 {
                 anm.draw_3d(&mut imp.stage_name_sprite);
                 with_ascii_manager(|am| {
                     am.set_color(color_combine_alpha(
                         COLOR_SUNSHINEYELLOW,
                         imp.stage_name_sprite.color,
                     ));
-                    if gm.current_stage < StageNumber::Stage6 as i32 {
+                    if current_stage < StageNumber::Stage6 as i32 {
                         stage_text_pos.x = 168.0;
                         am.add_format_text(
                             &stage_text_pos,
                             "STAGE %d",
-                            &[FormatArg::from(gm.current_stage)],
+                            &[FormatArg::from(current_stage)],
                         );
-                    } else if gm.current_stage == StageNumber::Stage6 as i32 {
+                    } else if current_stage == StageNumber::Stage6 as i32 {
                         stage_text_pos.x = 136.0;
                         am.add_format_text(&stage_text_pos, "FINAL STAGE", &[]);
                     } else {
@@ -1032,7 +1042,7 @@ impl Gui {
                 });
             }
         }
-        if imp.song_name_sprite.is_visible() != FALSE && gm.demo_mode == 0 {
+        if imp.song_name_sprite.is_visible() != FALSE && demo_mode == 0 {
             anm.draw_3d(&mut imp.song_name_sprite);
         }
         if imp.player_spellcard_portrait.is_visible() != FALSE {
@@ -1058,12 +1068,14 @@ impl Gui {
             anm.draw_2d(&mut imp.enemy_spellcard_name);
         }
         if is_valid_sprite_id(imp.stage_result_screen.sprite_id as i32) {
-            let sup = supervisor();
-            sup.viewport.x = gm.game_region_position.x as u32;
-            sup.viewport.y = gm.game_region_position.y as u32;
-            sup.viewport.width = gm.game_region_size.x as u32;
-            sup.viewport.height = gm.game_region_size.y as u32;
-            shims::d3d_device().set_viewport(&sup.viewport);
+            let vp = with_supervisor(|sup| {
+                sup.viewport.x = region_pos.x as u32;
+                sup.viewport.y = region_pos.y as u32;
+                sup.viewport.width = region_size.x as u32;
+                sup.viewport.height = region_size.y as u32;
+                sup.viewport
+            });
+            with_d3d_device(|d| d.set_viewport(&vp));
             anm.draw_2d(&mut imp.stage_result_screen);
         }
     }
@@ -1072,7 +1084,18 @@ impl Gui {
     pub fn draw_game_scene(&mut self) {
         let imp = self.r#impl.as_deref_mut().expect("GuiImpl not initialized");
         let anm = shims::anm_manager();
-        let gm = shims::game_manager();
+        let (lives, bombs, current_power, gui_score, high_score, graze_in_stage, point_items) =
+            with_game_manager(|gm| {
+                (
+                    gm.get_lives(),
+                    gm.get_bombs(),
+                    gm.current_power,
+                    gm.gui_score,
+                    gm.high_score,
+                    gm.graze_in_stage,
+                    gm.point_items_collected_in_stage,
+                )
+            });
         if !is_valid_script_id(imp.msg.current_msg_id)
             && (self.boss_present as i32 + imp.boss_health_bar_state as i32) > 0
         {
@@ -1122,20 +1145,24 @@ impl Gui {
             });
             self.last_spellcard_seconds_remaining = self.spellcard_seconds_remaining;
         }
-        {
-            let sup = supervisor();
+        let (vp, min_gfx, color_comp_disabled, depth_test_disabled) = with_supervisor(|sup| {
             sup.viewport.x = 0;
             sup.viewport.y = 0;
             sup.viewport.width = shims::GAME_WINDOW_WIDTH as u32;
             sup.viewport.height = shims::GAME_WINDOW_HEIGHT as u32;
-            shims::d3d_device().set_viewport(&sup.viewport);
-        }
-        let sup = supervisor();
+            (
+                sup.viewport,
+                sup.is_minimum_graphics_mode(),
+                sup.is_color_compositing_disabled(),
+                sup.is_depth_test_disabled(),
+            )
+        });
+        with_d3d_device(|d| d.set_viewport(&vp));
         let vm6 = &mut imp.vms[6];
         // Vulkan/wgpu clears the full framebuffer each frame (unlike D3D8
         // SwapEffect::Copy), so redraw the entire HUD frame, labels, icons,
         // and counters every frame rather than only during intro/updates.
-        if sup.is_minimum_graphics_mode() == FALSE {
+        if min_gfx == FALSE {
             let mut y_pos = 0.0f32;
             while y_pos < 464.0 {
                 vm6.pos = D3DXVECTOR3::new(0.0, y_pos, 0.49);
@@ -1177,7 +1204,7 @@ impl Gui {
             }
             self.redraw_frames.initialize();
         }
-        if sup.is_minimum_graphics_mode() == FALSE {
+        if min_gfx == FALSE {
             let vm = &mut imp.vms[22];
             let x_pos = 496.0f32;
             vm.pos = D3DXVECTOR3::new(x_pos, 58.0, 0.49);
@@ -1209,33 +1236,33 @@ impl Gui {
             vm.pos = D3DXVECTOR3::new(0.0, 464.0, 0.49);
             anm.draw_2d(vm);
         }
-        if self.redraw_frames.life_icons() != 0 || sup.is_minimum_graphics_mode() != FALSE {
+        if self.redraw_frames.life_icons() != 0 || min_gfx != FALSE {
             let vm = &mut imp.vms[16];
             let mut x_pos = 496.0f32;
-            for _ in 0..gm.get_lives() {
+            for _ in 0..lives {
                 vm.pos = D3DXVECTOR3::new(x_pos, 122.0, 0.49);
                 anm.draw_2d(vm);
                 x_pos += 16.0;
             }
         }
-        if self.redraw_frames.bomb_icons() != 0 || sup.is_minimum_graphics_mode() != FALSE {
+        if self.redraw_frames.bomb_icons() != 0 || min_gfx != FALSE {
             let vm = &mut imp.vms[17];
             let mut x_pos = 496.0f32;
-            for _ in 0..gm.get_bombs() {
+            for _ in 0..bombs {
                 vm.pos = D3DXVECTOR3::new(x_pos, 146.0, 0.49);
                 anm.draw_2d(vm);
                 x_pos += 16.0;
             }
         }
-        if self.redraw_frames.power_gauge() != 0 || sup.is_minimum_graphics_mode() != FALSE {
+        if self.redraw_frames.power_gauge() != 0 || min_gfx != FALSE {
             let mut vertices = [VertexDiffuseXyzrwh::default(); 4];
-            if gm.current_power > 0 {
+            if current_power > 0 {
                 vertices[0].position = D3DXVECTOR3::new(496.0, 186.0, 0.1);
                 vertices[1].position =
-                    D3DXVECTOR3::new(gm.current_power as f32 + 496.0, 186.0, 0.1);
+                    D3DXVECTOR3::new(current_power as f32 + 496.0, 186.0, 0.1);
                 vertices[2].position = D3DXVECTOR3::new(496.0, 202.0, 0.1);
                 vertices[3].position =
-                    D3DXVECTOR3::new(gm.current_power as f32 + 496.0, 202.0, 0.1);
+                    D3DXVECTOR3::new(current_power as f32 + 496.0, 202.0, 0.1);
                 vertices[0].diffuse = 0xe0e0e0ff;
                 vertices[2].diffuse = 0xe0e0e0ff;
                 vertices[1].diffuse = 0x80e0e0ff;
@@ -1243,76 +1270,61 @@ impl Gui {
                 for vertex in &mut vertices {
                     vertex.position_w = 1.0;
                 }
-                let d3d = shims::d3d_device();
-                if sup.is_color_compositing_disabled() == FALSE {
-                    d3d.set_texture_stage_state(0, D3DTSS_ALPHAOP, D3DTOP_SELECTARG1);
-                    d3d.set_texture_stage_state(0, D3DTSS_COLOROP, D3DTOP_SELECTARG1);
-                }
-                d3d.set_texture_stage_state(0, D3DTSS_ALPHAARG1, D3DTA_DIFFUSE);
-                d3d.set_texture_stage_state(0, D3DTSS_COLORARG1, D3DTA_DIFFUSE);
-                if sup.is_depth_test_disabled() == FALSE {
-                    d3d.set_render_state(D3DRS_ZFUNC, D3DCMP_ALWAYS);
-                    d3d.set_render_state(D3DRS_ZWRITEENABLE, FALSE as u32);
-                }
-                d3d.set_vertex_shader(D3DFVF_DIFFUSE | D3DFVF_XYZRHW);
                 let quad = vertices.map(|v| (v.position.x, v.position.y, v.position.z, v.diffuse));
-        d3d.draw_primitive_up(D3DPT_TRIANGLESTRIP, 2, &quad);
+                with_d3d_device(|d3d| {
+                    if color_comp_disabled == FALSE {
+                        d3d.set_texture_stage_state(0, D3DTSS_ALPHAOP, D3DTOP_SELECTARG1);
+                        d3d.set_texture_stage_state(0, D3DTSS_COLOROP, D3DTOP_SELECTARG1);
+                    }
+                    d3d.set_texture_stage_state(0, D3DTSS_ALPHAARG1, D3DTA_DIFFUSE);
+                    d3d.set_texture_stage_state(0, D3DTSS_COLORARG1, D3DTA_DIFFUSE);
+                    if depth_test_disabled == FALSE {
+                        d3d.set_render_state(D3DRS_ZFUNC, D3DCMP_ALWAYS);
+                        d3d.set_render_state(D3DRS_ZWRITEENABLE, FALSE as u32);
+                    }
+                    d3d.set_vertex_shader(D3DFVF_DIFFUSE | D3DFVF_XYZRHW);
+                    d3d.draw_primitive_up(D3DPT_TRIANGLESTRIP, 2, &quad);
+                });
                 anm.clear_vertex_shader();
                 anm.clear_color_op();
                 anm.clear_blend_mode();
                 anm.clear_z_write();
-                if sup.is_color_compositing_disabled() == FALSE {
-                    d3d.set_texture_stage_state(0, D3DTSS_ALPHAOP, D3DTOP_MODULATE);
-                    d3d.set_texture_stage_state(0, D3DTSS_COLOROP, D3DTOP_MODULATE);
-                }
-                d3d.set_texture_stage_state(0, D3DTSS_ALPHAARG1, D3DTA_TEXTURE);
-                d3d.set_texture_stage_state(0, D3DTSS_COLORARG1, D3DTA_TEXTURE);
-                if gm.current_power >= shims::MAX_POWER as u16 {
+                with_d3d_device(|d3d| {
+                    if color_comp_disabled == FALSE {
+                        d3d.set_texture_stage_state(0, D3DTSS_ALPHAOP, D3DTOP_MODULATE);
+                        d3d.set_texture_stage_state(0, D3DTSS_COLOROP, D3DTOP_MODULATE);
+                    }
+                    d3d.set_texture_stage_state(0, D3DTSS_ALPHAARG1, D3DTA_TEXTURE);
+                    d3d.set_texture_stage_state(0, D3DTSS_COLORARG1, D3DTA_TEXTURE);
+                });
+                if current_power >= shims::MAX_POWER as u16 {
                     let vm = &mut imp.vms[18];
                     vm.pos = D3DXVECTOR3::new(496.0, 186.0, 0.0);
                     anm.draw_2d(vm);
                 }
             }
-            if (gm.current_power as i32) < shims::MAX_POWER {
+            if (current_power as i32) < shims::MAX_POWER {
                 with_ascii_manager(|am| {
                     am.add_format_text(
                         &D3DXVECTOR3::new(496.0, 186.0, 0.0),
                         "%d",
-                        &[FormatArg::from(gm.current_power as i32)],
+                        &[FormatArg::from(current_power as i32)],
                     );
                 });
             }
         }
         with_ascii_manager(|am| {
             let mut elem_pos = D3DXVECTOR3::new(496.0, 82.0, 0.0);
-            am.add_format_text(
-                &elem_pos,
-                "%.9d",
-                &[FormatArg::from(gm.gui_score as i32)],
-            );
+            am.add_format_text(&elem_pos, "%.9d", &[FormatArg::from(gui_score as i32)]);
             elem_pos = D3DXVECTOR3::new(496.0, 58.0, 0.0);
-            am.add_format_text(
-                &elem_pos,
-                "%.9d",
-                &[FormatArg::from(gm.high_score as i32)],
-            );
-            if self.redraw_frames.graze_counter() != 0 || sup.is_minimum_graphics_mode() != FALSE {
+            am.add_format_text(&elem_pos, "%.9d", &[FormatArg::from(high_score as i32)]);
+            if self.redraw_frames.graze_counter() != 0 || min_gfx != FALSE {
                 elem_pos = D3DXVECTOR3::new(496.0, 206.0, 0.0);
-                am.add_format_text(
-                    &elem_pos,
-                    "%d",
-                    &[FormatArg::from(gm.graze_in_stage)],
-                );
+                am.add_format_text(&elem_pos, "%d", &[FormatArg::from(graze_in_stage)]);
             }
-            if self.redraw_frames.point_item_counter() != 0
-                || sup.is_minimum_graphics_mode() != FALSE
-            {
+            if self.redraw_frames.point_item_counter() != 0 || min_gfx != FALSE {
                 elem_pos = D3DXVECTOR3::new(496.0, 226.0, 0.0);
-                am.add_format_text(
-                    &elem_pos,
-                    "%d",
-                    &[FormatArg::from(gm.point_items_collected_in_stage as i32)],
-                );
+                am.add_format_text(&elem_pos, "%d", &[FormatArg::from(point_items as i32)]);
             }
         });
         if self.redraw_frames.life_icons() != 0 {
@@ -1464,9 +1476,9 @@ impl GuiImpl {
         self.msg.text_shadow_colors[0] = color_rgb(COLOR_BLACK);
         self.msg.text_shadow_colors[1] = color_rgb(COLOR_BLACK);
         self.msg.dialogue_skippable = true as u8;
-        let gm = shims::game_manager();
+        let current_stage = with_game_manager(|gm| gm.current_stage);
         let anm = shims::anm_manager();
-        if gm.current_stage == StageNumber::Stage6 as i32
+        if current_stage == StageNumber::Stage6 as i32
             && (msg_id == msg_script_id(Character::Reimu as i32, 0)
                 || msg_id == msg_script_id(Character::Marisa as i32, 0))
         {
@@ -1475,7 +1487,7 @@ impl GuiImpl {
                 "data/eff06.anm",
                 ANM_OFFSET_EFFECTS,
             );
-        } else if gm.current_stage == StageNumber::ExtraStage as i32
+        } else if current_stage == StageNumber::ExtraStage as i32
             && (msg_id == msg_script_id(Character::Reimu as i32, 0)
                 || msg_id == msg_script_id(Character::Marisa as i32, 0))
         {
@@ -1525,7 +1537,6 @@ impl GuiImpl {
         }
 
         let anm = shims::anm_manager();
-        let gm = shims::game_manager();
         let mut skip_time = false;
         'msg_loop: loop {
             if self.msg.current_instr == 0 {
@@ -1655,9 +1666,9 @@ impl GuiImpl {
                             shims::TH_SONG_NAME,
                             &[FormatArg::Str(&song_name)],
                         );
-                        if supervisor().play_midi_file(music_idx) != FALSE {
+                        if crate::system::supervisor::play_midi_file(music_idx) != FALSE {
                             if let Some(song_path) = shims::stage_song_path(idx) {
-                                supervisor().play_audio(&song_path);
+                                let _ = crate::system::supervisor::play_audio(&song_path);
                             }
                         }
                     }
@@ -1684,14 +1695,15 @@ impl GuiImpl {
                 }
                 Some(MsgOpcode::StageResults) => {
                     self.finished_stage = TRUE;
-                    if gm.current_stage < StageNumber::Stage6 as i32 {
+                    let stage = with_game_manager(|gm| gm.current_stage);
+                    if stage < StageNumber::Stage6 as i32 {
                         anm.set_script(
                             &mut self.stage_result_screen,
                             ANM_SCRIPT_LOADING_SHOW_LOADING_SCREEN,
                         );
                     } else {
                         // TODO: prevent earning extra lives during the tally.
-                        gm.lives_earned = -1;
+                        with_game_manager(|gm| gm.lives_earned = -1);
                     }
                 }
                 Some(MsgOpcode::MsgHalt) => {
@@ -1699,36 +1711,33 @@ impl GuiImpl {
                     break 'msg_loop;
                 }
                 Some(MsgOpcode::MusicFadeOut) => {
-                    supervisor().fade_out_music(4.0);
+                    let _ = crate::system::supervisor::fade_out_music(4.0);
                 }
                 Some(MsgOpcode::StageEnd) => {
-                    gm.gui_score = gm.score;
-                    if gm.is_in_practice_mode != 0 {
+                    let next_state = with_game_manager(|gm| {
                         gm.gui_score = gm.score;
-                        supervisor().cur_state =
-                            shims::SupervisorState::ResultScreenFromGame as i32;
-                        skip_time = true;
-                        break 'msg_loop;
-                    }
-                    if gm.current_stage < StageNumber::Stage5 as i32
-                        || (gm.difficulty != Difficulty::Easy as i32
-                            && gm.current_stage == StageNumber::Stage5 as i32)
-                    {
-                        supervisor().cur_state = shims::SupervisorState::NextStage as i32;
-                    } else if gm.is_in_replay == FALSE {
-                        if gm.difficulty == Difficulty::Extra as i32 {
-                            gm.is_game_completed = 1;
+                        if gm.is_in_practice_mode != 0 {
                             gm.gui_score = gm.score;
-                            supervisor().cur_state =
-                                shims::SupervisorState::ResultScreenFromGame as i32;
-                            skip_time = true;
-                            break 'msg_loop;
-                        } else {
-                            supervisor().cur_state = shims::SupervisorState::Ending as i32;
+                            return shims::SupervisorState::ResultScreenFromGame as i32;
                         }
-                    } else {
-                        supervisor().cur_state = shims::SupervisorState::MainMenuReplay as i32;
-                    }
+                        if gm.current_stage < StageNumber::Stage5 as i32
+                            || (gm.difficulty != Difficulty::Easy as i32
+                                && gm.current_stage == StageNumber::Stage5 as i32)
+                        {
+                            shims::SupervisorState::NextStage as i32
+                        } else if gm.is_in_replay == FALSE {
+                            if gm.difficulty == Difficulty::Extra as i32 {
+                                gm.is_game_completed = 1;
+                                gm.gui_score = gm.score;
+                                shims::SupervisorState::ResultScreenFromGame as i32
+                            } else {
+                                shims::SupervisorState::Ending as i32
+                            }
+                        } else {
+                            shims::SupervisorState::MainMenuReplay as i32
+                        }
+                    });
+                    with_supervisor(|s| s.cur_state = next_state);
                     skip_time = true;
                     break 'msg_loop;
                 }
@@ -1763,8 +1772,14 @@ impl GuiImpl {
         if !is_valid_script_id(self.msg.current_msg_id) {
             return ZunResult::ZunError;
         }
-        let gm = shims::game_manager();
-        if gm.current_stage == StageNumber::Stage6 as i32
+        let (current_stage, region_pos, region_size) = with_game_manager(|gm| {
+            (
+                gm.current_stage,
+                gm.game_region_position,
+                gm.game_region_size,
+            )
+        });
+        if current_stage == StageNumber::Stage6 as i32
             && (self.msg.current_msg_id == msg_script_id(Character::Reimu as i32, 1)
                 || self.msg.current_msg_id == msg_script_id(Character::Marisa as i32, 1))
         {
@@ -1775,7 +1790,7 @@ impl GuiImpl {
         } else {
             48.0
         };
-        let center_x = gm.game_region_position.x + (gm.game_region_size.x - 256.0) / 2.0;
+        let center_x = region_pos.x + (region_size.x - 256.0) / 2.0;
         let left = center_x - 16.0;
         let right = center_x + 256.0 + 16.0;
         let mut vertices = [VertexDiffuseXyzrwh::default(); 4];
@@ -1793,30 +1808,38 @@ impl GuiImpl {
         let anm = shims::anm_manager();
         anm.draw_2d(&mut self.msg.portraits[0]);
         anm.draw_2d(&mut self.msg.portraits[1]);
-        let sup = supervisor();
-        let d3d = shims::d3d_device();
-        if sup.is_color_compositing_disabled() == FALSE {
-            d3d.set_texture_stage_state(0, D3DTSS_ALPHAOP, D3DTOP_SELECTARG1);
-            d3d.set_texture_stage_state(0, D3DTSS_COLOROP, D3DTOP_SELECTARG1);
-        }
-        d3d.set_texture_stage_state(0, D3DTSS_ALPHAARG1, D3DTA_DIFFUSE);
-        d3d.set_texture_stage_state(0, D3DTSS_COLORARG1, D3DTA_DIFFUSE);
-        if sup.is_depth_test_disabled() == FALSE {
-            d3d.set_render_state(D3DRS_ZWRITEENABLE, FALSE as u32);
-        }
-        d3d.set_vertex_shader(D3DFVF_DIFFUSE | D3DFVF_XYZRHW);
+        let (color_comp_disabled, depth_test_disabled) = with_supervisor(|sup| {
+            (
+                sup.is_color_compositing_disabled(),
+                sup.is_depth_test_disabled(),
+            )
+        });
         let quad = vertices.map(|v| (v.position.x, v.position.y, v.position.z, v.diffuse));
-        d3d.draw_primitive_up(D3DPT_TRIANGLESTRIP, 2, &quad);
+        with_d3d_device(|d3d| {
+            if color_comp_disabled == FALSE {
+                d3d.set_texture_stage_state(0, D3DTSS_ALPHAOP, D3DTOP_SELECTARG1);
+                d3d.set_texture_stage_state(0, D3DTSS_COLOROP, D3DTOP_SELECTARG1);
+            }
+            d3d.set_texture_stage_state(0, D3DTSS_ALPHAARG1, D3DTA_DIFFUSE);
+            d3d.set_texture_stage_state(0, D3DTSS_COLORARG1, D3DTA_DIFFUSE);
+            if depth_test_disabled == FALSE {
+                d3d.set_render_state(D3DRS_ZWRITEENABLE, FALSE as u32);
+            }
+            d3d.set_vertex_shader(D3DFVF_DIFFUSE | D3DFVF_XYZRHW);
+            d3d.draw_primitive_up(D3DPT_TRIANGLESTRIP, 2, &quad);
+        });
         anm.clear_vertex_shader();
         anm.clear_color_op();
         anm.clear_blend_mode();
         anm.clear_z_write();
-        if sup.is_color_compositing_disabled() == FALSE {
-            d3d.set_texture_stage_state(0, D3DTSS_ALPHAOP, D3DTOP_MODULATE);
-            d3d.set_texture_stage_state(0, D3DTSS_COLOROP, D3DTOP_MODULATE);
-        }
-        d3d.set_texture_stage_state(0, D3DTSS_ALPHAARG1, D3DTA_TEXTURE);
-        d3d.set_texture_stage_state(0, D3DTSS_COLORARG1, D3DTA_TEXTURE);
+        with_d3d_device(|d3d| {
+            if color_comp_disabled == FALSE {
+                d3d.set_texture_stage_state(0, D3DTSS_ALPHAOP, D3DTOP_MODULATE);
+                d3d.set_texture_stage_state(0, D3DTSS_COLOROP, D3DTOP_MODULATE);
+            }
+            d3d.set_texture_stage_state(0, D3DTSS_ALPHAARG1, D3DTA_TEXTURE);
+            d3d.set_texture_stage_state(0, D3DTSS_COLORARG1, D3DTA_TEXTURE);
+        });
         anm.draw_2d(&mut self.msg.dialogue_lines[0]);
         anm.draw_2d(&mut self.msg.dialogue_lines[1]);
         anm.draw_2d(&mut self.msg.intro_lines[0]);
@@ -1829,7 +1852,7 @@ impl GuiImpl {
 #[must_use]
 pub extern "C" fn Gui_OnUpdate(_arg: *mut c_void) -> ChainCallbackResult {
     with_gui(|gui| {
-        if shims::game_manager().is_time_stopped != 0 {
+        if with_game_manager(|gm| gm.is_time_stopped) != 0 {
             return ChainCallbackResult::Continue;
         }
         gui.update_stage_elements();
@@ -1842,12 +1865,32 @@ pub extern "C" fn Gui_OnUpdate(_arg: *mut c_void) -> ChainCallbackResult {
 #[must_use]
 pub extern "C" fn Gui_OnDraw(_arg: *mut c_void) -> ChainCallbackResult {
     with_gui(|gui| {
-        shims::d3d_device().set_render_state(D3DRS_ZFUNC, D3DCMP_ALWAYS);
+        with_d3d_device(|d| d.set_render_state(D3DRS_ZFUNC, D3DCMP_ALWAYS));
         let finished = { gui.imp().finished_stage };
         if finished != FALSE {
-            let gm = shims::game_manager();
+            let (
+                current_stage,
+                current_power,
+                graze_in_stage,
+                point_items,
+                lives,
+                bombs,
+                difficulty,
+                practice,
+            ) = with_game_manager(|gm| {
+                (
+                    gm.current_stage,
+                    gm.current_power as i32,
+                    gm.graze_in_stage,
+                    gm.point_items_collected_in_stage as i32,
+                    gm.get_lives(),
+                    gm.get_bombs(),
+                    gm.difficulty,
+                    gm.is_in_practice_mode,
+                )
+            });
             let stage_score = gui.imp().stage_score as i32;
-            let life_count = supervisor().cfg.life_count;
+            let life_count = with_supervisor(|s| s.cfg.life_count);
             let mut string_pos = D3DXVECTOR3::new(
                 shims::GAME_REGION_POS_X + 42.0,
                 shims::GAME_REGION_POS_Y + 112.0,
@@ -1855,7 +1898,7 @@ pub extern "C" fn Gui_OnDraw(_arg: *mut c_void) -> ChainCallbackResult {
             );
             with_ascii_manager(|am| {
                 am.set_color(COLOR_SUNSHINEYELLOW);
-                if gm.current_stage < StageNumber::Stage6 as i32 {
+                if current_stage < StageNumber::Stage6 as i32 {
                     am.add_format_text(&string_pos, "Stage Clear\n\n", &[]);
                 } else {
                     am.add_format_text(&string_pos, "All Clear!\n\n", &[]);
@@ -1865,46 +1908,46 @@ pub extern "C" fn Gui_OnDraw(_arg: *mut c_void) -> ChainCallbackResult {
                 am.add_format_text(
                     &string_pos,
                     "Stage * 1000 = %5d\n",
-                    &[FormatArg::from(gm.current_stage * 1000)],
+                    &[FormatArg::from(current_stage * 1000)],
                 );
                 string_pos.y += 16.0;
                 am.set_color(COLOR_LAVENDER);
                 am.add_format_text(
                     &string_pos,
                     "Power *  100 = %5d\n",
-                    &[FormatArg::from(gm.current_power as i32 * 100)],
+                    &[FormatArg::from(current_power * 100)],
                 );
                 string_pos.y += 16.0;
                 am.set_color(COLOR_LIGHTBLUE);
                 am.add_format_text(
                     &string_pos,
                     "Graze *   10 = %5d\n",
-                    &[FormatArg::from(gm.graze_in_stage * 10)],
+                    &[FormatArg::from(graze_in_stage * 10)],
                 );
                 string_pos.y += 16.0;
                 am.set_color(COLOR_LIGHT_RED);
                 am.add_format_text(
                     &string_pos,
                     "    * Point Item %3d\n",
-                    &[FormatArg::from(gm.point_items_collected_in_stage as i32)],
+                    &[FormatArg::from(point_items)],
                 );
-                if gm.current_stage >= StageNumber::Stage6 as i32 {
+                if current_stage >= StageNumber::Stage6 as i32 {
                     string_pos.y += 16.0;
                     am.set_color(COLOR_LIGHT_YELLOW);
                     am.add_format_text(
                         &string_pos,
                         "Player    = %8d\n",
-                        &[FormatArg::from(gm.get_lives() * 3_000_000)],
+                        &[FormatArg::from(lives * 3_000_000)],
                     );
                     string_pos.y += 16.0;
                     am.add_format_text(
                         &string_pos,
                         "Bomb      = %8d\n",
-                        &[FormatArg::from(gm.get_bombs() * 1_000_000)],
+                        &[FormatArg::from(bombs * 1_000_000)],
                     );
                 }
                 string_pos.y += 32.0;
-                let rank_text = match gm.difficulty {
+                let rank_text = match difficulty {
                     value if value == Difficulty::Easy as i32 => "Easy Rank      * 0.5\n",
                     value if value == Difficulty::Normal as i32 => "Normal Rank    * 1.0\n",
                     value if value == Difficulty::Hard as i32 => "Hard Rank      * 1.2\n",
@@ -1915,7 +1958,7 @@ pub extern "C" fn Gui_OnDraw(_arg: *mut c_void) -> ChainCallbackResult {
                 am.set_color(COLOR_LIGHT_RED);
                 am.add_format_text(&string_pos, rank_text, &[]);
                 string_pos.y += 16.0;
-                if gm.difficulty < Difficulty::Extra as i32 && gm.is_in_practice_mode == 0 {
+                if difficulty < Difficulty::Extra as i32 && practice == 0 {
                     let penalty = match life_count {
                         3 => Some("Player Penalty * 0.5\n"),
                         4 => Some("Player Penalty * 0.2\n"),
@@ -1977,7 +2020,7 @@ pub extern "C" fn Gui_OnDraw(_arg: *mut c_void) -> ChainCallbackResult {
             }
             am.set_is_gui_mode(FALSE);
         });
-        shims::d3d_device().set_render_state(D3DRS_ZFUNC, D3DCMP_LESSEQUAL);
+        with_d3d_device(|d| d.set_render_state(D3DRS_ZFUNC, D3DCMP_LESSEQUAL));
         ChainCallbackResult::Continue
     })
 }
@@ -1995,9 +2038,10 @@ pub extern "C" fn Gui_DeletedCallback(_arg: *mut c_void) -> ZunResult {
     anm.unload_anm(AnmFileIdx::AnmFileFaceStageA as i32);
     anm.unload_anm(AnmFileIdx::AnmFileFaceStageB as i32);
     anm.unload_anm(AnmFileIdx::AnmFileFaceStageC as i32);
+    let not_loading_next = with_supervisor(|s| s.is_not_loading_next_stage() != FALSE);
     with_gui(|gui| {
         gui.free_msg_file();
-        if supervisor().is_not_loading_next_stage() != FALSE {
+        if not_loading_next {
             anm.unload_anm(AnmFileIdx::AnmFileFront as i32);
             anm.unload_anm(AnmFileIdx::AnmFileLoading as i32);
             anm.unload_anm(AnmFileIdx::AnmFileFaceCharaA as i32);
@@ -2027,7 +2071,7 @@ thread_local! {
 
 #[must_use]
 pub fn gui_register_chain() -> ZunResult {
-    let not_loading_next = supervisor().is_not_loading_next_stage() != FALSE;
+    let not_loading_next = with_supervisor(|s| s.is_not_loading_next_stage() != FALSE);
     with_gui(|gui_ref| {
         if not_loading_next {
             *gui_ref = Gui::new();

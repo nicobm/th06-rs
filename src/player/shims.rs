@@ -163,11 +163,11 @@ pub fn item_manager<R>(f: impl FnOnce(&mut crate::game::item_manager::ItemManage
 }
 
 pub fn game_manager<R>(f: impl FnOnce(&mut crate::system::game_manager::GameManager) -> R) -> R {
-    f(crate::system::game_manager::game_manager())
+    crate::system::game_manager::with_game_manager(f)
 }
 
 pub fn supervisor<R>(f: impl FnOnce(&mut crate::system::supervisor::Supervisor) -> R) -> R {
-    f(crate::system::supervisor::supervisor())
+    crate::system::supervisor::with_supervisor(f)
 }
 
 pub fn gui<R>(f: impl FnOnce(&mut crate::ui::gui::Gui) -> R) -> R {
@@ -181,16 +181,20 @@ pub fn sound_player<R>(f: impl FnOnce(&mut crate::sound::sound_player::SoundPlay
 
 /// `IDirect3DDevice8::SetRenderState` on the live device, when one exists.
 pub fn d3d_set_render_state(state: u32, value: u32) {
-    if let Some(dev) = crate::system::supervisor::supervisor().d3d_device.as_deref_mut() {
-        dev.set_render_state(state, value);
-    }
+    crate::system::supervisor::with_supervisor(|s| {
+        if let Some(dev) = s.d3d_device.as_deref_mut() {
+            dev.set_render_state(state, value);
+        }
+    });
 }
 
 /// `IDirect3DDevice8::SetViewport` on the live device, when one exists.
 pub fn d3d_set_viewport(viewport: &D3DVIEWPORT8) {
-    if let Some(dev) = crate::system::supervisor::supervisor().d3d_device.as_deref_mut() {
-        dev.set_viewport(viewport);
-    }
+    crate::system::supervisor::with_supervisor(|s| {
+        if let Some(dev) = s.d3d_device.as_deref_mut() {
+            dev.set_viewport(viewport);
+        }
+    });
 }
 
 /// `ScreenEffect_DrawRect`.

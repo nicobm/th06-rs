@@ -35,8 +35,8 @@ use crate::replay::STAGE_COUNT;
 
 use super::result_screen::{open_score, parse_clrd, parse_pscr, release_score_dat};
 use super::shims::{
-    self, anm_manager, ascii_manager, controller_get_state, game_manager, sound_player,
-    supervisor, time_begin_period, time_end_period, time_get_time, FormatArg,
+    self, anm_manager, ascii_manager, controller_get_state, sound_player, time_begin_period,
+    time_end_period, time_get_time, with_game_manager, with_supervisor, FormatArg,
     GAME_WINDOW_HEIGHT, GAME_WINDOW_WIDTH, MUSIC_MODE_MIDI, MUSIC_MODE_OFF, REPLAYS_PER_PAGE,
     SOUND_MENU_CANCEL, SOUND_MENU_SELECT, SOUND_MOVE_CURSOR, SUPERVISOR_STATE_EXITERROR,
     SUPERVISOR_STATE_EXITSUCCESS, SUPERVISOR_STATE_GAMEMANAGER, SUPERVISOR_STATE_MUSICROOM,
@@ -344,8 +344,9 @@ fn draw_menu_item(
     inactive_color: D3DCOLOR,
     sprite: i32,
 ) {
+    let sw_tex = with_supervisor(|s| s.is_software_texturing() != FALSE);
     if item_number == cursor {
-        if supervisor().is_software_texturing() == FALSE {
+        if !sw_tex {
             vm.color = active_color;
         } else {
             anm_manager().set_sprite(vm, vm.base_sprite_id as i32 + sprite);
@@ -353,7 +354,7 @@ fn draw_menu_item(
         }
         vm.offset = D3DXVECTOR3::new(-4.0, -4.0, 0.0);
     } else {
-        if supervisor().is_software_texturing() == FALSE {
+        if !sw_tex {
             vm.color = inactive_color;
         } else {
             anm_manager().set_sprite(vm, vm.base_sprite_id as i32);
@@ -421,17 +422,20 @@ fn refresh_rate_from_average(average: f32) -> f32 {
 }
 
 fn start_gameplay(menu: &mut MainMenu) -> ChainCallbackResult {
-    let gm = game_manager();
-    gm.lives_remaining = supervisor().cfg.life_count as i8;
-    gm.bombs_remaining = supervisor().cfg.bomb_count as i8;
-    if gm.difficulty == 4 || gm.is_in_practice_mode != 0 {
-        gm.lives_remaining = shims::DEFAULT_LIFE_COUNT as i8;
-        gm.bombs_remaining = shims::DEFAULT_BOMB_COUNT as i8;
-    }
-    supervisor().cur_state = SUPERVISOR_STATE_GAMEMANAGER;
+    let (life_count, bomb_count) =
+        with_supervisor(|s| (s.cfg.life_count as i8, s.cfg.bomb_count as i8));
+    with_game_manager(|gm| {
+        gm.lives_remaining = life_count;
+        gm.bombs_remaining = bomb_count;
+        if gm.difficulty == 4 || gm.is_in_practice_mode != 0 {
+            gm.lives_remaining = shims::DEFAULT_LIFE_COUNT as i8;
+            gm.bombs_remaining = shims::DEFAULT_BOMB_COUNT as i8;
+        }
+        gm.is_in_replay = FALSE;
+        gm.demo_mode = 0;
+    });
+    with_supervisor(|s| s.cur_state = SUPERVISOR_STATE_GAMEMANAGER);
     sound_player().play_sound_id(SOUND_MENU_SELECT);
-    gm.is_in_replay = FALSE;
-    gm.demo_mode = 0;
 
     let mut average = 0.0f32;
     if menu.time_related_arr_size >= 2 {
@@ -444,8 +448,8 @@ fn start_gameplay(menu: &mut MainMenu) -> ChainCallbackResult {
     }
     let refresh_rate = refresh_rate_from_average(average);
     crate::debug_print!("Reflesh Rate = {}", 60.0 / refresh_rate);
-    supervisor().framerate_multiplier = refresh_rate;
-    supervisor().stop_audio();
+    with_supervisor(|s| s.framerate_multiplier = refresh_rate);
+    crate::system::supervisor::stop_audio();
     ChainCallbackResult::ContinueAndRemoveJob
 }
 
@@ -457,26 +461,28 @@ impl MainMenu {
     /// `LoadTitleAnm`
     pub fn begin_startup(&mut self) -> ZunResult {
         if !load_title_anm(self) {
-            supervisor().cur_state = SUPERVISOR_STATE_EXITSUCCESS;
+            with_supervisor(|s| s.cur_state = SUPERVISOR_STATE_EXITSUCCESS);
             return ZunResult::ZunError;
         }
-        if supervisor().startup_time_before_menu_music > 0 {
+        let startup_time = with_supervisor(|s| s.startup_time_before_menu_music);
+        if startup_time > 0 {
             let skip_splash_wait = std::env::var_os("TH06_FAST_BOOT").is_some()
                 || std::env::var_os("TH06_EXIT_AFTER_FRAMES").is_some();
             if !skip_splash_wait {
                 let mut time = time_get_time();
-                while time.wrapping_sub(supervisor().startup_time_before_menu_music) < 3000 {
+                while time.wrapping_sub(startup_time) < 3000 {
                     std::thread::sleep(std::time::Duration::from_millis(10));
                     time = time_get_time();
                 }
             }
-            supervisor().startup_time_before_menu_music = 0;
-            supervisor().play_audio("bgm/th06_01.mid");
+            with_supervisor(|s| s.startup_time_before_menu_music = 0);
+            crate::system::supervisor::play_audio("bgm/th06_01.mid");
         }
+        let hw_blend_disabled = with_supervisor(|s| s.is_hardware_blending_disabled() != FALSE);
         for vm in self.vms.iter_mut() {
             vm.pending_interrupt = 1;
             vm.base.flags.set_color_op_bit(true);
-            vm.color = if supervisor().is_hardware_blending_disabled() == FALSE {
+            vm.color = if !hw_blend_disabled {
                 COLOR_BLACK
             } else {
                 COLOR_WHITE
@@ -506,11 +512,12 @@ impl MainMenu {
             vm.pending_interrupt = 2;
         }
         let cursor = self.cursor as usize;
-        self.vms[cursor].color = if supervisor().is_hardware_blending_disabled() == FALSE {
-            COLOR_RED
-        } else {
-            COLOR_PINK
-        };
+        self.vms[cursor].color =
+            if with_supervisor(|s| s.is_hardware_blending_disabled() == FALSE) {
+                COLOR_RED
+            } else {
+                COLOR_PINK
+            };
         self.vms[cursor].offset = D3DXVECTOR3::new(-6.0, -6.0, 0.0);
         self.minimum_opacity = 0;
         self.menu_text_color = COLOR_MENU_ACTIVE_BACKGROUND;
@@ -523,11 +530,12 @@ impl MainMenu {
     pub fn draw_start_menu(&mut self) -> ZunResult {
         let movement = move_cursor(self, 8).as_i32();
         if self.cursor == TitleScreenCursor::ExtraStart as i32 {
-            let gm = game_manager();
-            let locked = !gm.has_extra_unlocked(0, 0)
-                && !gm.has_extra_unlocked(0, 1)
-                && !gm.has_extra_unlocked(1, 0)
-                && !gm.has_extra_unlocked(1, 1);
+            let locked = with_game_manager(|gm| {
+                !gm.has_extra_unlocked(0, 0)
+                    && !gm.has_extra_unlocked(0, 1)
+                    && !gm.has_extra_unlocked(1, 0)
+                    && !gm.has_extra_unlocked(1, 1)
+            });
             if locked {
                 self.cursor += movement;
             }
@@ -550,14 +558,17 @@ impl MainMenu {
                 Some(TitleScreenCursor::Start) => {
                     set_all_interrupts(self, 4);
                     self.game_state = MenuState::DifficultyLoad as i32;
-                    let gm = game_manager();
-                    gm.is_in_practice_mode = 0;
-                    if gm.difficulty >= 4 {
-                        gm.difficulty = 1;
-                    }
-                    if supervisor().cfg.default_difficulty >= 4 {
-                        supervisor().cfg.default_difficulty = 1;
-                    }
+                    with_game_manager(|gm| {
+                        gm.is_in_practice_mode = 0;
+                        if gm.difficulty >= 4 {
+                            gm.difficulty = 1;
+                        }
+                    });
+                    with_supervisor(|s| {
+                        if s.cfg.default_difficulty >= 4 {
+                            s.cfg.default_difficulty = 1;
+                        }
+                    });
                     self.state_timer = 0;
                     self.minimum_opacity = 0x4000_0000;
                     self.menu_text_color = COLOR_BLACK;
@@ -566,16 +577,19 @@ impl MainMenu {
                     sound_player().play_sound_id(SOUND_MENU_SELECT);
                 }
                 Some(TitleScreenCursor::ExtraStart) => {
-                    let gm = game_manager();
-                    let unlocked = gm.has_extra_unlocked(0, 0)
-                        || gm.has_extra_unlocked(0, 1)
-                        || gm.has_extra_unlocked(1, 0)
-                        || gm.has_extra_unlocked(1, 1);
+                    let unlocked = with_game_manager(|gm| {
+                        gm.has_extra_unlocked(0, 0)
+                            || gm.has_extra_unlocked(0, 1)
+                            || gm.has_extra_unlocked(1, 0)
+                            || gm.has_extra_unlocked(1, 1)
+                    });
                     if unlocked {
                         set_all_interrupts(self, 4);
                         self.game_state = MenuState::DifficultyLoad as i32;
-                        game_manager().is_in_practice_mode = 0;
-                        game_manager().difficulty = 4;
+                        with_game_manager(|gm| {
+                            gm.is_in_practice_mode = 0;
+                            gm.difficulty = 4;
+                        });
                         self.state_timer = 0;
                         self.minimum_opacity = 0x4000_0000;
                         self.menu_text_color = COLOR_BLACK;
@@ -589,14 +603,17 @@ impl MainMenu {
                 Some(TitleScreenCursor::PracticeStart) => {
                     set_all_interrupts(self, 4);
                     self.game_state = MenuState::DifficultyLoad as i32;
-                    let gm = game_manager();
-                    gm.is_in_practice_mode = 1;
-                    if gm.difficulty >= 4 {
-                        gm.difficulty = 1;
-                    }
-                    if supervisor().cfg.default_difficulty >= 4 {
-                        supervisor().cfg.default_difficulty = 1;
-                    }
+                    with_game_manager(|gm| {
+                        gm.is_in_practice_mode = 1;
+                        if gm.difficulty >= 4 {
+                            gm.difficulty = 1;
+                        }
+                    });
+                    with_supervisor(|s| {
+                        if s.cfg.default_difficulty >= 4 {
+                            s.cfg.default_difficulty = 1;
+                        }
+                    });
                     self.state_timer = 0;
                     self.minimum_opacity = 0x4000_0000;
                     self.menu_text_color = COLOR_BLACK;
@@ -607,7 +624,7 @@ impl MainMenu {
                 Some(TitleScreenCursor::Replay) => {
                     set_all_interrupts(self, 4);
                     self.game_state = MenuState::ReplayLoad as i32;
-                    game_manager().is_in_practice_mode = 0;
+                    with_game_manager(|gm| gm.is_in_practice_mode = 0);
                     self.state_timer = 0;
                     self.minimum_opacity = 0x4000_0000;
                     self.menu_text_color = COLOR_BLACK;
@@ -636,10 +653,11 @@ impl MainMenu {
                     self.state_timer = 0;
                     set_all_interrupts(self, 3);
                     self.cursor = OptionsCursor::Lifecount as i32;
-                    let sup = supervisor();
-                    self.color_mode_16bit = sup.cfg.color_mode_16bit;
-                    self.windowed = sup.cfg.windowed;
-                    self.frameskip_config = sup.cfg.frameskip_config;
+                    with_supervisor(|sup| {
+                        self.color_mode_16bit = sup.cfg.color_mode_16bit;
+                        self.windowed = sup.cfg.windowed;
+                        self.frameskip_config = sup.cfg.frameskip_config;
+                    });
                     sound_player().play_sound_id(SOUND_MENU_SELECT);
                 }
                 Some(TitleScreenCursor::Quit) => {
@@ -673,7 +691,7 @@ impl MainMenu {
                 }
                 if !load_replay_menu(self) {
                     log_error("TH_ERR_MAINMENU_LOAD_SELECT_SCREEN_FAILED");
-                    supervisor().cur_state = SUPERVISOR_STATE_EXITSUCCESS;
+                    with_supervisor(|s| s.cur_state = SUPERVISOR_STATE_EXITSUCCESS);
                     return FALSE;
                 }
                 let mut replay_index = 0usize;
@@ -803,31 +821,38 @@ impl MainMenu {
                     .as_deref()
                     .is_some_and(|r| !r.stage_replay_data[self.cursor as usize].is_null());
                 if was_pressed(button::TH_BUTTON_SELECTMENU) && has_stage {
-                    let gm = game_manager();
-                    gm.is_in_replay = TRUE;
-                    supervisor().framerate_multiplier = 1.0;
                     let path = c_str(&self.replay_file_paths[self.chosen_replay as usize]);
-                    gm.set_replay_path(&path);
-                    if let Some(replay) = self.current_replay.take() {
-                        gm.difficulty = replay.difficulty as i32;
-                        gm.character = replay.shottype_id / 2;
-                        gm.shot_type = replay.shottype_id % 2;
-                        let mut i = 0usize;
-                        while replay.stage_replay_data[i].is_null() {
-                            i += 1;
-                            if i >= STAGE_COUNT {
-                                break;
+                    let replay_opt = self.current_replay.take();
+                    let current_stage = self.cursor;
+                    with_game_manager(|gm| {
+                        gm.is_in_replay = TRUE;
+                        gm.set_replay_path(&path);
+                        if let Some(replay) = replay_opt {
+                            gm.difficulty = replay.difficulty as i32;
+                            gm.character = replay.shottype_id / 2;
+                            gm.shot_type = replay.shottype_id % 2;
+                            let mut i = 0usize;
+                            while replay.stage_replay_data[i].is_null() {
+                                i += 1;
+                                if i >= STAGE_COUNT {
+                                    break;
+                                }
+                            }
+                            if i < STAGE_COUNT {
+                                if let Some(stage) =
+                                    shims::get_replay_stage(replay.stage_replay_data[i])
+                                {
+                                    gm.lives_remaining = stage.lives_remaining;
+                                    gm.bombs_remaining = stage.bombs_remaining;
+                                }
                             }
                         }
-                        if i < STAGE_COUNT {
-                            if let Some(stage) = shims::get_replay_stage(replay.stage_replay_data[i]) {
-                                gm.lives_remaining = stage.lives_remaining;
-                                gm.bombs_remaining = stage.bombs_remaining;
-                            }
-                        }
-                    }
-                    gm.current_stage = self.cursor;
-                    supervisor().cur_state = SUPERVISOR_STATE_GAMEMANAGER;
+                        gm.current_stage = current_stage;
+                    });
+                    with_supervisor(|s| {
+                        s.framerate_multiplier = 1.0;
+                        s.cur_state = SUPERVISOR_STATE_GAMEMANAGER;
+                    });
                     return TRUE;
                 }
                 if was_pressed(button::TH_BUTTON_RETURNMENU) {
@@ -858,6 +883,7 @@ impl MainMenu {
             "No.   Name      Date     Player   Rank",
             &[],
         );
+        let sw_tex = with_supervisor(|s| s.is_software_texturing() != FALSE);
         let first = self.chosen_replay as usize - self.chosen_replay as usize % REPLAYS_PER_PAGE;
         for i in first..first + REPLAYS_PER_PAGE {
             if i >= self.replay_files_num as usize {
@@ -865,7 +891,7 @@ impl MainMenu {
             }
             vm_index += 1;
             let selected = i == self.chosen_replay as usize;
-            if supervisor().is_software_texturing() == FALSE {
+            if !sw_tex {
                 ascii_manager().set_color(if selected {
                     crate::core::COLOR_LIGHT_RED
                 } else {
@@ -908,7 +934,7 @@ impl MainMenu {
                 for i in 0..7 {
                     vm_index += 1;
                     let selected = i == self.cursor as usize;
-                    if supervisor().is_software_texturing() == FALSE {
+                    if !sw_tex {
                         ascii_manager().set_color(if selected {
                             crate::core::COLOR_LIGHT_RED
                         } else {
@@ -954,9 +980,10 @@ impl MainMenu {
         sub_item: i32,
         sub_selected: i32,
     ) {
+        let sw_tex = with_supervisor(|s| s.is_software_texturing() != FALSE);
         let vm = &mut self.vms[vm_index];
         if sub_item != sub_selected {
-            if supervisor().is_software_texturing() == FALSE {
+            if !sw_tex {
                 vm.color = crate::core::COLOR_MENU_ITEM_DEFAULT;
             } else {
                 anm_manager().set_sprite(vm, vm.base_sprite_id as i32);
@@ -965,7 +992,7 @@ impl MainMenu {
             vm.base.scale_y = 1.0;
             vm.offset = D3DXVECTOR3::new(0.0, 0.0, 0.0);
         } else {
-            if supervisor().is_software_texturing() == FALSE {
+            if !sw_tex {
                 vm.color = crate::core::COLOR_MENU_ITEM_HIGHLIGHT;
             } else if vm.base_sprite_id < crate::game::ANM_OFFSET_TITLE04 as i16 {
                 anm_manager().set_sprite(
@@ -1007,22 +1034,22 @@ impl MainMenu {
                 options_vm += 1;
             }
         }
+        let (life_count, bomb_count, color_mode_16bit, play_sounds, music_mode) =
+            with_supervisor(|s| {
+                (
+                    s.cfg.life_count as i32,
+                    s.cfg.bomb_count as i32,
+                    s.cfg.color_mode_16bit as i32,
+                    s.cfg.play_sounds as i32,
+                    s.cfg.music_mode as i32,
+                )
+            });
         for i in 0..5 {
-            self.color_menu_item(
-                options_vm,
-                OptionsCursor::Lifecount as i32,
-                i,
-                supervisor().cfg.life_count as i32,
-            );
+            self.color_menu_item(options_vm, OptionsCursor::Lifecount as i32, i, life_count);
             options_vm += 1;
         }
         for i in 0..4 {
-            self.color_menu_item(
-                options_vm,
-                OptionsCursor::Bombcount as i32,
-                i,
-                supervisor().cfg.bomb_count as i32,
-            );
+            self.color_menu_item(options_vm, OptionsCursor::Bombcount as i32, i, bomb_count);
             options_vm += 1;
         }
         for i in 0..2 {
@@ -1030,7 +1057,7 @@ impl MainMenu {
                 options_vm,
                 OptionsCursor::Colormode as i32,
                 i,
-                supervisor().cfg.color_mode_16bit as i32,
+                color_mode_16bit,
             );
             options_vm += 1;
         }
@@ -1039,7 +1066,7 @@ impl MainMenu {
                 options_vm,
                 OptionsCursor::Playsounds as i32,
                 i,
-                supervisor().cfg.play_sounds as i32,
+                play_sounds,
             );
             options_vm += 1;
         }
@@ -1048,7 +1075,7 @@ impl MainMenu {
                 MENU_VMS_SCREEN_MODE + 5 + i,
                 OptionsCursor::Musicmode as i32,
                 i as i32,
-                supervisor().cfg.music_mode as i32,
+                music_mode,
             );
         }
         #[cfg(feature = "vulkan")]
@@ -1059,7 +1086,7 @@ impl MainMenu {
                 1
             };
             self.windowed = live_windowed;
-            supervisor().cfg.windowed = live_windowed;
+            with_supervisor(|s| s.cfg.windowed = live_windowed);
         }
         for i in 0..2 {
             self.color_menu_item(
@@ -1076,46 +1103,51 @@ impl MainMenu {
             match OptionsCursor::try_from_i32(self.cursor) {
                 Some(OptionsCursor::Lifecount) => {
                     sound_player().play_sound_id(SOUND_MOVE_CURSOR);
-                    let sup = supervisor();
-                    if sup.cfg.life_count <= 0 {
-                        sup.cfg.life_count = 5;
-                    }
-                    sup.cfg.life_count -= 1;
+                    with_supervisor(|sup| {
+                        if sup.cfg.life_count <= 0 {
+                            sup.cfg.life_count = 5;
+                        }
+                        sup.cfg.life_count -= 1;
+                    });
                 }
                 Some(OptionsCursor::Bombcount) => {
                     sound_player().play_sound_id(SOUND_MOVE_CURSOR);
-                    let sup = supervisor();
-                    if sup.cfg.bomb_count <= 0 {
-                        sup.cfg.bomb_count = 4;
-                    }
-                    sup.cfg.bomb_count -= 1;
+                    with_supervisor(|sup| {
+                        if sup.cfg.bomb_count <= 0 {
+                            sup.cfg.bomb_count = 4;
+                        }
+                        sup.cfg.bomb_count -= 1;
+                    });
                 }
                 Some(OptionsCursor::Colormode) => {
                     sound_player().play_sound_id(SOUND_MOVE_CURSOR);
-                    let sup = supervisor();
-                    if sup.cfg.color_mode_16bit <= 0 {
-                        sup.cfg.color_mode_16bit = 2;
-                    }
-                    sup.cfg.color_mode_16bit -= 1;
+                    with_supervisor(|sup| {
+                        if sup.cfg.color_mode_16bit <= 0 {
+                            sup.cfg.color_mode_16bit = 2;
+                        }
+                        sup.cfg.color_mode_16bit -= 1;
+                    });
                 }
                 Some(OptionsCursor::Musicmode) => {
                     sound_player().play_sound_id(SOUND_MOVE_CURSOR);
-                    let sup = supervisor();
-                    sup.stop_audio();
-                    if sup.cfg.music_mode as i32 <= MUSIC_MODE_OFF {
-                        sup.cfg.music_mode = (MUSIC_MODE_MIDI + 1) as u8;
-                    }
-                    sup.cfg.music_mode -= 1;
-                    sup.setup_midi_playback("bgm/th06_01.mid");
-                    sup.play_audio("bgm/th06_01.mid");
+                    crate::system::supervisor::stop_audio();
+                    with_supervisor(|sup| {
+                        if sup.cfg.music_mode as i32 <= MUSIC_MODE_OFF {
+                            sup.cfg.music_mode = (MUSIC_MODE_MIDI + 1) as u8;
+                        }
+                        sup.cfg.music_mode -= 1;
+                    });
+                    crate::system::supervisor::setup_midi_playback("bgm/th06_01.mid");
+                    crate::system::supervisor::play_audio("bgm/th06_01.mid");
                 }
                 Some(OptionsCursor::Playsounds) => {
                     sound_player().play_sound_id(SOUND_MOVE_CURSOR);
-                    let sup = supervisor();
-                    if sup.cfg.play_sounds <= 0 {
-                        sup.cfg.play_sounds = 2;
-                    }
-                    sup.cfg.play_sounds -= 1;
+                    with_supervisor(|sup| {
+                        if sup.cfg.play_sounds <= 0 {
+                            sup.cfg.play_sounds = 2;
+                        }
+                        sup.cfg.play_sounds -= 1;
+                    });
                 }
                 Some(OptionsCursor::Screenmode) => {
                     sound_player().play_sound_id(SOUND_MOVE_CURSOR);
@@ -1123,7 +1155,7 @@ impl MainMenu {
                         self.windowed = 2;
                     }
                     self.windowed -= 1;
-                    supervisor().cfg.windowed = self.windowed;
+                    with_supervisor(|s| s.cfg.windowed = self.windowed);
                     #[cfg(feature = "vulkan")]
                     crate::platform::set_fullscreen(self.windowed == 0);
                 }
@@ -1138,46 +1170,51 @@ impl MainMenu {
             match OptionsCursor::try_from_i32(self.cursor) {
                 Some(OptionsCursor::Lifecount) => {
                     sound_player().play_sound_id(SOUND_MOVE_CURSOR);
-                    let sup = supervisor();
-                    sup.cfg.life_count += 1;
-                    if sup.cfg.life_count >= 5 {
-                        sup.cfg.life_count = 0;
-                    }
+                    with_supervisor(|sup| {
+                        sup.cfg.life_count += 1;
+                        if sup.cfg.life_count >= 5 {
+                            sup.cfg.life_count = 0;
+                        }
+                    });
                 }
                 Some(OptionsCursor::Bombcount) => {
                     sound_player().play_sound_id(SOUND_MOVE_CURSOR);
-                    let sup = supervisor();
-                    sup.cfg.bomb_count += 1;
-                    if sup.cfg.bomb_count >= 4 {
-                        sup.cfg.bomb_count = 0;
-                    }
+                    with_supervisor(|sup| {
+                        sup.cfg.bomb_count += 1;
+                        if sup.cfg.bomb_count >= 4 {
+                            sup.cfg.bomb_count = 0;
+                        }
+                    });
                 }
                 Some(OptionsCursor::Colormode) => {
                     sound_player().play_sound_id(SOUND_MOVE_CURSOR);
-                    let sup = supervisor();
-                    sup.cfg.color_mode_16bit += 1;
-                    if sup.cfg.color_mode_16bit >= 2 {
-                        sup.cfg.color_mode_16bit = 0;
-                    }
+                    with_supervisor(|sup| {
+                        sup.cfg.color_mode_16bit += 1;
+                        if sup.cfg.color_mode_16bit >= 2 {
+                            sup.cfg.color_mode_16bit = 0;
+                        }
+                    });
                 }
                 Some(OptionsCursor::Musicmode) => {
                     sound_player().play_sound_id(SOUND_MOVE_CURSOR);
-                    let sup = supervisor();
-                    sup.stop_audio();
-                    sup.cfg.music_mode += 1;
-                    if sup.cfg.music_mode as i32 >= MUSIC_MODE_MIDI + 1 {
-                        sup.cfg.music_mode = MUSIC_MODE_OFF as u8;
-                    }
-                    sup.setup_midi_playback("bgm/th06_01.mid");
-                    sup.play_audio("bgm/th06_01.mid");
+                    crate::system::supervisor::stop_audio();
+                    with_supervisor(|sup| {
+                        sup.cfg.music_mode += 1;
+                        if sup.cfg.music_mode as i32 >= MUSIC_MODE_MIDI + 1 {
+                            sup.cfg.music_mode = MUSIC_MODE_OFF as u8;
+                        }
+                    });
+                    crate::system::supervisor::setup_midi_playback("bgm/th06_01.mid");
+                    crate::system::supervisor::play_audio("bgm/th06_01.mid");
                 }
                 Some(OptionsCursor::Playsounds) => {
                     sound_player().play_sound_id(SOUND_MOVE_CURSOR);
-                    let sup = supervisor();
-                    sup.cfg.play_sounds += 1;
-                    if sup.cfg.play_sounds >= 2 {
-                        sup.cfg.play_sounds = 0;
-                    }
+                    with_supervisor(|sup| {
+                        sup.cfg.play_sounds += 1;
+                        if sup.cfg.play_sounds >= 2 {
+                            sup.cfg.play_sounds = 0;
+                        }
+                    });
                 }
                 Some(OptionsCursor::Screenmode) => {
                     sound_player().play_sound_id(SOUND_MOVE_CURSOR);
@@ -1185,7 +1222,7 @@ impl MainMenu {
                     if self.windowed >= 2 {
                         self.windowed = 0;
                     }
-                    supervisor().cfg.windowed = self.windowed;
+                    with_supervisor(|s| s.cfg.windowed = self.windowed);
                     #[cfg(feature = "vulkan")]
                     crate::platform::set_fullscreen(self.windowed == 0);
                 }
@@ -1197,7 +1234,7 @@ impl MainMenu {
                 Some(OptionsCursor::Screenmode) => {
                     sound_player().play_sound_id(SOUND_MOVE_CURSOR);
                     self.windowed = if self.windowed == 0 { 1 } else { 0 };
-                    supervisor().cfg.windowed = self.windowed;
+                    with_supervisor(|s| s.cfg.windowed = self.windowed);
                     #[cfg(feature = "vulkan")]
                     crate::platform::set_fullscreen(self.windowed == 0);
                 }
@@ -1211,23 +1248,24 @@ impl MainMenu {
                     clear_mapping_directions();
                 }
                 Some(OptionsCursor::Setdefault) => {
-                    let sup = supervisor();
-                    sup.stop_audio();
-                    sup.cfg.life_count = shims::DEFAULT_LIFE_COUNT as u8;
-                    sup.cfg.bomb_count = shims::DEFAULT_BOMB_COUNT as u8;
-                    sup.cfg.music_mode = shims::MUSIC_MODE_WAV as u8;
-                    sup.cfg.play_sounds = 1;
-                    sup.cfg.default_difficulty = 1;
-                    sup.cfg.windowed = 1;
+                    crate::system::supervisor::stop_audio();
+                    with_supervisor(|sup| {
+                        sup.cfg.life_count = shims::DEFAULT_LIFE_COUNT as u8;
+                        sup.cfg.bomb_count = shims::DEFAULT_BOMB_COUNT as u8;
+                        sup.cfg.music_mode = shims::MUSIC_MODE_WAV as u8;
+                        sup.cfg.play_sounds = 1;
+                        sup.cfg.default_difficulty = 1;
+                        sup.cfg.windowed = 1;
+                        sup.cfg.frameskip_config = 0;
+                    });
                     self.windowed = 1;
-                    sup.cfg.frameskip_config = 0;
                     #[cfg(feature = "vulkan")]
                     {
                         crate::platform::set_fullscreen(false);
                         crate::platform::reset_default_keys();
                     }
-                    sup.setup_midi_playback("bgm/th06_01.mid");
-                    sup.play_audio("bgm/th06_01.mid");
+                    crate::system::supervisor::setup_midi_playback("bgm/th06_01.mid");
+                    crate::system::supervisor::play_audio("bgm/th06_01.mid");
                 }
                 Some(OptionsCursor::Exit) => {
                     self.game_state = MenuState::MainMenu as i32;
@@ -1235,13 +1273,19 @@ impl MainMenu {
                     set_all_interrupts(self, 2);
                     self.cursor = TitleScreenCursor::Option as i32;
                     sound_player().play_sound_id(SOUND_MENU_CANCEL);
-                    let sup = supervisor();
-                    if self.color_mode_16bit != sup.cfg.color_mode_16bit
-                        || self.frameskip_config != sup.cfg.frameskip_config
-                    {
-                        sup.cfg.frameskip_config = self.frameskip_config;
-                        sup.cfg.windowed = self.windowed;
-                        sup.cur_state = SUPERVISOR_STATE_EXITERROR;
+                    let should_exit = with_supervisor(|sup| {
+                        if self.color_mode_16bit != sup.cfg.color_mode_16bit
+                            || self.frameskip_config != sup.cfg.frameskip_config
+                        {
+                            sup.cfg.frameskip_config = self.frameskip_config;
+                            sup.cfg.windowed = self.windowed;
+                            sup.cur_state = SUPERVISOR_STATE_EXITERROR;
+                            true
+                        } else {
+                            false
+                        }
+                    });
+                    if should_exit {
                         return TRUE;
                     }
                 }
@@ -1262,12 +1306,19 @@ impl MainMenu {
         } else {
             255
         };
-        let gm = game_manager();
-        let shot = gm.current_shottype() as usize;
-        let mut reached = gm.clrd[shot].stages_cleared[gm.difficulty as usize].min(6) as i32;
-        if gm.difficulty == 0 && reached == 6 {
-            reached = 5;
-        }
+        let (reached, scores) = with_game_manager(|gm| {
+            let shot = gm.current_shottype() as usize;
+            let diff = gm.difficulty as usize;
+            let mut reached = gm.clrd[shot].stages_cleared[diff].min(6) as i32;
+            if gm.difficulty == 0 && reached == 6 {
+                reached = 5;
+            }
+            let mut scores = [0i32; 6];
+            for i in 0..reached as usize {
+                scores[i] = gm.pscr[shot][i][diff].score;
+            }
+            (reached, scores)
+        });
         for i in 0..reached {
             ascii_manager().set_color(if i == self.cursor {
                 color_set_alpha(0x00c0_f0f0, alpha)
@@ -1277,10 +1328,7 @@ impl MainMenu {
             ascii_manager().add_format_text(
                 &text_pos,
                 "STAGE %d  %.9d",
-                &[
-                    FormatArg::Int(i + 1),
-                    FormatArg::Int(gm.pscr[shot][i as usize][gm.difficulty as usize].score),
-                ],
+                &[FormatArg::Int(i + 1), FormatArg::Int(scores[i as usize])],
             );
             text_pos.y += 24.0;
         }
@@ -1567,7 +1615,7 @@ fn keyconfig_case(menu: &mut MainMenu) {
             menu.cursor = OptionsCursor::Keyconfig as i32;
             sound_player().play_sound_id(SOUND_MENU_CANCEL);
             shims::set_controller_mapping(menu.control_mapping);
-            supervisor().cfg.controller_mapping = menu.control_mapping;
+            with_supervisor(|s| s.cfg.controller_mapping = menu.control_mapping);
             return;
         }
         if was_pressed(button::TH_BUTTON_SELECTMENU) {
@@ -1601,7 +1649,7 @@ fn keyconfig_case(menu: &mut MainMenu) {
                     menu.cursor = OptionsCursor::Keyconfig as i32;
                     sound_player().play_sound_id(SOUND_MENU_CANCEL);
                     shims::set_controller_mapping(menu.control_mapping);
-                    supervisor().cfg.controller_mapping = menu.control_mapping;
+                    with_supervisor(|s| s.cfg.controller_mapping = menu.control_mapping);
                 }
                 _ => {}
             }
@@ -1610,14 +1658,15 @@ fn keyconfig_case(menu: &mut MainMenu) {
 }
 
 fn difficulty_select_case(menu: &mut MainMenu) {
-    let extra = game_manager().difficulty >= 4;
+    let extra = with_game_manager(|gm| gm.difficulty >= 4);
+    let hw_blend_disabled = with_supervisor(|s| s.is_hardware_blending_disabled() != FALSE);
     let mut vm_index = MENU_VMS_DIFFICULTY_SELECT;
     if !extra {
         move_cursor(menu, 4);
         for i in 0..4 {
             let vm = &mut menu.vms[vm_index];
             if i as i32 != menu.cursor {
-                vm.color = if supervisor().is_hardware_blending_disabled() == FALSE {
+                vm.color = if !hw_blend_disabled {
                     0x6000_0000
                 } else {
                     0x60ff_ffff
@@ -1625,7 +1674,7 @@ fn difficulty_select_case(menu: &mut MainMenu) {
                 vm.offset = D3DXVECTOR3::new(0.0, 0.0, 0.0);
                 vm.base.color_interp_duration = 0;
             } else {
-                vm.color = if supervisor().is_hardware_blending_disabled() == FALSE {
+                vm.color = if !hw_blend_disabled {
                     COLOR_BLACK
                 } else {
                     COLOR_WHITE
@@ -1641,7 +1690,7 @@ fn difficulty_select_case(menu: &mut MainMenu) {
             vm_index += 1;
         }
         let vm = &mut menu.vms[vm_index];
-        vm.color = if supervisor().is_hardware_blending_disabled() == FALSE {
+        vm.color = if !hw_blend_disabled {
             COLOR_BLACK
         } else {
             COLOR_WHITE
@@ -1654,8 +1703,8 @@ fn difficulty_select_case(menu: &mut MainMenu) {
         set_all_interrupts(menu, 4);
         sound_player().play_sound_id(SOUND_MENU_CANCEL);
         if !extra {
-            supervisor().cfg.default_difficulty = menu.cursor as u8;
-            menu.cursor = if game_manager().is_in_practice_mode == 0 {
+            with_supervisor(|s| s.cfg.default_difficulty = menu.cursor as u8);
+            menu.cursor = if with_game_manager(|gm| gm.is_in_practice_mode == 0) {
                 TitleScreenCursor::Start as i32
             } else {
                 TitleScreenCursor::PracticeStart as i32
@@ -1670,24 +1719,30 @@ fn difficulty_select_case(menu: &mut MainMenu) {
         menu.state_timer = 0;
         set_all_interrupts(menu, 7);
         sound_player().play_sound_id(SOUND_MENU_SELECT);
-        if !extra {
+        let difficulty = if !extra {
             menu.vms[MENU_VMS_DIFFICULTY_SELECT + menu.cursor as usize].pending_interrupt = 8;
-            game_manager().difficulty = menu.cursor;
-            menu.cursor = game_manager().character as i32;
+            let chosen = menu.cursor;
+            with_game_manager(|gm| {
+                gm.difficulty = chosen;
+                menu.cursor = gm.character as i32;
+                gm.difficulty
+            })
         } else {
             menu.vms[MENU_VMS_DIFFICULTY_SELECT + 4].pending_interrupt = 8;
-            game_manager().difficulty = 4;
-            let gm = game_manager();
-            let character = gm.character as i32;
-            menu.cursor =
-                if gm.has_extra_unlocked(character, 0) || gm.has_extra_unlocked(character, 1) {
+            with_game_manager(|gm| {
+                gm.difficulty = 4;
+                let character = gm.character as i32;
+                menu.cursor = if gm.has_extra_unlocked(character, 0)
+                    || gm.has_extra_unlocked(character, 1)
+                {
                     character
                 } else {
                     1 - character
                 };
-        }
-        let difficulty = game_manager().difficulty;
-        supervisor().cfg.default_difficulty = difficulty as u8;
+                gm.difficulty
+            })
+        };
+        with_supervisor(|s| s.cfg.default_difficulty = difficulty as u8);
         let mut vm_index = MENU_VMS_CHARACTER_SELECT;
         for i in 0..2 {
             if i as i32 != menu.cursor {
@@ -1709,10 +1764,11 @@ fn character_select_case(menu: &mut MainMenu) {
             if menu.cursor >= 2 {
                 menu.cursor -= 2;
             }
-            let gm = game_manager();
-            let locked = gm.difficulty == 4
-                && !gm.has_extra_unlocked(menu.cursor, 0)
-                && !gm.has_extra_unlocked(menu.cursor, 1);
+            let locked = with_game_manager(|gm| {
+                gm.difficulty == 4
+                    && !gm.has_extra_unlocked(menu.cursor, 0)
+                    && !gm.has_extra_unlocked(menu.cursor, 1)
+            });
             if locked {
                 menu.cursor -= 1;
                 if menu.cursor < 0 {
@@ -1734,10 +1790,11 @@ fn character_select_case(menu: &mut MainMenu) {
             if menu.cursor < 0 {
                 menu.cursor += 2;
             }
-            let gm = game_manager();
-            let locked = gm.difficulty == 4
-                && !gm.has_extra_unlocked(menu.cursor, 0)
-                && !gm.has_extra_unlocked(menu.cursor, 1);
+            let locked = with_game_manager(|gm| {
+                gm.difficulty == 4
+                    && !gm.has_extra_unlocked(menu.cursor, 0)
+                    && !gm.has_extra_unlocked(menu.cursor, 1)
+            });
             if locked {
                 menu.cursor += 1;
                 if menu.cursor >= 2 {
@@ -1758,12 +1815,12 @@ fn character_select_case(menu: &mut MainMenu) {
     if was_pressed(button::TH_BUTTON_RETURNMENU) {
         menu.game_state = MenuState::DifficultySelect as i32;
         menu.state_timer = 0;
-        let extra = game_manager().difficulty >= 4;
+        let extra = with_game_manager(|gm| gm.difficulty >= 4);
         set_all_interrupts(menu, if extra { 18 } else { 6 });
         menu.cursor = if extra {
             0
         } else {
-            supervisor().cfg.default_difficulty as i32
+            with_supervisor(|s| s.cfg.default_difficulty as i32)
         };
         sound_player().play_sound_id(SOUND_MENU_CANCEL);
         return;
@@ -1772,7 +1829,7 @@ fn character_select_case(menu: &mut MainMenu) {
         menu.game_state = MenuState::ShotSelect as i32;
         menu.state_timer = 0;
         set_all_interrupts(menu, 13);
-        let difficulty = game_manager().difficulty;
+        let difficulty = with_game_manager(|gm| gm.difficulty);
         menu.vms[MENU_VMS_DIFFICULTY_SELECT + difficulty as usize].pending_interrupt = 0;
         let mut vm_index = MENU_VMS_CHARACTER_SELECT;
         for i in 0..2 {
@@ -1790,30 +1847,33 @@ fn character_select_case(menu: &mut MainMenu) {
             }
             vm_index += 2;
         }
-        let gm = game_manager();
-        gm.character = menu.cursor as u8;
-        if gm.difficulty < 4 {
-            menu.cursor = gm.shot_type as i32;
-        } else {
-            let character = gm.character as i32;
-            let shot = gm.shot_type as i32;
-            menu.cursor = if gm.has_extra_unlocked(character, shot) {
-                shot
+        with_game_manager(|gm| {
+            gm.character = menu.cursor as u8;
+            if gm.difficulty < 4 {
+                menu.cursor = gm.shot_type as i32;
             } else {
-                1 - shot
-            };
-        }
+                let character = gm.character as i32;
+                let shot = gm.shot_type as i32;
+                menu.cursor = if gm.has_extra_unlocked(character, shot) {
+                    shot
+                } else {
+                    1 - shot
+                };
+            }
+        });
         sound_player().play_sound_id(SOUND_MENU_SELECT);
     }
 }
 
 fn shot_select_case(menu: &mut MainMenu) -> ChainCallbackResult {
     move_cursor(menu, 2);
-    let gm = game_manager();
-    if gm.difficulty == 4 && !gm.has_extra_unlocked(gm.character as i32, menu.cursor) {
-        menu.cursor = 1 - menu.cursor;
-    }
-    let character = gm.character as usize;
+    let character = with_game_manager(|gm| {
+        if gm.difficulty == 4 && !gm.has_extra_unlocked(gm.character as i32, menu.cursor) {
+            menu.cursor = 1 - menu.cursor;
+        }
+        gm.character as usize
+    });
+    let hw_blend_disabled = with_supervisor(|s| s.is_hardware_blending_disabled() != FALSE);
     let mut vm_index = MENU_VMS_SHOTTYPE_SELECT;
     for _ in 0..2 {
         menu.vms[vm_index + 1].base.flags.set_color_op_bit(true);
@@ -1825,14 +1885,14 @@ fn shot_select_case(menu: &mut MainMenu) -> ChainCallbackResult {
         vm.base.flags.set_color_op_bit(true);
         vm.base.flags.set_is_visible(true);
         if i as i32 != menu.cursor {
-            vm.color = if supervisor().is_hardware_blending_disabled() == FALSE {
+            vm.color = if !hw_blend_disabled {
                 0xa000_0000
             } else {
                 0xa0d0_d0d0
             };
             vm.offset = D3DXVECTOR3::new(0.0, 0.0, 0.0);
         } else {
-            vm.color = if supervisor().is_hardware_blending_disabled() == FALSE {
+            vm.color = if !hw_blend_disabled {
                 0xff20_2020
             } else {
                 COLOR_WHITE
@@ -1848,7 +1908,10 @@ fn shot_select_case(menu: &mut MainMenu) -> ChainCallbackResult {
         menu.game_state = MenuState::CharacterSelect as i32;
         menu.state_timer = 0;
         set_all_interrupts(menu, 7);
-        let character = game_manager().character as i32;
+        let (character, difficulty) = with_game_manager(|gm| {
+            gm.shot_type = menu.cursor as u8;
+            (gm.character as i32, gm.difficulty as usize)
+        });
         let mut vm_index = MENU_VMS_SHOTTYPE_SELECT;
         for i in 0..2 {
             if i as i32 != character {
@@ -1857,10 +1920,8 @@ fn shot_select_case(menu: &mut MainMenu) -> ChainCallbackResult {
             }
             vm_index += 2;
         }
-        let difficulty = game_manager().difficulty as usize;
         menu.vms[MENU_VMS_DIFFICULTY_SELECT + difficulty].pending_interrupt = 0;
         sound_player().play_sound_id(SOUND_MENU_CANCEL);
-        game_manager().shot_type = menu.cursor as u8;
         menu.cursor = character;
         let mut vm_index = MENU_VMS_CHARACTER_SELECT;
         for i in 0..2 {
@@ -1873,23 +1934,41 @@ fn shot_select_case(menu: &mut MainMenu) -> ChainCallbackResult {
         return ChainCallbackResult::Continue;
     }
     if was_pressed(button::TH_BUTTON_SELECTMENU) {
-        let gm = game_manager();
-        gm.shot_type = menu.cursor as u8;
-        if gm.is_in_practice_mode == 0 {
-            // `currentStage` is a 0-based index: `GameManager::AddedCallback`
-            // increments it before `STAGE_INDEX`-style indexing.
-            gm.current_stage = if gm.difficulty < 4 { 0 } else { 6 };
+        let start_now = with_game_manager(|gm| {
+            gm.shot_type = menu.cursor as u8;
+            if gm.is_in_practice_mode == 0 {
+                // `currentStage` is a 0-based index: `GameManager::AddedCallback`
+                // increments it before `STAGE_INDEX`-style indexing.
+                gm.current_stage = if gm.difficulty < 4 { 0 } else { 6 };
+                true
+            } else {
+                false
+            }
+        });
+        if start_now {
             // `goto something:` in C++.
             return start_gameplay(menu);
         }
         menu.game_state = MenuState::PracticeLvlSelect as i32;
         menu.state_timer = 0;
         set_all_interrupts(menu, 19);
-        let difficulty = game_manager().difficulty as usize;
+        let (difficulty, character, cursor_backup, stages) = with_game_manager(|gm| {
+            let shot = gm.current_shottype() as usize;
+            let mut stages = gm.clrd[shot].stages_cleared[gm.difficulty as usize].min(6) as i32;
+            if gm.difficulty == 0 && stages == 6 {
+                stages = 5;
+            }
+            (
+                gm.difficulty as usize,
+                gm.character as i32,
+                gm.menu_cursor_backup as i32,
+                stages,
+            )
+        });
         menu.vms[MENU_VMS_DIFFICULTY_SELECT + difficulty].pending_interrupt = 0;
         let mut vm_index = MENU_VMS_CHARACTER_SELECT;
         for i in 0..2 {
-            if i as i32 != game_manager().character as i32 {
+            if i as i32 != character {
                 menu.vms[vm_index].pending_interrupt = 0;
                 menu.vms[vm_index + 1].pending_interrupt = 0;
             }
@@ -1897,19 +1976,13 @@ fn shot_select_case(menu: &mut MainMenu) -> ChainCallbackResult {
         }
         let mut vm_index = MENU_VMS_SHOTTYPE_SELECT;
         for i in 0..2 {
-            if i as i32 != game_manager().character as i32 {
+            if i as i32 != character {
                 menu.vms[vm_index].pending_interrupt = 0;
                 menu.vms[vm_index + 1].pending_interrupt = 0;
             }
             vm_index += 2;
         }
-        menu.cursor = game_manager().menu_cursor_backup as i32;
-        let gm = game_manager();
-        let shot = gm.current_shottype() as usize;
-        let mut stages = gm.clrd[shot].stages_cleared[gm.difficulty as usize].min(6) as i32;
-        if gm.difficulty == 0 && stages == 6 {
-            stages = 5;
-        }
+        menu.cursor = cursor_backup;
         if menu.cursor >= stages {
             menu.cursor = 0;
         }
@@ -1918,12 +1991,14 @@ fn shot_select_case(menu: &mut MainMenu) -> ChainCallbackResult {
 }
 
 fn practice_level_case(menu: &mut MainMenu) -> ChainCallbackResult {
-    let gm = game_manager();
-    let shot = gm.current_shottype() as usize;
-    let mut chosen = gm.clrd[shot].stages_cleared[gm.difficulty as usize].min(6) as i32;
-    if gm.difficulty == 0 && chosen == 6 {
-        chosen = 5;
-    }
+    let chosen = with_game_manager(|gm| {
+        let shot = gm.current_shottype() as usize;
+        let mut chosen = gm.clrd[shot].stages_cleared[gm.difficulty as usize].min(6) as i32;
+        if gm.difficulty == 0 && chosen == 6 {
+            chosen = 5;
+        }
+        chosen
+    });
     move_cursor(menu, chosen);
     if menu.state_timer < 30 {
         return ChainCallbackResult::Continue;
@@ -1932,11 +2007,12 @@ fn practice_level_case(menu: &mut MainMenu) -> ChainCallbackResult {
         menu.game_state = MenuState::ShotSelect as i32;
         menu.state_timer = 0;
         set_all_interrupts(menu, 13);
-        let difficulty = game_manager().difficulty as usize;
+        let (difficulty, character, shot_type) =
+            with_game_manager(|gm| (gm.difficulty as usize, gm.character as i32, gm.shot_type as i32));
         menu.vms[MENU_VMS_DIFFICULTY_SELECT + difficulty].pending_interrupt = 0;
         let mut vm_index = MENU_VMS_CHARACTER_SELECT;
         for i in 0..2 {
-            if i as i32 != game_manager().character as i32 {
+            if i as i32 != character {
                 menu.vms[vm_index].pending_interrupt = 0;
                 menu.vms[vm_index + 1].pending_interrupt = 0;
             }
@@ -1944,19 +2020,21 @@ fn practice_level_case(menu: &mut MainMenu) -> ChainCallbackResult {
         }
         let mut vm_index = MENU_VMS_SHOTTYPE_SELECT;
         for i in 0..2 {
-            if i as i32 != game_manager().character as i32 {
+            if i as i32 != character {
                 menu.vms[vm_index].pending_interrupt = 0;
                 menu.vms[vm_index + 1].pending_interrupt = 0;
             }
             vm_index += 2;
         }
-        menu.cursor = game_manager().shot_type as i32;
+        menu.cursor = shot_type;
         sound_player().play_sound_id(SOUND_MENU_SELECT);
         return ChainCallbackResult::Continue;
     }
     if was_pressed(button::TH_BUTTON_SELECTMENU) {
-        game_manager().current_stage = menu.cursor;
-        game_manager().menu_cursor_backup = menu.cursor as u32;
+        with_game_manager(|gm| {
+            gm.current_stage = menu.cursor;
+            gm.menu_cursor_backup = menu.cursor as u32;
+        });
         return start_gameplay(menu);
     }
     ChainCallbackResult::Continue
@@ -2006,16 +2084,16 @@ fn on_update(menu: &mut MainMenu) -> ChainCallbackResult {
             if menu.state_timer == 60 {
                 if !load_diff_char_select(menu) {
                     log_error("TH_ERR_MAINMENU_LOAD_SELECT_SCREEN_FAILED");
-                    supervisor().cur_state = SUPERVISOR_STATE_EXITSUCCESS;
+                    with_supervisor(|s| s.cur_state = SUPERVISOR_STATE_EXITSUCCESS);
                     return ChainCallbackResult::ContinueAndRemoveJob;
                 }
                 menu.game_state = MenuState::DifficultySelect as i32;
                 menu.minimum_opacity = 0;
                 menu.frames_inactive = menu.frames_active;
                 menu.frames_active = 0;
-                if game_manager().difficulty < 4 {
+                if with_game_manager(|gm| gm.difficulty < 4) {
                     set_all_interrupts(menu, 6);
-                    menu.cursor = supervisor().cfg.default_difficulty as i32;
+                    menu.cursor = with_supervisor(|s| s.cfg.default_difficulty as i32);
                 } else {
                     set_all_interrupts(menu, 18);
                     menu.cursor = 0;
@@ -2049,19 +2127,19 @@ fn on_update(menu: &mut MainMenu) -> ChainCallbackResult {
         }
         Some(MenuState::Quit) => {
             if menu.state_timer >= 60 {
-                supervisor().cur_state = SUPERVISOR_STATE_EXITSUCCESS;
+                with_supervisor(|s| s.cur_state = SUPERVISOR_STATE_EXITSUCCESS);
                 return ChainCallbackResult::ContinueAndRemoveJob;
             }
         }
         Some(MenuState::Score) => {
             if menu.state_timer >= 60 {
-                supervisor().cur_state = SUPERVISOR_STATE_RESULTSCREEN;
+                with_supervisor(|s| s.cur_state = SUPERVISOR_STATE_RESULTSCREEN);
                 return ChainCallbackResult::ContinueAndRemoveJob;
             }
         }
         Some(MenuState::MusicRoom) => {
             if menu.state_timer >= 60 {
-                supervisor().cur_state = SUPERVISOR_STATE_MUSICROOM;
+                with_supervisor(|s| s.cur_state = SUPERVISOR_STATE_MUSICROOM);
                 return ChainCallbackResult::ContinueAndRemoveJob;
             }
         }
@@ -2082,16 +2160,19 @@ fn finish_update(menu: &mut MainMenu) -> ChainCallbackResult {
 
 /// The demo-replay branch shared by PRE_INPUT and MAIN_MENU (1.02g+).
 fn start_demo_replay() {
-    let gm = game_manager();
-    gm.is_in_replay = TRUE;
-    gm.demo_mode = 1;
-    gm.demo_frames = 0;
-    supervisor().framerate_multiplier = 1.0;
-    gm.set_replay_path("data/demo/demo00.rpy");
-    // `STAGE_INDEX(Stage4)`; `AddedCallback` increments this to stage 4.
-    gm.current_stage = 3;
-    gm.difficulty = 3;
-    supervisor().cur_state = SUPERVISOR_STATE_GAMEMANAGER;
+    with_game_manager(|gm| {
+        gm.is_in_replay = TRUE;
+        gm.demo_mode = 1;
+        gm.demo_frames = 0;
+        gm.set_replay_path("data/demo/demo00.rpy");
+        // `STAGE_INDEX(Stage4)`; `AddedCallback` increments this to stage 4.
+        gm.current_stage = 3;
+        gm.difficulty = 3;
+    });
+    with_supervisor(|s| {
+        s.framerate_multiplier = 1.0;
+        s.cur_state = SUPERVISOR_STATE_GAMEMANAGER;
+    });
 }
 
 fn pre_input_case(menu: &mut MainMenu) {
@@ -2129,7 +2210,7 @@ fn initialize_menu_vm(vm: &mut AnmVm, script: i32) {
     set_new_script(vm, script);
     vm.base.flags.set_is_visible(false);
     vm.base.flags.set_color_op_bit(true);
-    vm.color = if supervisor().is_hardware_blending_disabled() == FALSE {
+    vm.color = if with_supervisor(|s| s.is_hardware_blending_disabled() == FALSE) {
         COLOR_BLACK
     } else {
         COLOR_WHITE
@@ -2141,7 +2222,7 @@ fn initialize_menu_vm(vm: &mut AnmVm, script: i32) {
 
 /// `LoadTitleAnm`
 pub fn load_title_anm(menu: &mut MainMenu) -> bool {
-    supervisor().load_pbg3(TL_PBG3_INDEX, TH_TL_DAT_FILE);
+    with_supervisor(|s| s.load_pbg3(TL_PBG3_INDEX, TH_TL_DAT_FILE));
     let start = AnmFileIdx::AnmFileSelect01 as i32;
     let end = AnmFileIdx::AnmFileReplay as i32;
     for i in start..=end {
@@ -2358,17 +2439,17 @@ fn on_draw(menu: &mut MainMenu) -> ChainCallbackResult {
 }
 
 fn added(menu: &mut MainMenu) -> ZunResult {
-    if game_manager().demo_mode == 0 {
-        supervisor().setup_midi_playback("bgm/th06_01.mid");
+    if with_game_manager(|gm| gm.demo_mode == 0) {
+        crate::system::supervisor::setup_midi_playback("bgm/th06_01.mid");
     }
     anm_manager().clear_script_range(ANM_OFFSET_TITLE01, ANM_OFFSET_TITLE01S - ANM_OFFSET_TITLE01);
     menu.unk_81e4 = 0;
-    let prev = supervisor().prev_state;
+    let prev = with_supervisor(|s| s.prev_state);
     menu.cursor = if prev == SUPERVISOR_STATE_GAMEMANAGER
         || prev == SUPERVISOR_STATE_NEXT_STAGE
         || prev == shims::SUPERVISOR_STATE_RESULTSCREEN_FROMGAME
     {
-        (game_manager().difficulty == 4) as i32
+        with_game_manager(|gm| (gm.difficulty == 4) as i32)
     } else if prev == SUPERVISOR_STATE_RESULTSCREEN {
         TitleScreenCursor::Score as i32
     } else if prev == SUPERVISOR_STATE_MUSICROOM {
@@ -2376,11 +2457,13 @@ fn added(menu: &mut MainMenu) -> ZunResult {
     } else {
         TitleScreenCursor::Start as i32
     };
-    if game_manager().is_in_practice_mode != 0 {
-        menu.cursor = TitleScreenCursor::PracticeStart as i32;
-    }
-    game_manager().is_in_practice_mode = 0;
-    if supervisor().is_hardware_blending_disabled() == FALSE {
+    with_game_manager(|gm| {
+        if gm.is_in_practice_mode != 0 {
+            menu.cursor = TitleScreenCursor::PracticeStart as i32;
+        }
+        gm.is_in_practice_mode = 0;
+    });
+    if with_supervisor(|s| s.is_hardware_blending_disabled() == FALSE) {
         menu.unselected_color = 0x8000_4000;
         menu.selected_color = 0xff00_8000;
     } else {
@@ -2394,27 +2477,32 @@ fn added(menu: &mut MainMenu) -> ZunResult {
     menu.unk_10f28 = 0x10;
     menu.current_replay = None;
     let scoredat = open_score("score.dat");
-    let gm = game_manager();
-    parse_clrd(&scoredat, &mut gm.clrd);
-    parse_pscr(&scoredat, &mut gm.pscr);
+    with_game_manager(|gm| {
+        parse_clrd(&scoredat, &mut gm.clrd);
+        parse_pscr(&scoredat, &mut gm.pscr);
+    });
     release_score_dat(Some(scoredat));
-    if game_manager().demo_mode == 0 {
-        if supervisor().startup_time_before_menu_music == 0 {
-            supervisor().play_audio("bgm/th06_01.mid");
+    if with_game_manager(|gm| gm.demo_mode == 0) {
+        if with_supervisor(|s| s.startup_time_before_menu_music == 0) {
+            crate::system::supervisor::play_audio("bgm/th06_01.mid");
             shims::screen_effect_fade_in(120, COLOR_WHITE);
         } else {
             shims::screen_effect_fade_in(200, COLOR_WHITE);
         }
     }
-    game_manager().demo_mode = 0;
-    game_manager().demo_frames = 0;
+    with_game_manager(|gm| {
+        gm.demo_mode = 0;
+        gm.demo_frames = 0;
+    });
     ZunResult::ZunSuccess
 }
 
 fn deleted(menu: &mut MainMenu) -> ZunResult {
-    if let Some(dev) = supervisor().d3d_device.as_deref_mut() {
-        dev.resource_manager_discard_bytes(0);
-    }
+    with_supervisor(|s| {
+        if let Some(dev) = s.d3d_device.as_deref_mut() {
+            dev.resource_manager_discard_bytes(0);
+        }
+    });
     let anm = anm_manager();
     for i in AnmFileIdx::AnmFileTitle01 as i32..=AnmFileIdx::AnmFileSelect01 as i32 {
         anm.unload_anm(i);
@@ -2447,15 +2535,14 @@ extern "C" fn deleted_cb(_arg: *mut c_void) -> ZunResult {
 /// `MainMenu_RegisterChain`
 pub fn main_menu_register_chain(is_demo: BOOL) -> ZunResult {
     REPLAY_BUFFERS.with(|c| c.borrow_mut().clear());
-    game_manager().is_in_game_menu = 0;
-    crate::debug_print!(
-        "VRAM = {}",
-        supervisor()
-            .d3d_device
+    with_game_manager(|gm| gm.is_in_game_menu = 0);
+    let vram = with_supervisor(|s| {
+        s.d3d_device
             .as_deref_mut()
             .map_or(0, |dev| dev.get_available_texture_mem())
-    );
-    supervisor().framerate_multiplier = 0.0;
+    });
+    crate::debug_print!("VRAM = {}", vram);
+    with_supervisor(|s| s.framerate_multiplier = 0.0);
     let calc_chain = func_chain().create_elem_with(
         on_update_cb,
         ptr::null_mut(),

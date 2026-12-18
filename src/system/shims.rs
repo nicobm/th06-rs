@@ -10,39 +10,13 @@
 //! TODO(port): replace each shim with the real module when that module is
 //! available through `src/lib.rs`, then remove the duplicate definitions.
 
-use std::cell::{Cell, UnsafeCell};
+use std::cell::{Cell, RefCell};
 use std::ffi::{c_char, c_void, CString};
 
 use crate::compat::{
     BOOL, DWORD, FALSE, HANDLE, HINSTANCE, HRESULT, HWND, LPARAM, LRESULT, MSG, TRUE, UINT,
 };
 use crate::core::{ChainElem, ZunResult};
-
-// ---------------------------------------------------------------------------
-// Single-thread global holder (same model as `crate::core::chain::GlobalChain`
-// and `crate::ui::shims::Global`).
-// ---------------------------------------------------------------------------
-
-/// A one-thread-at-a-time holder for a game global.
-pub struct Global<T>(UnsafeCell<T>);
-
-// SAFETY: th06 is single-threaded; every caller borrows the global for the
-// duration of one game callback, never concurrently. This matches the model
-// used by `crate::core::chain` and `crate::ui::shims`.
-unsafe impl<T> Sync for Global<T> {}
-
-impl<T> Global<T> {
-    #[must_use]
-    pub const fn new(value: T) -> Self {
-        Self(UnsafeCell::new(value))
-    }
-
-    #[must_use]
-    pub fn get(&self) -> &mut T {
-        // SAFETY: see the `Sync` impl above; there is no concurrent access.
-        unsafe { &mut *self.0.get() }
-    }
-}
 
 /// A `ChainElem` that can be placed in a `static` (`ChainElem::new` is not const).
 #[must_use]
@@ -538,24 +512,23 @@ pub fn queue_d3d_primitive_up(
 }
 
 thread_local! {
-    static FALLBACK_D3D_DEVICE: std::cell::UnsafeCell<D3dDeviceShim> =
-        std::cell::UnsafeCell::new(D3dDeviceShim::default());
+    static FALLBACK_D3D_DEVICE: RefCell<D3dDeviceShim> =
+        RefCell::new(D3dDeviceShim::default());
 }
 
-/// Mutable reference to the live `D3dDeviceShim` (or a thread-local fallback
+/// Applies `f` to the live `D3dDeviceShim` (or a thread-local fallback
 /// in asset-less unit tests).
-#[must_use]
-pub fn d3d_device_mut() -> &'static mut D3dDeviceShim {
-    if let Some(dev) = crate::system::supervisor::supervisor()
-        .d3d_device
-        .as_deref_mut()
-    {
-        return dev;
+pub fn with_d3d_device<R>(f: impl FnOnce(&mut D3dDeviceShim) -> R) -> R {
+    let has_live = crate::system::supervisor::with_supervisor(|s| s.d3d_device.is_some());
+    if has_live {
+        crate::system::supervisor::with_supervisor(|s| {
+            f(s.d3d_device
+                .as_deref_mut()
+                .expect("checked live d3d_device"))
+        })
+    } else {
+        FALLBACK_D3D_DEVICE.with(|cell| f(&mut cell.borrow_mut()))
     }
-    FALLBACK_D3D_DEVICE.with(|cell| {
-        // SAFETY: single-threaded thread-local access.
-        unsafe { &mut *cell.get() }
-    })
 }
 
 /// TODO(port): `IDirect3D8`.
@@ -1352,22 +1325,30 @@ pub fn audio_paths(path: &str) -> (String, String) {
 // Controller mapping global (`g_ControllerMapping`).
 // ---------------------------------------------------------------------------
 
-static G_CONTROLLER_MAPPING: Global<crate::core::ControllerMapping> =
-    Global::new(crate::core::ControllerMapping {
-        shoot_button: 0,
-        bomb_button: 1,
-        focus_button: 2,
-        menu_button: 3,
-        up_button: 4,
-        down_button: 5,
-        left_button: 6,
-        right_button: 7,
-        skip_button: 8,
-    });
+thread_local! {
+    static G_CONTROLLER_MAPPING: Cell<crate::core::ControllerMapping> =
+        const {
+            Cell::new(crate::core::ControllerMapping {
+                shoot_button: 0,
+                bomb_button: 1,
+                focus_button: 2,
+                menu_button: 3,
+                up_button: 4,
+                down_button: 5,
+                left_button: 6,
+                right_button: 7,
+                skip_button: 8,
+            })
+        };
+}
 
 #[must_use]
-pub fn controller_mapping() -> &'static mut crate::core::ControllerMapping {
-    G_CONTROLLER_MAPPING.get()
+pub fn controller_mapping() -> crate::core::ControllerMapping {
+    G_CONTROLLER_MAPPING.with(Cell::get)
+}
+
+pub fn set_controller_mapping(mapping: crate::core::ControllerMapping) {
+    G_CONTROLLER_MAPPING.with(|c| c.set(mapping));
 }
 
 #[cfg(test)]

@@ -672,13 +672,17 @@ thread_local! {
 
 /// Syncs `SOUND_SUPERVISOR` config from the real `Supervisor` once initialized.
 pub fn supervisor<R>(f: impl FnOnce(&mut SupervisorShim) -> R) -> R {
-    let real = crate::system::supervisor::supervisor();
+    let synced = crate::system::supervisor::with_supervisor(|real| {
+        real.d3d_device
+            .is_some()
+            .then_some((real.hwnd_game_window, real.cfg.music_mode, real.cfg.play_sounds))
+    });
     SOUND_SUPERVISOR.with(|cell| {
         let mut s = cell.borrow_mut();
-        if real.d3d_device.is_some() {
-            s.hwnd_game_window = real.hwnd_game_window;
-            s.cfg.music_mode = real.cfg.music_mode;
-            s.cfg.play_sounds = real.cfg.play_sounds;
+        if let Some((hwnd, music_mode, play_sounds)) = synced {
+            s.hwnd_game_window = hwnd;
+            s.cfg.music_mode = music_mode;
+            s.cfg.play_sounds = play_sounds;
         }
         f(&mut s)
     })

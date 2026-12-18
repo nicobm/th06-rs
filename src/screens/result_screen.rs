@@ -24,7 +24,7 @@ use crate::game::{AnmFileIdx, AnmVm, NO_SPRITE};
 use crate::replay::{save_replay, REPLAY_MAGIC};
 
 use super::shims::{
-    self, anm_manager, ascii_manager, game_manager, sound_player, supervisor,
+    self, anm_manager, ascii_manager, sound_player, with_game_manager, with_supervisor,
     FormatArg, ALL_CLEARED, CATK_COUNT, CHARACTER_NAMES, CLRD_NUM_DIFFICULTIES,
     DEFAULT_HIGH_SCORE_NAME, GAME_WINDOW_HEIGHT, GAME_WINDOW_WIDTH, HSCR_NUM_DIFFICULTIES,
     HSCR_NUM_SCORES_SLOTS, PSCR_NUM_DIFFICULTIES, PSCR_NUM_STAGES, RESULT_FONT_SIZE,
@@ -863,33 +863,34 @@ pub fn write_score(result: &ResultScreen) {
         }
     });
 
-    let gm = game_manager();
-    for clrd in gm.clrd.iter_mut().take(4) {
-        clrd.base.magic = CLRD_MAGIC;
-        clrd.base.unk_len = size_of::<Clrd>() as u16;
-        clrd.base.length = size_of::<Clrd>() as u16;
-        clrd.base.version = TH6K_VERSION;
-        push_clrd(&mut file, clrd);
-    }
-    for (idx, catk) in gm.catk.iter_mut().enumerate() {
-        if catk.base.magic == CATK_MAGIC {
-            catk.idx = idx as u16;
-            catk.base.unk_len = size_of::<Catk>() as u16;
-            catk.base.length = size_of::<Catk>() as u16;
-            catk.base.version = TH6K_VERSION;
-            push_catk(&mut file, catk);
+    with_game_manager(|gm| {
+        for clrd in gm.clrd.iter_mut().take(4) {
+            clrd.base.magic = CLRD_MAGIC;
+            clrd.base.unk_len = size_of::<Clrd>() as u16;
+            clrd.base.length = size_of::<Clrd>() as u16;
+            clrd.base.version = TH6K_VERSION;
+            push_clrd(&mut file, clrd);
         }
-    }
-    for difficulty in 0..PSCR_NUM_DIFFICULTIES {
-        for stage in 0..PSCR_NUM_STAGES {
-            for shottype in 0..4 {
-                let pscr = &gm.pscr[shottype][stage][difficulty];
-                if pscr.score != 0 {
-                    push_pscr(&mut file, pscr);
+        for (idx, catk) in gm.catk.iter_mut().enumerate() {
+            if catk.base.magic == CATK_MAGIC {
+                catk.idx = idx as u16;
+                catk.base.unk_len = size_of::<Catk>() as u16;
+                catk.base.length = size_of::<Catk>() as u16;
+                catk.base.version = TH6K_VERSION;
+                push_catk(&mut file, catk);
+            }
+        }
+        for difficulty in 0..PSCR_NUM_DIFFICULTIES {
+            for stage in 0..PSCR_NUM_STAGES {
+                for shottype in 0..4 {
+                    let pscr = &gm.pscr[shottype][stage][difficulty];
+                    if pscr.score != 0 {
+                        push_pscr(&mut file, pscr);
+                    }
                 }
             }
         }
-    }
+    });
 
     let size = file.len();
     file[8..12].copy_from_slice(&(size_of::<Pscr>() as u32).to_le_bytes());
@@ -1089,9 +1090,19 @@ impl ResultScreen {
     /// `HandleResultKeyboard`
     pub fn handle_result_keyboard(&mut self) -> i32 {
         if self.state_timer == 0 {
-            let gm = game_manager();
-            self.character = gm.character as i32;
-            self.difficulty = gm.difficulty;
+            let (character, difficulty, shot_type, score, is_game_completed, current_stage) =
+                with_game_manager(|gm| {
+                    (
+                        gm.character as i32,
+                        gm.difficulty,
+                        gm.shot_type as i32,
+                        gm.score,
+                        gm.is_game_completed,
+                        gm.current_stage,
+                    )
+                });
+            self.character = character;
+            self.difficulty = difficulty;
             for vm in self.vms.iter_mut() {
                 vm.pending_interrupt = (self.difficulty + 3) as i16;
             }
@@ -1103,7 +1114,7 @@ impl ResultScreen {
                 crate::core::color_rgb(COLOR_BLACK),
                 CHARACTER_NAMES[shot_a].as_bytes(),
             );
-            if gm.shot_type as i32 != 0 {
+            if shot_type != 0 {
                 self.text_line_vms[0].color = COLOR_TRANSPARENT_WHITE;
             }
             anm_manager().draw_text_to_texture_center(
@@ -1112,22 +1123,22 @@ impl ResultScreen {
                 crate::core::color_rgb(COLOR_BLACK),
                 CHARACTER_NAMES[shot_b].as_bytes(),
             );
-            if gm.shot_type as i32 != 1 {
+            if shot_type != 1 {
                 self.text_line_vms[1].color = COLOR_TRANSPARENT_WHITE;
             }
-            self.hscr.shottype_id = shottype_id(self.character, gm.shot_type as i32) as u8;
+            self.hscr.shottype_id = shottype_id(self.character, shot_type) as u8;
             self.hscr.difficulty = self.difficulty as u8;
-            self.hscr.score = gm.score;
+            self.hscr.score = score;
             self.hscr.base.version = TH6K_VERSION;
             self.hscr.base.magic = HSCR_NAME_MAGIC;
-            self.hscr.stage = if gm.is_game_completed == 0 {
-                gm.current_stage as u8
+            self.hscr.stage = if is_game_completed == 0 {
+                current_stage as u8
             } else {
                 ALL_CLEARED as u8
             };
             self.hscr.base.flag_9 = 1;
             self.hscr.set_name("        ");
-            let shot = shottype_id(self.character, gm.shot_type as i32);
+            let shot = shottype_id(self.character, shot_type);
             let rank = with_storage(|store| {
                 link_score_entry(
                     &mut store.screen_scores[self.difficulty as usize][shot as usize],
@@ -1237,30 +1248,54 @@ impl ResultScreen {
             {
                 let vm_color = self.vms[37].color;
                 ascii_manager().set_color(vm_color);
-                let gm = game_manager();
+                let (
+                    difficulty,
+                    gameplay_ticks,
+                    gui_score,
+                    is_game_completed,
+                    continues_used,
+                    deaths,
+                    bombs_used,
+                    spellcards_captured,
+                    point_items_collected,
+                    graze_in_total,
+                ) = with_game_manager(|gm| {
+                    (
+                        gm.difficulty,
+                        gm.gameplay_ticks,
+                        gm.gui_score,
+                        gm.is_game_completed,
+                        gm.continues_used,
+                        gm.deaths,
+                        gm.bombs_used,
+                        gm.spellcards_captured,
+                        gm.point_items_collected,
+                        gm.graze_in_total,
+                    )
+                });
                 let mut rating = 0.0f32;
-                let completion = if gm.difficulty < 4 {
-                    gm.gameplay_ticks as f32 / FULL_GAME_DURATION_NORMAL
+                let completion = if difficulty < 4 {
+                    gameplay_ticks as f32 / FULL_GAME_DURATION_NORMAL
                 } else {
-                    gm.gameplay_ticks as f32 / FULL_GAME_DURATION_EXTRA
+                    gameplay_ticks as f32 / FULL_GAME_DURATION_EXTRA
                 };
                 let mut str_pos = self.vms[37].pos;
                 str_pos.x += 224.0;
                 str_pos.y += 32.0;
-                ascii_manager().add_format_text(&str_pos, "%9d", &[FormatArg::Uint(gm.gui_score)]);
-                if gm.gui_score < 2_000_000 {
+                ascii_manager().add_format_text(&str_pos, "%9d", &[FormatArg::Uint(gui_score)]);
+                if gui_score < 2_000_000 {
                     rating -= 20.0;
-                } else if gm.gui_score < 200_000_000 {
-                    rating += (gm.gui_score as f32 - 2_000_000.0) / 198_000_000.0 * 60.0 - 20.0;
+                } else if gui_score < 200_000_000 {
+                    rating += (gui_score as f32 - 2_000_000.0) / 198_000_000.0 * 60.0 - 20.0;
                 } else {
                     rating += 40.0;
                 }
                 str_pos.y += 22.0;
                 ascii_manager()
-                    .add_string(&str_pos, DIFFICULTY_LIST[gm.difficulty as usize].as_bytes());
-                rating += DIFFICULTY_WEIGHTS[gm.difficulty as usize];
+                    .add_string(&str_pos, DIFFICULTY_LIST[difficulty as usize].as_bytes());
+                rating += DIFFICULTY_WEIGHTS[difficulty as usize];
                 str_pos.y += 22.0;
-                if gm.difficulty == 0 || gm.is_game_completed == 0 {
+                if difficulty == 0 || is_game_completed == 0 {
                     ascii_manager().add_format_text(
                         &str_pos,
                         "    %3.2f%%",
@@ -1275,25 +1310,26 @@ impl ResultScreen {
                 ascii_manager().add_format_text(
                     &str_pos,
                     "%9d",
-                    &[FormatArg::Uint(gm.continues_used as u32)],
+                    &[FormatArg::Uint(continues_used as u32)],
                 );
-                rating -= gm.continues_used as f32 * 10.0;
+                rating -= continues_used as f32 * 10.0;
                 str_pos.y += 22.0;
-                ascii_manager().add_format_text(&str_pos, "%9d", &[FormatArg::Int(gm.deaths)]);
-                rating -= gm.deaths as f32 * 5.0 - 10.0;
+                ascii_manager().add_format_text(&str_pos, "%9d", &[FormatArg::Int(deaths)]);
+                rating -= deaths as f32 * 5.0 - 10.0;
                 str_pos.y += 22.0;
-                ascii_manager().add_format_text(&str_pos, "%9d", &[FormatArg::Int(gm.bombs_used)]);
-                rating -= gm.bombs_used as f32 * 2.0 - 10.0;
+                ascii_manager().add_format_text(&str_pos, "%9d", &[FormatArg::Int(bombs_used)]);
+                rating -= bombs_used as f32 * 2.0 - 10.0;
                 str_pos.y += 22.0;
                 ascii_manager().add_format_text(
                     &str_pos,
                     "%9d",
-                    &[FormatArg::Int(gm.spellcards_captured)],
+                    &[FormatArg::Int(spellcards_captured)],
                 );
-                rating += gm.spellcards_captured as f32 * SPELLCARD_WEIGHTS[gm.difficulty as usize];
-                let sup = supervisor();
-                let mut slowdown_rate =
-                    (sup.effective_total_frame_time / sup.target_total_frame_time - 0.5) * 2.0;
+                rating += spellcards_captured as f32 * SPELLCARD_WEIGHTS[difficulty as usize];
+                let (eff, target) = with_supervisor(|sup| {
+                    (sup.effective_total_frame_time, sup.target_total_frame_time)
+                });
+                let mut slowdown_rate = (eff / target - 0.5) * 2.0;
                 slowdown_rate = slowdown_rate.clamp(0.0, 1.0);
                 slowdown_rate = (1.0 - slowdown_rate) * 100.0;
                 str_pos.y += 22.0;
@@ -1307,13 +1343,13 @@ impl ResultScreen {
                 } else {
                     rating = -999.0;
                 }
-                if gm.point_items_collected < 800 {
-                    rating += 0.01 * gm.point_items_collected as f32;
+                if point_items_collected < 800 {
+                    rating += 0.01 * point_items_collected as f32;
                 } else {
                     rating += 8.0;
                 }
-                if gm.graze_in_total < 5000 {
-                    rating += 0.0025 * gm.graze_in_total as f32;
+                if graze_in_total < 5000 {
+                    rating += 0.0025 * graze_in_total as f32;
                 } else {
                     rating += 12.5;
                 }
@@ -1329,15 +1365,12 @@ impl ResultScreen {
     pub fn handle_replay_save_keyboard(&mut self) -> i32 {
         match self.state {
             s if s == ResultScreenState::SaveReplayQuestion as i32 => {
-                let save_interrupt = {
-                    let gm = game_manager();
-                    if gm.continues_used != 0 {
-                        12
-                    } else if supervisor().framerate_multiplier < 0.99 {
-                        13
-                    } else {
-                        9
-                    }
+                let save_interrupt = if with_game_manager(|gm| gm.continues_used) != 0 {
+                    12
+                } else if with_supervisor(|s| s.framerate_multiplier) < 0.99 {
+                    13
+                } else {
+                    9
                 };
                 if self.state_timer == 60 {
                     for vm in self.vms.iter_mut().skip(1) {
@@ -1510,7 +1543,7 @@ impl ResultScreen {
             self.replay_number = self.cursor;
             self.state_timer = 0;
             self.default_replay.date = shims::format_date();
-            self.default_replay.score = game_manager().score as i32;
+            self.default_replay.score = with_game_manager(|gm| gm.score as i32);
             let valid = self.replays[self.cursor as usize].magic[..4]
                 == REPLAY_MAGIC.map(|b| b as c_char)
                 && self.replays[self.cursor as usize].version == shims::REPLAY_VERSION;
@@ -1593,17 +1626,18 @@ fn c_string(bytes: &[c_char]) -> String {
 // ---------------------------------------------------------------------------
 
 fn set_menu_item_colors(result: &mut ResultScreen, count: usize) {
+    let hw_blending_disabled = with_supervisor(|s| s.is_hardware_blending_disabled() != FALSE);
     for i in 0..count {
         let vm = &mut result.vms[i + 1];
         if i == result.cursor as usize {
-            vm.color = if supervisor().is_hardware_blending_disabled() == FALSE {
+            vm.color = if !hw_blending_disabled {
                 crate::core::COLOR_DARK_GREY
             } else {
                 COLOR_WHITE
             };
             vm.offset = D3DXVECTOR3::new(-4.0, -4.0, 0.0);
         } else {
-            vm.color = if supervisor().is_hardware_blending_disabled() == FALSE {
+            vm.color = if !hw_blending_disabled {
                 color_set_alpha(COLOR_BLACK, 0xb0)
             } else {
                 color_set_alpha(COLOR_WHITE, 0xb0)
@@ -1667,15 +1701,17 @@ fn choosing_difficulty_case(result: &mut ResultScreen) {
 fn on_update(result: &mut ResultScreen) -> ChainCallbackResult {
     match ResultScreenState::try_from_i32(result.state) {
         Some(ResultScreenState::Exit) => {
-            supervisor().cur_state = shims::SUPERVISOR_STATE_MAINMENU;
+            with_supervisor(|s| s.cur_state = shims::SUPERVISOR_STATE_MAINMENU);
             return ChainCallbackResult::ContinueAndRemoveJob;
         }
         Some(ResultScreenState::Init) => {
             if result.state_timer == 0 {
+                let hw_blending_disabled =
+                    with_supervisor(|s| s.is_hardware_blending_disabled() != FALSE);
                 for vm in result.vms.iter_mut() {
                     vm.pending_interrupt = 1;
                     vm.base.flags.set_color_op_bit(true);
-                    if supervisor().is_hardware_blending_disabled() == FALSE {
+                    if !hw_blending_disabled {
                         vm.color &= COLOR_BLACK;
                     } else {
                         vm.color &= COLOR_WHITE;
@@ -1693,7 +1729,7 @@ fn on_update(result: &mut ResultScreen) -> ChainCallbackResult {
         Some(ResultScreenState::ChoosingDifficulty) => choosing_difficulty_case(result),
         Some(ResultScreenState::Exiting) => {
             if result.state_timer >= 60 {
-                supervisor().cur_state = shims::SUPERVISOR_STATE_MAINMENU;
+                with_supervisor(|s| s.cur_state = shims::SUPERVISOR_STATE_MAINMENU);
                 return ChainCallbackResult::ContinueAndRemoveJob;
             }
         }
@@ -1710,24 +1746,29 @@ fn on_update(result: &mut ResultScreen) -> ChainCallbackResult {
         Some(ResultScreenState::Spellcards) => {
             if result.spell_page_num != result.cursor && result.state_timer == 20 {
                 result.spell_page_num = result.cursor;
-                let gm = game_manager();
-                for i in result.spell_page_num as usize * SPELLS_PER_PAGE
-                    ..result.spell_page_num as usize * SPELLS_PER_PAGE + SPELLS_PER_PAGE
-                {
-                    if i >= CATK_COUNT {
-                        break;
+                let page_entries: Vec<(usize, Vec<u8>)> = with_game_manager(|gm| {
+                    let mut out = Vec::with_capacity(SPELLS_PER_PAGE);
+                    for i in result.spell_page_num as usize * SPELLS_PER_PAGE
+                        ..result.spell_page_num as usize * SPELLS_PER_PAGE + SPELLS_PER_PAGE
+                    {
+                        if i >= CATK_COUNT {
+                            break;
+                        }
+                        let text = if gm.catk[i].attempts == 0 {
+                            TH_UNKNOWN_SPELLCARD.to_vec()
+                        } else {
+                            shims::c_char_bytes(&gm.catk[i].name)
+                        };
+                        out.push((i % SPELLS_PER_PAGE, text));
                     }
-                    let spell_name = shims::c_char_bytes(&gm.catk[i].name);
-                    let text: &[u8] = if gm.catk[i].attempts == 0 {
-                        TH_UNKNOWN_SPELLCARD
-                    } else {
-                        &spell_name
-                    };
+                    out
+                });
+                for (slot, text) in page_entries {
                     anm_manager().draw_text_to_texture_left(
-                        &mut result.text_line_vms[i % SPELLS_PER_PAGE],
+                        &mut result.text_line_vms[slot],
                         crate::core::color_rgb(COLOR_WHITE),
                         crate::core::color_rgb(COLOR_BLACK),
-                        text,
+                        &text,
                     );
                 }
             }
@@ -1794,15 +1835,16 @@ fn update_cheat_code(result: &mut ResultScreen) {
             result.cheat_code_step = 0;
         }
     } else {
-        let gm = game_manager();
-        for clrd in gm.clrd.iter_mut() {
-            for slot in clrd.stages_cleared_without_continues.iter_mut() {
-                *slot = ALL_CLEARED as u8;
+        with_game_manager(|gm| {
+            for clrd in gm.clrd.iter_mut() {
+                for slot in clrd.stages_cleared_without_continues.iter_mut() {
+                    *slot = ALL_CLEARED as u8;
+                }
+                for slot in clrd.stages_cleared.iter_mut() {
+                    *slot = ALL_CLEARED as u8;
+                }
             }
-            for slot in clrd.stages_cleared.iter_mut() {
-                *slot = ALL_CLEARED as u8;
-            }
-        }
+        });
         result.cheat_code_step = 0;
         sound_player().play_sound_id(SOUND_EXTEND);
     }
@@ -1888,8 +1930,7 @@ impl ResultScreenMainMenuCursor {
 
 fn on_draw(result: &mut ResultScreen) -> ChainCallbackResult {
     const SHORT_CHARACTER_LIST: [&str; 4] = ["ReimuA ", "ReimuB ", "MarisaA", "MarisaB"];
-    {
-        let sup = supervisor();
+    with_supervisor(|sup| {
         sup.viewport.x = 0;
         sup.viewport.y = 0;
         sup.viewport.width = GAME_WINDOW_WIDTH as u32;
@@ -1898,7 +1939,7 @@ fn on_draw(result: &mut ResultScreen) -> ChainCallbackResult {
         if let Some(dev) = sup.d3d_device.as_deref_mut() {
             dev.set_viewport(&vp);
         }
-    }
+    });
     anm_manager().copy_surface_to_back_buffer(0, 0, 0, 0, 0);
     for vm in result.vms.iter_mut() {
         let pos = vm.pos;
@@ -1930,9 +1971,10 @@ fn on_draw(result: &mut ResultScreen) -> ChainCallbackResult {
                     .map(|(a, b)| (*a.resolve(&result.hscr), *b.resolve(&result.hscr)))
                     .collect()
             });
+            let shot_type = with_game_manager(|gm| gm.shot_type);
             for (i, (score_a, score_b)) in pairs.iter().enumerate() {
                 if result.state == ResultScreenState::WritingHighscoreName as i32 {
-                    if game_manager().shot_type == 0 {
+                    if shot_type == 0 {
                         if score_a.base.flag_9 != 0 {
                             ascii_manager().set_color(COLOR_BARELY_BLUE);
                             let mut name = [b' '; 9];
@@ -1986,7 +2028,7 @@ fn on_draw(result: &mut ResultScreen) -> ChainCallbackResult {
                 }
                 pos.x += 300.0;
                 if result.state == ResultScreenState::WritingHighscoreName as i32 {
-                    if game_manager().shot_type == 1 {
+                    if shot_type == 1 {
                         if score_b.base.flag_9 != 0 {
                             ascii_manager().set_color(COLOR_BARELY_RED);
                             let mut name = [b' '; 9];
@@ -2041,16 +2083,26 @@ fn on_draw(result: &mut ResultScreen) -> ChainCallbackResult {
         } else {
             let mut pos = vm_pos;
             pos.y += 16.0;
-            let gm = game_manager();
-            for i in 0..SPELLS_PER_PAGE {
-                let spellcard_id = result.spell_page_num as usize * SPELLS_PER_PAGE + i;
-                if spellcard_id >= CATK_COUNT {
-                    break;
+            let page_stats: Vec<(usize, u16, u16)> = with_game_manager(|gm| {
+                let mut out = Vec::with_capacity(SPELLS_PER_PAGE);
+                for i in 0..SPELLS_PER_PAGE {
+                    let spellcard_id = result.spell_page_num as usize * SPELLS_PER_PAGE + i;
+                    if spellcard_id >= CATK_COUNT {
+                        break;
+                    }
+                    out.push((
+                        spellcard_id,
+                        gm.catk[spellcard_id].attempts,
+                        gm.catk[spellcard_id].captures,
+                    ));
                 }
+                out
+            });
+            for (i, (spellcard_id, attempts, captures)) in page_stats.into_iter().enumerate() {
                 result.text_line_vms[i].pos = pos;
-                if gm.catk[spellcard_id].attempts == 0 {
+                if attempts == 0 {
                     ascii_manager().set_color(color_set_alpha(COLOR_PASTEL_BLUE, 0x80));
-                } else if gm.catk[spellcard_id].captures == 0 {
+                } else if captures == 0 {
                     ascii_manager().set_color(COLOR_DIRTY_PALE_RED);
                 } else {
                     ascii_manager().set_color(COLOR_BARELY_BLUE - i as u32 * 0x080800);
@@ -2067,8 +2119,8 @@ fn on_draw(result: &mut ResultScreen) -> ChainCallbackResult {
                     &pos,
                     "%3d/%3d",
                     &[
-                        FormatArg::Int(gm.catk[spellcard_id].captures as i32),
-                        FormatArg::Int(gm.catk[spellcard_id].attempts as i32),
+                        FormatArg::Int(captures as i32),
+                        FormatArg::Int(attempts as i32),
                     ],
                 );
                 pos.x -= 368.0;
@@ -2127,7 +2179,7 @@ fn on_draw(result: &mut ResultScreen) -> ChainCallbackResult {
         let default_replay = result.default_replay;
         let replay_number = result.replay_number;
         let writing = result.state == ResultScreenState::WritingReplayName as i32;
-        let current_shottype = game_manager().current_shottype() as usize;
+        let current_shottype = with_game_manager(|gm| gm.current_shottype() as usize);
         for i in 0..NORMAL_REPLAY_COUNT {
             pos = result.vms[22 + i].pos;
             if i as i32 == replay_number {
@@ -2277,19 +2329,21 @@ fn added(result: &mut ResultScreen) -> ZunResult {
     if result.state != ResultScreenState::WritingHighscoreName as i32
         && result.state != ResultScreenState::Exit as i32
     {
-        let gm = game_manager();
-        parse_catk(&score_dat, &mut gm.catk);
-        parse_clrd(&score_dat, &mut gm.clrd);
-        parse_pscr(&score_dat, &mut gm.pscr);
+        with_game_manager(|gm| {
+            parse_catk(&score_dat, &mut gm.catk);
+            parse_clrd(&score_dat, &mut gm.clrd);
+            parse_pscr(&score_dat, &mut gm.pscr);
+        });
     }
     result.score_dat = Some(score_dat);
-    let gm = game_manager();
     if result.state == ResultScreenState::Exit as i32 {
-        let current = gm.current_shottype();
-        let stage = (gm.current_stage - 1).clamp(0, PSCR_NUM_STAGES as i32 - 1) as usize;
-        if gm.pscr[current as usize][stage][gm.difficulty as usize].score < gm.score as i32 {
-            gm.pscr[current as usize][stage][gm.difficulty as usize].score = gm.score as i32;
-        }
+        with_game_manager(|gm| {
+            let current = gm.current_shottype();
+            let stage = (gm.current_stage - 1).clamp(0, PSCR_NUM_STAGES as i32 - 1) as usize;
+            if gm.pscr[current as usize][stage][gm.difficulty as usize].score < gm.score as i32 {
+                gm.pscr[current as usize][stage][gm.difficulty as usize].score = gm.score as i32;
+            }
+        });
     }
     result.unk_39a0.sprite_id = NO_SPRITE as i16;
     ZunResult::ZunSuccess
@@ -2349,7 +2403,7 @@ extern "C" fn deleted_cb(_arg: *mut c_void) -> ZunResult {
 /// `ResultScreen_RegisterChain`
 pub fn result_screen_register_chain(unk: BOOL) -> ZunResult {
     let mut screen = Box::new(ResultScreen::new());
-    crate::debug_print!("counat = {}", game_manager().gameplay_ticks);
+    crate::debug_print!("counat = {}", with_game_manager(|gm| gm.gameplay_ticks));
     let calc_chain = func_chain().create_elem_with(
         on_update_cb,
         ptr::null_mut(),
@@ -2358,7 +2412,7 @@ pub fn result_screen_register_chain(unk: BOOL) -> ZunResult {
     );
     screen.calc_chain = calc_chain;
     if unk != FALSE {
-        if game_manager().is_in_practice_mode == 0 {
+        if with_game_manager(|gm| gm.is_in_practice_mode) == 0 {
             screen.state = ResultScreenState::WritingHighscoreName as i32;
         } else {
             screen.state = ResultScreenState::Exit as i32;

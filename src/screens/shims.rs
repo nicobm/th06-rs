@@ -712,13 +712,15 @@ pub fn anm_manager() -> AnmManagerShim {
 pub fn sound_player() -> SoundPlayerShim {
     SoundPlayerShim::default()
 }
-/// The real `g_Supervisor` from `crate::system::supervisor`.
-pub fn supervisor() -> &'static mut crate::system::supervisor::Supervisor {
-    crate::system::supervisor::supervisor()
+/// Applies `f` to the real `g_Supervisor` from `crate::system::supervisor`.
+pub fn with_supervisor<R>(f: impl FnOnce(&mut crate::system::supervisor::Supervisor) -> R) -> R {
+    crate::system::supervisor::with_supervisor(f)
 }
-/// The real `g_GameManager` from `crate::system::game_manager`.
-pub fn game_manager() -> &'static mut crate::system::game_manager::GameManager {
-    crate::system::game_manager::game_manager()
+/// Applies `f` to the real `g_GameManager` from `crate::system::game_manager`.
+pub fn with_game_manager<R>(
+    f: impl FnOnce(&mut crate::system::game_manager::GameManager) -> R,
+) -> R {
+    crate::system::game_manager::with_game_manager(f)
 }
 /// TODO(port): real `g_AsciiManager`.
 pub fn ascii_manager() -> AsciiManagerHandle {

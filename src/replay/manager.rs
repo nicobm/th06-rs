@@ -136,13 +136,15 @@ thread_local! {
 }
 
 /// The real game manager; the replay manager records/plays back its state.
-fn game_manager() -> &'static mut crate::system::game_manager::GameManager {
-    crate::system::game_manager::game_manager()
+fn with_game_manager<R>(
+    f: impl FnOnce(&mut crate::system::game_manager::GameManager) -> R,
+) -> R {
+    crate::system::game_manager::with_game_manager(f)
 }
 /// The real supervisor; the replay manager reads its frame pacing for the
 /// slowdown estimate.
-fn supervisor() -> &'static mut crate::system::supervisor::Supervisor {
-    crate::system::supervisor::supervisor()
+fn with_supervisor<R>(f: impl FnOnce(&mut crate::system::supervisor::Supervisor) -> R) -> R {
+    crate::system::supervisor::with_supervisor(f)
 }
 
 fn with_replay_state<R>(f: impl FnOnce(&mut ReplayState) -> R) -> Option<R> {
@@ -210,7 +212,7 @@ pub fn validate_replay_data(bytes: &mut [u8]) -> ZunResult {
 /// `ReplayManager_OnUpdateRecord`
 extern "C" fn on_update_record(_arg: *mut c_void) -> ChainCallbackResult {
     with_replay_state(|state| {
-        if game_manager().is_in_gameplay == 0 {
+        if with_game_manager(|g| g.is_in_gameplay) == 0 {
             return;
         }
         // `IS_PRESSED` is a bitmask expression in C++, not a boolean.
@@ -233,7 +235,7 @@ extern "C" fn on_update_record(_arg: *mut c_void) -> ChainCallbackResult {
 
 extern "C" fn on_update_playback_fast_forward(_arg: *mut c_void) -> ChainCallbackResult {
     let restart = with_replay_state(|state| {
-        if game_manager().is_in_gameplay == 0 {
+        if with_game_manager(|g| g.is_in_gameplay) == 0 {
             return false;
         }
         let skippable = crate::ui::gui::with_gui(|gui| {
@@ -251,7 +253,7 @@ extern "C" fn on_update_playback_fast_forward(_arg: *mut c_void) -> ChainCallbac
 
 extern "C" fn on_update_playback(_arg: *mut c_void) -> ChainCallbackResult {
     with_replay_state(|state| {
-        if game_manager().is_in_gameplay == 0 {
+        if with_game_manager(|g| g.is_in_gameplay) == 0 {
             return;
         }
         let stage_off = state.playback_stage_offsets[state.current_stage];
@@ -302,7 +304,7 @@ extern "C" fn on_draw(_arg: *mut c_void) -> ChainCallbackResult {
 }
 
 fn stage_index_from_current() -> usize {
-    let stage = game_manager().current_stage;
+    let stage = with_game_manager(|g| g.current_stage);
     stage_index(StageNumber::try_from(stage).unwrap_or(StageNumber::DummyStage))
 }
 
@@ -313,10 +315,9 @@ extern "C" fn added_callback_record(_arg: *mut c_void) -> ZunResult {
             state.has_data = true;
             state.header = ReplayFileHeader::default();
             state.header.magic = *REPLAY_MAGIC;
-            let (ch, shot, diff) = {
-                let g = game_manager();
+            let (ch, shot, diff) = with_game_manager(|g| {
                 (g.character as i32, g.shot_type as i32, g.difficulty as u8)
-            };
+            });
             state.header.shottype_id = shottype_id(ch, shot) as u8;
             state.header.version = crate::core::GAME_VERSION as u16;
             state.header.difficulty = diff;
@@ -330,21 +331,23 @@ extern "C" fn added_callback_record(_arg: *mut c_void) -> ZunResult {
             let Some(old) = state.stage_records[stage - 1].as_mut() else {
                 return ZunResult::ZunError;
             };
-            old.header.score = game_manager().score as i32;
+            old.header.score = with_game_manager(|g| g.score as i32);
         }
         let stage = stage_index_from_current();
         if state.stage_records[stage].is_some() {
             crate::debug_print!("error : replay.cpp");
         }
-        let mgr_state = game_manager();
-        let mut header = ReplayStageData::default();
-        header.bombs_remaining = mgr_state.bombs_remaining;
-        header.lives_remaining = mgr_state.lives_remaining;
-        header.power = mgr_state.current_power as u8;
-        header.rank = mgr_state.rank as u8;
-        header.point_items_collected = mgr_state.point_items_collected as i16;
-        header.random_seed = mgr_state.random_seed as i16;
-        header.full_power_score_idx = mgr_state.full_power_score_idx;
+        let header = with_game_manager(|mgr_state| {
+            let mut header = ReplayStageData::default();
+            header.bombs_remaining = mgr_state.bombs_remaining;
+            header.lives_remaining = mgr_state.lives_remaining;
+            header.power = mgr_state.current_power as u8;
+            header.rank = mgr_state.rank as u8;
+            header.point_items_collected = mgr_state.point_items_collected as i16;
+            header.random_seed = mgr_state.random_seed as i16;
+            header.full_power_score_idx = mgr_state.full_power_score_idx;
+            header
+        });
         state.stage_records[stage] = Some(StageRecord {
             header,
             inputs: vec![ReplayInputData {
@@ -404,8 +407,7 @@ extern "C" fn added_callback_playback(_arg: *mut c_void) -> ZunResult {
         let Some(replay_data) = read_stage_header(&state.playback_image, stage_off) else {
             return ZunResult::ZunError;
         };
-        {
-            let g = game_manager();
+        with_game_manager(|g| {
             g.character = (state.header.shottype_id as i32 / 2) as u8;
             g.shot_type = (state.header.shottype_id as i32 % 2) as u8;
             g.difficulty = state.header.difficulty as i32;
@@ -425,7 +427,7 @@ extern "C" fn added_callback_playback(_arg: *mut c_void) -> ZunResult {
                     }
                 }
             }
-        }
+        });
         state.current_stage = stage;
         state.current_input_idx = 0;
         crate::core::init_rng(replay_data.random_seed as u16);
@@ -449,11 +451,17 @@ extern "C" fn deleted_callback(_arg: *mut c_void) -> ZunResult {
 
 /// `ReplayManager_RegisterChain`
 pub fn register_chain(replay_mode: i32, replay_path: &str) -> ZunResult {
-    let sup = supervisor();
-    if sup.framerate_multiplier < 0.99 && replay_mode == 0 {
+    let skip = with_supervisor(|sup| {
+        if sup.framerate_multiplier < 0.99 && replay_mode == 0 {
+            true
+        } else {
+            sup.framerate_multiplier = 1.0;
+            false
+        }
+    });
+    if skip {
         return ZunResult::ZunSuccess;
     }
-    sup.framerate_multiplier = 1.0;
 
     let exists = G_REPLAY_STATE.with(|cell| cell.borrow().is_some());
     if !exists {
@@ -551,7 +559,7 @@ pub fn save_replay(replay_path: &str, replay_name: &str) {
                 for (i, slot) in header.stage_replay_data.iter_mut().enumerate() {
                     if let Some(record) = state.stage_records[i].as_mut() {
                         if i == stage_index_from_current() {
-                            record.header.score = game_manager().score as i32;
+                            record.header.score = with_game_manager(|g| g.score as i32);
                         }
                         let blob = record.to_bytes();
                         *slot = stage_pos;
@@ -561,11 +569,11 @@ pub fn save_replay(replay_path: &str, replay_name: &str) {
                         *slot = 0;
                     }
                 }
-                let mgr_state = game_manager();
-                header.score = mgr_state.gui_score as i32;
-                let sup = supervisor();
-                let mut slow_down =
-                    (sup.effective_total_frame_time / sup.target_total_frame_time - 0.5) * 2.0;
+                header.score = with_game_manager(|g| g.gui_score as i32);
+                let (eff, target) = with_supervisor(|sup| {
+                    (sup.effective_total_frame_time, sup.target_total_frame_time)
+                });
+                let mut slow_down = (eff / target - 0.5) * 2.0;
                 slow_down = slow_down.clamp(0.0, 1.0);
                 header.slowdown_rate = (1.0 - slow_down) * 100.0;
                 header.slowdown_rate_2 = header.slowdown_rate + 1.12;

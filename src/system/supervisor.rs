@@ -21,7 +21,7 @@ use super::game_manager::{
 };
 use super::shims::{
     self, c_string_eq, copy_c_string, D3dCaps, D3dDeviceShim, D3dInterfaceShim,
-    D3dPresentParameters, DidevCaps, DinputDeviceShim, DinputShim, DipropRange, Global,
+    D3dPresentParameters, DidevCaps, DinputDeviceShim, DinputShim, DipropRange,
     MidiOutputShim,
 };
 
@@ -352,7 +352,7 @@ impl GameConfiguration {
         self.default_difficulty = crate::system::game_manager::Difficulty::Normal as u8;
         self.windowed = 0;
         self.frameskip_config = 0;
-        self.controller_mapping = *shims::controller_mapping();
+        self.controller_mapping = shims::controller_mapping();
         self.opts = GameConfigOpts::default();
         self.opts.set(OPT_USE_SW_TEXTURE_BLENDING, TRUE);
     }
@@ -770,7 +770,7 @@ impl Supervisor {
                         }
                     }
                 }
-                *shims::controller_mapping() = self.cfg.controller_mapping;
+                shims::set_controller_mapping(self.cfg.controller_mapping);
             }
             None => {
                 set_read_file_size(0);
@@ -941,15 +941,118 @@ impl Default for Supervisor {
     }
 }
 
-static G_SUPERVISOR: Global<Supervisor> = Global::new(Supervisor::new());
-
-#[must_use]
-pub fn supervisor() -> &'static mut Supervisor {
-    G_SUPERVISOR.get()
+thread_local! {
+    static G_SUPERVISOR: std::cell::RefCell<Supervisor> =
+        std::cell::RefCell::new(Supervisor::new());
 }
-#[must_use]
-pub fn supervisor_ptr() -> *mut Supervisor {
-    supervisor() as *mut Supervisor
+
+/// Applies `f` to the global `g_Supervisor`.
+pub fn with_supervisor<R>(f: impl FnOnce(&mut Supervisor) -> R) -> R {
+    G_SUPERVISOR.with(|cell| f(&mut cell.borrow_mut()))
+}
+
+/// Safe global wrapper for `Supervisor::PlayAudio` that drops `G_SUPERVISOR`
+/// before calling into `SoundPlayer` (which reads supervisor config).
+pub fn play_audio(path: &str) -> ZunResult {
+    let (wav_path, pos_path) = shims::audio_paths(path);
+    let mode = with_supervisor(|s| {
+        let mode = MusicMode::from_raw(s.cfg.music_mode);
+        if mode == MusicMode::Midi {
+            if let Some(midi) = s.midi_output.as_deref_mut() {
+                midi.load_and_play(path);
+            }
+        }
+        mode
+    });
+    match mode {
+        MusicMode::Midi => {
+            if crate::assets::resolve_path(&wav_path).is_some() {
+                shims::sound_player(|player| {
+                    player.load_wav(&wav_path);
+                    if player.load_pos(&pos_path) < ZunResult::ZunSuccess as i32 {
+                        player.play_bgm(FALSE);
+                    } else {
+                        player.play_bgm(TRUE);
+                    }
+                });
+            }
+            ZunResult::ZunSuccess
+        }
+        MusicMode::Wav => {
+            shims::sound_player(|player| {
+                player.load_wav(&wav_path);
+                if player.load_pos(&pos_path) < ZunResult::ZunSuccess as i32 {
+                    player.play_bgm(FALSE);
+                } else {
+                    player.play_bgm(TRUE);
+                }
+            });
+            ZunResult::ZunSuccess
+        }
+        MusicMode::Off => ZunResult::ZunError,
+    }
+}
+
+/// Safe global wrapper for `Supervisor::StopAudio`.
+pub fn stop_audio() -> ZunResult {
+    let mode = with_supervisor(|s| {
+        let mode = MusicMode::from_raw(s.cfg.music_mode);
+        if mode == MusicMode::Midi {
+            if let Some(midi) = s.midi_output.as_deref_mut() {
+                midi.stop_playback();
+            }
+        }
+        mode
+    });
+    match mode {
+        MusicMode::Midi => ZunResult::ZunSuccess,
+        MusicMode::Wav => {
+            shims::sound_player(|player| player.stop_bgm());
+            ZunResult::ZunSuccess
+        }
+        MusicMode::Off => ZunResult::ZunError,
+    }
+}
+
+/// Safe global wrapper for `Supervisor::FadeOutMusic`.
+pub fn fade_out_music(fade_out_seconds: f32) -> ZunResult {
+    let (mode, game_speed) = with_supervisor(|s| {
+        let mode = MusicMode::from_raw(s.cfg.music_mode);
+        if mode == MusicMode::Midi {
+            if let Some(midi) = s.midi_output.as_deref_mut() {
+                midi.set_fade_out(1000.0 * fade_out_seconds);
+            }
+        }
+        (mode, s.game_speed)
+    });
+    match mode {
+        MusicMode::Midi => ZunResult::ZunSuccess,
+        MusicMode::Wav => {
+            let seconds = if game_speed == 0.0 || game_speed > 1.0 {
+                fade_out_seconds
+            } else {
+                fade_out_seconds / game_speed
+            };
+            shims::sound_player(|player| player.fade_out(seconds));
+            ZunResult::ZunSuccess
+        }
+        MusicMode::Off => ZunResult::ZunError,
+    }
+}
+
+/// Safe global wrapper for `Supervisor::PlayMidiFile`.
+pub fn play_midi_file(midi_file_idx: i32) -> BOOL {
+    with_supervisor(|s| s.play_midi_file(midi_file_idx))
+}
+
+/// Safe global wrapper for `Supervisor::ReadMidiFile`.
+pub fn read_midi_file(midi_file_idx: u32, path: &str) -> BOOL {
+    with_supervisor(|s| s.read_midi_file(midi_file_idx, path))
+}
+
+/// Safe global wrapper for `Supervisor::SetupMidiPlayback`.
+pub fn setup_midi_playback(path: &str) -> ZunResult {
+    with_supervisor(|s| s.setup_midi_playback(path))
 }
 
 fn log(message: &str) {
@@ -966,9 +1069,11 @@ fn debug_print_str(message: &str) {
 // Chain callbacks.
 // ---------------------------------------------------------------------------
 
-fn reinit_main_menu(s: &mut Supervisor, from_replay: bool) -> Option<ChainCallbackResult> {
-    s.cur_state = SupervisorState::MainMenu as i32;
-    d3d_device_discard(s);
+fn reinit_main_menu(from_replay: bool) -> Option<ChainCallbackResult> {
+    with_supervisor(|s| {
+        s.cur_state = SupervisorState::MainMenu as i32;
+        d3d_device_discard(s);
+    });
     let result = shims::main_menu_register_chain(if from_replay { TRUE } else { FALSE });
     if result.is_error() {
         Some(ChainCallbackResult::ExitGameSuccess)
@@ -977,11 +1082,13 @@ fn reinit_main_menu(s: &mut Supervisor, from_replay: bool) -> Option<ChainCallba
     }
 }
 
-fn return_to_menu_from_game(s: &mut Supervisor) -> Option<ChainCallbackResult> {
+fn return_to_menu_from_game() -> Option<ChainCallbackResult> {
     game_manager_cut_chain();
-    s.cur_state = SupervisorState::Init as i32;
+    with_supervisor(|s| {
+        s.cur_state = SupervisorState::Init as i32;
+    });
     shims::save_replay("", "");
-    reinit_main_menu(s, false)
+    reinit_main_menu(false)
 }
 
 fn d3d_device_discard(s: &mut Supervisor) {
@@ -990,13 +1097,15 @@ fn d3d_device_discard(s: &mut Supervisor) {
     }
 }
 
-fn d3d_device_present_and_reset(s: &mut Supervisor) {
-    let params = s.present_parameters;
-    if let Some(dev) = s.d3d_device.as_deref_mut() {
-        if crate::compat::failed(dev.present()) {
-            let _ = dev.reset(&params);
+fn d3d_device_present_and_reset() {
+    with_supervisor(|s| {
+        let params = s.present_parameters;
+        if let Some(dev) = s.d3d_device.as_deref_mut() {
+            if crate::compat::failed(dev.present()) {
+                let _ = dev.reset(&params);
+            }
         }
-    }
+    });
 }
 
 fn update_input_state() {
@@ -1015,15 +1124,23 @@ pub extern "C" fn supervisor_on_update(arg: *mut c_void) -> ChainCallbackResult 
     if arg.is_null() {
         return ChainCallbackResult::Continue;
     }
-    let s = supervisor();
     update_input_state();
 
-    if s.wanted_state != s.cur_state {
-        s.prev_state = s.wanted_state;
-        let wanted = SupervisorState::from_raw(s.wanted_state);
-        let current = SupervisorState::from_raw(s.cur_state);
+    let transition = with_supervisor(|s| {
+        if s.wanted_state != s.cur_state {
+            s.prev_state = s.wanted_state;
+            Some((
+                SupervisorState::from_raw(s.wanted_state),
+                SupervisorState::from_raw(s.cur_state),
+            ))
+        } else {
+            None
+        }
+    });
+
+    if let Some((wanted, current)) = transition {
         let early = match wanted {
-            SupervisorState::Init => reinit_main_menu(s, false),
+            SupervisorState::Init => reinit_main_menu(false),
             SupervisorState::MainMenu => match current {
                 SupervisorState::ExitSuccess => Some(ChainCallbackResult::ExitGameSuccess),
                 SupervisorState::GameManager => {
@@ -1061,14 +1178,14 @@ pub extern "C" fn supervisor_on_update(arg: *mut c_void) -> ChainCallbackResult 
             SupervisorState::ResultScreen => match current {
                 SupervisorState::ExitSuccess => Some(ChainCallbackResult::ExitGameSuccess),
                 SupervisorState::MainMenu => {
-                    s.cur_state = SupervisorState::Init as i32;
-                    reinit_main_menu(s, false)
+                    with_supervisor(|s| s.cur_state = SupervisorState::Init as i32);
+                    reinit_main_menu(false)
                 }
                 _ => None,
             },
             SupervisorState::GameManager => match current {
                 SupervisorState::ExitSuccess => Some(ChainCallbackResult::ExitGameSuccess),
-                SupervisorState::MainMenu => return_to_menu_from_game(s),
+                SupervisorState::MainMenu => return_to_menu_from_game(),
                 SupervisorState::ResultScreenFromGame => {
                     game_manager_cut_chain();
                     if shims::result_screen_register_chain(true).is_error() {
@@ -1082,20 +1199,22 @@ pub extern "C" fn supervisor_on_update(arg: *mut c_void) -> ChainCallbackResult 
                     if game_manager_register_chain().is_error() {
                         Some(ChainCallbackResult::ExitGameSuccess)
                     } else if built_since(BUILD_ORDER_102G)
-                        && s.cur_state == SupervisorState::MainMenu as i32
+                        && with_supervisor(|s| s.cur_state == SupervisorState::MainMenu as i32)
                     {
-                        return_to_menu_from_game(s)
+                        return_to_menu_from_game()
                     } else {
-                        s.cur_state = SupervisorState::GameManager as i32;
+                        with_supervisor(|s| s.cur_state = SupervisorState::GameManager as i32);
                         None
                     }
                 }
                 SupervisorState::MainMenuReplay => {
                     game_manager_cut_chain();
-                    s.cur_state = SupervisorState::Init as i32;
+                    with_supervisor(|s| s.cur_state = SupervisorState::Init as i32);
                     shims::save_replay("", "");
-                    s.cur_state = SupervisorState::MainMenu as i32;
-                    d3d_device_discard(s);
+                    with_supervisor(|s| {
+                        s.cur_state = SupervisorState::MainMenu as i32;
+                        d3d_device_discard(s);
+                    });
                     if shims::main_menu_register_chain(TRUE).is_error() {
                         Some(ChainCallbackResult::ExitGameSuccess)
                     } else {
@@ -1118,25 +1237,25 @@ pub extern "C" fn supervisor_on_update(arg: *mut c_void) -> ChainCallbackResult 
                     Some(ChainCallbackResult::ExitGameSuccess)
                 }
                 SupervisorState::MainMenu => {
-                    s.cur_state = SupervisorState::Init as i32;
+                    with_supervisor(|s| s.cur_state = SupervisorState::Init as i32);
                     shims::save_replay("", "");
-                    reinit_main_menu(s, false)
+                    reinit_main_menu(false)
                 }
                 _ => None,
             },
             SupervisorState::MusicRoom => match current {
                 SupervisorState::ExitSuccess => Some(ChainCallbackResult::ExitGameSuccess),
                 SupervisorState::MainMenu => {
-                    s.cur_state = SupervisorState::Init as i32;
-                    reinit_main_menu(s, false)
+                    with_supervisor(|s| s.cur_state = SupervisorState::Init as i32);
+                    reinit_main_menu(false)
                 }
                 _ => None,
             },
             SupervisorState::Ending => match current {
                 SupervisorState::ExitSuccess => Some(ChainCallbackResult::ExitGameSuccess),
                 SupervisorState::MainMenu => {
-                    s.cur_state = SupervisorState::Init as i32;
-                    reinit_main_menu(s, false)
+                    with_supervisor(|s| s.cur_state = SupervisorState::Init as i32);
+                    reinit_main_menu(false)
                 }
                 SupervisorState::ResultScreenFromGame => {
                     if shims::result_screen_register_chain(true).is_error() {
@@ -1155,8 +1274,10 @@ pub extern "C" fn supervisor_on_update(arg: *mut c_void) -> ChainCallbackResult 
         set_frame_input(0, 0, 0);
     }
 
-    s.wanted_state = s.cur_state;
-    s.calc_count = s.calc_count.wrapping_add(1);
+    with_supervisor(|s| {
+        s.wanted_state = s.cur_state;
+        s.calc_count = s.calc_count.wrapping_add(1);
+    });
     ChainCallbackResult::Continue
 }
 
@@ -1170,8 +1291,9 @@ thread_local! {
 pub fn draw_fps_counter() {
     let cur_time = shims::time_get_time();
     let last_time = FPS_LAST_TIME.with(|c| c.get());
+    let frameskip = with_supervisor(|s| s.cfg.frameskip_config as u32);
     let frames = FPS_FRAMES.with(|c| {
-        let value = c.get() + 1 + supervisor().cfg.frameskip_config as u32;
+        let value = c.get() + 1 + frameskip;
         c.set(value);
         value
     });
@@ -1184,22 +1306,24 @@ pub fn draw_fps_counter() {
         LAST_FPS_TEXT.with(|cell| {
             *cell.borrow_mut() = format!("{fps:.2}fps");
         });
-        let s = supervisor();
-        if crate::system::game_manager::game_manager().is_in_gameplay != 0 {
-            let frame_time = 60.0 / s.framerate_multiplier;
-            s.target_total_frame_time += frame_time;
-            if frame_time * 0.9 < fps {
-                s.effective_total_frame_time += frame_time;
-            } else if frame_time * 0.7 < fps {
-                s.effective_total_frame_time += frame_time * 0.8;
-            } else if fps > frame_time * 0.5 {
-                s.effective_total_frame_time += frame_time * 0.6;
-            } else {
-                s.effective_total_frame_time += frame_time * 0.5;
-            }
+        let in_gameplay = crate::system::game_manager::with_game_manager(|gm| gm.is_in_gameplay);
+        if in_gameplay != 0 {
+            with_supervisor(|s| {
+                let frame_time = 60.0 / s.framerate_multiplier;
+                s.target_total_frame_time += frame_time;
+                if frame_time * 0.9 < fps {
+                    s.effective_total_frame_time += frame_time;
+                } else if frame_time * 0.7 < fps {
+                    s.effective_total_frame_time += frame_time * 0.8;
+                } else if fps > frame_time * 0.5 {
+                    s.effective_total_frame_time += frame_time * 0.6;
+                } else {
+                    s.effective_total_frame_time += frame_time * 0.5;
+                }
+            });
         }
     }
-    if supervisor().is_in_ending == FALSE {
+    if with_supervisor(|s| s.is_in_ending == FALSE) {
         LAST_FPS_TEXT.with(|cell| {
             let text = cell.borrow();
             if !text.is_empty() {
@@ -1369,26 +1493,31 @@ fn release_dinput_interface(s: &mut Supervisor) {
 
 /// `Supervisor_AddedCallback`.
 pub extern "C" fn supervisor_added_callback(_arg: *mut c_void) -> ZunResult {
-    let s = supervisor();
-    for archive in s.pbg3_archives.iter_mut() {
-        *archive = None;
-    }
-    if s.load_pbg3(IN_PBG3_INDEX, shims::IN_DAT_FILE) != FALSE {
+    let failed_in = with_supervisor(|s| {
+        for archive in s.pbg3_archives.iter_mut() {
+            *archive = None;
+        }
+        s.load_pbg3(IN_PBG3_INDEX, shims::IN_DAT_FILE) != FALSE
+    });
+    if failed_in {
         return ZunResult::ZunError;
     }
     shims::anm_manager(|anm| {
         let _ = anm.load_surface(0, "data/title/th06logo.jpg");
         anm.copy_surface_to_back_buffer(0, 0, 0, 0, 0);
     });
-    d3d_device_present_and_reset(s);
+    d3d_device_present_and_reset();
     shims::anm_manager(|anm| anm.copy_surface_to_back_buffer(0, 0, 0, 0, 0));
-    d3d_device_present_and_reset(s);
+    d3d_device_present_and_reset();
     shims::anm_manager(|anm| anm.unload_surface(0));
 
-    s.startup_time_before_menu_music = shims::time_get_time();
-    let _ = setup_dinput(s);
-    s.midi_output = Some(Box::new(MidiOutputShim::default()));
-    crate::core::init_rng(s.startup_time_before_menu_music as u16);
+    let startup_time = shims::time_get_time();
+    with_supervisor(|s| {
+        s.startup_time_before_menu_music = startup_time;
+        let _ = setup_dinput(s);
+        s.midi_output = Some(Box::new(MidiOutputShim::default()));
+    });
+    crate::core::init_rng(startup_time as u16);
     shims::sound_player(|player| player.init_sound_buffers());
     if shims::anm_manager(|anm| {
         anm.load_anm(
@@ -1405,11 +1534,14 @@ pub extern "C" fn supervisor_added_callback(_arg: *mut c_void) -> ZunResult {
         log(shims::ERR_ASCIIMANAGER_INIT_FAILED);
         return ZunResult::ZunError;
     }
-    s.force_redraw_frames = 0;
+    with_supervisor(|s| s.force_redraw_frames = 0);
     shims::anm_manager(|anm| anm.setup_vertex_buffer());
     shims::text_helper_create_text_buffer();
-    s.release_pbg3(IN_PBG3_INDEX);
-    if s.load_pbg3(MD_PBG3_INDEX, shims::MD_DAT_FILE) != FALSE {
+    let failed_md = with_supervisor(|s| {
+        s.release_pbg3(IN_PBG3_INDEX);
+        s.load_pbg3(MD_PBG3_INDEX, shims::MD_DAT_FILE) != FALSE
+    });
+    if failed_md {
         return ZunResult::ZunError;
     }
     ZunResult::ZunSuccess
@@ -1417,37 +1549,43 @@ pub extern "C" fn supervisor_added_callback(_arg: *mut c_void) -> ZunResult {
 
 /// `Supervisor_DeletedCallback`.
 pub extern "C" fn supervisor_deleted_callback(_arg: *mut c_void) -> ZunResult {
-    let s = supervisor();
     shims::anm_manager(|anm| anm.release_vertex_buffer());
-    for idx in 0..PBG3_ARCHIVE_COUNT as i32 {
-        s.release_pbg3(idx);
-    }
+    with_supervisor(|s| {
+        for idx in 0..PBG3_ARCHIVE_COUNT as i32 {
+            s.release_pbg3(idx);
+        }
+    });
     shims::anm_manager(|anm| anm.unload_anm(0));
     shims::ascii_manager_cut_chain();
     shims::sound_player(|player| player.stop_bgm());
-    if let Some(mut midi) = s.midi_output.take() {
-        midi.stop_playback();
-    }
+    with_supervisor(|s| {
+        if let Some(mut midi) = s.midi_output.take() {
+            midi.stop_playback();
+        }
+    });
     shims::save_replay("", "");
     shims::text_helper_release_text_buffer();
-    release_dinput_device(&mut s.keyboard);
-    release_dinput_device(&mut s.controller);
-    release_dinput_interface(s);
+    with_supervisor(|s| {
+        release_dinput_device(&mut s.keyboard);
+        release_dinput_device(&mut s.controller);
+        release_dinput_interface(s);
+    });
     ZunResult::ZunSuccess
 }
 
 /// `Supervisor_RegisterChain`.
 pub fn supervisor_register_chain() -> ZunResult {
-    let s = supervisor();
-    s.wanted_state = 0;
-    s.cur_state = -1;
-    s.calc_count = 0;
+    with_supervisor(|s| {
+        s.wanted_state = 0;
+        s.cur_state = -1;
+        s.calc_count = 0;
+    });
 
     let chain_mgr = func_chain();
-    let s_ptr = s as *mut Supervisor as *mut c_void;
+    let sentinel = 1usize as *mut c_void;
     let calc = chain_mgr.create_elem_with(
         supervisor_on_update as ChainCallback,
-        s_ptr,
+        sentinel,
         Some(supervisor_added_callback as ChainAddedCallback),
         Some(supervisor_deleted_callback as ChainDeletedCallback),
     );
@@ -1458,7 +1596,8 @@ pub fn supervisor_register_chain() -> ZunResult {
         return ZunResult::ZunError;
     }
 
-    let draw = chain_mgr.create_elem_with(supervisor_on_draw as ChainCallback, s_ptr, None, None);
+    let draw =
+        chain_mgr.create_elem_with(supervisor_on_draw as ChainCallback, sentinel, None, None);
     let _ = chain_mgr.add_to_draw_chain(draw, crate::core::TH_CHAIN_PRIO_DRAW_SUPERVISOR);
     ZunResult::ZunSuccess
 }
@@ -1472,25 +1611,21 @@ pub fn timer_initialize(timer: &mut crate::core::ZunTimer) {
 
 /// `ZunTimer::Increment`, using the live supervisor's frame pacing settings.
 pub fn timer_increment(timer: &mut crate::core::ZunTimer, value: i32) {
-    let s = supervisor();
-    timer_increment_with(s.framerate_multiplier, s.game_speed, timer, value);
+    let (mult, speed) = with_supervisor(|s| (s.framerate_multiplier, s.game_speed));
+    timer_increment_with(mult, speed, timer, value);
 }
 
 /// `ZunTimer::Decrement`, using the live supervisor's frame pacing settings.
 pub fn timer_decrement(timer: &mut crate::core::ZunTimer, value: i32) {
-    let s = supervisor();
-    timer_decrement_with(s.framerate_multiplier, s.game_speed, timer, value);
+    let (mult, speed) = with_supervisor(|s| (s.framerate_multiplier, s.game_speed));
+    timer_decrement_with(mult, speed, timer, value);
 }
 
 /// Installs the supervisor's `ZunTimer` ticker in `core::timer`.
 pub fn install_timer_hooks() {
     fn tick(frames: &mut i32, subframes: &mut f32) {
-        tick_timer_with(
-            supervisor().framerate_multiplier,
-            supervisor().game_speed,
-            frames,
-            subframes,
-        );
+        let (mult, speed) = with_supervisor(|s| (s.framerate_multiplier, s.game_speed));
+        tick_timer_with(mult, speed, frames, subframes);
     }
     crate::core::set_tick_timer(tick);
 }

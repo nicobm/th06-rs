@@ -15,9 +15,9 @@ use crate::compat::{
 };
 use crate::core::{func_chain, COLOR_NONE, GAME_ERROR_CONTEXT, ZUN_PI};
 
-use super::shims::{self, D3dDeviceShim, Global, CONFIG_FILE};
+use super::shims::{self, D3dDeviceShim, CONFIG_FILE};
 use super::supervisor::{
-    supervisor, supervisor_register_chain, GAME_WINDOW_HEIGHT, GAME_WINDOW_WIDTH,
+    supervisor_register_chain, with_supervisor, GAME_WINDOW_HEIGHT, GAME_WINDOW_WIDTH,
 };
 
 #[repr(i32)]
@@ -89,11 +89,14 @@ impl Default for GameWindow {
     }
 }
 
-static G_GAME_WINDOW: Global<GameWindow> = Global::new(GameWindow::new());
+thread_local! {
+    static G_GAME_WINDOW: std::cell::RefCell<GameWindow> =
+        std::cell::RefCell::new(GameWindow::new());
+}
 
-#[must_use]
-pub fn game_window() -> &'static mut GameWindow {
-    G_GAME_WINDOW.get()
+/// Applies `f` to the global `g_GameWindow`.
+pub fn with_game_window<R>(f: impl FnOnce(&mut GameWindow) -> R) -> R {
+    G_GAME_WINDOW.with(|cell| f(&mut cell.borrow_mut()))
 }
 
 thread_local! {
@@ -178,27 +181,28 @@ pub fn check_directx_version() -> bool {
 
 /// `GameWindow_Present`.
 pub fn game_window_present() {
-    let present_failed = supervisor()
-        .d3d_device
-        .as_deref_mut()
-        .is_some_and(|dev| crate::compat::failed(dev.present()));
+    let present_failed = with_supervisor(|s| {
+        s.d3d_device
+            .as_deref_mut()
+            .is_some_and(|dev| crate::compat::failed(dev.present()))
+    });
     if present_failed {
         shims::anm_manager(|anm| anm.release_current_surfaces());
-        {
-            let s = supervisor();
+        with_supervisor(|s| {
             let params = s.present_parameters;
             if let Some(dev) = s.d3d_device.as_deref_mut() {
                 let _ = dev.reset(&params);
             }
-        }
+        });
         game_window_init_d3d_device();
-        supervisor().force_redraw_frames = 2;
+        with_supervisor(|s| s.force_redraw_frames = 2);
     }
     shims::anm_manager(|anm| anm.back_buffer_effects());
-    let s = supervisor();
-    if s.force_redraw_frames != 0 {
-        s.force_redraw_frames -= 1;
-    }
+    with_supervisor(|s| {
+        if s.force_redraw_frames != 0 {
+            s.force_redraw_frames -= 1;
+        }
+    });
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -211,107 +215,113 @@ enum FrameAction {
 /// The `end_frame_skip:` block of `GameWindow::Render`.
 fn finish_frame() {
     game_window_present();
-    let speed = {
-        let s = supervisor();
+    let speed = with_supervisor(|s| {
         if s.framerate_multiplier == 0.0 {
             None
         } else {
             Some(s.framerate_multiplier)
         }
-    };
-    let s = supervisor();
+    });
     match speed {
         None => {
             if tick_count() >= 2 {
                 shims::time_begin_period(1);
                 let cur_time = shims::time_get_time();
-                let last = (s.last_frame_time as u32).min(cur_time);
-                let delta = (cur_time - last) as f64;
-                s.game_speed = effective_game_speed(delta, s.cfg.frameskip_config);
-                s.last_frame_time = cur_time as i32;
+                with_supervisor(|s| {
+                    let last = (s.last_frame_time as u32).min(cur_time);
+                    let delta = (cur_time - last) as f64;
+                    s.game_speed = effective_game_speed(delta, s.cfg.frameskip_config);
+                    s.last_frame_time = cur_time as i32;
+                });
                 shims::time_end_period(1);
                 reset_tick_count();
             }
         }
-        Some(multiplier) => s.game_speed = multiplier,
+        Some(multiplier) => with_supervisor(|s| s.game_speed = multiplier),
     }
-    game_window().cur_frame_ticks = 0;
+    with_game_window(|w| w.cur_frame_ticks = 0);
     increment_tick_count();
 }
 
 /// `GameWindow::Render` — the central frame limiter and chain dispatch.
-pub fn game_window_render(window: &mut GameWindow) -> RenderResult {
+pub fn game_window_render() -> RenderResult {
     #[cfg(feature = "vulkan")]
     if crate::platform::is_closing() {
-        window.is_app_closing = TRUE;
+        with_game_window(|w| w.is_app_closing = TRUE);
         return RenderResult::ExitSuccess;
     }
-    if window.is_app_active == FALSE {
+    if with_game_window(|w| w.is_app_active == FALSE) {
         return RenderResult::KeepRunning;
     }
 
     'frame: loop {
-        if window.cur_frame_ticks == 0 {
-            let frameskip = supervisor().cfg.frameskip_config;
-            if frameskip <= window.cur_frame_ticks {
-                let s = supervisor();
-                if s.should_force_backbuffer_clear() != FALSE {
-                    let viewport = crate::compat::D3DVIEWPORT8 {
-                        x: 0,
-                        y: 0,
-                        width: GAME_WINDOW_WIDTH as u32,
-                        height: GAME_WINDOW_HEIGHT as u32,
-                        minZ: 0.0,
-                        maxZ: 1.0,
-                    };
-                    let vp = s.viewport;
-                    if let Some(dev) = s.d3d_device.as_deref_mut() {
-                        dev.set_viewport(&viewport);
-                        dev.clear(
-                            0,
-                            std::ptr::null(),
-                            shims::D3DCLEAR_TARGET | shims::D3DCLEAR_ZBUFFER,
-                            shims::stage(|stage| stage.sky_fog_color),
-                            1.0,
-                            0,
-                        );
-                        dev.set_viewport(&vp);
+        if with_game_window(|w| w.cur_frame_ticks == 0) {
+            let frameskip = with_supervisor(|s| s.cfg.frameskip_config);
+            if frameskip <= with_game_window(|w| w.cur_frame_ticks) {
+                let fog_color = shims::stage(|stage| stage.sky_fog_color);
+                let force_clear = with_supervisor(|s| {
+                    let force_clear = s.should_force_backbuffer_clear();
+                    if force_clear != FALSE {
+                        let viewport = crate::compat::D3DVIEWPORT8 {
+                            x: 0,
+                            y: 0,
+                            width: GAME_WINDOW_WIDTH as u32,
+                            height: GAME_WINDOW_HEIGHT as u32,
+                            minZ: 0.0,
+                            maxZ: 1.0,
+                        };
+                        let vp = s.viewport;
+                        if let Some(dev) = s.d3d_device.as_deref_mut() {
+                            dev.set_viewport(&viewport);
+                            dev.clear(
+                                0,
+                                std::ptr::null(),
+                                shims::D3DCLEAR_TARGET | shims::D3DCLEAR_ZBUFFER,
+                                fog_color,
+                                1.0,
+                                0,
+                            );
+                            dev.set_viewport(&vp);
+                        }
                     }
-                }
-                if let Some(dev) = s.d3d_device.as_deref_mut() {
-                    dev.begin_scene();
-                }
+                    if let Some(dev) = s.d3d_device.as_deref_mut() {
+                        dev.begin_scene();
+                    }
+                    force_clear
+                });
                 #[cfg(feature = "vulkan")]
                 {
-                    if crate::system::game_manager::game_manager().is_in_gameplay != 0
-                        && s.should_force_backbuffer_clear() == FALSE
-                    {
-                        crate::platform::clear(
-                            shims::D3DCLEAR_TARGET,
-                            shims::stage(|stage| stage.sky_fog_color),
-                        );
+                    let in_gameplay =
+                        crate::system::game_manager::with_game_manager(|gm| gm.is_in_gameplay);
+                    if in_gameplay != 0 && force_clear == FALSE {
+                        crate::platform::clear(shims::D3DCLEAR_TARGET, fog_color);
                     }
                     crate::platform::begin_frame();
                 }
+                #[cfg(not(feature = "vulkan"))]
+                let _ = force_clear;
                 let res = func_chain().run_draw_chain();
                 #[cfg(feature = "vulkan")]
                 crate::platform::end_frame();
-                if let Some(dev) = s.d3d_device.as_deref_mut() {
-                    dev.end_scene();
-                    dev.set_texture(0, std::ptr::null_mut());
-                }
+                with_supervisor(|s| {
+                    if let Some(dev) = s.d3d_device.as_deref_mut() {
+                        dev.end_scene();
+                        dev.set_texture(0, std::ptr::null_mut());
+                    }
+                });
                 let _ = res;
             }
 
-            let s = supervisor();
-            s.viewport.x = 0;
-            s.viewport.y = 0;
-            s.viewport.width = GAME_WINDOW_WIDTH as u32;
-            s.viewport.height = GAME_WINDOW_HEIGHT as u32;
-            let vp = s.viewport;
-            if let Some(dev) = s.d3d_device.as_deref_mut() {
-                dev.set_viewport(&vp);
-            }
+            with_supervisor(|s| {
+                s.viewport.x = 0;
+                s.viewport.y = 0;
+                s.viewport.width = GAME_WINDOW_WIDTH as u32;
+                s.viewport.height = GAME_WINDOW_HEIGHT as u32;
+                let vp = s.viewport;
+                if let Some(dev) = s.d3d_device.as_deref_mut() {
+                    dev.set_viewport(&vp);
+                }
+            });
             let res = func_chain().run_calc_chain();
             shims::sound_player(|player| player.play_sounds());
             if res == 0 {
@@ -320,7 +330,7 @@ pub fn game_window_render(window: &mut GameWindow) -> RenderResult {
             if res == -1 {
                 return RenderResult::ExitError;
             }
-            window.cur_frame_ticks = window.cur_frame_ticks.wrapping_add(1);
+            with_game_window(|w| w.cur_frame_ticks = w.cur_frame_ticks.wrapping_add(1));
         }
 
         let mut action = FrameAction::None;
@@ -334,32 +344,37 @@ pub fn game_window_render(window: &mut GameWindow) -> RenderResult {
                 false
             }
         };
-        {
-            let s = supervisor();
-            if wayland_live || s.is_windowed() != FALSE || s.should_run_at_60fps() != FALSE {
-                if window.cur_frame_ticks != 0 {
-                    s.framerate_multiplier = 1.0;
-                    shims::time_begin_period(1);
-                    let cur_time = shims::time_get_time() as f64;
-                    let (last, delta) = frame_delta(last_frame_time(), cur_time);
-                    set_last_frame_time(last);
-                    shims::time_end_period(1);
+        let (is_windowed, run_at_60, frameskip_cfg) = with_supervisor(|s| {
+            (
+                s.is_windowed(),
+                s.should_run_at_60fps(),
+                s.cfg.frameskip_config,
+            )
+        });
+        let cur_ticks = with_game_window(|w| w.cur_frame_ticks);
+        if wayland_live || is_windowed != FALSE || run_at_60 != FALSE {
+            if cur_ticks != 0 {
+                with_supervisor(|s| s.framerate_multiplier = 1.0);
+                shims::time_begin_period(1);
+                let cur_time = shims::time_get_time() as f64;
+                let (last, delta) = frame_delta(last_frame_time(), cur_time);
+                set_last_frame_time(last);
+                shims::time_end_period(1);
 
-                    if delta >= FRAME_TIME {
-                        let (last, _) = advance_frame_time(last, delta);
-                        set_last_frame_time(last);
-                        // BUG preserved: on the first call `last` is the uptime.
-                        action = if s.cfg.frameskip_config < window.cur_frame_ticks {
-                            FrameAction::EndFrameSkip
-                        } else {
-                            FrameAction::SkipFrame
-                        };
-                    } else if wayland_live
-                        && std::env::var_os("TH06_FAST_BOOT").is_none()
-                        && std::env::var_os("TH06_EXIT_AFTER_FRAMES").is_none()
-                    {
-                        std::thread::sleep(std::time::Duration::from_millis(1));
-                    }
+                if delta >= FRAME_TIME {
+                    let (last, _) = advance_frame_time(last, delta);
+                    set_last_frame_time(last);
+                    // BUG preserved: on the first call `last` is the uptime.
+                    action = if frameskip_cfg < cur_ticks {
+                        FrameAction::EndFrameSkip
+                    } else {
+                        FrameAction::SkipFrame
+                    };
+                } else if wayland_live
+                    && std::env::var_os("TH06_FAST_BOOT").is_none()
+                    && std::env::var_os("TH06_EXIT_AFTER_FRAMES").is_none()
+                {
+                    std::thread::sleep(std::time::Duration::from_millis(1));
                 }
             }
         }
@@ -372,9 +387,16 @@ pub fn game_window_render(window: &mut GameWindow) -> RenderResult {
             FrameAction::None => {}
         }
 
-        let s = supervisor();
-        if !wayland_live && s.is_windowed() == FALSE && s.should_run_at_60fps() == FALSE {
-            if s.cfg.frameskip_config >= window.cur_frame_ticks {
+        let (is_windowed, run_at_60, frameskip_cfg) = with_supervisor(|s| {
+            (
+                s.is_windowed(),
+                s.should_run_at_60fps(),
+                s.cfg.frameskip_config,
+            )
+        });
+        let cur_ticks = with_game_window(|w| w.cur_frame_ticks);
+        if !wayland_live && is_windowed == FALSE && run_at_60 == FALSE {
+            if frameskip_cfg >= cur_ticks {
                 game_window_present();
                 continue 'frame;
             }
@@ -388,24 +410,26 @@ pub fn game_window_render(window: &mut GameWindow) -> RenderResult {
 pub fn game_window_window_proc(_hwnd: HWND, msg: UINT, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     match msg {
         MM_MOM_DONE => {
-            let s = supervisor();
-            if let Some(midi) = s.midi_output.as_deref_mut() {
-                midi.unprepare_header(lparam);
-            }
+            with_supervisor(|s| {
+                if let Some(midi) = s.midi_output.as_deref_mut() {
+                    midi.unprepare_header(lparam);
+                }
+            });
         }
         WM_ACTIVATEAPP => {
-            let window = game_window();
-            window.is_app_active = wparam as BOOL;
-            window.show_cursor = if window.is_app_active != FALSE {
-                FALSE
-            } else {
-                TRUE
-            };
+            with_game_window(|window| {
+                window.is_app_active = wparam as BOOL;
+                window.show_cursor = if window.is_app_active != FALSE {
+                    FALSE
+                } else {
+                    TRUE
+                };
+            });
         }
         WM_SETCURSOR => {
-            let windowed = supervisor().cfg.windowed;
+            let windowed = with_supervisor(|s| s.cfg.windowed);
             if windowed == 0 {
-                if game_window().show_cursor != FALSE {
+                if with_game_window(|w| w.show_cursor != FALSE) {
                     let _ = shims::set_cursor(shims::load_cursor(std::ptr::null_mut(), IDC_ARROW));
                     let _ = shims::show_cursor(TRUE);
                 } else {
@@ -419,7 +443,7 @@ pub fn game_window_window_proc(_hwnd: HWND, msg: UINT, wparam: WPARAM, lparam: L
             return 1;
         }
         WM_CLOSE => {
-            game_window().is_app_closing = TRUE;
+            with_game_window(|w| w.is_app_closing = TRUE);
             return 1;
         }
         _ => {}
@@ -438,7 +462,7 @@ pub fn game_window_init_d3d_interface() -> i32 {
         });
         return 1;
     }
-    supervisor().d3d_iface = iface;
+    with_supervisor(|s| s.d3d_iface = iface);
     0
 }
 
@@ -448,12 +472,13 @@ fn create_shim_device() -> Option<Box<D3dDeviceShim>> {
 
 /// `GameWindow_CreateGameWindow`.
 pub fn game_window_create_game_window(h_instance: HINSTANCE) {
-    let window = game_window();
-    window.is_app_active = FALSE;
-    window.show_cursor = FALSE;
+    with_game_window(|window| {
+        window.is_app_active = FALSE;
+        window.show_cursor = FALSE;
+    });
     let _ = shims::register_class(std::ptr::null());
 
-    let (width, height) = if supervisor().cfg.windowed == 0 {
+    let (width, height) = if !windowed() {
         (GAME_WINDOW_WIDTH, GAME_WINDOW_HEIGHT)
     } else {
         (
@@ -474,11 +499,11 @@ pub fn game_window_create_game_window(h_instance: HINSTANCE) {
     #[cfg(feature = "vulkan")]
     {
         // With Wayland there is no Win32 WM_ACTIVATEAPP message to set this.
-        window.is_app_active = TRUE;
+        with_game_window(|window| window.is_app_active = TRUE);
     }
     let class = shims::to_c_string("BASE").unwrap_or_default();
     let title = shims::to_c_string(super::shims::WINDOW_TITLE).unwrap_or_default();
-    window.window = shims::create_window(
+    let hwnd = shims::create_window(
         class.as_ptr(),
         title.as_ptr(),
         if windowed() {
@@ -495,11 +520,12 @@ pub fn game_window_create_game_window(h_instance: HINSTANCE) {
         h_instance,
         std::ptr::null_mut(),
     );
-    supervisor().hwnd_game_window = window.window;
+    with_game_window(|window| window.window = hwnd);
+    with_supervisor(|s| s.hwnd_game_window = hwnd);
 }
 
 fn windowed() -> bool {
-    supervisor().cfg.windowed != 0
+    with_supervisor(|s| s.cfg.windowed != 0)
 }
 
 /// `GameWindow_InitD3dRendering`.
@@ -508,64 +534,123 @@ fn windowed() -> bool {
     reason = "faithful translation of the D3D8 setup loop"
 )]
 pub fn game_window_init_d3d_rendering() -> i32 {
-    let s = supervisor();
-    let mut using_d3d_hal = true;
-    let mut present_params = shims::D3dPresentParameters::default();
-    let mut display_format: u32 = 0;
-    if let Some(iface) = s.d3d_iface.as_deref() {
-        iface.get_adapter_display_mode(shims::D3DADAPTER_DEFAULT, &mut display_format);
-    }
+    let window = with_game_window(|w| w.window);
+    let init_res = with_supervisor(|s| {
+        let mut using_d3d_hal = true;
+        let mut present_params = shims::D3dPresentParameters::default();
+        let mut display_format: u32 = 0;
+        if let Some(iface) = s.d3d_iface.as_deref() {
+            iface.get_adapter_display_mode(shims::D3DADAPTER_DEFAULT, &mut display_format);
+        }
 
-    if s.cfg.windowed == 0 {
-        if s.is_16bit_color_mode() == TRUE {
-            present_params.BackBufferFormat = shims::D3DFMT_R5G6B5;
-            s.cfg.color_mode_16bit = TRUE as u8;
-        } else if s.cfg.color_mode_16bit == 0xff {
-            if display_format == shims::D3DFMT_X8R8G8B8 || display_format == shims::D3DFMT_A8R8G8B8
-            {
-                present_params.BackBufferFormat = shims::D3DFMT_X8R8G8B8;
-                s.cfg.color_mode_16bit = FALSE as u8;
-                log(shims::ERR_SCREEN_INIT_32BITS);
-            } else {
+        if s.cfg.windowed == 0 {
+            if s.is_16bit_color_mode() == TRUE {
                 present_params.BackBufferFormat = shims::D3DFMT_R5G6B5;
                 s.cfg.color_mode_16bit = TRUE as u8;
-                log(shims::ERR_SCREEN_INIT_16BITS);
+            } else if s.cfg.color_mode_16bit == 0xff {
+                if display_format == shims::D3DFMT_X8R8G8B8
+                    || display_format == shims::D3DFMT_A8R8G8B8
+                {
+                    present_params.BackBufferFormat = shims::D3DFMT_X8R8G8B8;
+                    s.cfg.color_mode_16bit = FALSE as u8;
+                    log(shims::ERR_SCREEN_INIT_32BITS);
+                } else {
+                    present_params.BackBufferFormat = shims::D3DFMT_R5G6B5;
+                    s.cfg.color_mode_16bit = TRUE as u8;
+                    log(shims::ERR_SCREEN_INIT_16BITS);
+                }
+            } else if s.cfg.color_mode_16bit == 0 {
+                present_params.BackBufferFormat = shims::D3DFMT_X8R8G8B8;
+            } else {
+                present_params.BackBufferFormat = shims::D3DFMT_R5G6B5;
             }
-        } else if s.cfg.color_mode_16bit == 0 {
-            present_params.BackBufferFormat = shims::D3DFMT_X8R8G8B8;
+            if s.is_forced_60_fps() == FALSE {
+                present_params.FullScreen_PresentationInterval = shims::D3DPRESENT_INTERVAL_ONE;
+            } else if crate::core::built_since(crate::core::BUILD_ORDER_102F) {
+                present_params.FullScreen_RefreshRateInHz = 60;
+                present_params.FullScreen_PresentationInterval = shims::D3DPRESENT_INTERVAL_ONE;
+                log(shims::ERR_SET_REFRESH_RATE_60HZ);
+            } else {
+                present_params.FullScreen_PresentationInterval =
+                    shims::D3DPRESENT_INTERVAL_IMMEDIATE;
+            }
+            present_params.SwapEffect = if s.cfg.frameskip_config == 0 {
+                shims::D3DSWAPEFFECT_FLIP
+            } else {
+                shims::D3DSWAPEFFECT_COPY_VSYNC
+            };
         } else {
-            present_params.BackBufferFormat = shims::D3DFMT_R5G6B5;
+            present_params.BackBufferFormat = display_format;
+            present_params.SwapEffect = shims::D3DSWAPEFFECT_COPY;
+            present_params.Windowed = TRUE;
         }
-        if s.is_forced_60_fps() == FALSE {
-            present_params.FullScreen_PresentationInterval = shims::D3DPRESENT_INTERVAL_ONE;
-        } else if crate::core::built_since(crate::core::BUILD_ORDER_102F) {
-            present_params.FullScreen_RefreshRateInHz = 60;
-            present_params.FullScreen_PresentationInterval = shims::D3DPRESENT_INTERVAL_ONE;
-            log(shims::ERR_SET_REFRESH_RATE_60HZ);
-        } else {
-            present_params.FullScreen_PresentationInterval = shims::D3DPRESENT_INTERVAL_IMMEDIATE;
-        }
-        present_params.SwapEffect = if s.cfg.frameskip_config == 0 {
-            shims::D3DSWAPEFFECT_FLIP
-        } else {
-            shims::D3DSWAPEFFECT_COPY_VSYNC
-        };
-    } else {
-        present_params.BackBufferFormat = display_format;
-        present_params.SwapEffect = shims::D3DSWAPEFFECT_COPY;
-        present_params.Windowed = TRUE;
-    }
-    present_params.BackBufferWidth = GAME_WINDOW_WIDTH as u32;
-    present_params.BackBufferHeight = GAME_WINDOW_HEIGHT as u32;
-    present_params.EnableAutoDepthStencil = TRUE;
-    present_params.AutoDepthStencilFormat = shims::D3DFMT_D16;
-    present_params.Flags = shims::D3DPRESENTFLAG_LOCKABLE_BACKBUFFER;
-    s.lockable_backbuffer = FALSE as u8;
-    s.present_parameters = present_params;
+        present_params.BackBufferWidth = GAME_WINDOW_WIDTH as u32;
+        present_params.BackBufferHeight = GAME_WINDOW_HEIGHT as u32;
+        present_params.EnableAutoDepthStencil = TRUE;
+        present_params.AutoDepthStencilFormat = shims::D3DFMT_D16;
+        present_params.Flags = shims::D3DPRESENTFLAG_LOCKABLE_BACKBUFFER;
+        s.lockable_backbuffer = FALSE as u8;
+        s.present_parameters = present_params;
 
-    'device: loop {
-        if s.is_reference_rasterizer_mode() != FALSE {
-            if create_device_ref(s, &present_params) {
+        'device: loop {
+            if s.is_reference_rasterizer_mode() != FALSE {
+                if create_device_ref(s, window, &present_params) {
+                    log(shims::USING_REF_MODE);
+                    s.has_d3d_hardware_vertex_processing = FALSE as u8;
+                    using_d3d_hal = false;
+                    break 'device;
+                }
+                if retry_device(s, &mut present_params) {
+                    continue 'device;
+                }
+                fatal(shims::ERR_D3D_INIT_FAILED);
+                s.d3d_iface = None;
+                return 1;
+            }
+
+            let hardware = match s.d3d_iface.as_deref() {
+                None => crate::compat::E_FAIL,
+                Some(iface) => iface.create_device(
+                    0,
+                    shims::D3DDEVTYPE_HAL,
+                    window,
+                    shims::D3DCREATE_HARDWARE_VERTEXPROCESSING,
+                    &present_params,
+                    &mut s.d3d_device,
+                ),
+            };
+            if crate::compat::succeeded(hardware) {
+                log(shims::USING_TL_HAL_MODE);
+                s.has_d3d_hardware_vertex_processing = TRUE as u8;
+                if s.d3d_device.is_none() {
+                    s.d3d_device = create_shim_device();
+                }
+                break 'device;
+            }
+            log(shims::ERR_TL_HAL_UNAVAILABLE);
+
+            let software = match s.d3d_iface.as_deref() {
+                None => crate::compat::E_FAIL,
+                Some(iface) => iface.create_device(
+                    0,
+                    shims::D3DDEVTYPE_HAL,
+                    window,
+                    shims::D3DCREATE_SOFTWARE_VERTEXPROCESSING,
+                    &present_params,
+                    &mut s.d3d_device,
+                ),
+            };
+            if crate::compat::succeeded(software) {
+                log(shims::USING_HAL_MODE);
+                s.has_d3d_hardware_vertex_processing = FALSE as u8;
+                if s.d3d_device.is_none() {
+                    s.d3d_device = create_shim_device();
+                }
+                break 'device;
+            }
+            log(shims::ERR_HAL_UNAVAILABLE);
+
+            if create_device_ref(s, window, &present_params) {
                 log(shims::USING_REF_MODE);
                 s.has_d3d_hardware_vertex_processing = FALSE as u8;
                 using_d3d_hal = false;
@@ -579,131 +664,81 @@ pub fn game_window_init_d3d_rendering() -> i32 {
             return 1;
         }
 
-        let window = game_window().window;
-        let hardware = match s.d3d_iface.as_deref() {
-            None => crate::compat::E_FAIL,
-            Some(iface) => iface.create_device(
-                0,
-                shims::D3DDEVTYPE_HAL,
-                window,
-                shims::D3DCREATE_HARDWARE_VERTEXPROCESSING,
-                &present_params,
-                &mut s.d3d_device,
-            ),
-        };
-        if crate::compat::succeeded(hardware) {
-            log(shims::USING_TL_HAL_MODE);
-            s.has_d3d_hardware_vertex_processing = TRUE as u8;
-            if s.d3d_device.is_none() {
-                s.d3d_device = create_shim_device();
-            }
-            break 'device;
+        let half_width = GAME_WINDOW_WIDTH as f32 / 2.0;
+        let half_height = GAME_WINDOW_HEIGHT as f32 / 2.0;
+        let aspect_ratio = GAME_WINDOW_WIDTH as f32 / GAME_WINDOW_HEIGHT as f32;
+        let field_of_view_y = ZUN_PI / 6.0;
+        let camera_distance = half_height / (field_of_view_y / 2.0).tan();
+        s.view_matrix = d3dx_matrix_look_at_lh(
+            &crate::compat::D3DXVECTOR3::new(half_width, -half_height, -camera_distance),
+            &crate::compat::D3DXVECTOR3::new(half_width, -half_height, 0.0),
+            &crate::compat::D3DXVECTOR3::new(0.0, 1.0, 0.0),
+        );
+        s.projection_matrix =
+            d3dx_matrix_perspective_fov_lh(field_of_view_y, aspect_ratio, 100.0, 10000.0);
+        let view = s.view_matrix;
+        let proj = s.projection_matrix;
+        let mut vp = s.viewport;
+        let mut caps = s.d3d_caps;
+        if let Some(dev) = s.d3d_device.as_deref_mut() {
+            dev.set_transform(shims::D3DTS_VIEW, &view);
+            dev.set_transform(shims::D3DTS_PROJECTION, &proj);
+            dev.get_viewport(&mut vp);
+            dev.get_device_caps(&mut caps);
         }
-        log(shims::ERR_TL_HAL_UNAVAILABLE);
-
-        let software = match s.d3d_iface.as_deref() {
-            None => crate::compat::E_FAIL,
-            Some(iface) => iface.create_device(
-                0,
-                shims::D3DDEVTYPE_HAL,
-                window,
-                shims::D3DCREATE_SOFTWARE_VERTEXPROCESSING,
-                &present_params,
-                &mut s.d3d_device,
-            ),
-        };
-        if crate::compat::succeeded(software) {
-            log(shims::USING_HAL_MODE);
-            s.has_d3d_hardware_vertex_processing = FALSE as u8;
-            if s.d3d_device.is_none() {
-                s.d3d_device = create_shim_device();
-            }
-            break 'device;
+        s.viewport = vp;
+        s.d3d_caps = caps;
+        if s.is_hardware_blending_disabled() == FALSE
+            && s.d3d_caps.TextureOpCaps & shims::D3DTEXOPCAPS_ADD == 0
+        {
+            log(shims::ERR_NO_SUPPORT_FOR_D3DTEXOPCAPS_ADD);
+            s.cfg.opts.set(10, TRUE); // useSwTextureBlending
         }
-        log(shims::ERR_HAL_UNAVAILABLE);
-
-        if create_device_ref(s, &present_params) {
-            log(shims::USING_REF_MODE);
-            s.has_d3d_hardware_vertex_processing = FALSE as u8;
-            using_d3d_hal = false;
-            break 'device;
+        if s.should_run_at_60fps() != FALSE
+            && s.d3d_caps.PresentationIntervals & shims::D3DPRESENT_INTERVAL_IMMEDIATE == 0
+        {
+            log(shims::ERR_CANT_FORCE_60FPS_NO_ASYNC_FLIP);
+            s.cfg.opts.set(7, FALSE); // force60Fps
         }
-        if retry_device(s, &mut present_params) {
-            continue 'device;
-        }
-        fatal(shims::ERR_D3D_INIT_FAILED);
-        s.d3d_iface = None;
-        return 1;
-    }
-
-    let half_width = GAME_WINDOW_WIDTH as f32 / 2.0;
-    let half_height = GAME_WINDOW_HEIGHT as f32 / 2.0;
-    let aspect_ratio = GAME_WINDOW_WIDTH as f32 / GAME_WINDOW_HEIGHT as f32;
-    let field_of_view_y = ZUN_PI / 6.0;
-    let camera_distance = half_height / (field_of_view_y / 2.0).tan();
-    s.view_matrix = d3dx_matrix_look_at_lh(
-        &crate::compat::D3DXVECTOR3::new(half_width, -half_height, -camera_distance),
-        &crate::compat::D3DXVECTOR3::new(half_width, -half_height, 0.0),
-        &crate::compat::D3DXVECTOR3::new(0.0, 1.0, 0.0),
-    );
-    s.projection_matrix =
-        d3dx_matrix_perspective_fov_lh(field_of_view_y, aspect_ratio, 100.0, 10000.0);
-    let view = s.view_matrix;
-    let proj = s.projection_matrix;
-    let mut vp = s.viewport;
-    let mut caps = s.d3d_caps;
-    if let Some(dev) = s.d3d_device.as_deref_mut() {
-        dev.set_transform(shims::D3DTS_VIEW, &view);
-        dev.set_transform(shims::D3DTS_PROJECTION, &proj);
-        dev.get_viewport(&mut vp);
-        dev.get_device_caps(&mut caps);
-    }
-    s.viewport = vp;
-    s.d3d_caps = caps;
-    if s.is_hardware_blending_disabled() == FALSE
-        && s.d3d_caps.TextureOpCaps & shims::D3DTEXOPCAPS_ADD == 0
-    {
-        log(shims::ERR_NO_SUPPORT_FOR_D3DTEXOPCAPS_ADD);
-        s.cfg.opts.set(10, TRUE); // useSwTextureBlending
-    }
-    if s.should_run_at_60fps() != FALSE
-        && s.d3d_caps.PresentationIntervals & shims::D3DPRESENT_INTERVAL_IMMEDIATE == 0
-    {
-        log(shims::ERR_CANT_FORCE_60FPS_NO_ASYNC_FLIP);
-        s.cfg.opts.set(7, FALSE); // force60Fps
-    }
-    if s.is_16bit_color_mode() == FALSE && using_d3d_hal {
-        if let Some(iface) = s.d3d_iface.as_deref() {
-            let ok = iface.check_device_format(
-                0,
-                shims::D3DDEVTYPE_HAL,
-                present_params.BackBufferFormat,
-                0,
-                shims::D3DRTYPE_TEXTURE,
-                shims::D3DFMT_A8R8G8B8,
-            ) == shims::D3D_OK;
-            if ok {
-                s.color_mode_16_bits = TRUE as u8;
-            } else {
-                s.color_mode_16_bits = FALSE as u8;
-                s.cfg.opts.set(2, TRUE); // force16bitColorMode
-                log(shims::ERR_D3DFMT_A8R8G8B8_UNSUPPORTED);
+        if s.is_16bit_color_mode() == FALSE && using_d3d_hal {
+            if let Some(iface) = s.d3d_iface.as_deref() {
+                let ok = iface.check_device_format(
+                    0,
+                    shims::D3DDEVTYPE_HAL,
+                    present_params.BackBufferFormat,
+                    0,
+                    shims::D3DRTYPE_TEXTURE,
+                    shims::D3DFMT_A8R8G8B8,
+                ) == shims::D3D_OK;
+                if ok {
+                    s.color_mode_16_bits = TRUE as u8;
+                } else {
+                    s.color_mode_16_bits = FALSE as u8;
+                    s.cfg.opts.set(2, TRUE); // force16bitColorMode
+                    log(shims::ERR_D3DFMT_A8R8G8B8_UNSUPPORTED);
+                }
             }
         }
+        0
+    });
+    if init_res != 0 {
+        return init_res;
     }
     game_window_init_d3d_device();
     shims::screen_effect_set_viewport(COLOR_NONE);
-    game_window().is_app_closing = FALSE;
-    s.last_frame_time = 0;
-    s.framerate_multiplier = 0.0;
+    with_game_window(|w| w.is_app_closing = FALSE);
+    with_supervisor(|s| {
+        s.last_frame_time = 0;
+        s.framerate_multiplier = 0.0;
+    });
     0
 }
 
 fn create_device_ref(
     s: &mut super::supervisor::Supervisor,
+    window: HWND,
     params: &shims::D3dPresentParameters,
 ) -> bool {
-    let window = game_window().window;
     let result = match s.d3d_iface.as_deref() {
         None => crate::compat::E_FAIL,
         Some(iface) => iface.create_device(
@@ -751,85 +786,90 @@ fn retry_device(
 
 /// `GameWindow_InitD3dDevice`. All D3D state calls are documented no-ops.
 pub fn game_window_init_d3d_device() {
-    let s = supervisor();
-    let depth = if s.is_depth_test_disabled() == FALSE {
-        TRUE
-    } else {
-        FALSE
-    };
-    let shade = if s.is_shading_disabled() == FALSE {
-        shims::D3DSHADE_GOURAUD
-    } else {
-        shims::D3DSHADE_FLAT
-    };
-    let zfunc = if s.is_depth_test_disabled() == FALSE {
-        shims::D3DCMP_LESSEQUAL
-    } else {
-        shims::D3DCMP_ALWAYS
-    };
-    let fog = if s.is_fog_disabled() == FALSE {
-        TRUE
-    } else {
-        FALSE
-    };
-    let alpha_op = if s.is_color_compositing_disabled() == FALSE {
-        shims::D3DTOP_MODULATE
-    } else {
-        shims::D3DTOP_SELECTARG1
-    };
-    let alpha_arg2 = if s.is_vertex_buffer_disabled() == FALSE {
-        shims::D3DTA_TFACTOR
-    } else {
-        shims::D3DTA_DIFFUSE
-    };
-    let color_op = if s.is_color_compositing_disabled() == FALSE {
-        shims::D3DTOP_MODULATE
-    } else {
-        shims::D3DTOP_SELECTARG1
-    };
-    let color_arg2 = if s.is_vertex_buffer_disabled() == FALSE {
-        shims::D3DTA_TFACTOR
-    } else {
-        shims::D3DTA_DIFFUSE
-    };
-    let Some(device) = s.d3d_device.as_deref_mut() else {
-        return;
-    };
-    device.set_render_state(shims::D3DRS_ZENABLE, depth as DWORD);
-    device.set_render_state(shims::D3DRS_LIGHTING, FALSE as DWORD);
-    device.set_render_state(shims::D3DRS_CULLMODE, shims::D3DCULL_NONE);
-    device.set_render_state(shims::D3DRS_ALPHABLENDENABLE, TRUE as DWORD);
-    device.set_render_state(shims::D3DRS_SHADEMODE, shade);
-    device.set_render_state(shims::D3DRS_SRCBLEND, shims::D3DBLEND_SRCALPHA);
-    device.set_render_state(shims::D3DRS_DESTBLEND, shims::D3DBLEND_INVSRCALPHA);
-    device.set_render_state(shims::D3DRS_ZFUNC, zfunc);
-    device.set_render_state(shims::D3DRS_ALPHATESTENABLE, TRUE as DWORD);
-    device.set_render_state(shims::D3DRS_ALPHAREF, 4);
-    device.set_render_state(shims::D3DRS_ALPHAFUNC, shims::D3DCMP_GREATEREQUAL);
-    device.set_render_state(shims::D3DRS_FOGENABLE, fog as DWORD);
-    device.set_render_state(shims::D3DRS_FOGDENSITY, 1.0f32.to_bits());
-    device.set_render_state(shims::D3DRS_FOGTABLEMODE, shims::D3DFOG_LINEAR);
-    device.set_render_state(shims::D3DRS_FOGCOLOR, crate::core::COLOR_MEDIUM_GREY);
-    device.set_render_state(shims::D3DRS_FOGSTART, 1000.0f32.to_bits());
-    device.set_render_state(shims::D3DRS_FOGEND, 5000.0f32.to_bits());
+    let configured = with_supervisor(|s| {
+        let depth = if s.is_depth_test_disabled() == FALSE {
+            TRUE
+        } else {
+            FALSE
+        };
+        let shade = if s.is_shading_disabled() == FALSE {
+            shims::D3DSHADE_GOURAUD
+        } else {
+            shims::D3DSHADE_FLAT
+        };
+        let zfunc = if s.is_depth_test_disabled() == FALSE {
+            shims::D3DCMP_LESSEQUAL
+        } else {
+            shims::D3DCMP_ALWAYS
+        };
+        let fog = if s.is_fog_disabled() == FALSE {
+            TRUE
+        } else {
+            FALSE
+        };
+        let alpha_op = if s.is_color_compositing_disabled() == FALSE {
+            shims::D3DTOP_MODULATE
+        } else {
+            shims::D3DTOP_SELECTARG1
+        };
+        let alpha_arg2 = if s.is_vertex_buffer_disabled() == FALSE {
+            shims::D3DTA_TFACTOR
+        } else {
+            shims::D3DTA_DIFFUSE
+        };
+        let color_op = if s.is_color_compositing_disabled() == FALSE {
+            shims::D3DTOP_MODULATE
+        } else {
+            shims::D3DTOP_SELECTARG1
+        };
+        let color_arg2 = if s.is_vertex_buffer_disabled() == FALSE {
+            shims::D3DTA_TFACTOR
+        } else {
+            shims::D3DTA_DIFFUSE
+        };
+        let Some(device) = s.d3d_device.as_deref_mut() else {
+            return false;
+        };
+        device.set_render_state(shims::D3DRS_ZENABLE, depth as DWORD);
+        device.set_render_state(shims::D3DRS_LIGHTING, FALSE as DWORD);
+        device.set_render_state(shims::D3DRS_CULLMODE, shims::D3DCULL_NONE);
+        device.set_render_state(shims::D3DRS_ALPHABLENDENABLE, TRUE as DWORD);
+        device.set_render_state(shims::D3DRS_SHADEMODE, shade);
+        device.set_render_state(shims::D3DRS_SRCBLEND, shims::D3DBLEND_SRCALPHA);
+        device.set_render_state(shims::D3DRS_DESTBLEND, shims::D3DBLEND_INVSRCALPHA);
+        device.set_render_state(shims::D3DRS_ZFUNC, zfunc);
+        device.set_render_state(shims::D3DRS_ALPHATESTENABLE, TRUE as DWORD);
+        device.set_render_state(shims::D3DRS_ALPHAREF, 4);
+        device.set_render_state(shims::D3DRS_ALPHAFUNC, shims::D3DCMP_GREATEREQUAL);
+        device.set_render_state(shims::D3DRS_FOGENABLE, fog as DWORD);
+        device.set_render_state(shims::D3DRS_FOGDENSITY, 1.0f32.to_bits());
+        device.set_render_state(shims::D3DRS_FOGTABLEMODE, shims::D3DFOG_LINEAR);
+        device.set_render_state(shims::D3DRS_FOGCOLOR, crate::core::COLOR_MEDIUM_GREY);
+        device.set_render_state(shims::D3DRS_FOGSTART, 1000.0f32.to_bits());
+        device.set_render_state(shims::D3DRS_FOGEND, 5000.0f32.to_bits());
 
-    device.set_texture_stage_state(0, shims::D3DTSS_ALPHAOP, alpha_op);
-    device.set_texture_stage_state(0, shims::D3DTSS_ALPHAARG1, shims::D3DTA_TEXTURE);
-    device.set_texture_stage_state(0, shims::D3DTSS_ALPHAARG2, alpha_arg2);
-    device.set_texture_stage_state(0, shims::D3DTSS_COLOROP, color_op);
-    device.set_texture_stage_state(0, shims::D3DTSS_COLORARG1, shims::D3DTA_TEXTURE);
-    device.set_texture_stage_state(0, shims::D3DTSS_COLORARG2, color_arg2);
-    device.set_texture_stage_state(0, shims::D3DTSS_MIPFILTER, shims::D3DTEXF_NONE);
-    device.set_texture_stage_state(0, shims::D3DTSS_MAGFILTER, shims::D3DTEXF_LINEAR);
-    device.set_texture_stage_state(0, shims::D3DTSS_MINFILTER, shims::D3DTEXF_LINEAR);
-    device.set_texture_stage_state(
-        0,
-        shims::D3DTSS_TEXTURETRANSFORMFLAGS,
-        shims::D3DTTFF_COUNT2,
-    );
-    device.set_texture_stage_state(0, shims::D3DTSS_ADDRESSW, shims::D3DTADDRESS_CLAMP);
-    device.set_texture_stage_state(0, shims::D3DTSS_ADDRESSU, shims::D3DTADDRESS_WRAP);
-    device.set_texture_stage_state(0, shims::D3DTSS_ADDRESSV, shims::D3DTADDRESS_WRAP);
+        device.set_texture_stage_state(0, shims::D3DTSS_ALPHAOP, alpha_op);
+        device.set_texture_stage_state(0, shims::D3DTSS_ALPHAARG1, shims::D3DTA_TEXTURE);
+        device.set_texture_stage_state(0, shims::D3DTSS_ALPHAARG2, alpha_arg2);
+        device.set_texture_stage_state(0, shims::D3DTSS_COLOROP, color_op);
+        device.set_texture_stage_state(0, shims::D3DTSS_COLORARG1, shims::D3DTA_TEXTURE);
+        device.set_texture_stage_state(0, shims::D3DTSS_COLORARG2, color_arg2);
+        device.set_texture_stage_state(0, shims::D3DTSS_MIPFILTER, shims::D3DTEXF_NONE);
+        device.set_texture_stage_state(0, shims::D3DTSS_MAGFILTER, shims::D3DTEXF_LINEAR);
+        device.set_texture_stage_state(0, shims::D3DTSS_MINFILTER, shims::D3DTEXF_LINEAR);
+        device.set_texture_stage_state(
+            0,
+            shims::D3DTSS_TEXTURETRANSFORMFLAGS,
+            shims::D3DTTFF_COUNT2,
+        );
+        device.set_texture_stage_state(0, shims::D3DTSS_ADDRESSW, shims::D3DTADDRESS_CLAMP);
+        device.set_texture_stage_state(0, shims::D3DTSS_ADDRESSU, shims::D3DTADDRESS_WRAP);
+        device.set_texture_stage_state(0, shims::D3DTSS_ADDRESSV, shims::D3DTADDRESS_WRAP);
+        true
+    });
+    if !configured {
+        return;
+    }
     shims::anm_manager(|anm| {
         anm.clear_blend_mode();
         anm.clear_color_op();
@@ -870,8 +910,11 @@ pub fn win_main(
     }
     // `CheckDirectXVersion` is compiled out for 1.02h.
 
-    supervisor().h_instance = h_instance;
-    if supervisor().load_config(CONFIG_FILE).is_error() {
+    let config_failed = with_supervisor(|s| {
+        s.h_instance = h_instance;
+        s.load_config(CONFIG_FILE).is_error()
+    });
+    if config_failed {
         flush();
         return -1;
     }
@@ -880,25 +923,26 @@ pub fn win_main(
         return 1;
     }
 
-    let window = game_window();
-    shims::system_parameters_info(
-        SPI_GETSCREENSAVEACTIVE,
-        0,
-        &mut window.screen_save_active as *mut BOOL as *mut c_void,
-        0,
-    );
-    shims::system_parameters_info(
-        SPI_GETLOWPOWERACTIVE,
-        0,
-        &mut window.low_power_active as *mut BOOL as *mut c_void,
-        0,
-    );
-    shims::system_parameters_info(
-        SPI_GETPOWEROFFACTIVE,
-        0,
-        &mut window.power_off_active as *mut BOOL as *mut c_void,
-        0,
-    );
+    with_game_window(|window| {
+        shims::system_parameters_info(
+            SPI_GETSCREENSAVEACTIVE,
+            0,
+            &mut window.screen_save_active as *mut BOOL as *mut c_void,
+            0,
+        );
+        shims::system_parameters_info(
+            SPI_GETLOWPOWERACTIVE,
+            0,
+            &mut window.low_power_active as *mut BOOL as *mut c_void,
+            0,
+        );
+        shims::system_parameters_info(
+            SPI_GETPOWEROFFACTIVE,
+            0,
+            &mut window.power_off_active as *mut BOOL as *mut c_void,
+            0,
+        );
+    });
     shims::system_parameters_info(
         SPI_SETSCREENSAVEACTIVE,
         0,
@@ -926,46 +970,47 @@ pub fn win_main(
             flush();
             return 1;
         }
-        shims::sound_player(|player| player.initialize_dsound(game_window().window));
+        let hwnd = with_game_window(|w| w.window);
+        shims::sound_player(|player| player.initialize_dsound(hwnd));
         let _ = shims::controller_get_joystick_caps();
         shims::controller_reset_keyboard();
         // TODO(port): `g_AnmManager = ZUN_NEW(AnmManager)` — the shim is a
         // thread-local default object and needs no allocation here.
 
         if supervisor_register_chain().is_success() {
-            if supervisor().is_windowed() == FALSE {
+            if with_supervisor(|s| s.is_windowed() == FALSE) {
                 let _ = shims::show_cursor(FALSE);
             }
-            game_window().cur_frame_ticks = 0;
+            with_game_window(|w| w.cur_frame_ticks = 0);
             'pump: loop {
                 let mut msg = MSG::default();
                 if shims::peek_message(&mut msg, std::ptr::null_mut(), 0, 0, PM_REMOVE) != FALSE {
                     shims::translate_message(&msg);
                     let _ = shims::dispatch_message(&msg);
                 } else {
-                    let coop = supervisor()
-                        .d3d_device
-                        .as_deref_mut()
-                        .map_or(shims::D3D_OK, |dev| dev.test_cooperative_level());
+                    let coop = with_supervisor(|s| {
+                        s.d3d_device
+                            .as_deref_mut()
+                            .map_or(shims::D3D_OK, |dev| dev.test_cooperative_level())
+                    });
                     if coop == shims::D3D_OK {
-                        render_result = game_window_render(game_window());
+                        render_result = game_window_render();
                         if render_result != RenderResult::KeepRunning {
                             break 'pump;
                         }
                     } else if coop == shims::D3DERR_DEVICENOTRESET {
                         shims::anm_manager(|anm| anm.release_current_surfaces());
-                        let reset = {
-                            let s = supervisor();
+                        let reset = with_supervisor(|s| {
                             let params = s.present_parameters;
                             s.d3d_device
                                 .as_deref_mut()
                                 .map_or(crate::compat::E_FAIL, |dev| dev.reset(&params))
-                        };
+                        });
                         if reset != shims::D3D_OK {
                             break 'pump;
                         }
                         game_window_init_d3d_device();
-                        supervisor().force_redraw_frames = 3;
+                        with_supervisor(|s| s.force_redraw_frames = 3);
                     }
                 }
             }
@@ -974,12 +1019,12 @@ pub fn win_main(
         func_chain().release();
         shims::sound_player(|player| player.release());
         // TODO(port): delete `g_AnmManager` once it is heap allocated.
-        supervisor().d3d_device = None;
+        with_supervisor(|s| s.d3d_device = None);
         {
-            let window = game_window();
-            let _ = shims::show_window(window.window, 0);
-            let _ = shims::move_window(window.window, 0, 0, 0, 0, FALSE);
-            let _ = shims::destroy_window(window.window);
+            let hwnd = with_game_window(|w| w.window);
+            let _ = shims::show_window(hwnd, 0);
+            let _ = shims::move_window(hwnd, 0, 0, 0, 0, FALSE);
+            let _ = shims::destroy_window(hwnd);
         }
 
         if render_result == RenderResult::ExitError {
@@ -988,17 +1033,17 @@ pub fn win_main(
                 ctx.reset_context();
                 ctx.log(shims::ERR_OPTION_CHANGED_RESTART);
             });
-            if supervisor().is_windowed() == FALSE {
+            if with_supervisor(|s| s.is_windowed() == FALSE) {
                 let _ = shims::show_cursor(TRUE);
             }
             continue;
         }
 
         {
-            let bytes = supervisor().cfg.to_bytes();
+            let bytes = with_supervisor(|s| s.cfg.to_bytes());
             let _ = crate::core::file_system::write_data_to_file(CONFIG_FILE, &bytes);
         }
-        let window = *game_window();
+        let window = with_game_window(|w| *w);
         shims::system_parameters_info(
             SPI_SETSCREENSAVEACTIVE,
             window.screen_save_active as UINT,
@@ -1017,10 +1062,7 @@ pub fn win_main(
             std::ptr::null_mut(),
             SPIF_SENDCHANGE,
         );
-        {
-            let s = supervisor();
-            s.d3d_iface = None;
-        }
+        with_supervisor(|s| s.d3d_iface = None);
         let _ = shims::show_cursor(TRUE);
         flush();
         return 0;
@@ -1071,17 +1113,18 @@ mod tests {
 
     #[test]
     fn window_proc_state_transitions() {
-        let window = game_window();
-        window.is_app_closing = FALSE;
-        window.is_app_active = FALSE;
+        with_game_window(|window| {
+            window.is_app_closing = FALSE;
+            window.is_app_active = FALSE;
+        });
         game_window_window_proc(std::ptr::null_mut(), WM_ACTIVATEAPP, TRUE as WPARAM, 0);
-        assert_eq!(game_window().is_app_active, TRUE);
-        assert_eq!(game_window().show_cursor, FALSE);
+        assert_eq!(with_game_window(|w| w.is_app_active), TRUE);
+        assert_eq!(with_game_window(|w| w.show_cursor), FALSE);
         game_window_window_proc(std::ptr::null_mut(), WM_ACTIVATEAPP, FALSE as WPARAM, 0);
-        assert_eq!(game_window().show_cursor, TRUE);
+        assert_eq!(with_game_window(|w| w.show_cursor), TRUE);
         game_window_window_proc(std::ptr::null_mut(), WM_CLOSE, 0, 0);
-        assert_eq!(game_window().is_app_closing, TRUE);
-        game_window().is_app_closing = FALSE;
+        assert_eq!(with_game_window(|w| w.is_app_closing), TRUE);
+        with_game_window(|w| w.is_app_closing = FALSE);
     }
 
     #[cfg(target_pointer_width = "32")]

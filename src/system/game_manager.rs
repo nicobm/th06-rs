@@ -16,9 +16,9 @@ use crate::core::{
     ChainCallbackResult, ChainDeletedCallback, ChainElem, Float2, ZunResult,
 };
 
-use super::shims::{self, Global};
+use super::shims;
 use super::supervisor::{
-    supervisor, SupervisorState, GAME_REGION_HEIGHT, GAME_REGION_POS_X, GAME_REGION_POS_Y,
+    with_supervisor, SupervisorState, GAME_REGION_HEIGHT, GAME_REGION_POS_X, GAME_REGION_POS_Y,
     GAME_REGION_WIDTH,
 };
 
@@ -426,25 +426,14 @@ pub fn gui_score_increment(delta: u32) -> u32 {
     increment - increment % 10
 }
 
-static G_GAME_MANAGER: Global<GameManager> = Global::new(GameManager::new());
-static G_GAME_MGR_CALC_CHAIN_ELEM: Global<ChainElem> = Global::new(shims::empty_chain_elem());
-static G_GAME_MANAGER_ON_DRAW_CHAIN: Global<ChainElem> = Global::new(shims::empty_chain_elem());
+thread_local! {
+    static G_GAME_MANAGER: std::cell::RefCell<GameManager> =
+        std::cell::RefCell::new(GameManager::new());
+}
 
-#[must_use]
-pub fn game_manager() -> &'static mut GameManager {
-    G_GAME_MANAGER.get()
-}
-#[must_use]
-pub fn game_manager_ptr() -> *mut GameManager {
-    game_manager() as *mut GameManager
-}
-#[must_use]
-pub fn game_mgr_calc_chain_elem() -> &'static mut ChainElem {
-    G_GAME_MGR_CALC_CHAIN_ELEM.get()
-}
-#[must_use]
-pub fn game_manager_on_draw_chain() -> &'static mut ChainElem {
-    G_GAME_MANAGER_ON_DRAW_CHAIN.get()
+/// Applies `f` to the global `g_GameManager`.
+pub fn with_game_manager<R>(f: impl FnOnce(&mut GameManager) -> R) -> R {
+    G_GAME_MANAGER.with(|cell| f(&mut cell.borrow_mut()))
 }
 
 // ---------------------------------------------------------------------------
@@ -456,102 +445,139 @@ pub extern "C" fn game_manager_on_update(arg: *mut c_void) -> ChainCallbackResul
     if arg.is_null() {
         return ChainCallbackResult::Continue;
     }
-    let mgr = game_manager();
-    let s = supervisor();
+    let (fade_demo, set_main_menu, force_redraw, region_pos, region_size, is_paused) =
+        with_game_manager(|mgr| {
+            let mut fade_demo = false;
+            let mut set_main_menu = false;
+            let mut force_redraw = false;
 
-    if mgr.demo_mode != 0 {
-        if was_pressed(button::TH_BUTTON_ANY) {
-            s.cur_state = SupervisorState::MainMenu as i32;
-        }
-        mgr.demo_frames = mgr.demo_frames.wrapping_add(1);
-        if mgr.demo_frames == DEMO_FADEOUT_FRAMES {
-            shims::screen_effect_fade_out(120, crate::core::COLOR_BLACK);
-        }
-        if mgr.demo_frames >= DEMO_FRAMES {
-            s.cur_state = SupervisorState::MainMenu as i32;
-        }
+            if mgr.demo_mode != 0 {
+                if was_pressed(button::TH_BUTTON_ANY) {
+                    set_main_menu = true;
+                }
+                mgr.demo_frames = mgr.demo_frames.wrapping_add(1);
+                if mgr.demo_frames == DEMO_FADEOUT_FRAMES {
+                    fade_demo = true;
+                }
+                if mgr.demo_frames >= DEMO_FRAMES {
+                    set_main_menu = true;
+                }
+            }
+            if mgr.is_in_retry_menu == 0
+                && mgr.is_in_game_menu == 0
+                && mgr.demo_mode == 0
+                && was_pressed(button::TH_BUTTON_ENTER)
+            {
+                mgr.is_in_game_menu = 1;
+                mgr.game_region_position.x = GAME_REGION_POS_X;
+                mgr.game_region_position.y = GAME_REGION_POS_Y;
+                mgr.game_region_size.x = GAME_REGION_WIDTH;
+                mgr.game_region_size.y = GAME_REGION_HEIGHT;
+                if crate::core::built_since(crate::core::BUILD_ORDER_102G) {
+                    force_redraw = true;
+                }
+            }
+
+            mgr.is_in_gameplay = (mgr.is_in_retry_menu == 0 && mgr.is_in_game_menu == 0) as u8;
+            let is_paused =
+                mgr.is_in_game_menu == 1 || mgr.is_in_game_menu == 2 || mgr.is_in_retry_menu != 0;
+            (
+                fade_demo,
+                set_main_menu,
+                force_redraw,
+                mgr.game_region_position,
+                mgr.game_region_size,
+                is_paused,
+            )
+        });
+
+    if fade_demo {
+        shims::screen_effect_fade_out(120, crate::core::COLOR_BLACK);
     }
-    if mgr.is_in_retry_menu == 0
-        && mgr.is_in_game_menu == 0
-        && mgr.demo_mode == 0
-        && was_pressed(button::TH_BUTTON_ENTER)
-    {
-        mgr.is_in_game_menu = 1;
-        mgr.game_region_position.x = GAME_REGION_POS_X;
-        mgr.game_region_position.y = GAME_REGION_POS_Y;
-        mgr.game_region_size.x = GAME_REGION_WIDTH;
-        mgr.game_region_size.y = GAME_REGION_HEIGHT;
-        if crate::core::built_since(crate::core::BUILD_ORDER_102G) {
+    with_supervisor(|s| {
+        if set_main_menu {
+            s.cur_state = SupervisorState::MainMenu as i32;
+        }
+        if force_redraw {
             s.force_redraw_frames = 3;
         }
-    }
-
-    mgr.is_in_gameplay = (mgr.is_in_retry_menu == 0 && mgr.is_in_game_menu == 0) as u8;
-
-    s.viewport.x = mgr.game_region_position.x as u32;
-    s.viewport.y = mgr.game_region_position.y as u32;
-    s.viewport.width = mgr.game_region_size.x as u32;
-    s.viewport.height = mgr.game_region_size.y as u32;
-    s.viewport.minZ = 0.5;
-    s.viewport.maxZ = 1.0;
+        s.viewport.x = region_pos.x as u32;
+        s.viewport.y = region_pos.y as u32;
+        s.viewport.width = region_size.x as u32;
+        s.viewport.height = region_size.y as u32;
+        s.viewport.minZ = 0.5;
+        s.viewport.maxZ = 1.0;
+    });
 
     setup_camera(0.0);
-    let vp = s.viewport;
-    if let Some(dev) = s.d3d_device.as_deref_mut() {
-        dev.set_viewport(&vp);
-        dev.clear(
-            0,
-            std::ptr::null(),
-            shims::D3DCLEAR_ZBUFFER,
-            shims::stage(|stage| stage.sky_fog_color),
-            1.0,
-            0,
-        );
-    }
+    let fog_color = shims::stage(|stage| stage.sky_fog_color);
+    with_supervisor(|s| {
+        let vp = s.viewport;
+        if let Some(dev) = s.d3d_device.as_deref_mut() {
+            dev.set_viewport(&vp);
+            dev.clear(
+                0,
+                std::ptr::null(),
+                shims::D3DCLEAR_ZBUFFER,
+                fog_color,
+                1.0,
+                0,
+            );
+        }
+    });
 
-    if mgr.is_in_game_menu == 1 || mgr.is_in_game_menu == 2 || mgr.is_in_retry_menu != 0 {
+    if is_paused {
         return ChainCallbackResult::Break;
     }
 
-    if mgr.score as i32 >= MAX_SCORE + 1 {
-        mgr.score = (MAX_SCORE - 9) as u32;
-    }
-    if mgr.gui_score != mgr.score {
-        if mgr.score < mgr.gui_score {
-            mgr.score = mgr.gui_score;
+    let (play_extend, redraw_lives) = with_game_manager(|mgr| {
+        let mut play_extend = false;
+        let mut redraw_lives = false;
+        if mgr.score as i32 >= MAX_SCORE + 1 {
+            mgr.score = (MAX_SCORE - 9) as u32;
         }
-        let delta = mgr.score - mgr.gui_score;
-        let increment = gui_score_increment(delta);
-        if mgr.next_score_increment < increment {
-            mgr.next_score_increment = increment;
-        }
-        if mgr.gui_score.wrapping_add(mgr.next_score_increment) > mgr.score {
-            mgr.next_score_increment = mgr.score - mgr.gui_score;
-        }
-        mgr.gui_score = mgr.gui_score.wrapping_add(mgr.next_score_increment);
-        if mgr.gui_score >= mgr.score {
-            mgr.next_score_increment = 0;
-            mgr.gui_score = mgr.score;
-        }
-        if mgr.lives_earned >= 0 {
-            let idx = mgr.lives_earned as usize;
-            if idx < EXTRA_LIVES_SCORES.len() && EXTRA_LIVES_SCORES[idx] <= mgr.gui_score {
-                if mgr.lives_remaining < MAX_LIVES {
-                    mgr.lives_remaining += 1;
-                    shims::sound_player(|player| {
-                        player.play_sound_id(crate::game::shims::SOUND_EXTEND)
-                    });
+        if mgr.gui_score != mgr.score {
+            if mgr.score < mgr.gui_score {
+                mgr.score = mgr.gui_score;
+            }
+            let delta = mgr.score - mgr.gui_score;
+            let increment = gui_score_increment(delta);
+            if mgr.next_score_increment < increment {
+                mgr.next_score_increment = increment;
+            }
+            if mgr.gui_score.wrapping_add(mgr.next_score_increment) > mgr.score {
+                mgr.next_score_increment = mgr.score - mgr.gui_score;
+            }
+            mgr.gui_score = mgr.gui_score.wrapping_add(mgr.next_score_increment);
+            if mgr.gui_score >= mgr.score {
+                mgr.next_score_increment = 0;
+                mgr.gui_score = mgr.score;
+            }
+            if mgr.lives_earned >= 0 {
+                let idx = mgr.lives_earned as usize;
+                if idx < EXTRA_LIVES_SCORES.len() && EXTRA_LIVES_SCORES[idx] <= mgr.gui_score {
+                    if mgr.lives_remaining < MAX_LIVES {
+                        mgr.lives_remaining += 1;
+                        play_extend = true;
+                    }
+                    redraw_lives = true;
+                    mgr.lives_earned += 1;
+                    mgr.increase_subrank(200);
                 }
-                crate::ui::gui::with_gui(|g| g.redraw_frames.set_life_icons(2));
-                mgr.lives_earned += 1;
-                mgr.increase_subrank(200);
+            }
+            if mgr.high_score < mgr.gui_score {
+                mgr.high_score = mgr.gui_score;
             }
         }
-        if mgr.high_score < mgr.gui_score {
-            mgr.high_score = mgr.gui_score;
-        }
+        mgr.game_frames = mgr.game_frames.wrapping_add(1);
+        (play_extend, redraw_lives)
+    });
+    if play_extend {
+        shims::sound_player(|player| player.play_sound_id(crate::game::shims::SOUND_EXTEND));
     }
-    mgr.game_frames = mgr.game_frames.wrapping_add(1);
+    if redraw_lives {
+        crate::ui::gui::with_gui(|g| g.redraw_frames.set_life_icons(2));
+    }
     ChainCallbackResult::Continue
 }
 
@@ -560,69 +586,73 @@ pub extern "C" fn game_manager_on_draw(arg: *mut c_void) -> ChainCallbackResult 
     if arg.is_null() {
         return ChainCallbackResult::Continue;
     }
-    let mgr = game_manager();
-    if mgr.is_in_game_menu != 0 {
-        mgr.is_in_game_menu = 2;
-    }
+    with_game_manager(|mgr| {
+        if mgr.is_in_game_menu != 0 {
+            mgr.is_in_game_menu = 2;
+        }
+    });
     ChainCallbackResult::Continue
 }
 
 /// `SetupCamera(f32)`.
 pub fn setup_camera(extra_render_distance: f32) {
-    let s = supervisor();
-    let mgr = game_manager();
-    let half_width = s.viewport.width as f32 / 2.0;
-    let half_height = s.viewport.height as f32 / 2.0;
-    let aspect_ratio = s.viewport.width as f32 / s.viewport.height as f32;
-    let fov = d3dx_to_radian(30.0);
-    let camera_distance = half_height / (fov / 2.0).tan();
-    s.view_matrix = d3dx_matrix_look_at_lh(
-        &D3DXVECTOR3::new(
-            half_width,
-            -half_height,
-            -camera_distance * mgr.stage_camera_facing_dir.z,
-        ),
-        &D3DXVECTOR3::new(
-            half_width + mgr.stage_camera_facing_dir.x,
-            -half_height + mgr.stage_camera_facing_dir.y,
-            0.0,
-        ),
-        &D3DXVECTOR3::new(0.0, 1.0, 0.0),
-    );
-    mgr.camera_distance = camera_distance.abs();
-    s.projection_matrix =
-        d3dx_matrix_perspective_fov_lh(fov, aspect_ratio, 100.0, 10000.0 + extra_render_distance);
-    let view = s.view_matrix;
-    let proj = s.projection_matrix;
-    if let Some(dev) = s.d3d_device.as_deref_mut() {
-        dev.set_transform(shims::D3DTS_VIEW, &view);
-        dev.set_transform(shims::D3DTS_PROJECTION, &proj);
-    }
+    let facing = with_game_manager(|mgr| mgr.stage_camera_facing_dir);
+    let camera_distance = with_supervisor(|s| {
+        let half_width = s.viewport.width as f32 / 2.0;
+        let half_height = s.viewport.height as f32 / 2.0;
+        let aspect_ratio = s.viewport.width as f32 / s.viewport.height as f32;
+        let fov = d3dx_to_radian(30.0);
+        let camera_distance = half_height / (fov / 2.0).tan();
+        s.view_matrix = d3dx_matrix_look_at_lh(
+            &D3DXVECTOR3::new(half_width, -half_height, -camera_distance * facing.z),
+            &D3DXVECTOR3::new(half_width + facing.x, -half_height + facing.y, 0.0),
+            &D3DXVECTOR3::new(0.0, 1.0, 0.0),
+        );
+        s.projection_matrix = d3dx_matrix_perspective_fov_lh(
+            fov,
+            aspect_ratio,
+            100.0,
+            10000.0 + extra_render_distance,
+        );
+        let view = s.view_matrix;
+        let proj = s.projection_matrix;
+        if let Some(dev) = s.d3d_device.as_deref_mut() {
+            dev.set_transform(shims::D3DTS_VIEW, &view);
+            dev.set_transform(shims::D3DTS_PROJECTION, &proj);
+        }
+        camera_distance.abs()
+    });
+    with_game_manager(|mgr| mgr.camera_distance = camera_distance);
 }
 
 /// `SetupCameraStageBackground(f32)`.
 pub fn setup_camera_stage_background(extra_render_distance: f32) {
-    let s = supervisor();
-    let mgr = game_manager();
-    let half_width = s.viewport.width as f32 / 2.0;
-    let half_height = s.viewport.height as f32 / 2.0;
-    let aspect_ratio = s.viewport.width as f32 / s.viewport.height as f32;
-    let fov = d3dx_to_radian(30.0);
-    let camera_distance = half_height / (fov / 2.0).tan();
-    s.view_matrix = d3dx_matrix_look_at_lh(
-        &D3DXVECTOR3::new(half_width, -half_height, -camera_distance),
-        &D3DXVECTOR3::new(half_width, -half_height, 0.0),
-        &D3DXVECTOR3::new(0.0, 1.0, 0.0),
-    );
-    mgr.camera_distance = camera_distance.abs();
-    s.projection_matrix =
-        d3dx_matrix_perspective_fov_lh(fov, aspect_ratio, 100.0, 10000.0 + extra_render_distance);
-    let view = s.view_matrix;
-    let proj = s.projection_matrix;
-    if let Some(dev) = s.d3d_device.as_deref_mut() {
-        dev.set_transform(shims::D3DTS_VIEW, &view);
-        dev.set_transform(shims::D3DTS_PROJECTION, &proj);
-    }
+    let camera_distance = with_supervisor(|s| {
+        let half_width = s.viewport.width as f32 / 2.0;
+        let half_height = s.viewport.height as f32 / 2.0;
+        let aspect_ratio = s.viewport.width as f32 / s.viewport.height as f32;
+        let fov = d3dx_to_radian(30.0);
+        let camera_distance = half_height / (fov / 2.0).tan();
+        s.view_matrix = d3dx_matrix_look_at_lh(
+            &D3DXVECTOR3::new(half_width, -half_height, -camera_distance),
+            &D3DXVECTOR3::new(half_width, -half_height, 0.0),
+            &D3DXVECTOR3::new(0.0, 1.0, 0.0),
+        );
+        s.projection_matrix = d3dx_matrix_perspective_fov_lh(
+            fov,
+            aspect_ratio,
+            100.0,
+            10000.0 + extra_render_distance,
+        );
+        let view = s.view_matrix;
+        let proj = s.projection_matrix;
+        if let Some(dev) = s.d3d_device.as_deref_mut() {
+            dev.set_transform(shims::D3DTS_VIEW, &view);
+            dev.set_transform(shims::D3DTS_PROJECTION, &proj);
+        }
+        camera_distance.abs()
+    });
+    with_game_manager(|mgr| mgr.camera_distance = camera_distance);
 }
 
 fn log(message: &str) {
@@ -631,123 +661,143 @@ fn log(message: &str) {
 
 /// `GameManager_AddedCallback`.
 pub extern "C" fn game_manager_added_callback(_arg: *mut c_void) -> ZunResult {
-    let s = supervisor();
-    let mgr = game_manager();
     let mut failed_to_load_replay = false;
-    if let Some(dev) = s.d3d_device.as_deref_mut() {
-        dev.resource_manager_discard_bytes(0);
-    }
-
-    if s.cur_state != SupervisorState::NextStage as i32 {
-        s.default_config.bomb_count = mgr.bombs_remaining as u8;
-        s.default_config.life_count = mgr.lives_remaining as u8;
-        mgr.game_region_position.x = GAME_REGION_POS_X;
-        mgr.game_region_position.y = GAME_REGION_POS_Y;
-        mgr.game_region_size.x = GAME_REGION_WIDTH;
-        mgr.game_region_size.y = GAME_REGION_HEIGHT;
-        mgr.player_movement_area_top_left_pos.x = 8.0;
-        mgr.player_movement_area_top_left_pos.y = 16.0;
-        mgr.player_movement_area_size.x = GAME_REGION_WIDTH - 16.0;
-        mgr.player_movement_area_size.y = GAME_REGION_HEIGHT - 32.0;
-        mgr.gameplay_ticks = 0;
-        mgr.gui_score = 0;
-        mgr.score = 0;
-        mgr.next_score_increment = 0;
-        mgr.high_score = 100_000;
-        mgr.current_power = 0;
-        mgr.continues_used = 0;
-        if mgr.current_stage >= stage_index(StageNumber::ExtraStage) as i32 {
-            mgr.difficulty = Difficulty::Extra as i32;
+    let cur_state = with_supervisor(|s| {
+        if let Some(dev) = s.d3d_device.as_deref_mut() {
+            dev.resource_manager_discard_bytes(0);
         }
-        mgr.lives_earned = if mgr.difficulty < Difficulty::Extra as i32 {
-            0
-        } else {
-            (EXTRA_LIVES_SCORES.len() - 1) as i8
-        };
-        mgr.full_power_score_idx = 0;
-        mgr.rank = 8;
-        mgr.graze_in_total = 0;
-        mgr.point_items_collected = 0;
-
-        for (i, entry) in mgr.catk.iter_mut().enumerate() {
-            with_rng(|rng| {
-                entry.randomize_words(|| rng.get_random_u16());
-            });
-            entry.base.magic = CATK_MAGIC;
-            entry.base.unk_len = std::mem::size_of::<Catk>() as u16;
-            entry.base.length = std::mem::size_of::<Catk>() as u16;
-            entry.base.version = TH6K_VERSION;
-            entry.idx = i as u16;
-            entry.attempts = 0;
-            entry.captures = 0;
-        }
-
-        // TODO(port): open score.dat and call GetHighScore/ParseCatk/ParseClrd/
-        // ParsePscr/ReleaseScoreDat when `src/screens` is available.
-        let difficulty = mgr.difficulty as usize;
-        mgr.reset_rank(difficulty.min(4) as i32);
-        mgr.deaths = 0;
-        mgr.bombs_used = 0;
-        mgr.spellcards_captured = 0;
-    } else {
-        mgr.gui_score = mgr.score;
-        mgr.next_score_increment = 0;
-    }
-
-    mgr.sub_rank = 0;
-    mgr.point_items_collected_in_stage = 0;
-    mgr.graze_in_stage = 0;
-    mgr.is_in_game_menu = 0;
-    mgr.current_stage = mgr.current_stage.wrapping_add(1);
-    if mgr.is_in_replay == FALSE {
-        let shottype =
-            crate::core::shottype_id(mgr.character as i32, mgr.shot_type as i32) as usize;
-        let difficulty = mgr.difficulty as usize;
-        if mgr.continues_used == 0
-            && mgr.clrd[shottype].stages_cleared_without_continues[difficulty]
-                < (mgr.current_stage - 1) as u8
-        {
-            mgr.clrd[shottype].stages_cleared_without_continues[difficulty] =
-                (mgr.current_stage - 1) as u8;
-        }
-        if mgr.clrd[shottype].stages_cleared[difficulty] < (mgr.current_stage - 1) as u8 {
-            mgr.clrd[shottype].stages_cleared[difficulty] = (mgr.current_stage - 1) as u8;
-        }
-    }
-    if mgr.is_in_practice_mode != 0 {
-        match StageNumber::try_from(mgr.current_stage) {
-            Ok(StageNumber::Stage1) => {}
-            Ok(StageNumber::Stage2) => mgr.current_power = PowerLevels::MaxPower as u16 / 2,
-            _ => mgr.current_power = PowerLevels::MaxPower as u16,
-        }
-    }
-
-    let _ = s.load_pbg3(super::supervisor::CM_PBG3_INDEX, shims::CM_DAT_FILE);
-    let _ = s.load_pbg3(super::supervisor::ST_PBG3_INDEX, shims::ST_DAT_FILE);
-    if mgr.is_in_replay == TRUE {
-        let path = shims_c_string(mgr.replay_path);
-        if shims::replay_register_chain(1, &path).is_error() {
-            failed_to_load_replay = true;
-        }
-        while {
-            let idx = mgr.lives_earned as usize;
-            idx < EXTRA_LIVES_SCORES.len() && EXTRA_LIVES_SCORES[idx] <= mgr.gui_score
-        } {
-            mgr.lives_earned += 1;
-        }
-        let info = DIFFICULTY_INFO_FOR_REPLAY
-            .get(mgr.difficulty as usize)
-            .copied()
-            .unwrap_or(DIFFICULTY_INFO[0]);
-        mgr.min_rank = info.min_rank as i32;
-        mgr.max_rank = info.max_rank as i32;
-    }
-    with_rng(|rng| {
-        rng.reset_generation_count();
-        mgr.random_seed = rng.get_seed();
+        s.cur_state
     });
 
-    if shims::stage_register_chain(mgr.current_stage).is_error() {
+    let (default_bombs, default_lives, is_in_replay, replay_path, current_stage, demo_mode) =
+        with_game_manager(|mgr| {
+            let mut default_counts = None;
+            if cur_state != SupervisorState::NextStage as i32 {
+                default_counts = Some((mgr.bombs_remaining as u8, mgr.lives_remaining as u8));
+                mgr.game_region_position.x = GAME_REGION_POS_X;
+                mgr.game_region_position.y = GAME_REGION_POS_Y;
+                mgr.game_region_size.x = GAME_REGION_WIDTH;
+                mgr.game_region_size.y = GAME_REGION_HEIGHT;
+                mgr.player_movement_area_top_left_pos.x = 8.0;
+                mgr.player_movement_area_top_left_pos.y = 16.0;
+                mgr.player_movement_area_size.x = GAME_REGION_WIDTH - 16.0;
+                mgr.player_movement_area_size.y = GAME_REGION_HEIGHT - 32.0;
+                mgr.gameplay_ticks = 0;
+                mgr.gui_score = 0;
+                mgr.score = 0;
+                mgr.next_score_increment = 0;
+                mgr.high_score = 100_000;
+                mgr.current_power = 0;
+                mgr.continues_used = 0;
+                if mgr.current_stage >= stage_index(StageNumber::ExtraStage) as i32 {
+                    mgr.difficulty = Difficulty::Extra as i32;
+                }
+                mgr.lives_earned = if mgr.difficulty < Difficulty::Extra as i32 {
+                    0
+                } else {
+                    (EXTRA_LIVES_SCORES.len() - 1) as i8
+                };
+                mgr.full_power_score_idx = 0;
+                mgr.rank = 8;
+                mgr.graze_in_total = 0;
+                mgr.point_items_collected = 0;
+
+                for (i, entry) in mgr.catk.iter_mut().enumerate() {
+                    with_rng(|rng| {
+                        entry.randomize_words(|| rng.get_random_u16());
+                    });
+                    entry.base.magic = CATK_MAGIC;
+                    entry.base.unk_len = std::mem::size_of::<Catk>() as u16;
+                    entry.base.length = std::mem::size_of::<Catk>() as u16;
+                    entry.base.version = TH6K_VERSION;
+                    entry.idx = i as u16;
+                    entry.attempts = 0;
+                    entry.captures = 0;
+                }
+
+                let difficulty = mgr.difficulty as usize;
+                mgr.reset_rank(difficulty.min(4) as i32);
+                mgr.deaths = 0;
+                mgr.bombs_used = 0;
+                mgr.spellcards_captured = 0;
+            } else {
+                mgr.gui_score = mgr.score;
+                mgr.next_score_increment = 0;
+            }
+
+            mgr.sub_rank = 0;
+            mgr.point_items_collected_in_stage = 0;
+            mgr.graze_in_stage = 0;
+            mgr.is_in_game_menu = 0;
+            mgr.current_stage = mgr.current_stage.wrapping_add(1);
+            if mgr.is_in_replay == FALSE {
+                let shottype =
+                    crate::core::shottype_id(mgr.character as i32, mgr.shot_type as i32) as usize;
+                let difficulty = mgr.difficulty as usize;
+                if mgr.continues_used == 0
+                    && mgr.clrd[shottype].stages_cleared_without_continues[difficulty]
+                        < (mgr.current_stage - 1) as u8
+                {
+                    mgr.clrd[shottype].stages_cleared_without_continues[difficulty] =
+                        (mgr.current_stage - 1) as u8;
+                }
+                if mgr.clrd[shottype].stages_cleared[difficulty] < (mgr.current_stage - 1) as u8 {
+                    mgr.clrd[shottype].stages_cleared[difficulty] = (mgr.current_stage - 1) as u8;
+                }
+            }
+            if mgr.is_in_practice_mode != 0 {
+                match StageNumber::try_from(mgr.current_stage) {
+                    Ok(StageNumber::Stage1) => {}
+                    Ok(StageNumber::Stage2) => mgr.current_power = PowerLevels::MaxPower as u16 / 2,
+                    _ => mgr.current_power = PowerLevels::MaxPower as u16,
+                }
+            }
+            let (bombs, lives) = default_counts.unzip();
+            (
+                bombs,
+                lives,
+                mgr.is_in_replay,
+                shims_c_string(mgr.replay_path),
+                mgr.current_stage,
+                mgr.demo_mode,
+            )
+        });
+
+    with_supervisor(|s| {
+        if let (Some(bombs), Some(lives)) = (default_bombs, default_lives) {
+            s.default_config.bomb_count = bombs;
+            s.default_config.life_count = lives;
+        }
+        let _ = s.load_pbg3(super::supervisor::CM_PBG3_INDEX, shims::CM_DAT_FILE);
+        let _ = s.load_pbg3(super::supervisor::ST_PBG3_INDEX, shims::ST_DAT_FILE);
+    });
+
+    if is_in_replay == TRUE {
+        if shims::replay_register_chain(1, &replay_path).is_error() {
+            failed_to_load_replay = true;
+        }
+        with_game_manager(|mgr| {
+            while {
+                let idx = mgr.lives_earned as usize;
+                idx < EXTRA_LIVES_SCORES.len() && EXTRA_LIVES_SCORES[idx] <= mgr.gui_score
+            } {
+                mgr.lives_earned += 1;
+            }
+            let info = DIFFICULTY_INFO_FOR_REPLAY
+                .get(mgr.difficulty as usize)
+                .copied()
+                .unwrap_or(DIFFICULTY_INFO[0]);
+            mgr.min_rank = info.min_rank as i32;
+            mgr.max_rank = info.max_rank as i32;
+        });
+    }
+    let seed = with_rng(|rng| {
+        rng.reset_generation_count();
+        rng.get_seed()
+    });
+    with_game_manager(|mgr| mgr.random_seed = seed);
+
+    if shims::stage_register_chain(current_stage).is_error() {
         log(shims::ERR_GAMEMANAGER_FAILED_TO_INITIALIZE_STAGE);
         return ZunResult::ZunError;
     }
@@ -759,7 +809,7 @@ pub extern "C" fn game_manager_added_callback(_arg: *mut c_void) -> ZunResult {
         log(shims::ERR_GAMEMANAGER_FAILED_TO_INITIALIZE_BULLETMANAGER);
         return ZunResult::ZunError;
     }
-    let stage = mgr.current_stage as usize;
+    let stage = current_stage as usize;
     let [anm1, anm2] = ANM_STAGE_FILES.get(stage).copied().unwrap_or([None, None]);
     if shims::enemy_manager_register_chain(anm1, anm2).is_error() {
         log(shims::ERR_GAMEMANAGER_FAILED_TO_INITIALIZE_ENEMYMANAGER);
@@ -778,30 +828,36 @@ pub extern "C" fn game_manager_added_callback(_arg: *mut c_void) -> ZunResult {
         log(shims::ERR_GAMEMANAGER_FAILED_TO_INITIALIZE_GUI);
         return ZunResult::ZunError;
     }
-    if mgr.is_in_replay == FALSE {
+    if is_in_replay == FALSE {
         let _ = shims::replay_register_chain(0, "replay/th6_00.rpy");
     }
-    if mgr.demo_mode == 0 {
+    if demo_mode == 0 {
         let song1 = shims::stage_song_path(1);
         let song0 = shims::stage_song_path(0);
-        let _ = supervisor().read_midi_file(1, &song1);
-        let _ = supervisor().play_audio(&song0);
+        let _ = super::supervisor::read_midi_file(1, &song1);
+        let _ = super::supervisor::play_audio(&song0);
     }
-    mgr.is_in_retry_menu = 0;
-    mgr.is_in_gameplay = 1;
-    if s.cur_state != SupervisorState::NextStage as i32 {
-        s.effective_total_frame_time = 0.0;
-        s.target_total_frame_time = 0.0;
-    }
-    mgr.is_time_stopped = 0;
-    mgr.score = 0;
-    mgr.is_game_completed = 0;
+    with_game_manager(|mgr| {
+        mgr.is_in_retry_menu = 0;
+        mgr.is_in_gameplay = 1;
+        mgr.is_time_stopped = 0;
+        mgr.score = 0;
+        mgr.is_game_completed = 0;
+    });
+    with_supervisor(|s| {
+        if s.cur_state != SupervisorState::NextStage as i32 {
+            s.effective_total_frame_time = 0.0;
+            s.target_total_frame_time = 0.0;
+        }
+    });
     crate::ui::ascii_manager::with_ascii_manager(|am| am.initialize_vms());
     if crate::core::built_since(crate::core::BUILD_ORDER_102G) {
-        if failed_to_load_replay {
-            s.cur_state = SupervisorState::MainMenu as i32;
-        }
-        s.force_redraw_frames = 3;
+        with_supervisor(|s| {
+            if failed_to_load_replay {
+                s.cur_state = SupervisorState::MainMenu as i32;
+            }
+            s.force_redraw_frames = 3;
+        });
     }
     ZunResult::ZunSuccess
 }
@@ -819,13 +875,14 @@ fn shims_c_string(buffer: [c_char; 256]) -> String {
 
 /// `GameManager_DeletedCallback`.
 pub extern "C" fn game_manager_deleted_callback(_arg: *mut c_void) -> ZunResult {
-    let s = supervisor();
-    let mgr = game_manager();
-    if let Some(dev) = s.d3d_device.as_deref_mut() {
-        dev.resource_manager_discard_bytes(0);
-    }
-    if mgr.demo_mode == 0 {
-        let _ = s.stop_audio();
+    with_supervisor(|s| {
+        if let Some(dev) = s.d3d_device.as_deref_mut() {
+            dev.resource_manager_discard_bytes(0);
+        }
+    });
+    let demo_mode = with_game_manager(|mgr| mgr.demo_mode);
+    if demo_mode == 0 {
+        let _ = super::supervisor::stop_audio();
     }
     shims::stage_cut_chain();
     shims::bullet_manager_cut_chain();
@@ -835,7 +892,7 @@ pub extern "C" fn game_manager_deleted_callback(_arg: *mut c_void) -> ZunResult 
     shims::effect_manager_cut_chain();
     shims::gui_cut_chain();
     shims::save_replay("", "");
-    mgr.is_in_gameplay = 0;
+    with_game_manager(|mgr| mgr.is_in_gameplay = 0);
     crate::ui::ascii_manager::with_ascii_manager(|am| am.initialize_vms());
     ZunResult::ZunSuccess
 }
@@ -849,14 +906,13 @@ thread_local! {
 
 /// `GameManager_RegisterChain`.
 pub fn register_chain() -> ZunResult {
-    let mgr = game_manager();
-    mgr.game_frames = 0;
-    let arg = mgr as *mut GameManager as *mut c_void;
+    with_game_manager(|mgr| mgr.game_frames = 0);
+    let sentinel = 1usize as *mut c_void;
 
     let chain_mgr = func_chain();
     let calc = chain_mgr.create_elem_with(
         game_manager_on_update as ChainCallback,
-        arg,
+        sentinel,
         Some(game_manager_added_callback as ChainAddedCallback),
         Some(game_manager_deleted_callback as ChainDeletedCallback),
     );
@@ -867,7 +923,7 @@ pub fn register_chain() -> ZunResult {
     {
         return ZunResult::ZunError;
     }
-    let draw = chain_mgr.create_elem_with(game_manager_on_draw as ChainCallback, arg, None, None);
+    let draw = chain_mgr.create_elem_with(game_manager_on_draw as ChainCallback, sentinel, None, None);
     GM_DRAW_HANDLE.with(|c| c.set(draw));
     let _ = chain_mgr.add_to_draw_chain(draw, crate::core::TH_CHAIN_PRIO_DRAW_GAMEMANAGER);
     ZunResult::ZunSuccess

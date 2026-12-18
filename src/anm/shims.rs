@@ -245,25 +245,27 @@ impl SupervisorShim {
     #[must_use]
     pub fn is_vertex_buffer_disabled(&self) -> BOOL {
         self.vertex_buffer_disabled
-            | crate::system::supervisor::supervisor().is_vertex_buffer_disabled()
+            | crate::system::supervisor::with_supervisor(|s| s.is_vertex_buffer_disabled())
     }
     #[must_use]
     pub fn is_16bit_color_mode(&self) -> BOOL {
-        self.sixteen_bit_color_mode | crate::system::supervisor::supervisor().is_16bit_color_mode()
+        self.sixteen_bit_color_mode
+            | crate::system::supervisor::with_supervisor(|s| s.is_16bit_color_mode())
     }
     #[must_use]
     pub fn is_hardware_blending_disabled(&self) -> BOOL {
         self.hardware_blending_disabled
-            | crate::system::supervisor::supervisor().is_hardware_blending_disabled()
+            | crate::system::supervisor::with_supervisor(|s| s.is_hardware_blending_disabled())
     }
     #[must_use]
     pub fn is_color_compositing_disabled(&self) -> BOOL {
         self.color_compositing_disabled
-            | crate::system::supervisor::supervisor().is_color_compositing_disabled()
+            | crate::system::supervisor::with_supervisor(|s| s.is_color_compositing_disabled())
     }
     #[must_use]
     pub fn is_depth_test_disabled(&self) -> BOOL {
-        self.depth_test_disabled | crate::system::supervisor::supervisor().is_depth_test_disabled()
+        self.depth_test_disabled
+            | crate::system::supervisor::with_supervisor(|s| s.is_depth_test_disabled())
     }
 }
 
@@ -272,9 +274,9 @@ thread_local! {
 }
 
 pub fn supervisor<R>(f: impl FnOnce(&mut SupervisorShim) -> R) -> R {
+    let real_gs = crate::system::supervisor::with_supervisor(|s| s.game_speed);
     SUPERVISOR.with(|cell| {
         let mut shim = cell.borrow_mut();
-        let real_gs = crate::system::supervisor::supervisor().game_speed;
         if real_gs != 0.0 {
             shim.game_speed = real_gs;
         }
@@ -285,12 +287,13 @@ pub fn supervisor<R>(f: impl FnOnce(&mut SupervisorShim) -> R) -> R {
 /// Returns the live `(view_matrix, projection_matrix, fog_disabled)` from `g_Supervisor`.
 #[must_use]
 pub fn view_projection_and_fog() -> (D3DXMATRIX, D3DXMATRIX, bool) {
-    let s = crate::system::supervisor::supervisor();
-    (
-        s.view_matrix,
-        s.projection_matrix,
-        s.is_fog_disabled() != FALSE,
-    )
+    crate::system::supervisor::with_supervisor(|s| {
+        (
+            s.view_matrix,
+            s.projection_matrix,
+            s.is_fog_disabled() != FALSE,
+        )
+    })
 }
 
 pub type Sprite = crate::game::shims::Sprite;

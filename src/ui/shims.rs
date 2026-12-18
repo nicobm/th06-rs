@@ -589,15 +589,15 @@ impl SupervisorShim {
 
     #[must_use]
     pub fn play_midi_file(&mut self, music_idx: i32) -> bool {
-        crate::system::supervisor::supervisor().play_midi_file(music_idx) != FALSE
+        crate::system::supervisor::play_midi_file(music_idx) != FALSE
     }
 
     pub fn play_audio(&mut self, path: &str) {
-        let _ = crate::system::supervisor::supervisor().play_audio(path);
+        let _ = crate::system::supervisor::play_audio(path);
     }
 
     pub fn fade_out_music(&mut self, seconds: f32) {
-        let _ = crate::system::supervisor::supervisor().fade_out_music(seconds);
+        let _ = crate::system::supervisor::fade_out_music(seconds);
     }
 
     #[must_use]
@@ -707,17 +707,16 @@ fn read_stage_ascii_cstr(bytes: &[u8]) -> String {
 pub fn anm_manager() -> AnmManagerShim {
     AnmManagerShim::new()
 }
-#[must_use]
-pub fn game_manager() -> &'static mut crate::system::game_manager::GameManager {
-    crate::system::game_manager::game_manager()
+pub fn with_game_manager<R>(
+    f: impl FnOnce(&mut crate::system::game_manager::GameManager) -> R,
+) -> R {
+    crate::system::game_manager::with_game_manager(f)
 }
-#[must_use]
-pub fn supervisor() -> &'static mut crate::system::supervisor::Supervisor {
-    crate::system::supervisor::supervisor()
+pub fn with_supervisor<R>(f: impl FnOnce(&mut crate::system::supervisor::Supervisor) -> R) -> R {
+    crate::system::supervisor::with_supervisor(f)
 }
-#[must_use]
-pub fn d3d_device() -> &'static mut crate::system::shims::D3dDeviceShim {
-    crate::system::shims::d3d_device_mut()
+pub fn with_d3d_device<R>(f: impl FnOnce(&mut crate::system::shims::D3dDeviceShim) -> R) -> R {
+    crate::system::shims::with_d3d_device(f)
 }
 #[must_use]
 pub fn stage_name() -> String {
