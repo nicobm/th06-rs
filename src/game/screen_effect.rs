@@ -470,23 +470,23 @@ pub fn screen_effect_register_chain(
         _ => return ptr::null_mut(),
     }
 
-    let effect = Box::into_raw(Box::new(ScreenEffect::default()));
-    if effect.is_null() {
-        return ptr::null_mut();
-    }
+    let effect = Box::into_raw(Box::new(ScreenEffect {
+        type_,
+        duration: duration as i32,
+        generic_param: effect_param1 as i32,
+        shakiness_param: effect_param2 as i32,
+        unused_param: unused_effect_param as i32,
+        calc_chain,
+        draw_chain,
+        ..ScreenEffect::default()
+    }));
 
-    // SAFETY: both elements were just allocated by `Chain::create_elem` and
-    // are uniquely owned here.
+    // SAFETY: `calc_chain` was just allocated by `Chain::create_elem` and is
+    // uniquely owned here.
     unsafe {
         (*calc_chain).added_callback = Some(screen_effect_added_callback_chain);
         (*calc_chain).deleted_callback = Some(screen_effect_deleted_callback_chain);
         (*calc_chain).arg = effect as *mut c_void;
-
-        (*effect).type_ = type_;
-        (*effect).duration = duration as i32;
-        (*effect).generic_param = effect_param1 as i32;
-        (*effect).shakiness_param = effect_param2 as i32;
-        (*effect).unused_param = unused_effect_param as i32;
     }
 
     if func_chain().add_to_calc_chain(calc_chain, TH_CHAIN_PRIO_CALC_SCREENEFFECT)
@@ -504,11 +504,6 @@ pub fn screen_effect_register_chain(
         func_chain().add_to_draw_chain(draw_chain, TH_CHAIN_PRIO_DRAW_SCREENEFFECT);
     }
 
-    // SAFETY: `effect` is still the live allocation from this function.
-    unsafe {
-        (*effect).calc_chain = calc_chain;
-        (*effect).draw_chain = draw_chain;
-    }
     effect
 }
 
