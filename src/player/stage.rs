@@ -8,6 +8,7 @@
 
 #![allow(non_snake_case, non_camel_case_types)]
 
+use std::cell::RefCell;
 use std::mem::size_of;
 
 use crate::compat::{
@@ -295,74 +296,174 @@ impl Stage {
 
     /// Returns the loaded `.std` file header, if a stage has been loaded.
     #[must_use]
-    pub fn std_header(&self) -> Option<&StdRawHeader> {
-        if self.std_file.is_null() {
-            None
-        } else {
-            // SAFETY: `std_file` points to the live `StdRawHeader` allocated in `LoadStageData`.
-            Some(unsafe { &*self.std_file })
-        }
-    }
-
-    fn objects_slice(&self) -> &[*mut StdRawObject] {
-        if self.objects.is_null() || self.object_count <= 0 {
-            &[]
-        } else {
-            // SAFETY: `objects` has `object_count` entries allocated in `LoadStageData`.
-            unsafe { std::slice::from_raw_parts(self.objects, self.object_count as usize) }
-        }
-    }
-
-    fn objects_slice_mut(&mut self) -> &mut [*mut StdRawObject] {
-        if self.objects.is_null() || self.object_count <= 0 {
-            &mut []
-        } else {
-            // SAFETY: `objects` has `object_count` entries allocated in `LoadStageData`.
-            unsafe { std::slice::from_raw_parts_mut(self.objects, self.object_count as usize) }
-        }
-    }
-
-    fn quad_vms_slice_mut(&mut self) -> &mut [AnmVm] {
-        if self.quad_vms.is_null() || self.quad_count <= 0 {
-            &mut []
-        } else {
-            // SAFETY: `quad_vms` has `quad_count` entries allocated in `LoadStageData`.
-            unsafe { std::slice::from_raw_parts_mut(self.quad_vms, self.quad_count as usize) }
-        }
+    pub fn std_header(&self) -> Option<StdRawHeader> {
+        LOADED_STAGE.with(|cell| cell.borrow().as_ref().map(|s| s.header))
     }
 }
 
-fn object_first_quad(obj: *mut StdRawObject) -> *mut StdRawQuadBasic {
-    // SAFETY: `addr_of_mut!` yields the address of the flexible array member
-    // without creating a reference to a zero-sized array.
-    unsafe { std::ptr::addr_of_mut!((*obj).quads) as *mut StdRawQuadBasic }
+struct LoadedObject {
+    header: StdRawObject,
+    quads: Vec<StdRawQuadBasic>,
 }
 
-fn quad_mut(quad: *mut StdRawQuadBasic) -> Option<&'static mut StdRawQuadBasic> {
-    if quad.is_null() {
-        None
-    } else {
-        // SAFETY: `quad` points to a quad record inside the loaded STD file.
-        Some(unsafe { &mut *quad })
+struct LoadedStage {
+    header: StdRawHeader,
+    objects: Vec<LoadedObject>,
+    quad_vms: Vec<AnmVm>,
+    instances: Vec<StdRawInstance>,
+    script: Vec<StdRawInstr>,
+}
+
+thread_local! {
+    static LOADED_STAGE: RefCell<Option<LoadedStage>> = const { RefCell::new(None) };
+}
+
+fn read_i16_le(bytes: &[u8], off: usize) -> Option<i16> {
+    let b = bytes.get(off..off + 2)?;
+    Some(i16::from_le_bytes([b[0], b[1]]))
+}
+
+fn read_i32_le(bytes: &[u8], off: usize) -> Option<i32> {
+    let b = bytes.get(off..off + 4)?;
+    Some(i32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+}
+
+fn read_f32_le(bytes: &[u8], off: usize) -> Option<f32> {
+    let b = bytes.get(off..off + 4)?;
+    Some(f32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+}
+
+fn read_vec3_le(bytes: &[u8], off: usize) -> Option<D3DXVECTOR3> {
+    Some(D3DXVECTOR3::new(
+        read_f32_le(bytes, off)?,
+        read_f32_le(bytes, off + 4)?,
+        read_f32_le(bytes, off + 8)?,
+    ))
+}
+
+fn parse_std_header(bytes: &[u8]) -> Option<StdRawHeader> {
+    if bytes.len() < size_of::<StdRawHeader>() {
+        return None;
     }
-}
-
-fn obj_mut(obj: *mut StdRawObject) -> Option<&'static mut StdRawObject> {
-    if obj.is_null() {
-        None
-    } else {
-        // SAFETY: `obj` points to a `StdRawObject` inside the loaded STD file.
-        Some(unsafe { &mut *obj })
+    let mut header = StdRawHeader {
+        num_objects: read_i16_le(bytes, 0)?,
+        num_quads: read_i16_le(bytes, 2)?,
+        instances_offset: read_i32_le(bytes, 4)?,
+        script_offset: read_i32_le(bytes, 8)?,
+        unreferenced: [bytes[12], bytes[13], bytes[14], bytes[15]],
+        stage_name: [0; 128],
+        song_names: [[0; 128]; 4],
+        song_paths: [[0; 128]; 4],
+    };
+    header.stage_name.copy_from_slice(&bytes[0x10..0x90]);
+    for i in 0..4 {
+        let off = 0x90 + i * 128;
+        header.song_names[i].copy_from_slice(&bytes[off..off + 128]);
     }
+    for i in 0..4 {
+        let off = 0x290 + i * 128;
+        header.song_paths[i].copy_from_slice(&bytes[off..off + 128]);
+    }
+    Some(header)
 }
 
-fn advance_quad(quad: *mut StdRawQuadBasic, step: isize) -> *mut StdRawQuadBasic {
-    // SAFETY: `step` is the positive record stride stored in the STD file.
-    unsafe { (quad as *mut u8).add(step as usize) as *mut StdRawQuadBasic }
+fn parse_std_quad(bytes: &[u8], off: usize) -> Option<StdRawQuadBasic> {
+    Some(StdRawQuadBasic {
+        r#type: read_i16_le(bytes, off)?,
+        byte_size: read_i16_le(bytes, off + 2)?,
+        anm_script: read_i16_le(bytes, off + 4)?,
+        vm_idx: read_i16_le(bytes, off + 6)?,
+        position: read_vec3_le(bytes, off + 8)?,
+        size: Float2 {
+            x: read_f32_le(bytes, off + 20)?,
+            y: read_f32_le(bytes, off + 24)?,
+        },
+    })
+}
+
+fn parse_std_object(bytes: &[u8], off: usize) -> Option<LoadedObject> {
+    let header = StdRawObject {
+        id: read_i16_le(bytes, off)?,
+        layer: *bytes.get(off + 2)? as i8,
+        flags: *bytes.get(off + 3)? as i8,
+        position: read_vec3_le(bytes, off + 4)?,
+        size: read_vec3_le(bytes, off + 16)?,
+        quads: [],
+    };
+    let mut quads = Vec::new();
+    let mut q_off = off + size_of::<StdRawObject>();
+    while let Some(quad) = parse_std_quad(bytes, q_off) {
+        let ty = quad.r#type;
+        let step = quad.byte_size as isize;
+        quads.push(quad);
+        if ty < 0 || step <= 0 {
+            break;
+        }
+        q_off = q_off.saturating_add(step as usize);
+    }
+    Some(LoadedObject { header, quads })
+}
+
+fn parse_std_file(bytes: &[u8]) -> Option<LoadedStage> {
+    let header = parse_std_header(bytes)?;
+    let object_count = header.num_objects.max(0) as usize;
+    let quad_count = header.num_quads.max(0) as usize;
+
+    let mut objects = Vec::with_capacity(object_count);
+    let header_size = size_of::<StdRawHeader>();
+    for i in 0..object_count {
+        let offset = read_i32_le(bytes, header_size + i * 4)?.max(0) as usize;
+        objects.push(parse_std_object(bytes, offset)?);
+    }
+
+    let mut instances = Vec::new();
+    let mut inst_off = header.instances_offset.max(0) as usize;
+    while let Some(id) = read_i16_le(bytes, inst_off) {
+        if id < 0 {
+            break;
+        }
+        let Some(pos) = read_vec3_le(bytes, inst_off + 4) else {
+            break;
+        };
+        instances.push(StdRawInstance {
+            id,
+            alignment_padding: [
+                *bytes.get(inst_off + 2).unwrap_or(&0),
+                *bytes.get(inst_off + 3).unwrap_or(&0),
+            ],
+            position: pos,
+        });
+        inst_off += size_of::<StdRawInstance>();
+    }
+
+    let mut script = Vec::new();
+    let mut scr_off = header.script_offset.max(0) as usize;
+    while scr_off + size_of::<StdRawInstr>() <= bytes.len() {
+        script.push(StdRawInstr {
+            time: read_i32_le(bytes, scr_off)?,
+            opcode: read_i16_le(bytes, scr_off + 4)?,
+            size: read_i16_le(bytes, scr_off + 6)?,
+            args: [
+                read_i32_le(bytes, scr_off + 8)?,
+                read_i32_le(bytes, scr_off + 12)?,
+                read_i32_le(bytes, scr_off + 16)?,
+            ],
+        });
+        scr_off += size_of::<StdRawInstr>();
+    }
+
+    Some(LoadedStage {
+        header,
+        objects,
+        quad_vms: std::iter::repeat_with(AnmVm::default)
+            .take(quad_count)
+            .collect(),
+        instances,
+        script,
+    })
 }
 
 impl Stage {
-
     /// `ZunResult LoadStageData(const char *anmpath, const char *stdpath)`
     /// (Stage.cpp:357).
     pub fn LoadStageData(&mut self, anm_path: &str, std_path: &str) -> ZunResult {
@@ -377,131 +478,83 @@ impl Stage {
                 return ZunResult::ZunError;
             }
         };
-        let std_ptr = match alloc_std_file(&bytes) {
-            Some(ptr) => ptr as *mut StdRawHeader,
-            None => return ZunResult::ZunError,
+        let Some(mut loaded) = parse_std_file(&bytes) else {
+            return ZunResult::ZunError;
         };
-        self.std_file = std_ptr;
 
-        let header = *self.std_header().expect("std_file just allocated");
-        self.object_count = header.num_objects as i32;
-        self.quad_count = header.num_quads as i32;
-        let base = std_ptr as *mut u8;
-        // SAFETY: the offsets come from the STD header and point inside the
-        // file buffer (the STD format guarantees this).
-        self.instances =
-            unsafe { base.add(header.instances_offset as usize) as *mut StdRawInstance };
-        self.script = unsafe { base.add(header.script_offset as usize) as *mut StdRawInstr };
-
-        // The C++ stores the object-pointer array immediately after the
-        // header, *inside* the file allocation. A separate correctly aligned
-        // buffer is used here because a Rust pointer is 8 bytes on 64-bit
-        // hosts while an STD file stores 4-byte relative offsets.
-        let objects = match alloc_pod_array::<*mut StdRawObject>(
-            self.object_count as usize,
-            std::ptr::null_mut,
-        ) {
-            Some(ptr) => ptr,
-            None => return ZunResult::ZunError,
-        };
-        self.objects = objects;
-        let header_size = size_of::<StdRawHeader>();
-        for (i, slot) in self.objects_slice_mut().iter_mut().enumerate() {
-            let off_pos = header_size + i * 4;
-            let offset = i32::from_le_bytes([
-                bytes[off_pos],
-                bytes[off_pos + 1],
-                bytes[off_pos + 2],
-                bytes[off_pos + 3],
-            ]);
-            // SAFETY: `offset` is a byte offset from the STD file base.
-            *slot = unsafe { base.add(offset as usize) as *mut StdRawObject };
-        }
-
-        let quad_vms = match alloc_pod_array::<AnmVm>(self.quad_count as usize, AnmVm::default) {
-            Some(ptr) => ptr,
-            None => return ZunResult::ZunError,
-        };
-        self.quad_vms = quad_vms;
+        self.object_count = loaded.header.num_objects as i32;
+        self.quad_count = loaded.header.num_quads as i32;
 
         let mut vm_idx = 0i32;
-        for i in 0..self.object_count as usize {
-            let obj_ptr = self.objects_slice()[i];
-            let Some(obj) = obj_mut(obj_ptr) else {
-                continue;
-            };
-            obj.flags = STD_OBJECT_RUN_ANMS as i8;
-            let mut quad = object_first_quad(obj_ptr);
-            while vm_idx < self.quad_count {
-                let Some(q) = quad_mut(quad) else {
+        for obj in &mut loaded.objects {
+            obj.header.flags = STD_OBJECT_RUN_ANMS as i8;
+            for q in &mut obj.quads {
+                if vm_idx >= self.quad_count {
                     break;
-                };
+                }
                 if q.r#type < 0 {
                     break;
                 }
                 let script = q.anm_script as i32 + ANM_OFFSET_STAGEBG;
                 let step = q.byte_size as isize;
                 q.vm_idx = vm_idx as i16;
-                if let Some(vm) = self.quad_vms_slice_mut().get_mut(vm_idx as usize) {
+                if let Some(vm) = loaded.quad_vms.get_mut(vm_idx as usize) {
                     anm_manager(|m| m.set_new_script(vm, script));
                 }
                 vm_idx += 1;
-                // TODO(port): malformed data would hang the original too; stop
-                // stepping when `byteSize` is not positive.
                 if step <= 0 {
                     break;
                 }
-                quad = advance_quad(quad, step);
             }
         }
+        LOADED_STAGE.with(|cell| {
+            *cell.borrow_mut() = Some(loaded);
+        });
         ZunResult::ZunSuccess
     }
 
     /// `ZunResult UpdateObjects()` (Stage.cpp:401).
     pub fn UpdateObjects(&mut self) -> ZunResult {
-        for i in 0..self.object_count as usize {
-            let Some(&obj_ptr) = self.objects_slice().get(i) else {
-                continue;
+        LOADED_STAGE.with(|cell| {
+            let mut guard = cell.borrow_mut();
+            let Some(loaded) = guard.as_mut() else {
+                return;
             };
-            let Some(obj) = obj_mut(obj_ptr) else {
-                continue;
-            };
-            if obj.flags & STD_OBJECT_RUN_ANMS as i8 == 0 {
-                continue;
-            }
-            let mut vms_running = 0;
-            let mut quad = object_first_quad(obj_ptr);
-            while let Some(q) = quad_mut(quad) {
-                if q.r#type < 0 {
-                    break;
+            for obj in &mut loaded.objects {
+                if obj.header.flags & STD_OBJECT_RUN_ANMS as i8 == 0 {
+                    continue;
                 }
-                let step = q.byte_size as isize;
-                let vm_idx = q.vm_idx;
-                if vm_idx >= 0 {
-                    if let Some(vm) = self.quad_vms_slice_mut().get_mut(vm_idx as usize) {
-                        match q.r#type {
-                            0 | 1 => {
-                                // Type 1 is dead code in 1.02h but ran ANM too.
-                                anm_manager(|m| {
-                                    let _ = m.run_anm(vm);
-                                });
+                let mut vms_running = 0;
+                for q in &obj.quads {
+                    if q.r#type < 0 {
+                        break;
+                    }
+                    let step = q.byte_size as isize;
+                    if q.vm_idx >= 0 {
+                        if let Some(vm) = loaded.quad_vms.get_mut(q.vm_idx as usize) {
+                            match q.r#type {
+                                0 | 1 => {
+                                    // Type 1 is dead code in 1.02h but ran ANM too.
+                                    anm_manager(|m| {
+                                        let _ = m.run_anm(vm);
+                                    });
+                                }
+                                _ => {}
                             }
-                            _ => {}
-                        }
-                        if !vm.current_instruction.is_null() {
-                            vms_running += 1;
+                            if !vm.current_instruction.is_null() {
+                                vms_running += 1;
+                            }
                         }
                     }
+                    if step <= 0 {
+                        break;
+                    }
                 }
-                if step <= 0 {
-                    break;
+                if vms_running == 0 {
+                    obj.header.flags &= !(STD_OBJECT_RUN_ANMS as i8);
                 }
-                quad = advance_quad(quad, step);
             }
-            if vms_running == 0 {
-                obj.flags &= !(STD_OBJECT_RUN_ANMS as i8);
-            }
-        }
+        });
         ZunResult::ZunSuccess
     }
 
@@ -514,28 +567,32 @@ impl Stage {
         let (viewport, projection, view_matrix) =
             supervisor(|s| (s.viewport, s.projection_matrix, s.view_matrix));
 
-        let mut instance = self.instances;
-        while !instance.is_null() {
-            // SAFETY: `instances` is a terminated array inside the STD file;
-            // the loop reads one entry at a time.
-            let inst = unsafe { &*instance };
-            if inst.id < 0 {
-                break;
-            }
-            let obj_ptr = self
-                .objects_slice()
-                .get(inst.id as usize)
-                .copied()
-                .unwrap_or(std::ptr::null_mut());
-            if let Some(obj) = obj_mut(obj_ptr) {
+        LOADED_STAGE.with(|cell| {
+            let mut guard = cell.borrow_mut();
+            let Some(loaded) = guard.as_mut() else {
+                return;
+            };
+            let stage_pos = self.position;
+            let LoadedStage {
+                objects,
+                quad_vms,
+                instances,
+                ..
+            } = loaded;
+            for inst in instances.iter() {
+                if inst.id < 0 {
+                    break;
+                }
+                let Some(obj_entry) = objects.get(inst.id as usize) else {
+                    continue;
+                };
+                let obj = &obj_entry.header;
                 if obj.layer as i32 == layer {
-                    let mut cur_quad = object_first_quad(obj_ptr);
-
                     // C, G, E, A, D, H, F, B — the eight cube corners.
-                    world_matrix.m[3][0] = obj.position.x + inst.position.x - self.position.x;
-                    world_matrix.m[3][1] = -(obj.position.y + inst.position.y - self.position.y);
+                    world_matrix.m[3][0] = obj.position.x + inst.position.x - stage_pos.x;
+                    world_matrix.m[3][1] = -(obj.position.y + inst.position.y - stage_pos.y);
                     world_matrix.m[3][2] =
-                        obj.position.z + inst.position.z - self.position.z + obj.size.z;
+                        obj.position.z + inst.position.z - stage_pos.z + obj.size.z;
                     let mut visible = corner_visible(
                         project_y(
                             &project_src,
@@ -588,11 +645,11 @@ impl Stage {
                     }
                     if visible == FALSE {
                         world_matrix.m[3][0] =
-                            obj.position.x + inst.position.x - self.position.x + obj.size.x;
+                            obj.position.x + inst.position.x - stage_pos.x + obj.size.x;
                         world_matrix.m[3][1] =
-                            -(obj.position.y + inst.position.y - self.position.y);
+                            -(obj.position.y + inst.position.y - stage_pos.y);
                         world_matrix.m[3][2] =
-                            obj.position.z + inst.position.z - self.position.z + obj.size.z;
+                            obj.position.z + inst.position.z - stage_pos.z + obj.size.z;
                         visible = corner_visible(
                             project_y(
                                 &project_src,
@@ -646,17 +703,16 @@ impl Stage {
 
                     if visible != FALSE {
                         did_draw = TRUE;
-                        while let Some(quad) = quad_mut(cur_quad) {
+                        for quad in &obj_entry.quads {
                             if quad.r#type < 0 {
                                 break;
                             }
                             let step = quad.byte_size as isize;
                             if quad.r#type == 0 {
                                 let vm_idx = quad.vm_idx;
-                                let stage_pos = self.position;
                                 if let Some(vm) = usize::try_from(vm_idx)
                                     .ok()
-                                    .and_then(|idx| self.quad_vms_slice_mut().get_mut(idx))
+                                    .and_then(|idx| quad_vms.get_mut(idx))
                                 {
                                     vm.pos.x = quad.position.x + inst.position.x - stage_pos.x;
                                     vm.pos.y = quad.position.y + inst.position.y - stage_pos.y;
@@ -712,16 +768,12 @@ impl Stage {
                             if step <= 0 {
                                 break;
                             }
-                            cur_quad = advance_quad(cur_quad, step);
                         }
                         instances_drawn += 1;
                     }
                 }
             }
-            // SAFETY: the instance array is terminated by a negative id, which
-            // is checked at the top of the loop.
-            instance = unsafe { instance.add(1) };
-        }
+        });
         // The original computes both values but never reads them.
         let _ = (did_draw, instances_drawn);
         ZunResult::ZunSuccess
@@ -783,7 +835,7 @@ pub fn corner_visible(y: f32, viewport: &D3DVIEWPORT8) -> BOOL {
 
 /// `ChainCallbackResult Stage_OnUpdate(Stage *stage)` (Stage.cpp:25).
 pub fn Stage_OnUpdate(stage: &mut Stage) -> ChainCallbackResult {
-    if stage.std_file.is_null() {
+    if LOADED_STAGE.with(|cell| cell.borrow().is_none()) {
         return ChainCallbackResult::Continue;
     }
     if game_manager(|g| g.is_time_stopped) != 0 {
@@ -795,49 +847,56 @@ pub fn Stage_OnUpdate(stage: &mut Stage) -> ChainCallbackResult {
         set_color_byte(color, crate::core::COLOR_BLUE_BYTE_IDX, 0x30);
         return ChainCallbackResult::Continue;
     }
-    if stage.script.is_null() {
+    if LOADED_STAGE.with(|cell| cell.borrow().as_ref().is_none_or(|s| s.script.is_empty())) {
         // TODO(port): a loaded STD file always has a script section.
         return ChainCallbackResult::Continue;
     }
 
-    fn script_instr_at(script: *const StdRawInstr, index: usize) -> &'static StdRawInstr {
-        // SAFETY: `script` is a loaded, terminated STD instruction array and
-        // `index` only advances within that array.
-        unsafe { &*script.add(index) }
+    fn script_instr_at(index: usize) -> Option<StdRawInstr> {
+        LOADED_STAGE.with(|cell| {
+            cell.borrow()
+                .as_ref()
+                .and_then(|s| s.script.get(index).copied())
+        })
     }
 
     loop {
-        let mut cur_instr = script_instr_at(stage.script, stage.instruction_index as usize);
+        let Some(mut cur_instr) = script_instr_at(stage.instruction_index as usize) else {
+            return ChainCallbackResult::Continue;
+        };
         let opcode = cur_instr.opcode as i32;
         match opcode {
             x if x == StdOpcode::STD_OPCODE_CAMERA_POSITION_KEY as i32 => {
                 let time = cur_instr.time;
                 if time == -1 {
-                    stage.position_interp_initial = get_float3_arg(cur_instr);
+                    stage.position_interp_initial = get_float3_arg(&cur_instr);
                     stage.position = stage.position_interp_initial;
                 } else if stage.script_time >= time {
-                    let pos = get_float3_arg(cur_instr);
+                    let pos = get_float3_arg(&cur_instr);
                     stage.position = pos;
                     stage.position_interp_initial = pos;
                     stage.position_interp_start_time = time;
                     stage.instruction_index += 1;
                     let mut scan = stage.instruction_index as usize;
-                    while script_instr_at(stage.script, scan).opcode as i32
-                        != StdOpcode::STD_OPCODE_CAMERA_POSITION_KEY as i32
-                    {
+                    while let Some(next_instr) = script_instr_at(scan) {
+                        cur_instr = next_instr;
+                        if next_instr.opcode as i32
+                            == StdOpcode::STD_OPCODE_CAMERA_POSITION_KEY as i32
+                        {
+                            break;
+                        }
                         scan += 1;
                     }
-                    cur_instr = script_instr_at(stage.script, scan);
                     stage.position_interp_end_time = cur_instr.time;
-                    stage.position_interp_final = get_float3_arg(cur_instr);
+                    stage.position_interp_final = get_float3_arg(&cur_instr);
                 }
             }
             x if x == StdOpcode::STD_OPCODE_FOG as i32 => {
                 let time = cur_instr.time;
                 if stage.script_time >= time {
-                    stage.sky.fog_color = get_int_arg(cur_instr, 0) as D3DCOLOR;
-                    stage.sky.near_plane = get_float_arg(cur_instr, 1);
-                    stage.sky.far_plane = get_float_arg(cur_instr, 2);
+                    stage.sky.fog_color = get_int_arg(&cur_instr, 0) as D3DCOLOR;
+                    stage.sky.near_plane = get_float_arg(&cur_instr, 1);
+                    stage.sky.far_plane = get_float_arg(&cur_instr, 2);
                     if stage.sky_interp_duration == 0 {
                         let fog_color = stage.sky.fog_color;
                         let near_bits = stage.sky.near_plane.to_bits();
@@ -855,7 +914,7 @@ pub fn Stage_OnUpdate(stage: &mut Stage) -> ChainCallbackResult {
                 let time = cur_instr.time;
                 if stage.script_time >= time {
                     stage.sky_interp_initial = stage.sky;
-                    stage.sky_interp_duration = get_int_arg(cur_instr, 0);
+                    stage.sky_interp_duration = get_int_arg(&cur_instr, 0);
                     stage.sky_interp_time.set_current(0);
                     stage.instruction_index += 1;
                     continue;
@@ -865,7 +924,7 @@ pub fn Stage_OnUpdate(stage: &mut Stage) -> ChainCallbackResult {
                 let time = cur_instr.time;
                 if stage.script_time >= time {
                     stage.facing_interp_initial = stage.facing_interp_final;
-                    stage.facing_interp_final = get_float3_arg(cur_instr);
+                    stage.facing_interp_final = get_float3_arg(&cur_instr);
                     stage.instruction_index += 1;
                     continue;
                 }
@@ -873,7 +932,7 @@ pub fn Stage_OnUpdate(stage: &mut Stage) -> ChainCallbackResult {
             x if x == StdOpcode::STD_OPCODE_CAMERA_FACING_INTERP_LINEAR as i32 => {
                 let time = cur_instr.time;
                 if stage.script_time >= time {
-                    stage.facing_interp_duration = get_int_arg(cur_instr, 0);
+                    stage.facing_interp_duration = get_int_arg(&cur_instr, 0);
                     stage.facing_interp_time.set_current(0);
                     stage.instruction_index += 1;
                     continue;
@@ -1155,7 +1214,9 @@ pub fn Stage_RegisterChain(stage: u32) -> ZunResult {
 /// `ZunResult Stage_DeletedCallback(Stage *s)` (Stage.cpp:341).
 pub fn Stage_DeletedCallback(s: &mut Stage) -> ZunResult {
     anm_manager(|m| m.unload_anm(ANM_FILE_STAGEBG));
-    free_stage_buffers(); // ZUN_SAFE_FREE(s->quadVms); ZUN_SAFE_FREE(s->stdFile);
+    LOADED_STAGE.with(|cell| {
+        *cell.borrow_mut() = None;
+    });
     s.quad_vms = std::ptr::null_mut();
     s.std_file = std::ptr::null_mut();
     s.objects = std::ptr::null_mut();
