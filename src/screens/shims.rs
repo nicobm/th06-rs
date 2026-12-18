@@ -545,10 +545,10 @@ impl ReplayFileBuffer {
         let len = bytes.len();
         set_read_file_size(len as i32);
         let mut words = vec![0u32; len.div_ceil(4)];
-        // SAFETY: `words` has at least `len` bytes and both pointers are valid
-        // for `len` bytes; the file bytes are copied, never aliased.
-        unsafe {
-            ptr::copy_nonoverlapping(bytes.as_ptr(), words.as_mut_ptr() as *mut u8, len);
+        for (dst, chunk) in words.iter_mut().zip(bytes.chunks(4)) {
+            let mut b = [0u8; 4];
+            b[..chunk.len()].copy_from_slice(chunk);
+            *dst = u32::from_le_bytes(b);
         }
         Some(Self {
             words,

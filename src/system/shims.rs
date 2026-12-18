@@ -1209,13 +1209,10 @@ pub fn stage<R>(f: impl FnOnce(&mut StageShim) -> R) -> R {
 /// Reads `std_file->songPaths[idx]` from the live `Stage`.
 #[must_use]
 pub fn stage_song_path(idx: usize) -> String {
-    let real = crate::player::stage::g_Stage();
-    if real.std_file.is_null() {
+    let Some(header) = crate::player::stage::g_Stage().std_header() else {
         return String::new();
-    }
-    // SAFETY: `std_file` points to a loaded `StdRawHeader` inside `Stage`.
-    let paths = unsafe { &(*real.std_file).song_paths };
-    let Some(bytes) = paths.get(idx) else {
+    };
+    let Some(bytes) = header.song_paths.get(idx) else {
         return String::new();
     };
     let len = bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len());

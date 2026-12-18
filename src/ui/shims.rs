@@ -750,32 +750,20 @@ pub fn d3d_device() -> &'static mut crate::system::shims::D3dDeviceShim {
 }
 #[must_use]
 pub fn stage_name() -> String {
-    let st = crate::player::stage::g_Stage();
-    if st.std_file.is_null() {
+    let Some(header) = crate::player::stage::g_Stage().std_header() else {
         return String::new();
-    }
-    // SAFETY: `std_file` points to the live `StdRawHeader`.
-    read_stage_cstr(unsafe { &(*st.std_file).stage_name })
+    };
+    read_stage_cstr(&header.stage_name)
 }
 #[must_use]
 pub fn stage_song_name(idx: usize) -> Option<String> {
-    let st = crate::player::stage::g_Stage();
-    if st.std_file.is_null() {
-        return None;
-    }
-    // SAFETY: `std_file` points to the live `StdRawHeader`.
-    let names = unsafe { &(*st.std_file).song_names };
-    names.get(idx).map(|b| read_stage_cstr(b))
+    let header = crate::player::stage::g_Stage().std_header()?;
+    header.song_names.get(idx).map(|b| read_stage_cstr(b))
 }
 #[must_use]
 pub fn stage_song_path(idx: usize) -> Option<String> {
-    let st = crate::player::stage::g_Stage();
-    if st.std_file.is_null() {
-        return None;
-    }
-    // SAFETY: `std_file` points to the live `StdRawHeader`.
-    let paths = unsafe { &(*st.std_file).song_paths };
-    paths.get(idx).map(|b| read_stage_ascii_cstr(b))
+    let header = crate::player::stage::g_Stage().std_header()?;
+    header.song_paths.get(idx).map(|b| read_stage_ascii_cstr(b))
 }
 #[must_use]
 pub fn sound_player() -> &'static mut SoundPlayerShim {

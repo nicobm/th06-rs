@@ -293,6 +293,17 @@ impl Stage {
         }
     }
 
+    /// Returns the loaded `.std` file header, if a stage has been loaded.
+    #[must_use]
+    pub fn std_header(&self) -> Option<&StdRawHeader> {
+        if self.std_file.is_null() {
+            None
+        } else {
+            // SAFETY: `std_file` points to the live `StdRawHeader` allocated in `LoadStageData`.
+            Some(unsafe { &*self.std_file })
+        }
+    }
+
     /// `ZunResult LoadStageData(const char *anmpath, const char *stdpath)`
     /// (Stage.cpp:357).
     pub fn LoadStageData(&mut self, anm_path: &str, std_path: &str) -> ZunResult {
