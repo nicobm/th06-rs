@@ -137,7 +137,7 @@ pub const FBR_SPAWN_MORE: FireBulletResult = -1;
 
 pub type FireBulletCallback =
     Option<fn(&mut Player, usize, i32, i32) -> FireBulletResult>;
-pub type BombCallback = Option<extern "C" fn(*mut Player)>;
+pub type BombCallback = Option<fn(&mut Player)>;
 
 /// `SPAWN_FROM_OPTION(idx)` from `Player.hpp`.
 #[must_use]

@@ -80,9 +80,7 @@ fn DarkenViewport(player: &Player) {
 }
 
 /// `void BombReimuACalc(Player *player)`.
-pub extern "C" fn BombReimuACalc(player_ptr: *mut Player) {
-    // SAFETY: `player_ptr` is `&g_Player` supplied by the chain callback.
-    let player = unsafe { &mut *player_ptr };
+pub fn BombReimuACalc(player: &mut Player) {
     if player.bomb.timer.current >= player.bomb.duration {
         gui(|g| g.EndPlayerSpellcard());
         player.bomb.is_active = FALSE;
@@ -216,9 +214,7 @@ pub extern "C" fn BombReimuACalc(player_ptr: *mut Player) {
 }
 
 /// `void BombReimuADraw(Player *player)`.
-pub extern "C" fn BombReimuADraw(player_ptr: *mut Player) {
-    // SAFETY: `player_ptr` is `&g_Player`.
-    let player = unsafe { &mut *player_ptr };
+pub fn BombReimuADraw(player: &mut Player) {
     DarkenViewport(player);
     let region = game_manager(|g| g.game_region_position);
     anm_manager(|anm| {
@@ -242,9 +238,7 @@ pub extern "C" fn BombReimuADraw(player_ptr: *mut Player) {
 }
 
 /// `void BombReimuBCalc(Player *player)`.
-pub extern "C" fn BombReimuBCalc(player_ptr: *mut Player) {
-    // SAFETY: `player_ptr` is `&g_Player`.
-    let player = unsafe { &mut *player_ptr };
+pub fn BombReimuBCalc(player: &mut Player) {
     if player.bomb.timer.current >= player.bomb.duration {
         gui(|g| g.EndPlayerSpellcard());
         player.bomb.is_active = FALSE;
@@ -311,9 +305,7 @@ pub extern "C" fn BombReimuBCalc(player_ptr: *mut Player) {
 }
 
 /// `void BombReimuBDraw(Player *player)`.
-pub extern "C" fn BombReimuBDraw(player_ptr: *mut Player) {
-    // SAFETY: `player_ptr` is `&g_Player`.
-    let player = unsafe { &mut *player_ptr };
+pub fn BombReimuBDraw(player: &mut Player) {
     DarkenViewport(player);
     let region = game_manager(|g| g.game_region_position);
     anm_manager(|anm| {
@@ -329,9 +321,7 @@ pub extern "C" fn BombReimuBDraw(player_ptr: *mut Player) {
 }
 
 /// `void BombMarisaACalc(Player *player)`.
-pub extern "C" fn BombMarisaACalc(player_ptr: *mut Player) {
-    // SAFETY: `player_ptr` is `&g_Player`.
-    let player = unsafe { &mut *player_ptr };
+pub fn BombMarisaACalc(player: &mut Player) {
     if player.bomb.timer.current >= player.bomb.duration {
         gui(|g| g.EndPlayerSpellcard());
         player.bomb.is_active = FALSE;
@@ -379,9 +369,7 @@ pub extern "C" fn BombMarisaACalc(player_ptr: *mut Player) {
 }
 
 /// `void BombMarisaADraw(Player *player)`.
-pub extern "C" fn BombMarisaADraw(player_ptr: *mut Player) {
-    // SAFETY: `player_ptr` is `&g_Player`.
-    let player = unsafe { &mut *player_ptr };
+pub fn BombMarisaADraw(player: &mut Player) {
     DarkenViewport(player);
     let region = game_manager(|g| g.game_region_position);
     anm_manager(|anm| {
@@ -420,9 +408,7 @@ pub extern "C" fn BombMarisaADraw(player_ptr: *mut Player) {
 }
 
 /// `void BombMarisaBCalc(Player *player)`.
-pub extern "C" fn BombMarisaBCalc(player_ptr: *mut Player) {
-    // SAFETY: `player_ptr` is `&g_Player`.
-    let player = unsafe { &mut *player_ptr };
+pub fn BombMarisaBCalc(player: &mut Player) {
     if player.bomb.timer.current >= player.bomb.duration {
         gui(|g| g.EndPlayerSpellcard());
         player.bomb.is_active = FALSE;
@@ -475,9 +461,7 @@ pub extern "C" fn BombMarisaBCalc(player_ptr: *mut Player) {
 }
 
 /// `void BombMarisaBDraw(Player *player)`.
-pub extern "C" fn BombMarisaBDraw(player_ptr: *mut Player) {
-    // SAFETY: `player_ptr` is `&g_Player`.
-    let player = unsafe { &mut *player_ptr };
+pub fn BombMarisaBDraw(player: &mut Player) {
     DarkenViewport(player);
     let region = game_manager(|g| g.game_region_position);
     anm_manager(|anm| {
@@ -515,7 +499,7 @@ mod tests {
         player(|p| {
             let mut bomb = *p;
             bomb.bomb.duration = 0;
-            BombReimuACalc(&mut bomb as *mut Player);
+            BombReimuACalc(&mut bomb);
             assert_eq!(bomb.bomb.is_active, FALSE);
         });
     }

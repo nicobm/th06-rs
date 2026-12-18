@@ -456,8 +456,7 @@ pub extern "C" fn game_manager_on_update(arg: *mut c_void) -> ChainCallbackResul
     if arg.is_null() {
         return ChainCallbackResult::Continue;
     }
-    // SAFETY: the chain element's `arg` is `&g_GameManager`.
-    let mgr = unsafe { &mut *(arg as *mut GameManager) };
+    let mgr = game_manager();
     let s = supervisor();
 
     if mgr.demo_mode != 0 {
@@ -563,8 +562,7 @@ pub extern "C" fn game_manager_on_draw(arg: *mut c_void) -> ChainCallbackResult 
     if arg.is_null() {
         return ChainCallbackResult::Continue;
     }
-    // SAFETY: the chain element's `arg` is `&g_GameManager`.
-    let mgr = unsafe { &mut *(arg as *mut GameManager) };
+    let mgr = game_manager();
     if mgr.is_in_game_menu != 0 {
         mgr.is_in_game_menu = 2;
     }
