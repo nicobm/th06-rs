@@ -354,16 +354,14 @@ const _: () = {
 
 // score.dat's decrypted bytes are retained so `Hscr` pointers stay valid.
 struct ScoreDatStorage {
-    words: Vec<u32>,
-    len: usize,
+    bytes: Vec<u8>,
     owner: *mut ScoreDat,
 }
 
 impl ScoreDatStorage {
     fn new() -> Self {
         Self {
-            words: Vec::new(),
-            len: 0,
+            bytes: Vec::new(),
             owner: ptr::null_mut(),
         }
     }
@@ -456,20 +454,7 @@ pub fn open_score(path: &str) -> *mut ScoreDat {
     let mut found = false;
     if let Some(bytes) = bytes.as_ref() {
         if bytes.len() >= size_of::<ScoreDat>() {
-            // Work on a 4-byte-aligned copy so the C-style byte walk is safe.
-            let mut words = vec![0u32; bytes.len().div_ceil(4)];
-            // SAFETY: both regions are valid for `bytes.len()` bytes.
-            unsafe {
-                ptr::copy_nonoverlapping(
-                    bytes.as_ptr(),
-                    words.as_mut_ptr() as *mut u8,
-                    bytes.len(),
-                );
-            }
-            // SAFETY: `words` has at least `bytes.len()` initialized bytes.
-            let buf: &mut [u8] = unsafe {
-                std::slice::from_raw_parts_mut(words.as_mut_ptr() as *mut u8, bytes.len())
-            };
+            let mut buf = bytes.clone();
             let mut xor_value = 0u8;
             let mut checksum = 0u16;
             let mut shifted = 0usize;
@@ -482,29 +467,28 @@ pub fn open_score(path: &str) -> *mut ScoreDat {
                 }
                 shifted += 1;
             }
-            let stored_checksum = read_u16(buf, 2);
+            let stored_checksum = read_u16(&buf, 2);
             dat.xorseed = [buf[0], buf[1]];
             dat.csum = stored_checksum;
-            dat.unk_8 = read_u16(buf, 4);
+            dat.unk_8 = read_u16(&buf, 4);
             dat.unk_9 = buf[6];
-            dat.data_offset = read_u32(buf, 8);
-            dat.file_len = read_u32(buf, 16);
+            dat.data_offset = read_u32(&buf, 8);
+            dat.file_len = read_u32(&buf, 16);
             if stored_checksum == checksum {
                 let mut at = dat.data_offset as usize;
                 let mut remaining = dat.file_len as i32 - dat.data_offset as i32;
                 while remaining > 0 && at + 4 <= buf.len() {
-                    if read_u32(buf, at) == TH6K_MAGIC {
+                    if read_u32(&buf, at) == TH6K_MAGIC {
                         found = true;
                         break;
                     }
-                    let length = read_u16(buf, at + 2) as i32;
+                    let length = read_u16(&buf, at + 2) as i32;
                     at = at.wrapping_add(length.max(0) as usize);
-                    remaining -= read_u16(buf, at + 2) as i32;
+                    remaining -= read_u16(&buf, at + 2) as i32;
                 }
                 if found {
                     let store = storage();
-                    store.words = words;
-                    store.len = bytes.len();
+                    store.bytes = buf;
                 }
             }
         }
@@ -537,8 +521,7 @@ pub fn release_score_dat(score_dat: *mut ScoreDat) {
     }
     let store = storage();
     store.owner = ptr::null_mut();
-    store.words.clear();
-    store.len = 0;
+    store.bytes.clear();
 }
 
 /// `GetHighScore` — links every matching `Hscr` and clamps the minimum to 1M.
@@ -564,9 +547,7 @@ pub fn get_high_score(
         }
     };
     let store = storage();
-    // SAFETY: the storage bytes are initialized for `store.len` bytes.
-    let bytes: &[u8] =
-        unsafe { std::slice::from_raw_parts(store.words.as_ptr() as *const u8, store.len) };
+    let bytes: &[u8] = &store.bytes;
     let mut at = data_offset;
     let mut remaining = file_len.saturating_sub(data_offset) as i32;
     while remaining > 0 && at + size_of::<Hscr>() <= bytes.len() {
@@ -620,9 +601,7 @@ pub fn parse_catk(score_dat: *mut ScoreDat, out: *mut Catk) -> ZunResult {
         )
     };
     let store = storage();
-    // SAFETY: initialized bytes for `store.len` bytes.
-    let bytes: &[u8] =
-        unsafe { std::slice::from_raw_parts(store.words.as_ptr() as *const u8, store.len) };
+    let bytes: &[u8] = &store.bytes;
     let mut at = data_offset;
     let mut remaining = file_len.saturating_sub(data_offset) as i32;
     while remaining > 0 && at + size_of::<Catk>() <= bytes.len() {
@@ -634,7 +613,7 @@ pub fn parse_catk(score_dat: *mut ScoreDat, out: *mut Catk) -> ZunResult {
             // SAFETY: `out` points at `CATK_COUNT` Catk values.
             unsafe {
                 let src = (bytes.as_ptr().add(at)) as *const Catk;
-                *out.add(idx) = *src;
+                *out.add(idx) = ptr::read_unaligned(src);
             }
         }
         let length = read_u16(bytes, at + 2) as i32;
@@ -672,9 +651,7 @@ pub fn parse_clrd(score_dat: *mut ScoreDat, out: *mut Clrd) -> ZunResult {
         )
     };
     let store = storage();
-    // SAFETY: initialized bytes for `store.len` bytes.
-    let bytes: &[u8] =
-        unsafe { std::slice::from_raw_parts(store.words.as_ptr() as *const u8, store.len) };
+    let bytes: &[u8] = &store.bytes;
     let mut at = data_offset;
     let mut remaining = file_len.saturating_sub(data_offset) as i32;
     while remaining > 0 && at + size_of::<Clrd>() <= bytes.len() {
@@ -686,7 +663,7 @@ pub fn parse_clrd(score_dat: *mut ScoreDat, out: *mut Clrd) -> ZunResult {
             // SAFETY: `out` points at four Clrd values.
             unsafe {
                 let src = (bytes.as_ptr().add(at)) as *const Clrd;
-                *out.add(shottype) = *src;
+                *out.add(shottype) = ptr::read_unaligned(src);
             }
         }
         let length = read_u16(bytes, at + 2) as i32;
@@ -730,9 +707,7 @@ pub fn parse_pscr(score_dat: *mut ScoreDat, out: *mut Pscr) -> ZunResult {
         )
     };
     let store = storage();
-    // SAFETY: initialized bytes for `store.len` bytes.
-    let bytes: &[u8] =
-        unsafe { std::slice::from_raw_parts(store.words.as_ptr() as *const u8, store.len) };
+    let bytes: &[u8] = &store.bytes;
     let mut at = data_offset;
     let mut remaining = file_len.saturating_sub(data_offset) as i32;
     while remaining > 0 && at + size_of::<Pscr>() <= bytes.len() {
@@ -747,7 +722,7 @@ pub fn parse_pscr(score_dat: *mut ScoreDat, out: *mut Pscr) -> ZunResult {
             // SAFETY: `idx` is bounded by the dimensions of `out`.
             unsafe {
                 let src = (bytes.as_ptr().add(at)) as *const Pscr;
-                *out.add(idx) = *src;
+                *out.add(idx) = ptr::read_unaligned(src);
             }
         }
         let length = read_u16(bytes, at + 2) as i32;
@@ -2308,50 +2283,70 @@ fn deleted(result: &mut ResultScreen) -> ZunResult {
     ZunResult::ZunSuccess
 }
 
-extern "C" fn on_update_cb(arg: *mut c_void) -> ChainCallbackResult {
-    // SAFETY: `arg` was set to the boxed ResultScreen in `register_chain`.
-    unsafe { on_update(&mut *(arg as *mut ResultScreen)) }
+thread_local! {
+    static RESULT_SCREEN_STATE: std::cell::RefCell<Option<Box<ResultScreen>>> =
+        const { std::cell::RefCell::new(None) };
 }
-extern "C" fn on_draw_cb(arg: *mut c_void) -> ChainCallbackResult {
-    // SAFETY: see `on_update_cb`.
-    unsafe { on_draw(&mut *(arg as *mut ResultScreen)) }
+
+fn with_result_screen<R>(f: impl FnOnce(&mut ResultScreen) -> R) -> R {
+    RESULT_SCREEN_STATE.with(|cell| {
+        let mut borrow = cell.borrow_mut();
+        let screen = borrow.as_deref_mut().expect("ResultScreen not initialized");
+        f(screen)
+    })
 }
-extern "C" fn added_cb(arg: *mut c_void) -> ZunResult {
-    // SAFETY: see `on_update_cb`.
-    unsafe { added(&mut *(arg as *mut ResultScreen)) }
+
+extern "C" fn on_update_cb(_arg: *mut c_void) -> ChainCallbackResult {
+    with_result_screen(on_update)
 }
-extern "C" fn deleted_cb(arg: *mut c_void) -> ZunResult {
-    // SAFETY: see `on_update_cb`.
-    unsafe { deleted(&mut *(arg as *mut ResultScreen)) }
+extern "C" fn on_draw_cb(_arg: *mut c_void) -> ChainCallbackResult {
+    with_result_screen(on_draw)
+}
+extern "C" fn added_cb(_arg: *mut c_void) -> ZunResult {
+    with_result_screen(added)
+}
+extern "C" fn deleted_cb(_arg: *mut c_void) -> ZunResult {
+    let result = with_result_screen(deleted);
+    RESULT_SCREEN_STATE.with(|cell| {
+        let _ = cell.borrow_mut().take();
+    });
+    result
 }
 
 /// `ResultScreen_RegisterChain`
 pub fn result_screen_register_chain(unk: BOOL) -> ZunResult {
-    let screen = Box::into_raw(Box::new(ResultScreen::new()));
+    let mut screen = Box::new(ResultScreen::new());
     crate::debug_print!("counat = {}", game_manager().gameplay_ticks);
-    // SAFETY: `screen` is a live boxed ResultScreen.
+    let calc_chain = func_chain().create_elem(on_update_cb);
+    // SAFETY: `calc_chain` was just created by `create_elem`.
     unsafe {
-        (*screen).calc_chain = func_chain().create_elem(on_update_cb);
-        (*(*screen).calc_chain).added_callback = Some(added_cb);
-        (*(*screen).calc_chain).deleted_callback = Some(deleted_cb);
-        (*(*screen).calc_chain).arg = screen as *mut c_void;
-        if unk != FALSE {
-            if game_manager().is_in_practice_mode == 0 {
-                (*screen).state = ResultScreenState::WritingHighscoreName as i32;
-            } else {
-                (*screen).state = ResultScreenState::Exit as i32;
-            }
-        }
-        if func_chain().add_to_calc_chain((*screen).calc_chain, TH_CHAIN_PRIO_CALC_RESULTSCREEN)
-            != ZunResult::ZunSuccess
-        {
-            return ZunResult::ZunError;
-        }
-        (*screen).draw_chain = func_chain().create_elem(on_draw_cb);
-        (*(*screen).draw_chain).arg = screen as *mut c_void;
-        let _ =
-            func_chain().add_to_draw_chain((*screen).draw_chain, TH_CHAIN_PRIO_DRAW_RESULTSCREEN);
+        (*calc_chain).added_callback = Some(added_cb);
+        (*calc_chain).deleted_callback = Some(deleted_cb);
     }
+    screen.calc_chain = calc_chain;
+    if unk != FALSE {
+        if game_manager().is_in_practice_mode == 0 {
+            screen.state = ResultScreenState::WritingHighscoreName as i32;
+        } else {
+            screen.state = ResultScreenState::Exit as i32;
+        }
+    }
+    RESULT_SCREEN_STATE.with(|cell| {
+        *cell.borrow_mut() = Some(screen);
+    });
+    if func_chain().add_to_calc_chain(calc_chain, TH_CHAIN_PRIO_CALC_RESULTSCREEN)
+        != ZunResult::ZunSuccess
+    {
+        RESULT_SCREEN_STATE.with(|cell| {
+            let _ = cell.borrow_mut().take();
+        });
+        return ZunResult::ZunError;
+    }
+    let draw_chain = func_chain().create_elem(on_draw_cb);
+    with_result_screen(|s| {
+        s.draw_chain = draw_chain;
+    });
+    let _ = func_chain().add_to_draw_chain(draw_chain, TH_CHAIN_PRIO_DRAW_RESULTSCREEN);
     ZunResult::ZunSuccess
 }
 

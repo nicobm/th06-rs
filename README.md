@@ -2,7 +2,7 @@
 
 A **100% pure-Rust translation** of [GensokyoClub/th06](https://github.com/GensokyoClub/th06)'s **100% byte-matching C++ decompilation** of **Touhou 06 (`東方紅魔郷 ～ the Embodiment of Scarlet Devil`, version 1.02h)** for 64-bit Linux. It runs natively on Wayland with Vulkan (and automatic OpenGL / Mesa Zink fallback) and a 100% pure-Rust `oxisound-pulse` audio mixer (native PulseAudio/PipeWire socket protocol), with no SDL, no X11, no C/C++ game code, no network, and no `-devel` build packages required.
 
-`th06-rs` actively prefers **pure-Rust libraries** over C libraries wherever possible across graphics, window decorations, audio, compression, image decoding, and font rendering.
+`th06-rs` actively prefers **pure-Rust libraries** and **safe Rust** over C libraries and raw `unsafe` pointers wherever possible across graphics, window decorations, audio, compression, image decoding, font rendering, and engine subsystems. As the translation progresses, modules are continuously refactored to eliminate `unsafe` code, manual allocations, and raw pointer arithmetic in favor of idiomatic, memory-safe Rust.
 
 > **Important:** This repository contains **no game data or copyrighted assets**. You must legally own a copy of *Touhou Koumakyou ~ the Embodiment of Scarlet Devil* (v1.02h, original Japanese edition) by Team Shanghai Alice and supply your own game files.
 

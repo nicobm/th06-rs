@@ -10,7 +10,6 @@
 //! interpreter, sprite loading and VM lifecycle are real, while GPU state
 //! changes and texture decoding are `TODO(port)`.
 
-use std::alloc::Layout;
 use std::ffi::c_void;
 use std::ptr;
 
@@ -209,7 +208,7 @@ pub struct AnmManager {
     pub scripts: [*mut AnmRawInstr; MAX_ANM_SCRIPTS],
     /// Maps script IDs to the correct sprite offsets.
     pub id_offsets_by_script: [i32; MAX_ANM_SCRIPTS],
-    pub anm_files: [*mut AnmRawEntry; MAX_ANM_FILES],
+    pub anm_files: [Option<Vec<u8>>; MAX_ANM_FILES],
     /// Maps file IDs to the correct sprite/script offsets.
     pub id_offsets_by_file: [u32; MAX_ANM_FILES],
     pub current_surfaces: [*mut D3dSurface8Shim; MAX_SURFACES],
@@ -476,89 +475,70 @@ pub fn anm_manager<R>(f: impl FnOnce(&mut AnmManager) -> R) -> R {
 
 /// Size header in front of every ANM archive buffer, mirroring the original
 /// ZUN allocator (the size is stored so `UnloadAnm` can free it safely).
-const ANM_ALLOC_HEADER: usize = 8;
-
-fn alloc_anm_buffer(data: &[u8]) -> *mut AnmRawEntry {
-    if data.len() < std::mem::size_of::<AnmRawEntry>() {
-        return ptr::null_mut();
-    }
-    let total = match data.len().checked_add(ANM_ALLOC_HEADER) {
-        Some(v) => v,
-        None => return ptr::null_mut(),
-    };
-    let layout = match Layout::from_size_align(total, ANM_ALLOC_HEADER) {
-        Ok(l) => l,
-        Err(_) => return ptr::null_mut(),
-    };
-    // SAFETY: `total` is non-zero and `layout` was validated above.
-    let base = unsafe { std::alloc::alloc_zeroed(layout) };
-    if base.is_null() {
-        return ptr::null_mut();
-    }
-    // SAFETY: `base` points to `total` writable bytes; the first eight store
-    // the payload size used when freeing.
-    unsafe {
-        (base as *mut u64).write_unaligned(data.len() as u64);
-        ptr::copy_nonoverlapping(data.as_ptr(), base.add(ANM_ALLOC_HEADER), data.len());
-    }
-    // SAFETY: base + 8 is 8-byte aligned, hence aligned for AnmRawEntry (4).
-    unsafe { base.add(ANM_ALLOC_HEADER) as *mut AnmRawEntry }
+fn read_u32_at(data: &[u8], offset: usize) -> Option<u32> {
+    let raw = data.get(offset..offset + 4)?;
+    Some(u32::from_le_bytes([raw[0], raw[1], raw[2], raw[3]]))
 }
 
-fn anm_buffer_size(entry: *const AnmRawEntry) -> usize {
-    if entry.is_null() {
-        return 0;
-    }
-    // SAFETY: every pointer in `anm_files` was returned by `alloc_anm_buffer`.
-    unsafe { (entry.cast::<u8>().sub(ANM_ALLOC_HEADER) as *const u64).read_unaligned() as usize }
+fn read_i32_at(data: &[u8], offset: usize) -> Option<i32> {
+    read_u32_at(data, offset).map(|v| v as i32)
 }
 
-fn free_anm_buffer(entry: *mut AnmRawEntry) {
-    if entry.is_null() {
-        return;
-    }
-    let size = anm_buffer_size(entry);
-    if let Ok(layout) = Layout::from_size_align(size + ANM_ALLOC_HEADER, ANM_ALLOC_HEADER) {
-        // SAFETY: `entry` came from `alloc_anm_buffer` with exactly this layout.
-        unsafe {
-            std::alloc::dealloc(entry.cast::<u8>().sub(ANM_ALLOC_HEADER), layout);
-        }
-    }
+fn read_f32_at(data: &[u8], offset: usize) -> Option<f32> {
+    read_u32_at(data, offset).map(f32::from_bits)
 }
 
-/// `OFFSET_PTR(T*, base, offset)` with a bound derived from the archive size.
-fn archive_ptr<T>(entry: *const AnmRawEntry, offset: u32, bytes: usize) -> Option<*const T> {
-    let size = anm_buffer_size(entry);
-    let offset = offset as usize;
-    if offset.checked_add(bytes).map_or(false, |end| end <= size) {
-        // SAFETY: the offset and its `bytes` are inside the archive allocation.
-        Some(unsafe { entry.cast::<u8>().add(offset) as *const T })
-    } else {
-        None
-    }
-}
-
-fn read_u32_at(entry: *const AnmRawEntry, offset: u32) -> Option<u32> {
-    let ptr = archive_ptr::<u32>(entry, offset, std::mem::size_of::<u32>())?;
-    // SAFETY: `ptr` points to four initialized bytes inside the archive.
-    Some(unsafe { ptr.read_unaligned() })
-}
-
-fn read_cstr_at(entry: *const AnmRawEntry, offset: u32) -> Option<String> {
-    let size = anm_buffer_size(entry);
-    let start = offset as usize;
-    if start >= size {
-        return None;
-    }
-    // SAFETY: [start, size) is inside the archive allocation.
-    let bytes = unsafe { std::slice::from_raw_parts(entry.cast::<u8>().add(start), size - start) };
+fn read_cstr_at(data: &[u8], offset: u32) -> Option<String> {
+    let bytes = data.get(offset as usize..)?;
     let end = bytes.iter().position(|b| *b == 0).unwrap_or(bytes.len());
     Some(String::from_utf8_lossy(&bytes[..end]).into_owned())
 }
 
-fn sprite_offset(entry: *const AnmRawEntry, index: usize) -> Option<u32> {
-    let byte_offset = (AnmRawEntry::HEADER_U32_COUNT + index) as u32 * 4;
-    read_u32_at(entry, byte_offset)
+fn sprite_offset(data: &[u8], index: usize) -> Option<u32> {
+    let byte_offset = (AnmRawEntry::HEADER_U32_COUNT + index) * 4;
+    read_u32_at(data, byte_offset)
+}
+
+fn parse_anm_header(data: &[u8]) -> Option<AnmRawEntry> {
+    if data.len() < std::mem::size_of::<AnmRawEntry>() {
+        return None;
+    }
+    Some(AnmRawEntry {
+        num_sprites: read_i32_at(data, 0x00)?,
+        num_scripts: read_i32_at(data, 0x04)?,
+        texture_id: read_u32_at(data, 0x08)?,
+        width: read_i32_at(data, 0x0c)?,
+        height: read_i32_at(data, 0x10)?,
+        format: read_u32_at(data, 0x14)?,
+        color_key: read_u32_at(data, 0x18)?,
+        texture_path_offset: read_u32_at(data, 0x1c)?,
+        id_offset: read_u32_at(data, 0x20)?,
+        alpha_texture_path_offset: read_u32_at(data, 0x24)?,
+        version: read_u32_at(data, 0x28)?,
+        unreferenced: read_u32_at(data, 0x2c)?,
+        texture_offset: read_u32_at(data, 0x30)?,
+        has_data: read_u32_at(data, 0x34)?,
+        next_offset: read_u32_at(data, 0x38)?,
+        trailing_unreferenced: read_u32_at(data, 0x3c)?,
+        sprite_offsets: [],
+    })
+}
+
+fn parse_anm_sprite(data: &[u8], offset: usize) -> Option<AnmRawSprite> {
+    if offset.checked_add(std::mem::size_of::<AnmRawSprite>())? > data.len() {
+        return None;
+    }
+    Some(AnmRawSprite {
+        id: read_u32_at(data, offset)?,
+        position: crate::core::Float2 {
+            x: read_f32_at(data, offset + 4)?,
+            y: read_f32_at(data, offset + 8)?,
+        },
+        size: crate::core::Float2 {
+            x: read_f32_at(data, offset + 12)?,
+            y: read_f32_at(data, offset + 16)?,
+        },
+    })
 }
 
 fn set_color_channel(color: &mut D3DCOLOR, channel: usize, value: u8) {
@@ -747,7 +727,7 @@ impl AnmManager {
             sprite_count: 0,
             scripts: [ptr::null_mut(); MAX_ANM_SCRIPTS],
             id_offsets_by_script: [0; MAX_ANM_SCRIPTS],
-            anm_files: [ptr::null_mut(); MAX_ANM_FILES],
+            anm_files: [const { None }; MAX_ANM_FILES],
             id_offsets_by_file: [0; MAX_ANM_FILES],
             current_surfaces: [ptr::null_mut(); MAX_SURFACES],
             surfaces: [ptr::null_mut(); MAX_SURFACES],
@@ -1141,18 +1121,17 @@ impl AnmManager {
             }
         };
         set_read_file_size(data.len() as i32);
-        let entry = alloc_anm_buffer(&data);
-        if entry.is_null() {
-            fatal(TH_ERR_ANMMANAGER_SPRITE_CORRUPTED);
-            return ZunResult::ZunError;
-        }
-        self.anm_files[slot] = entry;
+        let mut header = match parse_anm_header(&data) {
+            Some(h) => h,
+            None => {
+                fatal(TH_ERR_ANMMANAGER_SPRITE_CORRUPTED);
+                return ZunResult::ZunError;
+            }
+        };
+        header.texture_id = anm_slot as u32;
+        header.id_offset = id_offset as u32;
 
-        // SAFETY: `entry` owns at least `size_of::<AnmRawEntry>()` bytes.
-        unsafe { (*entry).texture_id = anm_slot as u32 };
-        let header = unsafe { *entry };
-
-        let texture_path = read_cstr_at(entry, header.texture_path_offset).unwrap_or_default();
+        let texture_path = read_cstr_at(&data, header.texture_path_offset).unwrap_or_default();
         if texture_path.as_bytes().first() == Some(&b'@') {
             let _ = self.create_empty_texture(
                 header.texture_id as i32,
@@ -1175,7 +1154,7 @@ impl AnmManager {
 
         if header.alpha_texture_path_offset != 0 {
             let alpha_path =
-                read_cstr_at(entry, header.alpha_texture_path_offset).unwrap_or_default();
+                read_cstr_at(&data, header.alpha_texture_path_offset).unwrap_or_default();
             if self
                 .load_texture_alpha_channel(
                     header.texture_id as i32,
@@ -1190,24 +1169,15 @@ impl AnmManager {
             }
         }
 
-        // SAFETY: `entry` was allocated above and still owns the archive.
-        unsafe { (*entry).id_offset = id_offset as u32 };
-
         for i in 0..header.num_sprites as usize {
-            let offset = match sprite_offset(entry, i) {
-                Some(v) => v,
+            let offset = match sprite_offset(&data, i) {
+                Some(v) => v as usize,
                 None => break,
             };
-            let raw = match archive_ptr::<AnmRawSprite>(
-                entry,
-                offset,
-                std::mem::size_of::<AnmRawSprite>(),
-            ) {
-                Some(p) => p,
+            let sprite = match parse_anm_sprite(&data, offset) {
+                Some(s) => s,
                 None => break,
             };
-            // SAFETY: `raw` was bounds-checked against the archive allocation.
-            let sprite = unsafe { *raw };
             let mut loaded = AnmLoadedSprite::default();
             loaded.texture_id = header.texture_id as i32;
             loaded.bounds = FloatRect {
@@ -1222,24 +1192,25 @@ impl AnmManager {
         }
 
         for i in 0..header.num_scripts as usize {
-            let script_id_offset = match sprite_offset(entry, header.num_sprites as usize + i * 2) {
+            let script_id_offset = match sprite_offset(&data, header.num_sprites as usize + i * 2) {
                 Some(v) => v,
                 None => break,
             };
             let instruction_offset =
-                match sprite_offset(entry, header.num_sprites as usize + i * 2 + 1) {
-                    Some(v) => v,
+                match sprite_offset(&data, header.num_sprites as usize + i * 2 + 1) {
+                    Some(v) => v as usize,
                     None => break,
                 };
             let id = script_id_offset as i32 + id_offset;
             if let Some(index) = valid_script_index(id) {
-                self.scripts[index] =
-                    archive_ptr::<AnmRawInstr>(entry, instruction_offset, AnmRawInstr::HEADER_SIZE)
-                        .map_or(ptr::null_mut(), |p| p as *mut AnmRawInstr);
+                self.scripts[index] = data
+                    .get(instruction_offset..instruction_offset + AnmRawInstr::HEADER_SIZE)
+                    .map_or(ptr::null_mut(), |s| s.as_ptr() as *mut AnmRawInstr);
                 self.id_offsets_by_script[index] = id_offset;
             }
         }
 
+        self.anm_files[slot] = Some(data);
         self.id_offsets_by_file[slot] = id_offset as u32;
         ZunResult::ZunSuccess
     }
@@ -1249,26 +1220,25 @@ impl AnmManager {
             Some(idx) => idx,
             None => return,
         };
-        let entry = self.anm_files[slot];
-        if entry.is_null() {
+        let Some(data) = self.anm_files[slot].take() else {
             return;
-        }
+        };
         let id_offset = self.id_offsets_by_file[slot] as i32;
-        // SAFETY: `entry` is a live archive owned by this manager.
-        let num_sprites = unsafe { (*entry).num_sprites };
-        let num_scripts = unsafe { (*entry).num_scripts };
+        let Some(header) = parse_anm_header(&data) else {
+            return;
+        };
+        let num_sprites = header.num_sprites;
+        let num_scripts = header.num_scripts;
 
         for i in 0..num_sprites as usize {
-            let offset = match sprite_offset(entry, i) {
-                Some(v) => v,
+            let offset = match sprite_offset(&data, i) {
+                Some(v) => v as usize,
                 None => break,
             };
-            let id_ptr = match archive_ptr::<i32>(entry, offset, std::mem::size_of::<i32>()) {
-                Some(p) => p,
-                None => break,
+            let Some(sprite_id) = read_i32_at(&data, offset) else {
+                break;
             };
-            // SAFETY: bounds checked above; sprite IDs live inside the archive.
-            let id = unsafe { id_ptr.read_unaligned() } + id_offset;
+            let id = sprite_id + id_offset;
             if let Some(index) = valid_sprite_index(id) {
                 self.sprites[index] = AnmLoadedSprite::default();
                 self.sprites[index].texture_id = NO_TEXTURE;
@@ -1276,7 +1246,7 @@ impl AnmManager {
         }
 
         for i in 0..num_scripts as usize {
-            let script_id = match sprite_offset(entry, num_sprites as usize + i * 2) {
+            let script_id = match sprite_offset(&data, num_sprites as usize + i * 2) {
                 Some(v) => v as i32,
                 None => break,
             };
@@ -1288,11 +1258,7 @@ impl AnmManager {
         }
         self.id_offsets_by_file[slot] = 0;
 
-        // SAFETY: the entry is still live; its textureId was set in LoadAnm.
-        let texture_id = unsafe { (*entry).texture_id } as i32;
-        self.unload_texture(texture_id);
-        free_anm_buffer(entry);
-        self.anm_files[slot] = ptr::null_mut();
+        self.unload_texture(anm_slot);
         self.clear_blend_mode();
         self.clear_color_op();
         self.clear_vertex_shader();
