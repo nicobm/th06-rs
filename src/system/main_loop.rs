@@ -402,9 +402,8 @@ pub fn game_window_window_proc(_hwnd: HWND, msg: UINT, wparam: WPARAM, lparam: L
     match msg {
         MM_MOM_DONE => {
             let s = supervisor();
-            if !s.midi_output.is_null() {
-                // SAFETY: `midi_output` is owned by the supervisor.
-                unsafe { (*s.midi_output).unprepare_header(lparam) };
+            if let Some(midi) = s.midi_output.as_deref_mut() {
+                midi.unprepare_header(lparam);
             }
         }
         WM_ACTIVATEAPP => {

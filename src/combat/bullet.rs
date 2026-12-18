@@ -253,9 +253,17 @@ pub struct BulletBase {
 
 impl Default for BulletBase {
     fn default() -> Self {
-        // SAFETY: all fields are POD/repr(C), and AnmVm contains only scalars,
-        // arrays and raw pointers for which zero is valid.
-        unsafe { std::mem::zeroed() }
+        Self {
+            vm: AnmVm::default(),
+            spawn_effect_fast: AnmVm::default(),
+            spawn_effect_normal: AnmVm::default(),
+            spawn_effect_slow: AnmVm::default(),
+            despawn_effect: AnmVm::default(),
+            graze_size: D3DXVECTOR3::default(),
+            unk_55c: 0,
+            height: 0,
+            alignment_padding: [0; 2],
+        }
     }
 }
 
@@ -289,9 +297,30 @@ pub struct Bullet {
 
 impl Default for Bullet {
     fn default() -> Self {
-        // SAFETY: every field is a POD scalar, a repr(C) struct or a raw
-        // pointer; all-zero is a valid representation.
-        unsafe { std::mem::zeroed() }
+        Self {
+            base: BulletBase::default(),
+            pos: D3DXVECTOR3::default(),
+            velocity: D3DXVECTOR3::default(),
+            ex_acceleration: D3DXVECTOR3::default(),
+            speed: 0.0,
+            ex_velocity: 0.0,
+            ex_speed: 0.0,
+            angle: 0.0,
+            ex_angular_velocity: 0.0,
+            ex_angle: 0.0,
+            timer: ZunTimer::default(),
+            ex_duration: 0,
+            ex_interval: 0,
+            ex_count: 0,
+            ex_count_max: 0,
+            ex_flags: 0,
+            color: 0,
+            unreferenced: [0; 2],
+            state: BulletState::Inactive,
+            out_of_bounds_time: 0,
+            unk_5c2: 0,
+            is_grazed: 0,
+        }
     }
 }
 
@@ -335,8 +364,28 @@ pub struct Laser {
 
 impl Default for Laser {
     fn default() -> Self {
-        // SAFETY: all fields are POD/repr(C), including AnmVm's raw pointers.
-        unsafe { std::mem::zeroed() }
+        Self {
+            vm: AnmVm::default(),
+            base_glow_vm: AnmVm::default(),
+            pos: D3DXVECTOR3::default(),
+            angle: 0.0,
+            start_offset: 0.0,
+            end_offset: 0.0,
+            max_length: 0.0,
+            max_width: 0.0,
+            speed: 0.0,
+            start_time: 0,
+            hitbox_start_time: 0,
+            duration: 0,
+            despawn_duration: 0,
+            hitbox_end_delay: 0,
+            in_use: FALSE,
+            timer: ZunTimer::default(),
+            flags: 0,
+            color: 0,
+            state: LaserState::StartDelay,
+            alignment_padding: [0; 3],
+        }
     }
 }
 
@@ -364,8 +413,15 @@ const _: () = assert!(std::mem::size_of::<BulletManager>() == 0xf5c18);
 
 impl Default for BulletManager {
     fn default() -> Self {
-        // SAFETY: all fields are POD/repr(C) arrays and a C-string pointer.
-        unsafe { std::mem::zeroed() }
+        Self {
+            bullet_templates: [BulletBase::default(); MAX_ENEMY_BULLET_TYPES],
+            bullets: [Bullet::default(); MAX_ENEMY_BULLETS],
+            lasers: [Laser::default(); MAX_ENEMY_LASERS],
+            next_bullet_index: 0,
+            bullet_count: 0,
+            time: ZunTimer::default(),
+            bullet_anm_path: std::ptr::null(),
+        }
     }
 }
 
@@ -1366,42 +1422,41 @@ pub fn sprite_width(vm: &AnmVm) -> f32 {
     unsafe { (*vm.sprite).width }
 }
 
-fn draw_vm_for_state(bullet: &mut Bullet) -> *mut AnmVm {
-    // `addr_of_mut!` never dereferences the pointer, so no unsafe is needed.
+fn draw_vm_for_state(bullet: &mut Bullet) -> &mut AnmVm {
     match bullet.state {
-        BulletState::SpawningFast => std::ptr::addr_of_mut!((*bullet).spawn_effect_fast),
-        BulletState::SpawningNormal => std::ptr::addr_of_mut!((*bullet).spawn_effect_normal),
-        BulletState::SpawningSlow => std::ptr::addr_of_mut!((*bullet).spawn_effect_slow),
-        BulletState::Despawning => std::ptr::addr_of_mut!((*bullet).despawn_effect),
-        _ => std::ptr::addr_of_mut!((*bullet).vm),
+        BulletState::SpawningFast => &mut bullet.spawn_effect_fast,
+        BulletState::SpawningNormal => &mut bullet.spawn_effect_normal,
+        BulletState::SpawningSlow => &mut bullet.spawn_effect_slow,
+        BulletState::Despawning => &mut bullet.despawn_effect,
+        _ => &mut bullet.vm,
     }
 }
 
 fn DrawBullet(bullet: &mut Bullet) {
-    let src = draw_vm_for_state(bullet);
-    // SAFETY: `src` is one of `bullet`'s AnmVm members, exclusively borrowed.
-    let anmVm = unsafe { &mut *src };
-    anmVm.pos.x = bullet.pos.x;
-    anmVm.pos.y = bullet.pos.y;
+    let pos = bullet.pos;
+    let angle = bullet.angle;
+    let anmVm = draw_vm_for_state(bullet);
+    anmVm.pos.x = pos.x;
+    anmVm.pos.y = pos.y;
     anmVm.pos.z = 0.0;
     anmVm.color = color_combine_alpha(COLOR_WHITE, anmVm.color);
     if anmVm.auto_rotate != AnmAutoRotate::AnmAutoRotateOff as i16 {
-        anmVm.rotation.z = ZUN_HALF_PI - bullet.angle;
+        anmVm.rotation.z = ZUN_HALF_PI - angle;
     }
     anm_manager(|mgr| mgr.Draw3D(anmVm));
 }
 
 fn DrawBulletNoHwVertex(bullet: &mut Bullet) {
-    let src = draw_vm_for_state(bullet);
-    // SAFETY: see `DrawBullet`; the selected member belongs to `bullet`.
-    let anmVm = unsafe { &mut *src };
+    let pos = bullet.pos;
+    let angle = bullet.angle;
+    let anmVm = draw_vm_for_state(bullet);
     let region = game_manager(|g| g.game_region_position);
-    anmVm.pos.x = region.x + bullet.pos.x;
-    anmVm.pos.y = region.y + bullet.pos.y;
+    anmVm.pos.x = region.x + pos.x;
+    anmVm.pos.y = region.y + pos.y;
     anmVm.pos.z = 0.0;
     anmVm.color = color_combine_alpha(COLOR_WHITE, anmVm.color);
     if anmVm.auto_rotate != AnmAutoRotate::AnmAutoRotateOff as i16 {
-        anmVm.rotation.z = ZUN_HALF_PI - bullet.angle;
+        anmVm.rotation.z = ZUN_HALF_PI - angle;
     }
     anm_manager(|mgr| mgr.Draw2DRotated(anmVm));
 }
@@ -1543,17 +1598,12 @@ pub fn spawn_laser_pattern(props: &EnemyShooter) -> *mut Laser {
 // Chain registration
 // ---------------------------------------------------------------------------
 
-extern "C" fn on_update(arg: *mut c_void) -> ChainCallbackResult {
-    // SAFETY: `arg` is set to the address of `g_BulletManager` by
-    // `register_chain`, which lives for the whole thread.
-    let mgr = unsafe { &mut *(arg as *mut BulletManager) };
-    mgr.OnUpdate()
+extern "C" fn on_update(_arg: *mut c_void) -> ChainCallbackResult {
+    bullet_manager(|mgr| mgr.OnUpdate())
 }
 
-extern "C" fn on_draw(arg: *mut c_void) -> ChainCallbackResult {
-    // SAFETY: see `on_update`.
-    let mgr = unsafe { &mut *(arg as *mut BulletManager) };
-    mgr.OnDraw()
+extern "C" fn on_draw(_arg: *mut c_void) -> ChainCallbackResult {
+    bullet_manager(|mgr| mgr.OnDraw())
 }
 
 extern "C" fn added_callback(_arg: *mut c_void) -> ZunResult {

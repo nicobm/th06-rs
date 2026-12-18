@@ -436,7 +436,7 @@ pub struct Supervisor {
     pub last_frame_time: i32,
     pub game_speed: f32,
     pub framerate_multiplier: f32,
-    pub midi_output: *mut MidiOutputShim,
+    pub midi_output: Option<Box<MidiOutputShim>>,
     pub effective_total_frame_time: f32,
     pub target_total_frame_time: f32,
     pub pbg3_archives: [*mut Pbg3Archive; PBG3_ARCHIVE_COUNT],
@@ -520,7 +520,7 @@ impl Supervisor {
             last_frame_time: 0,
             game_speed: 0.0,
             framerate_multiplier: 0.0,
-            midi_output: std::ptr::null_mut(),
+            midi_output: None,
             effective_total_frame_time: 0.0,
             target_total_frame_time: 0.0,
             pbg3_archives: [std::ptr::null_mut(); PBG3_ARCHIVE_COUNT],
@@ -764,11 +764,10 @@ impl Supervisor {
     }
 
     /// `Supervisor::ReadMidiFile`, with the original inverted return value.
-    pub fn read_midi_file(&self, midi_file_idx: u32, path: &str) -> BOOL {
+    pub fn read_midi_file(&mut self, midi_file_idx: u32, path: &str) -> BOOL {
         if MusicMode::from_raw(self.cfg.music_mode) == MusicMode::Midi {
-            if !self.midi_output.is_null() {
-                // SAFETY: `midi_output` is owned by this supervisor.
-                unsafe { (*self.midi_output).read_file_data(midi_file_idx, path) };
+            if let Some(midi) = self.midi_output.as_deref_mut() {
+                midi.read_file_data(midi_file_idx, path);
             }
             return FALSE;
         }
@@ -776,11 +775,10 @@ impl Supervisor {
     }
 
     /// `Supervisor::PlayMidiFile`, with the original inverted return value.
-    pub fn play_midi_file(&self, midi_file_idx: i32) -> BOOL {
+    pub fn play_midi_file(&mut self, midi_file_idx: i32) -> BOOL {
         if MusicMode::from_raw(self.cfg.music_mode) == MusicMode::Midi {
-            if !self.midi_output.is_null() {
-                // SAFETY: `midi_output` is owned by this supervisor.
-                unsafe { (*self.midi_output).play_file(midi_file_idx) };
+            if let Some(midi) = self.midi_output.as_deref_mut() {
+                midi.play_file(midi_file_idx);
             }
             // Fall back to WAV stage/boss tracks when WAV assets are present on disk.
             if crate::assets::resolve_path("bgm/th06_01.wav").is_some() {
@@ -799,13 +797,12 @@ impl Supervisor {
     }
 
     /// `Supervisor::PlayAudio`; the original replaces the extension in-place.
-    pub fn play_audio(&self, path: &str) -> ZunResult {
+    pub fn play_audio(&mut self, path: &str) -> ZunResult {
         let (wav_path, pos_path) = shims::audio_paths(path);
         match MusicMode::from_raw(self.cfg.music_mode) {
             MusicMode::Midi => {
-                if !self.midi_output.is_null() {
-                    // SAFETY: `midi_output` is owned by this supervisor.
-                    unsafe { (*self.midi_output).load_and_play(path) };
+                if let Some(midi) = self.midi_output.as_deref_mut() {
+                    midi.load_and_play(path);
                 }
                 if crate::assets::resolve_path(&wav_path).is_some() {
                     shims::sound_player(|player| {
@@ -834,12 +831,11 @@ impl Supervisor {
         }
     }
 
-    pub fn stop_audio(&self) -> ZunResult {
+    pub fn stop_audio(&mut self) -> ZunResult {
         match MusicMode::from_raw(self.cfg.music_mode) {
             MusicMode::Midi => {
-                if !self.midi_output.is_null() {
-                    // SAFETY: `midi_output` is owned by this supervisor.
-                    unsafe { (*self.midi_output).stop_playback() };
+                if let Some(midi) = self.midi_output.as_deref_mut() {
+                    midi.stop_playback();
                 }
                 ZunResult::ZunSuccess
             }
@@ -851,12 +847,11 @@ impl Supervisor {
         }
     }
 
-    pub fn fade_out_music(&self, fade_out_seconds: f32) -> ZunResult {
+    pub fn fade_out_music(&mut self, fade_out_seconds: f32) -> ZunResult {
         match MusicMode::from_raw(self.cfg.music_mode) {
             MusicMode::Midi => {
-                if !self.midi_output.is_null() {
-                    // SAFETY: `midi_output` is owned by this supervisor.
-                    unsafe { (*self.midi_output).set_fade_out(1000.0 * fade_out_seconds) };
+                if let Some(midi) = self.midi_output.as_deref_mut() {
+                    midi.set_fade_out(1000.0 * fade_out_seconds);
                 }
                 ZunResult::ZunSuccess
             }
@@ -961,8 +956,7 @@ pub extern "C" fn supervisor_on_update(arg: *mut c_void) -> ChainCallbackResult 
     if arg.is_null() {
         return ChainCallbackResult::Continue;
     }
-    // SAFETY: the chain element's `arg` is `&g_Supervisor`.
-    let s = unsafe { &mut *(arg as *mut Supervisor) };
+    let s = supervisor();
     update_input_state();
 
     if s.wanted_state != s.cur_state {
@@ -1356,7 +1350,7 @@ pub extern "C" fn supervisor_added_callback(_arg: *mut c_void) -> ZunResult {
 
     s.startup_time_before_menu_music = shims::time_get_time();
     let _ = setup_dinput(s);
-    s.midi_output = Box::into_raw(Box::new(MidiOutputShim::default()));
+    s.midi_output = Some(Box::new(MidiOutputShim::default()));
     crate::core::init_rng(s.startup_time_before_menu_music as u16);
     shims::sound_player(|player| player.init_sound_buffers());
     if shims::anm_manager(|anm| {
@@ -1394,13 +1388,8 @@ pub extern "C" fn supervisor_deleted_callback(_arg: *mut c_void) -> ZunResult {
     shims::anm_manager(|anm| anm.unload_anm(0));
     shims::ascii_manager_cut_chain();
     shims::sound_player(|player| player.stop_bgm());
-    if !s.midi_output.is_null() {
-        // SAFETY: `midi_output` was allocated with Box in the added callback.
-        unsafe {
-            (*s.midi_output).stop_playback();
-            drop(Box::from_raw(s.midi_output));
-        }
-        s.midi_output = std::ptr::null_mut();
+    if let Some(mut midi) = s.midi_output.take() {
+        midi.stop_playback();
     }
     shims::save_replay("", "");
     shims::text_helper_release_text_buffer();
