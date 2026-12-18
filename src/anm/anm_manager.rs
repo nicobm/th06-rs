@@ -205,7 +205,7 @@ pub struct AnmManager {
     pub textures: [Option<Box<D3dTexture8Shim>>; MAX_TEXTURE_FILES + 8],
     pub texture_files: [Option<Vec<u8>>; MAX_TEXTURE_FILES],
     pub sprite_count: i32,
-    pub scripts: [*mut AnmRawInstr; MAX_ANM_SCRIPTS],
+    pub scripts: [usize; MAX_ANM_SCRIPTS],
     /// Maps script IDs to the correct sprite offsets.
     pub id_offsets_by_script: [i32; MAX_ANM_SCRIPTS],
     pub anm_files: [Option<Vec<u8>>; MAX_ANM_FILES],
@@ -578,74 +578,91 @@ fn script_id_offset(manager: &AnmManager, vm: &AnmVm) -> i32 {
 // Raw instruction helpers (`AnmRawInstr` lives in crate::game::anm_vm)
 // ---------------------------------------------------------------------------
 
-/// `OFFSET_PTR(AnmRawInstr*, cur + 1, cur->argsSize)`
-fn next_instruction(cur: *const AnmRawInstr) -> *const AnmRawInstr {
-    if cur.is_null() {
-        return ptr::null();
+const ANM_OFFSET_BITS: u32 = 24;
+const ANM_OFFSET_MASK: usize = (1 << ANM_OFFSET_BITS) - 1;
+
+fn encode_instr_ref(slot: usize, offset: usize) -> usize {
+    ((slot + 1) << ANM_OFFSET_BITS) | (offset & ANM_OFFSET_MASK)
+}
+
+fn decode_instr_ref(handle: usize) -> Option<(usize, usize)> {
+    if handle == 0 {
+        return None;
     }
-    // SAFETY: the caller walks instructions in a live ANM script buffer; the
-    // header's `args_size` bytes follow the four-byte header.
-    unsafe {
-        cur.cast::<u8>()
-            .add(AnmRawInstr::HEADER_SIZE + (*cur).args_size as usize) as *const AnmRawInstr
+    let slot = (handle >> ANM_OFFSET_BITS).checked_sub(1)?;
+    let offset = handle & ANM_OFFSET_MASK;
+    Some((slot, offset))
+}
+
+fn instruction_at(script: usize, byte_offset: i32) -> usize {
+    let Some((slot, base_off)) = decode_instr_ref(script) else {
+        return 0;
+    };
+    let target = (base_off as isize).wrapping_add(byte_offset as isize);
+    if target < 0 {
+        return 0;
     }
+    encode_instr_ref(slot, target as usize)
 }
 
-fn instruction_at(base: *const AnmRawInstr, byte_offset: i32) -> *const AnmRawInstr {
-    if base.is_null() {
-        return ptr::null();
+impl AnmManager {
+    fn instr_bytes(&self, handle: usize) -> Option<&[u8]> {
+        let (slot, offset) = decode_instr_ref(handle)?;
+        let data = self.anm_files.get(slot)?.as_deref()?;
+        data.get(offset..)
     }
-    // SAFETY: ANM scripts address instructions by byte offset from the script
-    // start; the caller guarantees the offset is inside the script buffer.
-    unsafe { base.cast::<u8>().offset(byte_offset as isize) as *const AnmRawInstr }
-}
 
-fn raw_opcode(cur: *const AnmRawInstr) -> Option<u8> {
-    if cur.is_null() {
-        None
-    } else {
-        // SAFETY: `cur` points to an instruction header in a live script.
-        Some(unsafe { (*cur).opcode })
+    /// `OFFSET_PTR(AnmRawInstr*, cur + 1, cur->argsSize)`
+    fn next_instruction(&self, cur: usize) -> usize {
+        let Some((slot, offset)) = decode_instr_ref(cur) else {
+            return 0;
+        };
+        let Some(bytes) = self.instr_bytes(cur) else {
+            return 0;
+        };
+        let Some(&args_size) = bytes.get(3) else {
+            return 0;
+        };
+        encode_instr_ref(slot, offset + AnmRawInstr::HEADER_SIZE + args_size as usize)
     }
-}
 
-fn raw_time(cur: *const AnmRawInstr) -> Option<i32> {
-    if cur.is_null() {
-        None
-    } else {
-        // SAFETY: `cur` points to an instruction header in a live script.
-        Some(unsafe { (*cur).time as i32 })
+    fn raw_opcode(&self, cur: usize) -> Option<u8> {
+        self.instr_bytes(cur)?.get(2).copied()
     }
-}
 
-fn arg_i32(cur: *const AnmRawInstr, index: usize) -> i32 {
-    // SAFETY: the instruction declares this many argument bytes; ANM args are
-    // unaligned on x86, so `read_unaligned` matches the C++ cast.
-    unsafe {
-        (*cur)
-            .args_ptr()
-            .add(index * std::mem::size_of::<i32>())
-            .cast::<i32>()
-            .read_unaligned()
+    fn raw_time(&self, cur: usize) -> Option<i32> {
+        let b = self.instr_bytes(cur)?;
+        Some(i16::from_le_bytes([*b.first()?, *b.get(1)?]) as i32)
     }
-}
 
-fn arg_u32(cur: *const AnmRawInstr, index: usize) -> u32 {
-    arg_i32(cur, index) as u32
-}
+    fn arg_i32(&self, cur: usize, index: usize) -> i32 {
+        let Some(b) = self.instr_bytes(cur) else {
+            return 0;
+        };
+        let off = AnmRawInstr::HEADER_SIZE + index * 4;
+        b.get(off..off + 4)
+            .and_then(|s| s.try_into().ok())
+            .map(i32::from_le_bytes)
+            .unwrap_or(0)
+    }
 
-fn arg_f32(cur: *const AnmRawInstr, index: usize) -> f32 {
-    f32::from_bits(arg_u32(cur, index))
-}
+    fn arg_u32(&self, cur: usize, index: usize) -> u32 {
+        self.arg_i32(cur, index) as u32
+    }
 
-fn arg_u16(cur: *const AnmRawInstr, index: usize) -> u16 {
-    // SAFETY: see `arg_i32`; the caller passes an index inside `args_size`.
-    unsafe {
-        (*cur)
-            .args_ptr()
-            .add(index * std::mem::size_of::<u16>())
-            .cast::<u16>()
-            .read_unaligned()
+    fn arg_f32(&self, cur: usize, index: usize) -> f32 {
+        f32::from_bits(self.arg_u32(cur, index))
+    }
+
+    fn arg_u16(&self, cur: usize, index: usize) -> u16 {
+        let Some(b) = self.instr_bytes(cur) else {
+            return 0;
+        };
+        let off = AnmRawInstr::HEADER_SIZE + index * 2;
+        b.get(off..off + 2)
+            .and_then(|s| s.try_into().ok())
+            .map(u16::from_le_bytes)
+            .unwrap_or(0)
     }
 }
 
@@ -659,28 +676,29 @@ fn set_flip_bits(vm: &mut AnmVm, mask: AnmVmMirror) {
 }
 
 /// `ANM_OPCODE_MOVE_POSITION_INTERP_*` shared tail (the C++ `goto` label).
-fn move_position_interp_common(vm: &mut AnmVm, cur: *const AnmRawInstr) {
+fn move_position_interp_common(mgr: &AnmManager, vm: &mut AnmVm, cur: usize) {
     if vm.flags.position_mode() == crate::game::AnmPositionMode::AnmPositionModeUsePosition {
         vm.pos_interp_initial = vm.pos;
     } else {
         vm.pos_interp_initial = vm.offset;
     }
-    vm.pos_interp_final = D3DXVECTOR3::new(arg_f32(cur, 0), arg_f32(cur, 1), arg_f32(cur, 2));
-    vm.pos_interp_duration = arg_i32(cur, 3) as i16;
+    vm.pos_interp_final =
+        D3DXVECTOR3::new(mgr.arg_f32(cur, 0), mgr.arg_f32(cur, 1), mgr.arg_f32(cur, 2));
+    vm.pos_interp_duration = mgr.arg_i32(cur, 3) as i16;
     vm.pos_interp_time.set_current(0);
 }
 
 /// Result of the interrupt scanner: `true` means "continue the parser loop",
 /// `false` means the C++ `goto break_parser` path was taken.
-fn scan_interrupt(vm: &mut AnmVm) -> bool {
-    let mut next_instr: *const AnmRawInstr = ptr::null();
-    let mut cur = vm.script as *const AnmRawInstr;
+fn scan_interrupt(mgr: &AnmManager, vm: &mut AnmVm) -> bool {
+    let mut next_instr: usize = 0;
+    let mut cur = vm.script;
     loop {
-        let opcode = match raw_opcode(cur) {
+        let opcode = match mgr.raw_opcode(cur) {
             Some(op) => op,
             None => break,
         };
-        let arg0 = arg_i32(cur, 0);
+        let arg0 = mgr.arg_i32(cur, 0);
         let is_label = opcode == AnmOpcode::AnmOpcodeInterruptLabel as u8;
         let is_end = opcode == AnmOpcode::AnmOpcodeAnmDelete as u8
             || opcode == AnmOpcode::AnmOpcodeAnmStatic as u8;
@@ -690,22 +708,22 @@ fn scan_interrupt(vm: &mut AnmVm) -> bool {
         if is_label && arg0 == -1 {
             next_instr = cur;
         }
-        cur = next_instruction(cur);
+        cur = mgr.next_instruction(cur);
     }
 
     vm.pending_interrupt = 0;
     vm.flags.set_is_stopped(false);
-    if raw_opcode(cur) != Some(AnmOpcode::AnmOpcodeInterruptLabel as u8) {
-        if next_instr.is_null() {
+    if mgr.raw_opcode(cur) != Some(AnmOpcode::AnmOpcodeInterruptLabel as u8) {
+        if next_instr == 0 {
             // Prevent time advancing when returning, as in the original.
             vm.script_time.decrement(1);
             return false;
         }
         cur = next_instr;
     }
-    cur = next_instruction(cur);
-    vm.current_instruction = cur as *mut AnmRawInstr;
-    if let Some(time) = raw_time(cur) {
+    cur = mgr.next_instruction(cur);
+    vm.current_instruction = cur;
+    if let Some(time) = mgr.raw_time(cur) {
         vm.script_time.set_current(time);
     }
     vm.flags.set_is_visible(true);
@@ -735,7 +753,7 @@ impl AnmManager {
             textures: [const { None }; MAX_TEXTURE_FILES + 8],
             texture_files: [const { None }; MAX_TEXTURE_FILES],
             sprite_count: 0,
-            scripts: [ptr::null_mut(); MAX_ANM_SCRIPTS],
+            scripts: [0; MAX_ANM_SCRIPTS],
             id_offsets_by_script: [0; MAX_ANM_SCRIPTS],
             anm_files: [const { None }; MAX_ANM_FILES],
             id_offsets_by_file: [0; MAX_ANM_FILES],
@@ -816,7 +834,7 @@ impl AnmManager {
         vm.script_id = script_id as i16;
         let script = match valid_script_index(script_id) {
             Some(idx) => self.scripts[idx],
-            None => ptr::null_mut(),
+            None => 0,
         };
         self.set_and_execute_script(vm, script);
     }
@@ -824,7 +842,7 @@ impl AnmManager {
     pub fn clear_script_range(&mut self, base: i32, range: i32) {
         for i in 0..range {
             if let Some(index) = valid_script_index(i + base) {
-                self.scripts[index] = ptr::null_mut();
+                self.scripts[index] = 0;
             }
         }
     }
@@ -874,7 +892,7 @@ impl AnmManager {
         vm.font_height = size;
         let script = match valid_script_index(script_id) {
             Some(idx) => self.scripts[idx],
-            None => ptr::null_mut(),
+            None => 0,
         };
         self.set_and_execute_script(vm, script);
     }
@@ -1203,9 +1221,11 @@ impl AnmManager {
                 };
             let id = script_id_offset as i32 + id_offset;
             if let Some(index) = valid_script_index(id) {
-                self.scripts[index] = data
-                    .get(instruction_offset..instruction_offset + AnmRawInstr::HEADER_SIZE)
-                    .map_or(ptr::null_mut(), |s| s.as_ptr() as *mut AnmRawInstr);
+                self.scripts[index] = if instruction_offset + AnmRawInstr::HEADER_SIZE <= data.len() {
+                    encode_instr_ref(slot, instruction_offset)
+                } else {
+                    0
+                };
                 self.id_offsets_by_script[index] = id_offset;
             }
         }
@@ -1252,7 +1272,7 @@ impl AnmManager {
             };
             let id = script_id + id_offset;
             if let Some(index) = valid_script_index(id) {
-                self.scripts[index] = ptr::null_mut();
+                self.scripts[index] = 0;
                 self.id_offsets_by_script[index] = 0;
             }
         }
@@ -1301,14 +1321,14 @@ impl AnmManager {
         ZunResult::ZunSuccess
     }
 
-    pub fn set_and_execute_script(&mut self, vm: &mut AnmVm, script: *mut AnmRawInstr) {
+    pub fn set_and_execute_script(&mut self, vm: &mut AnmVm, script: usize) {
         vm.flags.set_flip(AnmVmMirror::AnmVmMirrorNone);
         vm.initialize();
         vm.script = script;
         vm.current_instruction = script;
         vm.script_time.set_current(0);
         vm.flags.set_is_visible(false);
-        if !script.is_null() {
+        if script != 0 {
             let _ = self.run_anm(vm);
         }
     }
@@ -2094,28 +2114,28 @@ impl AnmManager {
     /// `i32 RunAnm(AnmVm *vm)`; returns `SCRIPT_STOPPED` (1) or
     /// `SCRIPT_RUNNING` (0).
     pub fn run_anm(&mut self, vm: &mut AnmVm) -> i32 {
-        if vm.current_instruction.is_null() {
+        if vm.current_instruction == 0 {
             return SCRIPT_STOPPED;
         }
         if vm.pending_interrupt != 0 {
-            if !scan_interrupt(vm) {
+            if !scan_interrupt(self, vm) {
                 return self.finish_anm(vm);
             }
         }
 
         loop {
-            let cur = vm.current_instruction as *const AnmRawInstr;
-            let Some(instr_time) = raw_time(cur) else {
+            let cur = vm.current_instruction;
+            let Some(instr_time) = self.raw_time(cur) else {
                 return SCRIPT_STOPPED;
             };
             if instr_time > vm.script_time.current {
                 break;
             }
-            let opcode = match raw_opcode(cur).and_then(AnmOpcode::try_from_raw) {
+            let opcode = match self.raw_opcode(cur).and_then(AnmOpcode::try_from_raw) {
                 Some(op) => op,
                 None => {
                     // Default case in the original switch: advance and continue.
-                    vm.current_instruction = next_instruction(cur) as *mut AnmRawInstr;
+                    vm.current_instruction = self.next_instruction(cur);
                     continue;
                 }
             };
@@ -2123,42 +2143,40 @@ impl AnmManager {
             match opcode {
                 AnmOpcode::AnmOpcodeAnmDelete => {
                     vm.flags.set_is_visible(false);
-                    vm.current_instruction = ptr::null_mut();
+                    vm.current_instruction = 0;
                     return SCRIPT_STOPPED;
                 }
                 AnmOpcode::AnmOpcodeAnmStatic => {
-                    vm.current_instruction = ptr::null_mut();
+                    vm.current_instruction = 0;
                     return SCRIPT_STOPPED;
                 }
                 AnmOpcode::AnmOpcodeSetSprite => {
                     vm.flags.set_is_visible(true);
-                    let id = arg_i32(cur, 0) + script_id_offset(self, vm);
+                    let id = self.arg_i32(cur, 0) + script_id_offset(self, vm);
                     let _ = self.set_sprite(vm, id);
                     vm.time_of_last_sprite_set = vm.script_time.current;
                 }
                 AnmOpcode::AnmOpcodeSpriteSetRand => {
                     vm.flags.set_is_visible(true);
-                    let range = arg_u32(cur, 1) as u16;
+                    let range = self.arg_u32(cur, 1) as u16;
                     let random = with_rng(|rng| rng.get_random_u16_in_range(range)) as i32;
-                    let id = arg_i32(cur, 0) + random + script_id_offset(self, vm);
+                    let id = self.arg_i32(cur, 0) + random + script_id_offset(self, vm);
                     let _ = self.set_sprite(vm, id);
                     vm.time_of_last_sprite_set = vm.script_time.current;
                 }
                 AnmOpcode::AnmOpcodeScale => {
-                    vm.scale_x = arg_f32(cur, 0);
-                    vm.scale_y = arg_f32(cur, 1);
+                    vm.scale_x = self.arg_f32(cur, 0);
+                    vm.scale_y = self.arg_f32(cur, 1);
                 }
                 AnmOpcode::AnmOpcodeAlpha => {
-                    vm.color = color_set_alpha(vm.color, (arg_i32(cur, 0) as u32) & 0xff);
+                    vm.color = color_set_alpha(vm.color, (self.arg_i32(cur, 0) as u32) & 0xff);
                 }
                 AnmOpcode::AnmOpcodeColor => {
-                    vm.color = color_combine_alpha(arg_i32(cur, 0) as u32, vm.color);
+                    vm.color = color_combine_alpha(self.arg_i32(cur, 0) as u32, vm.color);
                 }
                 AnmOpcode::AnmOpcodeJump => {
-                    vm.current_instruction =
-                        instruction_at(vm.script as *const AnmRawInstr, arg_i32(cur, 0))
-                            as *mut AnmRawInstr;
-                    if let Some(time) = raw_time(vm.current_instruction) {
+                    vm.current_instruction = instruction_at(vm.script, self.arg_i32(cur, 0));
+                    if let Some(time) = self.raw_time(vm.current_instruction) {
                         vm.script_time.current = time;
                     }
                     continue;
@@ -2168,10 +2186,11 @@ impl AnmManager {
                     vm.scale_x *= -1.0;
                 }
                 AnmOpcode::AnmOpcodePositionMode => {
-                    let mode = match crate::game::AnmPositionMode::try_from_raw(arg_u32(cur, 0)) {
-                        Some(mode) => mode,
-                        None => crate::game::AnmPositionMode::AnmPositionModeUsePosition,
-                    };
+                    let mode =
+                        match crate::game::AnmPositionMode::try_from_raw(self.arg_u32(cur, 0)) {
+                            Some(mode) => mode,
+                            None => crate::game::AnmPositionMode::AnmPositionModeUsePosition,
+                        };
                     vm.flags.set_position_mode(mode);
                 }
                 AnmOpcode::AnmOpcodeScaleFlipY => {
@@ -2179,32 +2198,32 @@ impl AnmManager {
                     vm.scale_y *= -1.0;
                 }
                 AnmOpcode::AnmOpcodeRotation => {
-                    vm.rotation.x = arg_f32(cur, 0);
-                    vm.rotation.y = arg_f32(cur, 1);
-                    vm.rotation.z = arg_f32(cur, 2);
+                    vm.rotation.x = self.arg_f32(cur, 0);
+                    vm.rotation.y = self.arg_f32(cur, 1);
+                    vm.rotation.z = self.arg_f32(cur, 2);
                 }
                 AnmOpcode::AnmOpcodeRotationSpeed => {
-                    vm.angle_vel.x = arg_f32(cur, 0);
-                    vm.angle_vel.y = arg_f32(cur, 1);
-                    vm.angle_vel.z = arg_f32(cur, 2);
+                    vm.angle_vel.x = self.arg_f32(cur, 0);
+                    vm.angle_vel.y = self.arg_f32(cur, 1);
+                    vm.angle_vel.z = self.arg_f32(cur, 2);
                 }
                 AnmOpcode::AnmOpcodeScaleSpeed => {
-                    vm.scale_interp_final_x = arg_f32(cur, 0);
-                    vm.scale_interp_final_y = arg_f32(cur, 1);
+                    vm.scale_interp_final_x = self.arg_f32(cur, 0);
+                    vm.scale_interp_final_y = self.arg_f32(cur, 1);
                     vm.scale_interp_duration = 0;
                 }
                 AnmOpcode::AnmOpcodeScaleInterpLinear => {
-                    vm.scale_interp_final_x = arg_f32(cur, 0);
-                    vm.scale_interp_final_y = arg_f32(cur, 1);
-                    vm.scale_interp_duration = arg_u16(cur, 4) as i16;
+                    vm.scale_interp_final_x = self.arg_f32(cur, 0);
+                    vm.scale_interp_final_y = self.arg_f32(cur, 1);
+                    vm.scale_interp_duration = self.arg_u16(cur, 4) as i16;
                     vm.scale_interp_time.set_current(0);
                     vm.scale_interp_initial_x = vm.scale_x;
                     vm.scale_interp_initial_y = vm.scale_y;
                 }
                 AnmOpcode::AnmOpcodeAlphaInterpLinear => {
                     vm.color_interp_initial = vm.color;
-                    vm.color_interp_final = color_set_alpha(vm.color, arg_u32(cur, 0) & 0xff);
-                    vm.color_interp_duration = arg_u32(cur, 1) as i16;
+                    vm.color_interp_final = color_set_alpha(vm.color, self.arg_u32(cur, 0) & 0xff);
+                    vm.color_interp_duration = self.arg_u32(cur, 1) as i16;
                     vm.color_interp_time.set_current(0);
                 }
                 AnmOpcode::AnmOpcodeBlendModeAdditive => {
@@ -2217,27 +2236,33 @@ impl AnmManager {
                     if vm.flags.position_mode()
                         == crate::game::AnmPositionMode::AnmPositionModeUsePosition
                     {
-                        vm.pos =
-                            D3DXVECTOR3::new(arg_f32(cur, 0), arg_f32(cur, 1), arg_f32(cur, 2));
+                        vm.pos = D3DXVECTOR3::new(
+                            self.arg_f32(cur, 0),
+                            self.arg_f32(cur, 1),
+                            self.arg_f32(cur, 2),
+                        );
                     } else {
-                        vm.offset =
-                            D3DXVECTOR3::new(arg_f32(cur, 0), arg_f32(cur, 1), arg_f32(cur, 2));
+                        vm.offset = D3DXVECTOR3::new(
+                            self.arg_f32(cur, 0),
+                            self.arg_f32(cur, 1),
+                            self.arg_f32(cur, 2),
+                        );
                     }
                 }
                 AnmOpcode::AnmOpcodeMovePositionInterpDecelerateFast => {
                     vm.flags
                         .set_move_interp_mode(AnmVmInterpMode::AnmVmInterpDecelerateFast);
-                    move_position_interp_common(vm, cur);
+                    move_position_interp_common(self, vm, cur);
                 }
                 AnmOpcode::AnmOpcodeMovePositionInterpDecelerateSlow => {
                     vm.flags
                         .set_move_interp_mode(AnmVmInterpMode::AnmVmInterpDecelerateSlow);
-                    move_position_interp_common(vm, cur);
+                    move_position_interp_common(self, vm, cur);
                 }
                 AnmOpcode::AnmOpcodeMovePositionInterpLinear => {
                     vm.flags
                         .set_move_interp_mode(AnmVmInterpMode::AnmVmInterpLinear);
-                    move_position_interp_common(vm, cur);
+                    move_position_interp_common(self, vm, cur);
                 }
                 AnmOpcode::AnmOpcodeAnmHaltInvisible => {
                     vm.flags.set_is_visible(false);
@@ -2246,7 +2271,7 @@ impl AnmManager {
                         vm.script_time.decrement(1);
                         break;
                     }
-                    if !scan_interrupt(vm) {
+                    if !scan_interrupt(self, vm) {
                         break;
                     }
                     continue;
@@ -2257,22 +2282,22 @@ impl AnmManager {
                         vm.script_time.decrement(1);
                         break;
                     }
-                    if !scan_interrupt(vm) {
+                    if !scan_interrupt(self, vm) {
                         break;
                     }
                     continue;
                 }
                 AnmOpcode::AnmOpcodeAnmFlagVisible => {
-                    vm.flags.set_is_visible(arg_i32(cur, 0) != 0);
+                    vm.flags.set_is_visible(self.arg_i32(cur, 0) != 0);
                 }
                 AnmOpcode::AnmOpcodeAnchorTopLeft => {
                     vm.flags.set_anchor(AnmVmAnchor::AnmVmAnchorTopLeft);
                 }
                 AnmOpcode::AnmOpcodeSetAutoRotate => {
-                    vm.auto_rotate = arg_i32(cur, 0) as i16;
+                    vm.auto_rotate = self.arg_i32(cur, 0) as i16;
                 }
                 AnmOpcode::AnmOpcodeScrollSetX => {
-                    vm.uv_scroll.x += arg_f32(cur, 0);
+                    vm.uv_scroll.x += self.arg_f32(cur, 0);
                     if vm.uv_scroll.x >= 1.0 {
                         vm.uv_scroll.x -= 1.0;
                     } else if vm.uv_scroll.x < 0.0 {
@@ -2280,7 +2305,7 @@ impl AnmManager {
                     }
                 }
                 AnmOpcode::AnmOpcodeScrollSetY => {
-                    vm.uv_scroll.y += arg_f32(cur, 0);
+                    vm.uv_scroll.y += self.arg_f32(cur, 0);
                     if vm.uv_scroll.y >= 1.0 {
                         vm.uv_scroll.y -= 1.0;
                     } else if vm.uv_scroll.y < 0.0 {
@@ -2288,11 +2313,11 @@ impl AnmManager {
                     }
                 }
                 AnmOpcode::AnmOpcodeFlagDisableZWrite => {
-                    vm.flags.set_z_write_disable(arg_i32(cur, 0) != 0);
+                    vm.flags.set_z_write_disable(self.arg_i32(cur, 0) != 0);
                 }
                 AnmOpcode::AnmOpcodeNop | AnmOpcode::AnmOpcodeInterruptLabel => {}
             }
-            vm.current_instruction = next_instruction(cur) as *mut AnmRawInstr;
+            vm.current_instruction = self.next_instruction(cur);
         }
         self.finish_anm(vm)
     }
@@ -2949,15 +2974,16 @@ mod tests {
         bytes[4..8].copy_from_slice(&(-3i32).to_le_bytes());
         bytes[8..12].copy_from_slice(&2.5f32.to_le_bytes());
         bytes[12..14].copy_from_slice(&9u16.to_le_bytes());
-        let instr = unsafe { &*(bytes.as_ptr() as *const AnmRawInstr) };
-        assert_eq!(instr.time, 7);
-        assert_eq!(instr.args_size, 10);
-        assert_eq!(arg_i32(instr, 0), -3);
-        assert_eq!(arg_f32(instr, 1), 2.5);
+        let mut mgr = AnmManager::new();
+        mgr.anm_files[0] = Some(bytes.to_vec());
+        let instr = encode_instr_ref(0, 0);
+        assert_eq!(mgr.raw_time(instr), Some(7));
+        assert_eq!(mgr.arg_i32(instr, 0), -3);
+        assert_eq!(mgr.arg_f32(instr, 1), 2.5);
         // Two f32 args occupy u16 indices 2 and 3; the u16 follows them.
-        assert_eq!(arg_u16(instr, 4), 9);
-        let next = (next_instruction(instr) as usize) - (instr as *const AnmRawInstr as usize);
-        assert_eq!(next, AnmRawInstr::HEADER_SIZE + 10);
+        assert_eq!(mgr.arg_u16(instr, 4), 9);
+        let (_, next_off) = decode_instr_ref(mgr.next_instruction(instr)).unwrap();
+        assert_eq!(next_off, AnmRawInstr::HEADER_SIZE + 10);
     }
 
     #[test]
@@ -3003,10 +3029,11 @@ mod tests {
         script[wait_off + 2] = AnmOpcode::AnmOpcodeNop as u8;
 
         let mut mgr = AnmManager::default();
+        mgr.anm_files[0] = Some(script.to_vec());
         let mut vm = AnmVm::new();
         vm.scale_x = 1.5;
         vm.scale_y = 1.5;
-        vm.current_instruction = script.as_mut_ptr() as *mut AnmRawInstr;
+        vm.current_instruction = encode_instr_ref(0, 0);
         let _ = mgr.run_anm(&mut vm);
         assert_eq!(vm.scale_interp_duration, 10);
         for _ in 1..10 {
@@ -3044,16 +3071,17 @@ mod tests {
         );
         write_instr(&mut script.0, 20, 2, AnmOpcode::AnmOpcodeAnmStatic, &[]);
 
+        let mut mgr = AnmManager::new();
+        mgr.anm_files[0] = Some(script.0.to_vec());
         let mut vm = AnmVm::new();
-        vm.script = script.0.as_mut_ptr() as *mut AnmRawInstr;
+        vm.script = encode_instr_ref(0, 0);
         vm.current_instruction = vm.script;
         vm.script_time.current = 2;
-        let mut mgr = AnmManager::new();
         assert_eq!(mgr.run_anm(&mut vm), SCRIPT_STOPPED);
         assert_eq!(vm.scale_x, 2.0);
         assert_eq!(vm.scale_y, 3.0);
         assert_eq!(crate::core::alpha(vm.color), 0x80);
-        assert!(vm.current_instruction.is_null());
+        assert_eq!(vm.current_instruction, 0);
     }
 
     #[test]
@@ -3070,7 +3098,7 @@ mod tests {
         assert_eq!(vm.offset.y, 0.0);
         assert_eq!(vm.font_width as i32, crate::game::DEFAULT_ANM_FONT_SIZE);
         assert_eq!(vm.font_height as i32, crate::game::DEFAULT_ANM_FONT_SIZE);
-        assert!(vm.current_instruction.is_null());
+        assert_eq!(vm.current_instruction, 0);
         assert!(!vm.flags.is_visible());
     }
 

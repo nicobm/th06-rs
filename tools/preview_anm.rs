@@ -21,7 +21,7 @@ fn main() {
         .scripts
         .iter()
         .enumerate()
-        .filter(|(_, script)| !script.is_null())
+        .filter(|(_, &script)| script != 0)
         .map(|(idx, _)| idx as i32)
         .collect();
     println!(

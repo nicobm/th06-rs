@@ -541,7 +541,7 @@ impl Stage {
                                 }
                                 _ => {}
                             }
-                            if !vm.current_instruction.is_null() {
+                            if vm.current_instruction != 0 {
                                 vms_running += 1;
                             }
                         }

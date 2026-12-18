@@ -609,8 +609,8 @@ pub struct AnmVm {
     pub script_id: i16,
     /// `alignment_padding(0x2)` in the C++ struct.
     pub alignment_padding: [u8; 2],
-    pub script: *mut AnmRawInstr,
-    pub current_instruction: *mut AnmRawInstr,
+    pub script: usize,
+    pub current_instruction: usize,
     pub sprite: *mut AnmLoadedSprite,
     /// Only alpha is actually interpolated in practice.
     pub color_interp_initial: D3DCOLOR,
@@ -641,8 +641,8 @@ impl Default for AnmVm {
             base_sprite_id: 0,
             script_id: 0,
             alignment_padding: [0; 2],
-            script: std::ptr::null_mut(),
-            current_instruction: std::ptr::null_mut(),
+            script: 0,
+            current_instruction: 0,
             sprite: std::ptr::null_mut(),
             color_interp_initial: 0,
             color_interp_final: 0,

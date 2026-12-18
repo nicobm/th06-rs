@@ -731,7 +731,7 @@ impl Gui {
                 &mut imp.enemy_spellcard_portrait,
                 &mut imp.enemy_spellcard_name,
             ] {
-                vm.current_instruction = std::ptr::null_mut();
+                vm.current_instruction = 0;
                 vm.set_invisible();
             }
             imp.bomb_spellcard_name.font_width = DEFAULT_ANM_FONT_SIZE as u8;
