@@ -338,12 +338,21 @@ fn object_first_quad(obj: *mut StdRawObject) -> *mut StdRawQuadBasic {
     unsafe { std::ptr::addr_of_mut!((*obj).quads) as *mut StdRawQuadBasic }
 }
 
-fn quad_header(quad: *const StdRawQuadBasic) -> Option<&'static StdRawQuadBasic> {
+fn quad_mut(quad: *mut StdRawQuadBasic) -> Option<&'static mut StdRawQuadBasic> {
     if quad.is_null() {
         None
     } else {
         // SAFETY: `quad` points to a quad record inside the loaded STD file.
-        Some(unsafe { &*quad })
+        Some(unsafe { &mut *quad })
+    }
+}
+
+fn obj_mut(obj: *mut StdRawObject) -> Option<&'static mut StdRawObject> {
+    if obj.is_null() {
+        None
+    } else {
+        // SAFETY: `obj` points to a `StdRawObject` inside the loaded STD file.
+        Some(unsafe { &mut *obj })
     }
 }
 
@@ -374,9 +383,7 @@ impl Stage {
         };
         self.std_file = std_ptr;
 
-        // SAFETY: `std_ptr` points to a freshly allocated, fully initialized
-        // copy of an STD file, which starts with a `StdRawHeader`.
-        let header = unsafe { *std_ptr };
+        let header = *self.std_header().expect("std_file just allocated");
         self.object_count = header.num_objects as i32;
         self.quad_count = header.num_quads as i32;
         let base = std_ptr as *mut u8;
@@ -398,11 +405,15 @@ impl Stage {
             None => return ZunResult::ZunError,
         };
         self.objects = objects;
-        let objects_in_file = unsafe { base.add(size_of::<StdRawHeader>()) };
+        let header_size = size_of::<StdRawHeader>();
         for (i, slot) in self.objects_slice_mut().iter_mut().enumerate() {
-            // SAFETY: `objects_in_file` holds `objectCount` 4-byte offsets;
-            // `read_unaligned` tolerates any alignment of the file buffer.
-            let offset = unsafe { *(objects_in_file.add(i * 4) as *const i32) };
+            let off_pos = header_size + i * 4;
+            let offset = i32::from_le_bytes([
+                bytes[off_pos],
+                bytes[off_pos + 1],
+                bytes[off_pos + 2],
+                bytes[off_pos + 3],
+            ]);
             // SAFETY: `offset` is a byte offset from the STD file base.
             *slot = unsafe { base.add(offset as usize) as *mut StdRawObject };
         }
@@ -416,14 +427,13 @@ impl Stage {
         let mut vm_idx = 0i32;
         for i in 0..self.object_count as usize {
             let obj_ptr = self.objects_slice()[i];
-            if obj_ptr.is_null() {
+            let Some(obj) = obj_mut(obj_ptr) else {
                 continue;
-            }
-            // SAFETY: `obj_ptr` points to a `StdRawObject` inside our buffer.
-            unsafe { (*obj_ptr).flags = STD_OBJECT_RUN_ANMS as i8 };
+            };
+            obj.flags = STD_OBJECT_RUN_ANMS as i8;
             let mut quad = object_first_quad(obj_ptr);
             while vm_idx < self.quad_count {
-                let Some(q) = quad_header(quad) else {
+                let Some(q) = quad_mut(quad) else {
                     break;
                 };
                 if q.r#type < 0 {
@@ -431,8 +441,7 @@ impl Stage {
                 }
                 let script = q.anm_script as i32 + ANM_OFFSET_STAGEBG;
                 let step = q.byte_size as isize;
-                // SAFETY: the quad is a mutable record in our own file buffer.
-                unsafe { (*quad).vm_idx = vm_idx as i16 };
+                q.vm_idx = vm_idx as i16;
                 if let Some(vm) = self.quad_vms_slice_mut().get_mut(vm_idx as usize) {
                     anm_manager(|m| m.set_new_script(vm, script));
                 }
@@ -454,16 +463,15 @@ impl Stage {
             let Some(&obj_ptr) = self.objects_slice().get(i) else {
                 continue;
             };
-            if obj_ptr.is_null() {
+            let Some(obj) = obj_mut(obj_ptr) else {
                 continue;
-            }
-            // SAFETY: `obj_ptr` points into the loaded STD file buffer.
-            if unsafe { (*obj_ptr).flags } & STD_OBJECT_RUN_ANMS as i8 == 0 {
+            };
+            if obj.flags & STD_OBJECT_RUN_ANMS as i8 == 0 {
                 continue;
             }
             let mut vms_running = 0;
             let mut quad = object_first_quad(obj_ptr);
-            while let Some(q) = quad_header(quad) {
+            while let Some(q) = quad_mut(quad) {
                 if q.r#type < 0 {
                     break;
                 }
@@ -491,8 +499,7 @@ impl Stage {
                 quad = advance_quad(quad, step);
             }
             if vms_running == 0 {
-                // SAFETY: `obj_ptr` is still the same valid object pointer.
-                unsafe { (*obj_ptr).flags &= !(STD_OBJECT_RUN_ANMS as i8) };
+                obj.flags &= !(STD_OBJECT_RUN_ANMS as i8);
             }
         }
         ZunResult::ZunSuccess
@@ -520,9 +527,7 @@ impl Stage {
                 .get(inst.id as usize)
                 .copied()
                 .unwrap_or(std::ptr::null_mut());
-            if !obj_ptr.is_null() {
-                // SAFETY: `obj_ptr` points into the loaded STD file buffer.
-                let obj = unsafe { &*obj_ptr };
+            if let Some(obj) = obj_mut(obj_ptr) {
                 if obj.layer as i32 == layer {
                     let mut cur_quad = object_first_quad(obj_ptr);
 
@@ -641,7 +646,7 @@ impl Stage {
 
                     if visible != FALSE {
                         did_draw = TRUE;
-                        while let Some(quad) = quad_header(cur_quad) {
+                        while let Some(quad) = quad_mut(cur_quad) {
                             if quad.r#type < 0 {
                                 break;
                             }
