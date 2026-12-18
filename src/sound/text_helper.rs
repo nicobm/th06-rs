@@ -603,7 +603,7 @@ pub const TEXT_BUFFER_HEIGHT: i32 = 64;
 /// `void TextHelper_CreateTextBuffer()`
 pub fn TextHelper_CreateTextBuffer() {
     let width = dev::GAME_WINDOW_WIDTH as u32;
-    let mut surface: *mut dev::Direct3DSurface8 = ptr::null_mut();
+    let mut surface: Option<Box<dev::Direct3DSurface8>> = None;
     dev::supervisor(|s| {
         let _ = s.d3d_device.create_image_surface(
             width,

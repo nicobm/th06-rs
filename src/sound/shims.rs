@@ -575,17 +575,14 @@ impl D3dDeviceShim {
         width: u32,
         height: u32,
         format: D3DFormat,
-        out: *mut *mut Direct3DSurface8,
+        out: &mut Option<Box<Direct3DSurface8>>,
     ) -> HRESULT {
-        if out.is_null() {
-            return crate::audio::E_INVALIDARG;
-        }
         let bit_count = match format {
             D3DFormat::A8R8G8B8 | D3DFormat::X8R8G8B8 => 4usize,
             _ => 2usize,
         };
         let pitch = (width as usize * bit_count + 3) & !3;
-        let surface = Box::new(Direct3DSurface8 {
+        *out = Some(Box::new(Direct3DSurface8 {
             desc: D3DSurfaceDesc {
                 format,
                 width,
@@ -593,9 +590,7 @@ impl D3dDeviceShim {
             },
             pitch: pitch as i32,
             pixels: vec![0u8; pitch * height as usize],
-        });
-        // SAFETY: `out` was checked above; the box is owned by the caller.
-        unsafe { *out = Box::into_raw(surface) };
+        }));
         S_OK
     }
 }
@@ -638,7 +633,7 @@ pub struct Pbg3ArchiveShim {
 thread_local! {
     pub static SOUND_SUPERVISOR: UnsafeCell<SupervisorShim> = UnsafeCell::new(SupervisorShim::default());
     pub static SOUND_GAME_MANAGER: UnsafeCell<GameManagerShim> = UnsafeCell::new(GameManagerShim::default());
-    pub static TEXT_BUFFER_SURFACE: RefCell<*mut Direct3DSurface8> = const { RefCell::new(ptr::null_mut()) };
+    pub static TEXT_BUFFER_SURFACE: RefCell<Option<Box<Direct3DSurface8>>> = const { RefCell::new(None) };
 }
 
 /// Syncs `SOUND_SUPERVISOR` config from the real `Supervisor` once initialized.
@@ -663,33 +658,18 @@ pub fn game_manager<R>(f: impl FnOnce(&mut GameManagerShim) -> R) -> R {
 
 /// TODO(port): apply `f` to the global text-buffer surface (or `None`).
 pub fn text_buffer_surface<R>(f: impl FnOnce(Option<&mut Direct3DSurface8>) -> R) -> R {
-    TEXT_BUFFER_SURFACE.with(|cell| {
-        let ptr = *cell.borrow();
-        if ptr.is_null() {
-            f(None)
-        } else {
-            // SAFETY: the pointer is owned by the thread-local and stays valid
-            // for the duration of the closure (`ReleaseTextBuffer` is not
-            // re-entrant with rendering).
-            f(Some(unsafe { &mut *ptr }))
-        }
-    })
+    TEXT_BUFFER_SURFACE.with(|cell| f(cell.borrow_mut().as_deref_mut()))
 }
 
 /// TODO(port): stores the surface created by `TextHelper_CreateTextBuffer`.
-pub fn set_text_buffer_surface(surface: *mut Direct3DSurface8) {
+pub fn set_text_buffer_surface(surface: Option<Box<Direct3DSurface8>>) {
     TEXT_BUFFER_SURFACE.with(|cell| *cell.borrow_mut() = surface);
 }
 
 /// TODO(port): `SAFE_RELEASE(g_TextBufferSurface)`.
 pub fn release_text_buffer_surface() {
     TEXT_BUFFER_SURFACE.with(|cell| {
-        let mut ptr = cell.borrow_mut();
-        if !ptr.is_null() {
-            // SAFETY: the pointer came from `D3dDeviceShim::create_image_surface`.
-            unsafe { drop(Box::from_raw(*ptr)) };
-            *ptr = ptr::null_mut();
-        }
+        *cell.borrow_mut() = None;
     });
 }
 
