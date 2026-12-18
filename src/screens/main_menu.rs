@@ -203,7 +203,7 @@ pub struct MainMenu {
     pub replay_file_paths: [[c_char; 512]; TOTAL_REPLAY_COUNT],
     pub replay_names: [[c_char; 8]; TOTAL_REPLAY_COUNT],
     pub replay_file_data: [ReplayData; TOTAL_REPLAY_COUNT],
-    pub current_replay: *mut ReplayData,
+    pub current_replay: Option<Box<ReplayData>>,
     pub time_related_arr_size: i32,
     pub time_related_arr: [f32; 16],
     /// `unreferenced_fields(0x4)` in the C++ struct.
@@ -248,7 +248,7 @@ impl Default for MainMenu {
             replay_file_paths: [[0; 512]; TOTAL_REPLAY_COUNT],
             replay_names: [[0; 8]; TOTAL_REPLAY_COUNT],
             replay_file_data: std::array::from_fn(|_| ReplayData::default()),
-            current_replay: ptr::null_mut(),
+            current_replay: None,
             time_related_arr_size: 0,
             time_related_arr: [0.0; 16],
             unreferenced_4: [0; 4],
@@ -764,27 +764,18 @@ impl MainMenu {
                             if buffer.validate() == ZunResult::ZunSuccess {
                                 if let Some(data) = buffer.to_replay_data() {
                                     state().replay_buffers.push(buffer);
-                                    self.current_replay = Box::into_raw(Box::new(data));
+                                    self.current_replay = Some(Box::new(data));
                                 }
                             }
                         }
-                        if self.current_replay.is_null() {
+                        let Some(replay) = self.current_replay.as_deref() else {
                             return FALSE;
-                        }
-                        // SAFETY: `current_replay` was just boxed above.
-                        unsafe {
-                            if !(*self.current_replay)
-                                .stage_replay_data
-                                .iter()
-                                .all(|p| p.is_null())
-                            {
-                                while (*self.current_replay).stage_replay_data[self.cursor as usize]
-                                    .is_null()
-                                {
-                                    self.cursor += 1;
-                                    if self.cursor as usize >= STAGE_COUNT {
-                                        return FALSE;
-                                    }
+                        };
+                        if !replay.stage_replay_data.iter().all(|p| p.is_null()) {
+                            while replay.stage_replay_data[self.cursor as usize].is_null() {
+                                self.cursor += 1;
+                                if self.cursor as usize >= STAGE_COUNT {
+                                    return FALSE;
                                 }
                             }
                         }
@@ -823,49 +814,40 @@ impl MainMenu {
                         }
                     }
                 }
-                // SAFETY: `current_replay` is a live boxed ReplayData in this state.
-                let has_stage = unsafe {
-                    !self.current_replay.is_null()
-                        && !(*self.current_replay).stage_replay_data[self.cursor as usize].is_null()
-                };
+                let has_stage = self
+                    .current_replay
+                    .as_deref()
+                    .is_some_and(|r| !r.stage_replay_data[self.cursor as usize].is_null());
                 if was_pressed(button::TH_BUTTON_SELECTMENU) && has_stage {
                     let gm = game_manager();
                     gm.is_in_replay = TRUE;
                     supervisor().framerate_multiplier = 1.0;
                     let path = c_str(&self.replay_file_paths[self.chosen_replay as usize]);
                     gm.set_replay_path(&path);
-                    // SAFETY: see above.
-                    unsafe {
-                        gm.difficulty = (*self.current_replay).difficulty as i32;
-                        gm.character = (*self.current_replay).shottype_id / 2;
-                        gm.shot_type = (*self.current_replay).shottype_id % 2;
+                    if let Some(replay) = self.current_replay.take() {
+                        gm.difficulty = replay.difficulty as i32;
+                        gm.character = replay.shottype_id / 2;
+                        gm.shot_type = replay.shottype_id % 2;
                         let mut i = 0usize;
-                        while (*self.current_replay).stage_replay_data[i].is_null() {
+                        while replay.stage_replay_data[i].is_null() {
                             i += 1;
                             if i >= STAGE_COUNT {
                                 break;
                             }
                         }
                         if i < STAGE_COUNT {
-                            let stage = &*(*self.current_replay).stage_replay_data[i];
+                            // SAFETY: `stage_replay_data[i]` points into `state().replay_buffers`.
+                            let stage = unsafe { &*replay.stage_replay_data[i] };
                             gm.lives_remaining = stage.lives_remaining;
                             gm.bombs_remaining = stage.bombs_remaining;
                         }
-                        drop(Box::from_raw(self.current_replay));
                     }
-                    self.current_replay = ptr::null_mut();
                     gm.current_stage = self.cursor;
                     supervisor().cur_state = SUPERVISOR_STATE_GAMEMANAGER;
                     return TRUE;
                 }
                 if was_pressed(button::TH_BUTTON_RETURNMENU) {
-                    // SAFETY: see above.
-                    unsafe {
-                        if !self.current_replay.is_null() {
-                            drop(Box::from_raw(self.current_replay));
-                        }
-                    }
-                    self.current_replay = ptr::null_mut();
+                    self.current_replay = None;
                     self.game_state = MenuState::ReplayAnim as i32;
                     self.state_timer = 0;
                     set_all_interrupts(self, 4);
@@ -928,53 +910,53 @@ impl MainMenu {
                 ],
             );
         }
-        if self.game_state == MenuState::ReplaySelect as i32 && !self.current_replay.is_null() {
-            ascii_manager().color = COLOR_WHITE;
-            ascii_manager().set_is_selected(FALSE);
-            ascii_manager().add_format_text(
-                &self.vms[MENU_VMS_REPLAY + 1].pos,
-                "       %2.3f%%",
-                &[FormatArg::Float(unsafe {
-                    (*self.current_replay).slowdown_rate
-                })],
-            );
-            vm_index = MENU_VMS_REPLAY + 18;
-            ascii_manager().add_format_text(&self.vms[vm_index].pos, "Stage  LastScore", &[]);
-            for i in 0..7 {
-                vm_index += 1;
-                let selected = i == self.cursor as usize;
-                if supervisor().is_software_texturing() == FALSE {
-                    ascii_manager().color = if selected {
-                        crate::core::COLOR_LIGHT_RED
+        if self.game_state == MenuState::ReplaySelect as i32 {
+            if let Some(replay) = self.current_replay.as_deref() {
+                ascii_manager().color = COLOR_WHITE;
+                ascii_manager().set_is_selected(FALSE);
+                ascii_manager().add_format_text(
+                    &self.vms[MENU_VMS_REPLAY + 1].pos,
+                    "       %2.3f%%",
+                    &[FormatArg::Float(replay.slowdown_rate)],
+                );
+                vm_index = MENU_VMS_REPLAY + 18;
+                ascii_manager().add_format_text(&self.vms[vm_index].pos, "Stage  LastScore", &[]);
+                for i in 0..7 {
+                    vm_index += 1;
+                    let selected = i == self.cursor as usize;
+                    if supervisor().is_software_texturing() == FALSE {
+                        ascii_manager().color = if selected {
+                            crate::core::COLOR_LIGHT_RED
+                        } else {
+                            crate::core::COLOR_GREY
+                        };
                     } else {
-                        crate::core::COLOR_GREY
-                    };
-                } else {
-                    ascii_manager().set_is_selected(selected as BOOL);
-                    ascii_manager().color = if selected {
-                        COLOR_WHITE
-                    } else {
-                        crate::core::COLOR_GREY
-                    };
-                }
-                // SAFETY: `current_replay` is live in this state.
-                unsafe {
-                    let stage = (*self.current_replay).stage_replay_data[i];
-                    if stage.is_null() {
-                        ascii_manager().add_format_text(
-                            &self.vms[vm_index].pos,
-                            "%s ---------",
-                            &[FormatArg::Str(STAGE_LIST[i].as_bytes().to_vec())],
-                        );
-                    } else {
-                        ascii_manager().add_format_text(
-                            &self.vms[vm_index].pos,
-                            "%s %9d",
-                            &[
-                                FormatArg::Str(STAGE_LIST[i].as_bytes().to_vec()),
-                                FormatArg::Int((*stage).score),
-                            ],
-                        );
+                        ascii_manager().set_is_selected(selected as BOOL);
+                        ascii_manager().color = if selected {
+                            COLOR_WHITE
+                        } else {
+                            crate::core::COLOR_GREY
+                        };
+                    }
+                    // SAFETY: `stage` points into `state().replay_buffers`.
+                    unsafe {
+                        let stage = replay.stage_replay_data[i];
+                        if stage.is_null() {
+                            ascii_manager().add_format_text(
+                                &self.vms[vm_index].pos,
+                                "%s ---------",
+                                &[FormatArg::Str(STAGE_LIST[i].as_bytes().to_vec())],
+                            );
+                        } else {
+                            ascii_manager().add_format_text(
+                                &self.vms[vm_index].pos,
+                                "%s %9d",
+                                &[
+                                    FormatArg::Str(STAGE_LIST[i].as_bytes().to_vec()),
+                                    FormatArg::Int((*stage).score),
+                                ],
+                            );
+                        }
                     }
                 }
             }
@@ -1469,12 +1451,18 @@ fn keyconfig_case(menu: &mut MainMenu) {
     }
     #[cfg(not(feature = "vulkan"))]
     {
-        // `((ControllerButton *)&menu->controlMapping)[i]` — the struct is nine
-        // contiguous i16 fields, so a little unsafe goes a long way here.
-        let buttons: [ControllerButton; KEY_CONFIG_BUTTON_COUNT] = unsafe {
-            let ptr = &menu.control_mapping as *const ControllerMapping as *const ControllerButton;
-            std::array::from_fn(|i| *ptr.add(i))
-        };
+        let m = &menu.control_mapping;
+        let buttons: [ControllerButton; KEY_CONFIG_BUTTON_COUNT] = [
+            m.shoot_button,
+            m.bomb_button,
+            m.focus_button,
+            m.menu_button,
+            m.up_button,
+            m.down_button,
+            m.left_button,
+            m.right_button,
+            m.skip_button,
+        ];
         for i in 0..KEY_CONFIG_BUTTON_COUNT {
             if is_invalid_button(buttons[i]) {
                 menu.vms[vm_index].base.flags.set_is_visible_override(false);
@@ -2423,7 +2411,7 @@ fn added(menu: &mut MainMenu) -> ZunResult {
     menu.num_frames_since_active = 0;
     menu.frames_active = 0;
     menu.unk_10f28 = 0x10;
-    menu.current_replay = ptr::null_mut();
+    menu.current_replay = None;
     let scoredat = open_score("score.dat");
     let gm = game_manager();
     parse_clrd(scoredat, gm.clrd.as_mut_ptr());
@@ -2459,32 +2447,22 @@ fn deleted(menu: &mut MainMenu) -> ZunResult {
     anm.clear_script_range(ANM_OFFSET_TITLE01, ANM_OFFSET_TITLE01S - ANM_OFFSET_TITLE01);
     func_chain().cut(menu.draw_chain);
     menu.draw_chain = ptr::null_mut();
-    // SAFETY: `current_replay` is boxed by `replay_handling`.
-    unsafe {
-        if !menu.current_replay.is_null() {
-            drop(Box::from_raw(menu.current_replay));
-            menu.current_replay = ptr::null_mut();
-        }
-    }
+    menu.current_replay = None;
     state().replay_buffers.clear();
     ZunResult::ZunSuccess
 }
 
-extern "C" fn on_update_cb(arg: *mut c_void) -> ChainCallbackResult {
-    // SAFETY: `arg` is the address of the boxed `MainMenuState.menu`.
-    unsafe { on_update(&mut *(arg as *mut MainMenu)) }
+extern "C" fn on_update_cb(_arg: *mut c_void) -> ChainCallbackResult {
+    on_update(main_menu())
 }
-extern "C" fn on_draw_cb(arg: *mut c_void) -> ChainCallbackResult {
-    // SAFETY: see `on_update_cb`.
-    unsafe { on_draw(&mut *(arg as *mut MainMenu)) }
+extern "C" fn on_draw_cb(_arg: *mut c_void) -> ChainCallbackResult {
+    on_draw(main_menu())
 }
-extern "C" fn added_cb(arg: *mut c_void) -> ZunResult {
-    // SAFETY: see `on_update_cb`.
-    unsafe { added(&mut *(arg as *mut MainMenu)) }
+extern "C" fn added_cb(_arg: *mut c_void) -> ZunResult {
+    added(main_menu())
 }
-extern "C" fn deleted_cb(arg: *mut c_void) -> ZunResult {
-    // SAFETY: see `on_update_cb`.
-    unsafe { deleted(&mut *(arg as *mut MainMenu)) }
+extern "C" fn deleted_cb(_arg: *mut c_void) -> ZunResult {
+    deleted(main_menu())
 }
 
 /// `MainMenu_RegisterChain`
@@ -2601,7 +2579,7 @@ mod tests {
         let menu = MainMenu::default();
         assert_eq!(menu.cursor, 0);
         assert_eq!(menu.time_related_arr_size, 0);
-        assert!(menu.current_replay.is_null());
+        assert!(menu.current_replay.is_none());
         assert!(menu
             .replay_file_data
             .iter()

@@ -136,7 +136,7 @@ pub const FBR_STOP_SPAWNING: FireBulletResult = -2;
 pub const FBR_SPAWN_MORE: FireBulletResult = -1;
 
 pub type FireBulletCallback =
-    Option<extern "C" fn(*mut Player, *mut PlayerBullet, i32, i32) -> FireBulletResult>;
+    Option<fn(&mut Player, usize, i32, i32) -> FireBulletResult>;
 pub type BombCallback = Option<extern "C" fn(*mut Player)>;
 
 /// `SPAWN_FROM_OPTION(idx)` from `Player.hpp`.
@@ -198,9 +198,22 @@ pub struct PlayerBullet {
 
 impl Default for PlayerBullet {
     fn default() -> Self {
-        // SAFETY: every field is POD; an all-zero `ZunTimer` (previous == 0)
-        // and null pointers are valid, mirroring the C++ zero-initialization.
-        unsafe { std::mem::zeroed() }
+        Self {
+            vm: AnmVm::default(),
+            position: D3DXVECTOR3::default(),
+            size: D3DXVECTOR3::default(),
+            velocity: Float2::default(),
+            offset: Float2::default(),
+            speed: 0.0,
+            angle: 0.0,
+            lifetime: ZunTimer::default(),
+            damage: 0,
+            bullet_state: 0,
+            bullet_type: 0,
+            delay_timer_idx: 0,
+            spawn_position_idx: 0,
+            alignment_padding: [0; 2],
+        }
     }
 }
 
@@ -222,8 +235,18 @@ pub struct BombInfo {
 
 impl Default for BombInfo {
     fn default() -> Self {
-        // SAFETY: all fields are POD, `None` is the null function pointer.
-        unsafe { std::mem::zeroed() }
+        Self {
+            is_active: FALSE,
+            duration: 0,
+            timer: ZunTimer::default(),
+            calc: None,
+            draw: None,
+            projectile_state: [0; MAX_BOMB_PROJECTILES],
+            projectile_custom: [0.0; MAX_BOMB_PROJECTILES],
+            projectile_position: [D3DXVECTOR3::default(); MAX_BOMB_PROJECTILES],
+            projectile_velocity: [D3DXVECTOR3::default(); MAX_BOMB_PROJECTILES],
+            vms: [AnmVm::default(); MAX_BOMB_PROJECTILES * VMS_PER_BOMB_PROJECTILE],
+        }
     }
 }
 
@@ -241,8 +264,14 @@ pub struct CharacterData {
 
 impl Default for CharacterData {
     fn default() -> Self {
-        // SAFETY: floats and null function pointers are all-zero valid.
-        unsafe { std::mem::zeroed() }
+        Self {
+            linear_movement_speed: 0.0,
+            linear_movement_speed_focus: 0.0,
+            diagonal_movement_speed: 0.0,
+            diagonal_movement_speed_focus: 0.0,
+            fire_bullet_callback: None,
+            fire_bullet_focus_callback: None,
+        }
     }
 }
 
@@ -312,11 +341,50 @@ impl Player {
     /// Mirrors `ZERO_MEMORY(player)` in `Player_RegisterChain`.
     #[must_use]
     pub fn new() -> Self {
-        // SAFETY: all fields are POD — integers, floats, raw pointers,
-        // `Option<fn>` (None == null), `ZunTimer` (previous == 0 is valid) and
-        // `AnmVm` (null pointers / zero floats are valid). No enum-typed field
-        // exists, so every zero bit pattern is a valid value.
-        unsafe { std::mem::zeroed() }
+        Self {
+            vm: AnmVm::default(),
+            option_vms: [AnmVm::default(); MAX_PLAYER_OPTION_COUNT + 1],
+            position: D3DXVECTOR3::default(),
+            unused_position: D3DXVECTOR3::default(),
+            hitbox_top_left: D3DXVECTOR3::default(),
+            hitbox_bottom_right: D3DXVECTOR3::default(),
+            grab_item_top_left: D3DXVECTOR3::default(),
+            grab_item_bottom_right: D3DXVECTOR3::default(),
+            hitbox_size: D3DXVECTOR3::default(),
+            grab_item_size: D3DXVECTOR3::default(),
+            option_position: [D3DXVECTOR3::default(); MAX_PLAYER_OPTION_COUNT],
+            damage_region_position: [D3DXVECTOR3::default(); MAX_DAMAGE_REGION_COUNT],
+            damage_region_size: [D3DXVECTOR3::default(); MAX_DAMAGE_REGION_COUNT],
+            damage_region_damage: [0; MAX_DAMAGE_REGION_COUNT],
+            damage_region_damage_dealt: [0; MAX_DAMAGE_REGION_COUNT],
+            cancel_regions: [PlayerRect::default(); MAX_CANCEL_REGION_COUNT],
+            shot_timer: [ZunTimer::default(); PLAYER_SHOT_TIMER_COUNT],
+            speed_multiplier_during_bomb: Float2::default(),
+            respawn_timer: 0,
+            bullet_grace_period: 0,
+            player_state: 0,
+            unk_9e1: 0,
+            orb_state: 0,
+            is_focused: 0,
+            particle_timer: 0,
+            alignment_padding: [0; 3],
+            focus_movement_timer: ZunTimer::default(),
+            character_data: CharacterData::default(),
+            player_direction: 0,
+            previous_speed: Float2::default(),
+            previous_frame_input: 0,
+            direction_alignment_padding: [0; 2],
+            position_of_last_enemy_hit: D3DXVECTOR3::default(),
+            bullets: [PlayerBullet::default(); MAX_PLAYER_BULLETS],
+            fire_bullet_timer: ZunTimer::default(),
+            state_timer: ZunTimer::default(),
+            fire_bullet_callback: None,
+            fire_bullet_focus_callback: None,
+            bomb: BombInfo::default(),
+            calc_chain: std::ptr::null_mut(),
+            draw_chain: std::ptr::null_mut(),
+            draw_effects_chain: std::ptr::null_mut(),
+        }
     }
 
     /// `ZunResult HandlePlayerInputs()` (Player.cpp:708).
@@ -1033,9 +1101,10 @@ pub use crate::combat::bomb_data::{BombData, BOMB_DATA as G_BOMB_DATA};
 // Bullet spawning / updating (static functions in Player.cpp)
 // ---------------------------------------------------------------------------
 
-/// `static FireBulletResult FireSingleBullet(...)` (Player.cpp:22).
-pub fn FireSingleBullet(
-    player: &mut Player,
+fn fire_single_bullet_fields(
+    shot_timer: &mut [ZunTimer; PLAYER_SHOT_TIMER_COUNT],
+    player_pos: D3DXVECTOR3,
+    option_position: &[D3DXVECTOR3; MAX_PLAYER_OPTION_COUNT],
     bullet: &mut PlayerBullet,
     entry_idx: i32,
     fire_timer: i32,
@@ -1062,8 +1131,8 @@ pub fn FireSingleBullet(
     let mut shoot_bullet = false;
     if sht_entry.bullet_type == PlayerBulletType::PLAYER_LASER as u8 {
         let delay_timer_idx = sht_entry.delay as usize;
-        if delay_timer_idx < PLAYER_SHOT_TIMER_COUNT && player.shot_timer[delay_timer_idx] == 0 {
-            player.shot_timer[delay_timer_idx].set_current(sht_entry.fire_rate as i32);
+        if delay_timer_idx < PLAYER_SHOT_TIMER_COUNT && shot_timer[delay_timer_idx] == 0 {
+            shot_timer[delay_timer_idx].set_current(sht_entry.fire_rate as i32);
             bullet.delay_timer_idx = sht_entry.delay;
             bullet.spawn_position_idx = sht_entry.spawn_position_idx as i16;
             bullet.offset.x = sht_entry.offset.x;
@@ -1078,11 +1147,11 @@ pub fn FireSingleBullet(
         anm_manager(|m| m.set_script(&mut bullet.vm, sht_entry.anm_script as i32));
 
         if sht_entry.spawn_position_idx == PlayerBulletSpawnIndex::BULLET_SPAWN_PLAYER as u8 {
-            bullet.position = player.position;
+            bullet.position = player_pos;
         } else {
             let idx = option_spawn_index(sht_entry.spawn_position_idx as i16) as usize;
             if idx < MAX_PLAYER_OPTION_COUNT {
-                bullet.position = player.option_position[idx];
+                bullet.position = option_position[idx];
             }
         }
         bullet.position.x += sht_entry.offset.x;
@@ -1114,76 +1183,91 @@ pub fn FireSingleBullet(
     }
 }
 
-extern "C" fn FireBulletReimuA(
-    player: *mut Player,
-    bullet: *mut PlayerBullet,
+/// `static FireBulletResult FireSingleBullet(...)` (Player.cpp:22).
+pub fn FireSingleBullet(
+    player: &mut Player,
+    bullet: &mut PlayerBullet,
     entry_idx: i32,
     fire_timer: i32,
+    power_data: &[PowerData],
 ) -> FireBulletResult {
-    // SAFETY: both pointers are entries of `g_Player` passed by SpawnBullets.
-    unsafe {
-        FireSingleBullet(
-            &mut *player,
-            &mut *bullet,
-            entry_idx,
-            fire_timer,
-            &G_POWER_DATA_REIMU_A,
-        )
-    }
+    fire_single_bullet_fields(
+        &mut player.shot_timer,
+        player.position,
+        &player.option_position,
+        bullet,
+        entry_idx,
+        fire_timer,
+        power_data,
+    )
 }
 
-extern "C" fn FireBulletReimuB(
-    player: *mut Player,
-    bullet: *mut PlayerBullet,
+fn FireBulletReimuA(
+    player: &mut Player,
+    bullet_idx: usize,
     entry_idx: i32,
     fire_timer: i32,
 ) -> FireBulletResult {
-    // SAFETY: see FireBulletReimuA.
-    unsafe {
-        FireSingleBullet(
-            &mut *player,
-            &mut *bullet,
-            entry_idx,
-            fire_timer,
-            &G_POWER_DATA_REIMU_B,
-        )
-    }
+    fire_single_bullet_fields(
+        &mut player.shot_timer,
+        player.position,
+        &player.option_position,
+        &mut player.bullets[bullet_idx],
+        entry_idx,
+        fire_timer,
+        &G_POWER_DATA_REIMU_A,
+    )
 }
 
-extern "C" fn FireBulletMarisaA(
-    player: *mut Player,
-    bullet: *mut PlayerBullet,
+fn FireBulletReimuB(
+    player: &mut Player,
+    bullet_idx: usize,
     entry_idx: i32,
     fire_timer: i32,
 ) -> FireBulletResult {
-    // SAFETY: see FireBulletReimuA.
-    unsafe {
-        FireSingleBullet(
-            &mut *player,
-            &mut *bullet,
-            entry_idx,
-            fire_timer,
-            &G_POWER_DATA_MARISA_A,
-        )
-    }
+    fire_single_bullet_fields(
+        &mut player.shot_timer,
+        player.position,
+        &player.option_position,
+        &mut player.bullets[bullet_idx],
+        entry_idx,
+        fire_timer,
+        &G_POWER_DATA_REIMU_B,
+    )
 }
 
-extern "C" fn FireBulletMarisaB(
-    player: *mut Player,
-    bullet: *mut PlayerBullet,
+fn FireBulletMarisaA(
+    player: &mut Player,
+    bullet_idx: usize,
     entry_idx: i32,
     fire_timer: i32,
 ) -> FireBulletResult {
-    // SAFETY: see FireBulletReimuA.
-    unsafe {
-        FireSingleBullet(
-            &mut *player,
-            &mut *bullet,
-            entry_idx,
-            fire_timer,
-            &G_POWER_DATA_MARISA_B,
-        )
-    }
+    fire_single_bullet_fields(
+        &mut player.shot_timer,
+        player.position,
+        &player.option_position,
+        &mut player.bullets[bullet_idx],
+        entry_idx,
+        fire_timer,
+        &G_POWER_DATA_MARISA_A,
+    )
+}
+
+fn FireBulletMarisaB(
+    player: &mut Player,
+    bullet_idx: usize,
+    entry_idx: i32,
+    fire_timer: i32,
+) -> FireBulletResult {
+    fire_single_bullet_fields(
+        &mut player.shot_timer,
+        player.position,
+        &player.option_position,
+        &mut player.bullets[bullet_idx],
+        entry_idx,
+        fire_timer,
+        &G_POWER_DATA_MARISA_B,
+    )
 }
 
 pub static G_CHAR_DATA: [CharacterData; 5] = [
@@ -1234,11 +1318,7 @@ pub static G_CHAR_DATA: [CharacterData; 5] = [
 pub fn SpawnBullets(player: &mut Player, fire_timer: i32) {
     let mut entry_idx = 0i32;
     for i in 0..MAX_PLAYER_BULLETS {
-        // Each element is visited once and the loop body is the only place
-        // that holds a reference to it. The callback receives the same two
-        // pointers (`player`, `curBullet`) as in the C++ source.
-        let bullet_ptr: *mut PlayerBullet = std::ptr::addr_of_mut!(player.bullets[i]);
-        if unsafe { (*bullet_ptr).bullet_state }
+        if player.bullets[i].bullet_state
             != PlayerBulletState::PLAYER_BULLET_STATE_INACTIVE as i16
         {
             continue;
@@ -1251,15 +1331,10 @@ pub fn SpawnBullets(player: &mut Player, fire_timer: i32) {
                 player.fire_bullet_focus_callback
             };
             let bullet_result = match callback {
-                // `bullet_ptr` points into `player.bullets` and the callbacks
-                // only touch that bullet plus non-overlapping player fields;
-                // the pointer stays valid for this call.
-                Some(f) => f(player, bullet_ptr, entry_idx, fire_timer),
+                Some(f) => f(player, i, entry_idx, fire_timer),
                 None => FBR_STOP_SPAWNING,
             };
-            // SAFETY: the callback has returned, so this is the only live
-            // reference to the bullet for the rest of the loop iteration.
-            let bullet = unsafe { &mut *bullet_ptr };
+            let bullet = &mut player.bullets[i];
             if bullet_result >= 0 {
                 bullet.vm.pos.x = bullet.position.x;
                 bullet.vm.pos.y = bullet.position.y;
@@ -1771,29 +1846,24 @@ pub fn g_Player() -> &'static mut Player {
     })
 }
 
-extern "C" fn player_on_update(arg: *mut c_void) -> ChainCallbackResult {
-    // SAFETY: `arg` was set to `g_Player()` by `Player_RegisterChain`.
-    Player_OnUpdate(unsafe { &mut *(arg as *mut Player) })
+extern "C" fn player_on_update(_arg: *mut c_void) -> ChainCallbackResult {
+    Player_OnUpdate(g_Player())
 }
 
-extern "C" fn player_on_draw(arg: *mut c_void) -> ChainCallbackResult {
-    // SAFETY: see `player_on_update`.
-    Player_OnDraw(unsafe { &mut *(arg as *mut Player) })
+extern "C" fn player_on_draw(_arg: *mut c_void) -> ChainCallbackResult {
+    Player_OnDraw(g_Player())
 }
 
-extern "C" fn player_on_draw_effects(arg: *mut c_void) -> ChainCallbackResult {
-    // SAFETY: see `player_on_update`.
-    Player_OnDrawEffects(unsafe { &mut *(arg as *mut Player) })
+extern "C" fn player_on_draw_effects(_arg: *mut c_void) -> ChainCallbackResult {
+    Player_OnDrawEffects(g_Player())
 }
 
-extern "C" fn player_added_callback(arg: *mut c_void) -> ZunResult {
-    // SAFETY: see `player_on_update`.
-    Player_AddedCallback(unsafe { &mut *(arg as *mut Player) })
+extern "C" fn player_added_callback(_arg: *mut c_void) -> ZunResult {
+    Player_AddedCallback(g_Player())
 }
 
-extern "C" fn player_deleted_callback(arg: *mut c_void) -> ZunResult {
-    // SAFETY: see `player_on_update`.
-    Player_DeletedCallback(unsafe { &mut *(arg as *mut Player) })
+extern "C" fn player_deleted_callback(_arg: *mut c_void) -> ZunResult {
+    Player_DeletedCallback(g_Player())
 }
 
 /// `ZunResult Player_RegisterChain(u8 unk)`.
