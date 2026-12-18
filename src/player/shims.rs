@@ -171,7 +171,7 @@ pub fn supervisor<R>(f: impl FnOnce(&mut crate::system::supervisor::Supervisor) 
 }
 
 pub fn gui<R>(f: impl FnOnce(&mut crate::ui::gui::Gui) -> R) -> R {
-    f(crate::ui::gui::gui())
+    crate::ui::gui::with_gui(f)
 }
 
 /// Applies `f` to the global `g_SoundPlayer`.

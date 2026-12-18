@@ -8,8 +8,6 @@
 //! TODO(port): replace each shim with the real module when that module is
 //! ported, then delete the duplicate definitions in this file.
 
-use std::cell::UnsafeCell;
-
 use crate::compat::{BOOL, D3DCOLOR, D3DVIEWPORT8, FALSE, TRUE};
 use crate::core::{built_since, color_rgb, Float2, ZunResult, BUILD_ORDER_102G};
 use crate::game::AnmVm;
@@ -347,51 +345,47 @@ impl AnmManagerShim {
         }
     }
 
-    pub fn load_anm(&mut self, idx: i32, path: &str, offset: i32) -> ZunResult {
+    pub fn load_anm(&self, idx: i32, path: &str, offset: i32) -> ZunResult {
         crate::anm::anm_manager(|m| m.load_anm(idx, path, offset))
     }
 
-    pub fn unload_anm(&mut self, idx: i32) {
+    pub fn unload_anm(&self, idx: i32) {
         crate::anm::anm_manager(|m| m.unload_anm(idx));
     }
 
-    pub fn set_script(&mut self, vm: &mut AnmVm, script: i32) {
-        self.last_script = script;
+    pub fn set_script(&self, vm: &mut AnmVm, script: i32) {
         crate::anm::anm_manager(|m| m.set_script(vm, script));
     }
 
-    pub fn set_sprite(&mut self, vm: &mut AnmVm, sprite: i32) {
-        self.last_sprite = sprite;
+    pub fn set_sprite(&self, vm: &mut AnmVm, sprite: i32) {
         let _ = crate::anm::anm_manager(|m| m.set_sprite(vm, sprite));
     }
 
-    pub fn set_new_sprite(&mut self, vm: &mut AnmVm, sprite: i32) {
-        self.last_sprite = sprite;
+    pub fn set_new_sprite(&self, vm: &mut AnmVm, sprite: i32) {
         crate::anm::anm_manager(|m| m.set_new_sprite(vm, sprite));
     }
 
     #[must_use]
-    pub fn get_sprite(&mut self, sprite: i32) -> usize {
-        self.last_sprite = sprite;
+    pub fn get_sprite(&self, sprite: i32) -> usize {
         crate::anm::anm_manager(|m| m.get_sprite(sprite))
     }
 
-    pub fn run_anm(&mut self, vm: &mut AnmVm) -> i32 {
+    pub fn run_anm(&self, vm: &mut AnmVm) -> i32 {
         crate::anm::anm_manager(|m| m.run_anm(vm))
     }
 
-    pub fn draw_2d(&mut self, vm: &AnmVm) -> ZunResult {
+    pub fn draw_2d(&self, vm: &AnmVm) -> ZunResult {
         crate::anm::anm_manager(|m| m.draw_2d(vm))
     }
-    pub fn draw_2d_rotated(&mut self, vm: &AnmVm) -> ZunResult {
+    pub fn draw_2d_rotated(&self, vm: &AnmVm) -> ZunResult {
         crate::anm::anm_manager(|m| m.draw_2d_rotated(vm))
     }
-    pub fn draw_3d(&mut self, vm: &AnmVm) -> ZunResult {
+    pub fn draw_3d(&self, vm: &AnmVm) -> ZunResult {
         crate::anm::anm_manager(|m| m.draw_3d(vm))
     }
 
     pub fn draw_text_to_texture_left(
-        &mut self,
+        &self,
         vm: &mut AnmVm,
         text_color: D3DCOLOR,
         shadow_color: D3DCOLOR,
@@ -402,7 +396,7 @@ impl AnmManagerShim {
         crate::anm::anm_manager(|m| m.draw_text_to_texture_left(vm, text_color, shadow_color, &text));
     }
     pub fn draw_text_to_texture_center(
-        &mut self,
+        &self,
         vm: &mut AnmVm,
         text_color: D3DCOLOR,
         shadow_color: D3DCOLOR,
@@ -415,7 +409,7 @@ impl AnmManagerShim {
         });
     }
     pub fn draw_text_to_texture_right(
-        &mut self,
+        &self,
         vm: &mut AnmVm,
         text_color: D3DCOLOR,
         shadow_color: D3DCOLOR,
@@ -428,22 +422,22 @@ impl AnmManagerShim {
         });
     }
 
-    pub fn request_back_buffer_copy(&mut self, file: i32, x: f32, y: f32, width: f32, height: f32) {
+    pub fn request_back_buffer_copy(&self, file: i32, x: f32, y: f32, width: f32, height: f32) {
         crate::anm::anm_manager(|m| {
             m.request_back_buffer_copy(file, x as i32, y as i32, width as i32, height as i32)
         });
     }
 
-    pub fn clear_vertex_shader(&mut self) {
+    pub fn clear_vertex_shader(&self) {
         crate::anm::anm_manager(|m| m.clear_vertex_shader());
     }
-    pub fn clear_color_op(&mut self) {
+    pub fn clear_color_op(&self) {
         crate::anm::anm_manager(|m| m.clear_color_op());
     }
-    pub fn clear_blend_mode(&mut self) {
+    pub fn clear_blend_mode(&self) {
         crate::anm::anm_manager(|m| m.clear_blend_mode());
     }
-    pub fn clear_z_write(&mut self) {
+    pub fn clear_z_write(&self) {
         crate::anm::anm_manager(|m| m.clear_z_write());
     }
 }
@@ -652,7 +646,7 @@ impl SoundPlayerShim {
         Self
     }
 
-    pub fn play_sound_id(&mut self, sound: i32) {
+    pub fn play_sound_id(&self, sound: i32) {
         crate::sound::sound_player::with_sound_player(|sp| sp.PlaySoundId(sound, 0));
     }
 }
@@ -696,33 +690,8 @@ impl StageShim {
 }
 
 // ---------------------------------------------------------------------------
-// Globals. The original game is single-threaded, so mutable access through a
-// static is safe under the same discipline used by `core::chain::func_chain`.
+// Global accessors.
 // ---------------------------------------------------------------------------
-
-/// A one-thread-at-a-time holder for a game global.
-pub struct Global<T>(UnsafeCell<T>);
-
-// SAFETY: th06 is single-threaded; every caller borrows the global for the
-// duration of one game callback, never concurrently (same model as
-// `crate::core::chain`'s `GlobalChain`).
-unsafe impl<T> Sync for Global<T> {}
-
-impl<T> Global<T> {
-    #[must_use]
-    pub const fn new(value: T) -> Self {
-        Self(UnsafeCell::new(value))
-    }
-
-    #[must_use]
-    pub fn get(&self) -> &mut T {
-        // SAFETY: see the `Sync` impl above; there is no concurrent access.
-        unsafe { &mut *self.0.get() }
-    }
-}
-
-static G_ANM_MANAGER: Global<AnmManagerShim> = Global::new(AnmManagerShim::new());
-static G_SOUND_PLAYER: Global<SoundPlayerShim> = Global::new(SoundPlayerShim::new());
 
 fn read_stage_cstr(bytes: &[u8]) -> String {
     let len = bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len());
@@ -735,8 +704,8 @@ fn read_stage_ascii_cstr(bytes: &[u8]) -> String {
 }
 
 #[must_use]
-pub fn anm_manager() -> &'static mut AnmManagerShim {
-    G_ANM_MANAGER.get()
+pub fn anm_manager() -> AnmManagerShim {
+    AnmManagerShim::new()
 }
 #[must_use]
 pub fn game_manager() -> &'static mut crate::system::game_manager::GameManager {
@@ -752,24 +721,30 @@ pub fn d3d_device() -> &'static mut crate::system::shims::D3dDeviceShim {
 }
 #[must_use]
 pub fn stage_name() -> String {
-    let Some(header) = crate::player::stage::g_Stage().std_header() else {
-        return String::new();
-    };
-    read_stage_cstr(&header.stage_name)
+    crate::player::stage::with_stage(|stg| {
+        let Some(header) = stg.std_header() else {
+            return String::new();
+        };
+        read_stage_cstr(&header.stage_name)
+    })
 }
 #[must_use]
 pub fn stage_song_name(idx: usize) -> Option<String> {
-    let header = crate::player::stage::g_Stage().std_header()?;
-    header.song_names.get(idx).map(|b| read_stage_cstr(b))
+    crate::player::stage::with_stage(|stg| {
+        let header = stg.std_header()?;
+        header.song_names.get(idx).map(|b| read_stage_cstr(b))
+    })
 }
 #[must_use]
 pub fn stage_song_path(idx: usize) -> Option<String> {
-    let header = crate::player::stage::g_Stage().std_header()?;
-    header.song_paths.get(idx).map(|b| read_stage_ascii_cstr(b))
+    crate::player::stage::with_stage(|stg| {
+        let header = stg.std_header()?;
+        header.song_paths.get(idx).map(|b| read_stage_ascii_cstr(b))
+    })
 }
 #[must_use]
-pub fn sound_player() -> &'static mut SoundPlayerShim {
-    G_SOUND_PLAYER.get()
+pub fn sound_player() -> SoundPlayerShim {
+    SoundPlayerShim::new()
 }
 
 /// An empty `ChainElem` usable in a `static` (the struct has no `const fn new`).
@@ -848,7 +823,7 @@ mod tests {
         assert!(sup.is_not_loading_next_stage());
         assert_eq!(sup.life_count, 2);
         assert!(!sup.should_force_redraw_frames());
-        let mut anm = AnmManagerShim::new();
+        let anm = AnmManagerShim::new();
         let mut vm = AnmVm::default();
         assert_eq!(anm.run_anm(&mut vm), SCRIPT_STOPPED);
     }

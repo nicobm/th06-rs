@@ -35,8 +35,8 @@ use crate::replay::STAGE_COUNT;
 
 use super::result_screen::{open_score, parse_clrd, parse_pscr, release_score_dat};
 use super::shims::{
-    self, anm_manager, ascii_manager, controller_get_state, game_manager, global_mut, sound_player,
-    supervisor, time_begin_period, time_end_period, time_get_time, FormatArg, Global,
+    self, anm_manager, ascii_manager, controller_get_state, game_manager, sound_player,
+    supervisor, time_begin_period, time_end_period, time_get_time, FormatArg,
     GAME_WINDOW_HEIGHT, GAME_WINDOW_WIDTH, MUSIC_MODE_MIDI, MUSIC_MODE_OFF, REPLAYS_PER_PAGE,
     SOUND_MENU_CANCEL, SOUND_MENU_SELECT, SOUND_MOVE_CURSOR, SUPERVISOR_STATE_EXITERROR,
     SUPERVISOR_STATE_EXITSUCCESS, SUPERVISOR_STATE_GAMEMANAGER, SUPERVISOR_STATE_MUSICROOM,
@@ -259,33 +259,17 @@ impl Default for MainMenu {
     }
 }
 
-struct MainMenuState {
-    menu: MainMenu,
-    /// Keeps the decrypted replay buffers alive while pointers into them exist.
-    replay_buffers: Vec<shims::ReplayFileBuffer>,
-}
-
-impl MainMenuState {
-    fn new() -> Self {
-        Self {
-            menu: MainMenu::default(),
-            replay_buffers: Vec::new(),
-        }
-    }
-}
-
 thread_local! {
-    static MAIN_MENU_STATE: Global<MainMenuState> = Global::new(MainMenuState::new());
+    static MAIN_MENU: std::cell::RefCell<MainMenu> =
+        std::cell::RefCell::new(MainMenu::default());
+    /// Keeps the decrypted replay buffers alive while pointers into them exist.
+    static REPLAY_BUFFERS: std::cell::RefCell<Vec<shims::ReplayFileBuffer>> =
+        const { std::cell::RefCell::new(Vec::new()) };
 }
 
-fn state() -> &'static mut MainMenuState {
-    global_mut(&MAIN_MENU_STATE)
-}
-
-/// `g_MainMenu`
-#[must_use]
-pub fn main_menu() -> &'static mut MainMenu {
-    &mut state().menu
+/// Applies `f` to `g_MainMenu`.
+pub fn with_main_menu<R>(f: impl FnOnce(&mut MainMenu) -> R) -> R {
+    MAIN_MENU.with(|cell| f(&mut cell.borrow_mut()))
 }
 
 // ---------------------------------------------------------------------------
@@ -726,7 +710,7 @@ impl MainMenu {
                         }
                     }
                 }
-                state().replay_buffers.extend(loaded_buffers);
+                REPLAY_BUFFERS.with(|c| c.borrow_mut().extend(loaded_buffers));
                 self.replay_files_num = replay_index as i32;
                 self.minimum_opacity = 0;
                 self.frames_inactive = self.frames_active;
@@ -763,7 +747,7 @@ impl MainMenu {
                         if let Some(mut buffer) = shims::ReplayFileBuffer::open(&path) {
                             if buffer.validate() == ZunResult::ZunSuccess {
                                 if let Some(data) = buffer.to_replay_data() {
-                                    state().replay_buffers.push(buffer);
+                                    REPLAY_BUFFERS.with(|c| c.borrow_mut().push(buffer));
                                     self.current_replay = Some(Box::new(data));
                                 }
                             }
@@ -882,18 +866,18 @@ impl MainMenu {
             vm_index += 1;
             let selected = i == self.chosen_replay as usize;
             if supervisor().is_software_texturing() == FALSE {
-                ascii_manager().color = if selected {
+                ascii_manager().set_color(if selected {
                     crate::core::COLOR_LIGHT_RED
                 } else {
                     crate::core::COLOR_GREY
-                };
+                });
             } else {
                 ascii_manager().set_is_selected(selected as BOOL);
-                ascii_manager().color = if selected {
+                ascii_manager().set_color(if selected {
                     COLOR_WHITE
                 } else {
                     crate::core::COLOR_GREY
-                };
+                });
             }
             let replay = &self.replay_file_data[i];
             let shot = replay.shottype_id as usize;
@@ -912,7 +896,7 @@ impl MainMenu {
         }
         if self.game_state == MenuState::ReplaySelect as i32 {
             if let Some(replay) = self.current_replay.as_deref() {
-                ascii_manager().color = COLOR_WHITE;
+                ascii_manager().set_color(COLOR_WHITE);
                 ascii_manager().set_is_selected(FALSE);
                 ascii_manager().add_format_text(
                     &self.vms[MENU_VMS_REPLAY + 1].pos,
@@ -925,18 +909,18 @@ impl MainMenu {
                     vm_index += 1;
                     let selected = i == self.cursor as usize;
                     if supervisor().is_software_texturing() == FALSE {
-                        ascii_manager().color = if selected {
+                        ascii_manager().set_color(if selected {
                             crate::core::COLOR_LIGHT_RED
                         } else {
                             crate::core::COLOR_GREY
-                        };
+                        });
                     } else {
                         ascii_manager().set_is_selected(selected as BOOL);
-                        ascii_manager().color = if selected {
+                        ascii_manager().set_color(if selected {
                             COLOR_WHITE
                         } else {
                             crate::core::COLOR_GREY
-                        };
+                        });
                     }
                     if let Some(stage) = shims::get_replay_stage(replay.stage_replay_data[i]) {
                         ascii_manager().add_format_text(
@@ -957,7 +941,7 @@ impl MainMenu {
                 }
             }
         }
-        ascii_manager().color = COLOR_WHITE;
+        ascii_manager().set_color(COLOR_WHITE);
         ascii_manager().set_is_selected(FALSE);
         ZunResult::ZunSuccess
     }
@@ -1285,11 +1269,11 @@ impl MainMenu {
             reached = 5;
         }
         for i in 0..reached {
-            ascii_manager().color = if i == self.cursor {
+            ascii_manager().set_color(if i == self.cursor {
                 color_set_alpha(0x00c0_f0f0, alpha)
             } else {
                 color_set_alpha(0x0080_c0c0, alpha >> 1)
-            };
+            });
             ascii_manager().add_format_text(
                 &text_pos,
                 "STAGE %d  %.9d",
@@ -1300,7 +1284,7 @@ impl MainMenu {
             );
             text_pos.y += 24.0;
         }
-        ascii_manager().color = COLOR_WHITE;
+        ascii_manager().set_color(COLOR_WHITE);
         ZunResult::ZunSuccess
     }
 }
@@ -1312,9 +1296,10 @@ fn game_manager_mapping() -> ControllerMapping {
 }
 
 fn clear_mapping_directions() {
-    let mapping = shims::controller_mapping_mut();
-    mapping.up_button = crate::core::INVALID_BUTTON;
-    mapping.down_button = crate::core::INVALID_BUTTON;
+    shims::with_controller_mapping(|mapping| {
+        mapping.up_button = crate::core::INVALID_BUTTON;
+        mapping.down_button = crate::core::INVALID_BUTTON;
+    });
 }
 
 impl OptionsCursor {
@@ -1581,7 +1566,7 @@ fn keyconfig_case(menu: &mut MainMenu) {
             set_all_interrupts(menu, 3);
             menu.cursor = OptionsCursor::Keyconfig as i32;
             sound_player().play_sound_id(SOUND_MENU_CANCEL);
-            *shims::controller_mapping_mut() = menu.control_mapping;
+            shims::set_controller_mapping(menu.control_mapping);
             supervisor().cfg.controller_mapping = menu.control_mapping;
             return;
         }
@@ -1615,7 +1600,7 @@ fn keyconfig_case(menu: &mut MainMenu) {
                     set_all_interrupts(menu, 3);
                     menu.cursor = OptionsCursor::Keyconfig as i32;
                     sound_player().play_sound_id(SOUND_MENU_CANCEL);
-                    *shims::controller_mapping_mut() = menu.control_mapping;
+                    shims::set_controller_mapping(menu.control_mapping);
                     supervisor().cfg.controller_mapping = menu.control_mapping;
                 }
                 _ => {}
@@ -2442,29 +2427,26 @@ fn deleted(menu: &mut MainMenu) -> ZunResult {
     func_chain().cut(menu.draw_chain);
     menu.draw_chain = ptr::null_mut();
     menu.current_replay = None;
-    state().replay_buffers.clear();
+    REPLAY_BUFFERS.with(|c| c.borrow_mut().clear());
     ZunResult::ZunSuccess
 }
 
 extern "C" fn on_update_cb(_arg: *mut c_void) -> ChainCallbackResult {
-    on_update(main_menu())
+    with_main_menu(on_update)
 }
 extern "C" fn on_draw_cb(_arg: *mut c_void) -> ChainCallbackResult {
-    on_draw(main_menu())
+    with_main_menu(on_draw)
 }
 extern "C" fn added_cb(_arg: *mut c_void) -> ZunResult {
-    added(main_menu())
+    with_main_menu(added)
 }
 extern "C" fn deleted_cb(_arg: *mut c_void) -> ZunResult {
-    deleted(main_menu())
+    with_main_menu(deleted)
 }
 
 /// `MainMenu_RegisterChain`
 pub fn main_menu_register_chain(is_demo: BOOL) -> ZunResult {
-    let menu_state = state();
-    menu_state.menu = MainMenu::default();
-    menu_state.replay_buffers.clear();
-    let menu = &mut menu_state.menu;
+    REPLAY_BUFFERS.with(|c| c.borrow_mut().clear());
     game_manager().is_in_game_menu = 0;
     crate::debug_print!(
         "VRAM = {}",
@@ -2473,34 +2455,36 @@ pub fn main_menu_register_chain(is_demo: BOOL) -> ZunResult {
             .as_deref_mut()
             .map_or(0, |dev| dev.get_available_texture_mem())
     );
-    menu.game_state = if is_demo != FALSE {
-        MenuState::ReplayLoad as i32
-    } else {
-        MenuState::Startup as i32
-    };
     supervisor().framerate_multiplier = 0.0;
-    menu.calc_chain = func_chain().create_elem_with(
+    let calc_chain = func_chain().create_elem_with(
         on_update_cb,
-        menu as *mut MainMenu as *mut c_void,
+        ptr::null_mut(),
         Some(added_cb),
         Some(deleted_cb),
     );
-    menu.state_timer = 0;
-    if func_chain().add_to_calc_chain(menu.calc_chain, TH_CHAIN_PRIO_CALC_MAINMENU)
+    with_main_menu(|menu| {
+        *menu = MainMenu::default();
+        menu.game_state = if is_demo != FALSE {
+            MenuState::ReplayLoad as i32
+        } else {
+            MenuState::Startup as i32
+        };
+        menu.calc_chain = calc_chain;
+        menu.state_timer = 0;
+    });
+    if func_chain().add_to_calc_chain(calc_chain, TH_CHAIN_PRIO_CALC_MAINMENU)
         != ZunResult::ZunSuccess
     {
         return ZunResult::ZunError;
     }
-    menu.draw_chain = func_chain().create_elem_with(
-        on_draw_cb,
-        menu as *mut MainMenu as *mut c_void,
-        None,
-        None,
-    );
-    let _ = func_chain().add_to_draw_chain(menu.draw_chain, TH_CHAIN_PRIO_DRAW_MAINMENU);
-    menu.last_frame_time = 0;
-    menu.state_timer = 60;
-    menu.frame_count_for_refresh_rate_calc = 0;
+    let draw_chain = func_chain().create_elem_with(on_draw_cb, ptr::null_mut(), None, None);
+    let _ = func_chain().add_to_draw_chain(draw_chain, TH_CHAIN_PRIO_DRAW_MAINMENU);
+    with_main_menu(|menu| {
+        menu.draw_chain = draw_chain;
+        menu.last_frame_time = 0;
+        menu.state_timer = 60;
+        menu.frame_count_for_refresh_rate_calc = 0;
+    });
     ZunResult::ZunSuccess
 }
 

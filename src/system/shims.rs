@@ -1170,28 +1170,34 @@ pub fn midi_output<R>(f: impl FnOnce(&mut MidiOutputShim) -> R) -> R {
     MIDI_OUTPUT.with(|cell| f(&mut cell.borrow_mut()))
 }
 pub fn stage<R>(f: impl FnOnce(&mut StageShim) -> R) -> R {
-    let real = crate::player::stage::g_Stage();
-    STAGE.with(|cell| {
+    let (sky_fog_color, sky_needs_setup) =
+        crate::player::stage::with_stage(|real| (real.sky.fog_color, real.sky_needs_setup as BOOL));
+    let (result, new_sky_needs_setup) = STAGE.with(|cell| {
         let mut shim = cell.borrow_mut();
-        shim.sky_fog_color = real.sky.fog_color;
-        shim.sky_needs_setup = real.sky_needs_setup as BOOL;
+        shim.sky_fog_color = sky_fog_color;
+        shim.sky_needs_setup = sky_needs_setup;
         let result = f(&mut shim);
-        real.sky_needs_setup = (shim.sky_needs_setup != FALSE) as i8;
-        result
-    })
+        (result, (shim.sky_needs_setup != FALSE) as i8)
+    });
+    crate::player::stage::with_stage(|real| {
+        real.sky_needs_setup = new_sky_needs_setup;
+    });
+    result
 }
 
 /// Reads `std_file->songPaths[idx]` from the live `Stage`.
 #[must_use]
 pub fn stage_song_path(idx: usize) -> String {
-    let Some(header) = crate::player::stage::g_Stage().std_header() else {
-        return String::new();
-    };
-    let Some(bytes) = header.song_paths.get(idx) else {
-        return String::new();
-    };
-    let len = bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len());
-    String::from_utf8_lossy(&bytes[..len]).into_owned()
+    crate::player::stage::with_stage(|stg| {
+        let Some(header) = stg.std_header() else {
+            return String::new();
+        };
+        let Some(bytes) = header.song_paths.get(idx) else {
+            return String::new();
+        };
+        let len = bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len());
+        String::from_utf8_lossy(&bytes[..len]).into_owned()
+    })
 }
 /// Delegates to the real `EclManager` in `src/combat/ecl_manager.rs` so the
 /// stage's enemy scripts and the enemy manager share one loaded ECL file.

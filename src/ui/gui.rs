@@ -29,9 +29,9 @@ use crate::game::{
     ANM_SCRIPT_FRONT_START, ANM_SCRIPT_LOADING_SHOW_LOADING_SCREEN, ANM_SPRITE_FACE_STAGE_START,
     DEFAULT_ANM_FONT_SIZE, NO_SCRIPT, NO_SPRITE,
 };
-use crate::ui::ascii_manager::ascii_manager;
+use crate::ui::ascii_manager::with_ascii_manager;
 use crate::ui::shims::{
-    self, sound_player, supervisor, Character, Difficulty, FormatArg, Global,
+    self, sound_player, supervisor, Character, Difficulty, FormatArg,
     SoundIdx, StageNumber, VertexDiffuseXyzrwh, D3DCMP_ALWAYS, D3DCMP_LESSEQUAL, D3DFVF_DIFFUSE,
     D3DFVF_XYZRHW, D3DPT_TRIANGLESTRIP, D3DRS_ZFUNC, D3DRS_ZWRITEENABLE, D3DTA_DIFFUSE,
     D3DTA_TEXTURE, D3DTOP_MODULATE, D3DTOP_SELECTARG1, D3DTSS_ALPHAARG1, D3DTSS_ALPHAOP,
@@ -999,33 +999,38 @@ impl Gui {
             let mut stage_text_pos = D3DXVECTOR3::new(168.0, 198.0, 0.0);
             if gm.demo_mode == 0 {
                 anm.draw_3d(&mut imp.stage_name_sprite);
-                ascii_manager().set_color(color_combine_alpha(
-                    COLOR_SUNSHINEYELLOW,
-                    imp.stage_name_sprite.color,
-                ));
-                if gm.current_stage < StageNumber::Stage6 as i32 {
-                    stage_text_pos.x = 168.0;
-                    ascii_manager().add_format_text(
-                        &stage_text_pos,
-                        "STAGE %d",
-                        &[FormatArg::from(gm.current_stage)],
-                    );
-                } else if gm.current_stage == StageNumber::Stage6 as i32 {
-                    stage_text_pos.x = 136.0;
-                    ascii_manager().add_format_text(&stage_text_pos, "FINAL STAGE", &[]);
-                } else {
-                    stage_text_pos.x = 136.0;
-                    ascii_manager().add_format_text(&stage_text_pos, "EXTRA STAGE", &[]);
-                }
+                with_ascii_manager(|am| {
+                    am.set_color(color_combine_alpha(
+                        COLOR_SUNSHINEYELLOW,
+                        imp.stage_name_sprite.color,
+                    ));
+                    if gm.current_stage < StageNumber::Stage6 as i32 {
+                        stage_text_pos.x = 168.0;
+                        am.add_format_text(
+                            &stage_text_pos,
+                            "STAGE %d",
+                            &[FormatArg::from(gm.current_stage)],
+                        );
+                    } else if gm.current_stage == StageNumber::Stage6 as i32 {
+                        stage_text_pos.x = 136.0;
+                        am.add_format_text(&stage_text_pos, "FINAL STAGE", &[]);
+                    } else {
+                        stage_text_pos.x = 136.0;
+                        am.add_format_text(&stage_text_pos, "EXTRA STAGE", &[]);
+                    }
+                    am.set_color(COLOR_WHITE);
+                });
             } else {
-                ascii_manager().set_color(color_combine_alpha(
-                    COLOR_SUNSHINEYELLOW,
-                    imp.stage_name_sprite.color,
-                ));
-                stage_text_pos.x = 136.0;
-                ascii_manager().add_format_text(&stage_text_pos, " DEMO PLAY", &[]);
+                with_ascii_manager(|am| {
+                    am.set_color(color_combine_alpha(
+                        COLOR_SUNSHINEYELLOW,
+                        imp.stage_name_sprite.color,
+                    ));
+                    stage_text_pos.x = 136.0;
+                    am.add_format_text(&stage_text_pos, " DEMO PLAY", &[]);
+                    am.set_color(COLOR_WHITE);
+                });
             }
-            ascii_manager().set_color(COLOR_WHITE);
         }
         if imp.song_name_sprite.is_visible() != FALSE && gm.demo_mode == 0 {
             anm.draw_3d(&mut imp.song_name_sprite);
@@ -1082,12 +1087,14 @@ impl Gui {
                 anm.draw_2d(vm);
             }
             let mut text_pos = D3DXVECTOR3::new(80.0, 16.0, 0.0);
-            ascii_manager().set_color(color_set_alpha(COLOR_LIGHT_YELLOW, self.boss_ui_alpha));
-            ascii_manager().add_format_text(
-                &text_pos,
-                "%d",
-                &[FormatArg::from(self.boss_life_count)],
-            );
+            with_ascii_manager(|am| {
+                am.set_color(color_set_alpha(COLOR_LIGHT_YELLOW, self.boss_ui_alpha));
+                am.add_format_text(
+                    &text_pos,
+                    "%d",
+                    &[FormatArg::from(self.boss_life_count)],
+                );
+            });
             text_pos = D3DXVECTOR3::new(384.0, 16.0, 0.0);
             let boss_lives_color = if self.spellcard_seconds_remaining >= 20 {
                 COLOR1
@@ -1098,7 +1105,6 @@ impl Gui {
             } else {
                 COLOR4
             };
-            ascii_manager().set_color(color_set_unmasked(boss_lives_color, self.boss_ui_alpha));
             let capped = if self.spellcard_seconds_remaining < 99 {
                 self.spellcard_seconds_remaining
             } else {
@@ -1109,8 +1115,11 @@ impl Gui {
             {
                 sound_player().play_sound_id(SoundIdx::SoundTimerWarning as i32);
             }
-            ascii_manager().add_format_text(&text_pos, "%.2d", &[FormatArg::from(capped)]);
-            ascii_manager().set_color(COLOR_WHITE);
+            with_ascii_manager(|am| {
+                am.set_color(color_set_unmasked(boss_lives_color, self.boss_ui_alpha));
+                am.add_format_text(&text_pos, "%.2d", &[FormatArg::from(capped)]);
+                am.set_color(COLOR_WHITE);
+            });
             self.last_spellcard_seconds_remaining = self.spellcard_seconds_remaining;
         }
         {
@@ -1265,29 +1274,31 @@ impl Gui {
                 }
             }
             if (gm.current_power as i32) < shims::MAX_POWER {
-                ascii_manager().add_format_text(
-                    &D3DXVECTOR3::new(496.0, 186.0, 0.0),
-                    "%d",
-                    &[FormatArg::from(gm.current_power as i32)],
-                );
+                with_ascii_manager(|am| {
+                    am.add_format_text(
+                        &D3DXVECTOR3::new(496.0, 186.0, 0.0),
+                        "%d",
+                        &[FormatArg::from(gm.current_power as i32)],
+                    );
+                });
             }
         }
-        {
+        with_ascii_manager(|am| {
             let mut elem_pos = D3DXVECTOR3::new(496.0, 82.0, 0.0);
-            ascii_manager().add_format_text(
+            am.add_format_text(
                 &elem_pos,
                 "%.9d",
                 &[FormatArg::from(gm.gui_score as i32)],
             );
             elem_pos = D3DXVECTOR3::new(496.0, 58.0, 0.0);
-            ascii_manager().add_format_text(
+            am.add_format_text(
                 &elem_pos,
                 "%.9d",
                 &[FormatArg::from(gm.high_score as i32)],
             );
             if self.redraw_frames.graze_counter() != 0 || sup.is_minimum_graphics_mode() != FALSE {
                 elem_pos = D3DXVECTOR3::new(496.0, 206.0, 0.0);
-                ascii_manager().add_format_text(
+                am.add_format_text(
                     &elem_pos,
                     "%d",
                     &[FormatArg::from(gm.graze_in_stage)],
@@ -1297,13 +1308,13 @@ impl Gui {
                 || sup.is_minimum_graphics_mode() != FALSE
             {
                 elem_pos = D3DXVECTOR3::new(496.0, 226.0, 0.0);
-                ascii_manager().add_format_text(
+                am.add_format_text(
                     &elem_pos,
                     "%d",
                     &[FormatArg::from(gm.point_items_collected_in_stage as i32)],
                 );
             }
-        }
+        });
         if self.redraw_frames.life_icons() != 0 {
             let value = self.redraw_frames.life_icons() - 1;
             self.redraw_frames.set_life_icons(value);
@@ -1817,162 +1828,164 @@ impl GuiImpl {
 #[allow(non_snake_case)] // C++ function names are preserved verbatim.
 #[must_use]
 pub extern "C" fn Gui_OnUpdate(_arg: *mut c_void) -> ChainCallbackResult {
-    let gui = gui();
-    if shims::game_manager().is_time_stopped != 0 {
-        return ChainCallbackResult::Continue;
-    }
-    gui.update_stage_elements();
-    gui.imp().run_msg();
-    ChainCallbackResult::Continue
+    with_gui(|gui| {
+        if shims::game_manager().is_time_stopped != 0 {
+            return ChainCallbackResult::Continue;
+        }
+        gui.update_stage_elements();
+        gui.imp().run_msg();
+        ChainCallbackResult::Continue
+    })
 }
 
 #[allow(non_snake_case)] // C++ function names are preserved verbatim.
 #[must_use]
 pub extern "C" fn Gui_OnDraw(_arg: *mut c_void) -> ChainCallbackResult {
-    let gui = gui();
-    shims::d3d_device().set_render_state(D3DRS_ZFUNC, D3DCMP_ALWAYS);
-    let finished = { gui.imp().finished_stage };
-    if finished != FALSE {
-        let gm = shims::game_manager();
-        let mut string_pos = D3DXVECTOR3::new(
-            shims::GAME_REGION_POS_X + 42.0,
-            shims::GAME_REGION_POS_Y + 112.0,
-            0.0,
-        );
-        ascii_manager().set_color(COLOR_SUNSHINEYELLOW);
-        if gm.current_stage < StageNumber::Stage6 as i32 {
-            ascii_manager().add_format_text(&string_pos, "Stage Clear\n\n", &[]);
-        } else {
-            ascii_manager().add_format_text(&string_pos, "All Clear!\n\n", &[]);
-        }
-        string_pos.y += 32.0;
-        ascii_manager().set_color(COLOR_WHITE);
-        ascii_manager().add_format_text(
-            &string_pos,
-            "Stage * 1000 = %5d\n",
-            &[FormatArg::from(gm.current_stage * 1000)],
-        );
-        string_pos.y += 16.0;
-        ascii_manager().set_color(COLOR_LAVENDER);
-        ascii_manager().add_format_text(
-            &string_pos,
-            "Power *  100 = %5d\n",
-            &[FormatArg::from(gm.current_power as i32 * 100)],
-        );
-        string_pos.y += 16.0;
-        ascii_manager().set_color(COLOR_LIGHTBLUE);
-        ascii_manager().add_format_text(
-            &string_pos,
-            "Graze *   10 = %5d\n",
-            &[FormatArg::from(gm.graze_in_stage * 10)],
-        );
-        string_pos.y += 16.0;
-        ascii_manager().set_color(COLOR_LIGHT_RED);
-        ascii_manager().add_format_text(
-            &string_pos,
-            "    * Point Item %3d\n",
-            &[FormatArg::from(gm.point_items_collected_in_stage as i32)],
-        );
-        if gm.current_stage >= StageNumber::Stage6 as i32 {
-            string_pos.y += 16.0;
-            ascii_manager().set_color(COLOR_LIGHT_YELLOW);
-            ascii_manager().add_format_text(
-                &string_pos,
-                "Player    = %8d\n",
-                &[FormatArg::from(gm.get_lives() * 3_000_000)],
+    with_gui(|gui| {
+        shims::d3d_device().set_render_state(D3DRS_ZFUNC, D3DCMP_ALWAYS);
+        let finished = { gui.imp().finished_stage };
+        if finished != FALSE {
+            let gm = shims::game_manager();
+            let stage_score = gui.imp().stage_score as i32;
+            let life_count = supervisor().cfg.life_count;
+            let mut string_pos = D3DXVECTOR3::new(
+                shims::GAME_REGION_POS_X + 42.0,
+                shims::GAME_REGION_POS_Y + 112.0,
+                0.0,
             );
-            string_pos.y += 16.0;
-            ascii_manager().add_format_text(
-                &string_pos,
-                "Bomb      = %8d\n",
-                &[FormatArg::from(gm.get_bombs() * 1_000_000)],
-            );
-        }
-        string_pos.y += 32.0;
-        let rank_text = match gm.difficulty {
-            value if value == Difficulty::Easy as i32 => "Easy Rank      * 0.5\n",
-            value if value == Difficulty::Normal as i32 => "Normal Rank    * 1.0\n",
-            value if value == Difficulty::Hard as i32 => "Hard Rank      * 1.2\n",
-            value if value == Difficulty::Lunatic as i32 => "Lunatic Rank   * 1.5\n",
-            value if value == Difficulty::Extra as i32 => "Extra Rank     * 2.0\n",
-            _ => "",
-        };
-        ascii_manager().set_color(COLOR_LIGHT_RED);
-        ascii_manager().add_format_text(&string_pos, rank_text, &[]);
-        string_pos.y += 16.0;
-        if gm.difficulty < Difficulty::Extra as i32 && gm.is_in_practice_mode == 0 {
-            let penalty = match supervisor().cfg.life_count {
-                3 => Some("Player Penalty * 0.5\n"),
-                4 => Some("Player Penalty * 0.2\n"),
-                _ => None,
-            };
-            if let Some(text) = penalty {
-                ascii_manager().set_color(COLOR_LIGHT_RED);
-                ascii_manager().add_format_text(&string_pos, text, &[]);
+            with_ascii_manager(|am| {
+                am.set_color(COLOR_SUNSHINEYELLOW);
+                if gm.current_stage < StageNumber::Stage6 as i32 {
+                    am.add_format_text(&string_pos, "Stage Clear\n\n", &[]);
+                } else {
+                    am.add_format_text(&string_pos, "All Clear!\n\n", &[]);
+                }
+                string_pos.y += 32.0;
+                am.set_color(COLOR_WHITE);
+                am.add_format_text(
+                    &string_pos,
+                    "Stage * 1000 = %5d\n",
+                    &[FormatArg::from(gm.current_stage * 1000)],
+                );
                 string_pos.y += 16.0;
+                am.set_color(COLOR_LAVENDER);
+                am.add_format_text(
+                    &string_pos,
+                    "Power *  100 = %5d\n",
+                    &[FormatArg::from(gm.current_power as i32 * 100)],
+                );
+                string_pos.y += 16.0;
+                am.set_color(COLOR_LIGHTBLUE);
+                am.add_format_text(
+                    &string_pos,
+                    "Graze *   10 = %5d\n",
+                    &[FormatArg::from(gm.graze_in_stage * 10)],
+                );
+                string_pos.y += 16.0;
+                am.set_color(COLOR_LIGHT_RED);
+                am.add_format_text(
+                    &string_pos,
+                    "    * Point Item %3d\n",
+                    &[FormatArg::from(gm.point_items_collected_in_stage as i32)],
+                );
+                if gm.current_stage >= StageNumber::Stage6 as i32 {
+                    string_pos.y += 16.0;
+                    am.set_color(COLOR_LIGHT_YELLOW);
+                    am.add_format_text(
+                        &string_pos,
+                        "Player    = %8d\n",
+                        &[FormatArg::from(gm.get_lives() * 3_000_000)],
+                    );
+                    string_pos.y += 16.0;
+                    am.add_format_text(
+                        &string_pos,
+                        "Bomb      = %8d\n",
+                        &[FormatArg::from(gm.get_bombs() * 1_000_000)],
+                    );
+                }
+                string_pos.y += 32.0;
+                let rank_text = match gm.difficulty {
+                    value if value == Difficulty::Easy as i32 => "Easy Rank      * 0.5\n",
+                    value if value == Difficulty::Normal as i32 => "Normal Rank    * 1.0\n",
+                    value if value == Difficulty::Hard as i32 => "Hard Rank      * 1.2\n",
+                    value if value == Difficulty::Lunatic as i32 => "Lunatic Rank   * 1.5\n",
+                    value if value == Difficulty::Extra as i32 => "Extra Rank     * 2.0\n",
+                    _ => "",
+                };
+                am.set_color(COLOR_LIGHT_RED);
+                am.add_format_text(&string_pos, rank_text, &[]);
+                string_pos.y += 16.0;
+                if gm.difficulty < Difficulty::Extra as i32 && gm.is_in_practice_mode == 0 {
+                    let penalty = match life_count {
+                        3 => Some("Player Penalty * 0.5\n"),
+                        4 => Some("Player Penalty * 0.2\n"),
+                        _ => None,
+                    };
+                    if let Some(text) = penalty {
+                        am.set_color(COLOR_LIGHT_RED);
+                        am.add_format_text(&string_pos, text, &[]);
+                        string_pos.y += 16.0;
+                    }
+                }
+                am.set_color(COLOR_WHITE);
+                am.add_format_text(
+                    &string_pos,
+                    "Total     = %8d",
+                    &[FormatArg::from(stage_score)],
+                );
+                am.set_color(COLOR_WHITE);
+            });
+        }
+        gui.imp().draw_dialogue();
+        gui.draw_stage_elements();
+        gui.draw_game_scene();
+        let bonus = gui.imp().bonus_score;
+        let full_power = gui.imp().full_power_mode;
+        let spell_card = gui.imp().spell_card_bonus;
+        with_ascii_manager(|am| {
+            am.set_is_gui_mode(TRUE);
+            if bonus.is_shown != FALSE {
+                am.set_color(COLOR_LIGHT_YELLOW);
+                am.add_format_text(&bonus.pos, "BONUS %8d", &[FormatArg::from(bonus.fmt_arg)]);
+                am.set_color(COLOR_WHITE);
             }
-        }
-        ascii_manager().set_color(COLOR_WHITE);
-        ascii_manager().add_format_text(
-            &string_pos,
-            "Total     = %8d",
-            &[FormatArg::from(gui.imp().stage_score as i32)],
-        );
-        ascii_manager().set_color(COLOR_WHITE);
-    }
-    gui.imp().draw_dialogue();
-    gui.draw_stage_elements();
-    gui.draw_game_scene();
-    ascii_manager().set_is_gui_mode(TRUE);
-    {
-        let bonus = { gui.imp().bonus_score };
-        if bonus.is_shown != FALSE {
-            ascii_manager().set_color(COLOR_LIGHT_YELLOW);
-            ascii_manager().add_format_text(
-                &bonus.pos,
-                "BONUS %8d",
-                &[FormatArg::from(bonus.fmt_arg)],
-            );
-            ascii_manager().set_color(COLOR_WHITE);
-        }
-        let full_power = { gui.imp().full_power_mode };
-        if full_power.is_shown != FALSE {
-            ascii_manager().set_color(COLOR_PALEBLUE);
-            ascii_manager().add_format_text(
-                &full_power.pos,
-                "Full Power Mode!!",
-                &[FormatArg::from(full_power.fmt_arg)],
-            );
-            ascii_manager().set_color(COLOR_WHITE);
-        }
-        let spell_card = { gui.imp().spell_card_bonus };
-        if spell_card.is_shown != FALSE {
-            ascii_manager().set_color(COLOR_RED);
-            let mut pos = spell_card.pos;
-            pos.x = (shims::GAME_REGION_WIDTH - anm_text_size("Spell Card Bonus!", 16.0)) / 2.0
-                + shims::GAME_REGION_POS_X;
-            pos.y = shims::GAME_REGION_POS_Y + 64.0;
-            ascii_manager().add_format_text(&pos, "Spell Card Bonus!", &[]);
-            pos.y += 16.0;
-            let bonus_str = shims::format_text("+%d", &[FormatArg::from(spell_card.fmt_arg)]);
-            pos.x = (shims::GAME_REGION_WIDTH - anm_text_size(&bonus_str, 32.0)) / 2.0
-                + shims::GAME_REGION_POS_X;
-            ascii_manager().set_scale(2.0, 2.0);
-            ascii_manager().set_color(COLOR_LIGHT_RED);
-            ascii_manager().add_string(&pos, &bonus_str);
-            ascii_manager().set_scale(1.0, 1.0);
-            ascii_manager().set_color(COLOR_WHITE);
-        }
-    }
-    ascii_manager().set_is_gui_mode(FALSE);
-    shims::d3d_device().set_render_state(D3DRS_ZFUNC, D3DCMP_LESSEQUAL);
-    ChainCallbackResult::Continue
+            if full_power.is_shown != FALSE {
+                am.set_color(COLOR_PALEBLUE);
+                am.add_format_text(
+                    &full_power.pos,
+                    "Full Power Mode!!",
+                    &[FormatArg::from(full_power.fmt_arg)],
+                );
+                am.set_color(COLOR_WHITE);
+            }
+            if spell_card.is_shown != FALSE {
+                am.set_color(COLOR_RED);
+                let mut pos = spell_card.pos;
+                pos.x = (shims::GAME_REGION_WIDTH - anm_text_size("Spell Card Bonus!", 16.0)) / 2.0
+                    + shims::GAME_REGION_POS_X;
+                pos.y = shims::GAME_REGION_POS_Y + 64.0;
+                am.add_format_text(&pos, "Spell Card Bonus!", &[]);
+                pos.y += 16.0;
+                let bonus_str = shims::format_text("+%d", &[FormatArg::from(spell_card.fmt_arg)]);
+                pos.x = (shims::GAME_REGION_WIDTH - anm_text_size(&bonus_str, 32.0)) / 2.0
+                    + shims::GAME_REGION_POS_X;
+                am.set_scale(2.0, 2.0);
+                am.set_color(COLOR_LIGHT_RED);
+                am.add_string(&pos, &bonus_str);
+                am.set_scale(1.0, 1.0);
+                am.set_color(COLOR_WHITE);
+            }
+            am.set_is_gui_mode(FALSE);
+        });
+        shims::d3d_device().set_render_state(D3DRS_ZFUNC, D3DCMP_LESSEQUAL);
+        ChainCallbackResult::Continue
+    })
 }
 
 #[allow(non_snake_case)] // C++ function names are preserved verbatim.
 #[must_use]
 pub extern "C" fn Gui_AddedCallback(_arg: *mut c_void) -> ZunResult {
-    gui().actual_added_callback()
+    with_gui(|gui| gui.actual_added_callback())
 }
 
 #[allow(non_snake_case)] // C++ function names are preserved verbatim.
@@ -1982,34 +1995,27 @@ pub extern "C" fn Gui_DeletedCallback(_arg: *mut c_void) -> ZunResult {
     anm.unload_anm(AnmFileIdx::AnmFileFaceStageA as i32);
     anm.unload_anm(AnmFileIdx::AnmFileFaceStageB as i32);
     anm.unload_anm(AnmFileIdx::AnmFileFaceStageC as i32);
-    let gui = gui();
-    gui.free_msg_file();
-    if supervisor().is_not_loading_next_stage() != FALSE {
-        anm.unload_anm(AnmFileIdx::AnmFileFront as i32);
-        anm.unload_anm(AnmFileIdx::AnmFileLoading as i32);
-        anm.unload_anm(AnmFileIdx::AnmFileFaceCharaA as i32);
-        anm.unload_anm(AnmFileIdx::AnmFileFaceCharaB as i32);
-        anm.unload_anm(AnmFileIdx::AnmFileFaceCharaC as i32);
-        gui.r#impl = None;
-    }
+    with_gui(|gui| {
+        gui.free_msg_file();
+        if supervisor().is_not_loading_next_stage() != FALSE {
+            anm.unload_anm(AnmFileIdx::AnmFileFront as i32);
+            anm.unload_anm(AnmFileIdx::AnmFileLoading as i32);
+            anm.unload_anm(AnmFileIdx::AnmFileFaceCharaA as i32);
+            anm.unload_anm(AnmFileIdx::AnmFileFaceCharaB as i32);
+            anm.unload_anm(AnmFileIdx::AnmFileFaceCharaC as i32);
+            gui.r#impl = None;
+        }
+    });
     ZunResult::ZunSuccess
 }
 
-static G_GUI: Global<Gui> = Global::new(Gui::new());
-static G_GUI_EXEC_CHAIN: Global<ChainElem> = Global::new(shims::empty_chain_elem());
-static G_GUI_DRAW_CHAIN: Global<ChainElem> = Global::new(shims::empty_chain_elem());
+thread_local! {
+    static G_GUI: RefCell<Gui> = RefCell::new(Gui::new());
+}
 
-#[must_use]
-pub fn gui() -> &'static mut Gui {
-    G_GUI.get()
-}
-#[must_use]
-pub fn gui_exec_chain() -> &'static mut ChainElem {
-    G_GUI_EXEC_CHAIN.get()
-}
-#[must_use]
-pub fn gui_draw_chain() -> &'static mut ChainElem {
-    G_GUI_DRAW_CHAIN.get()
+/// Applies `f` to the global `g_Gui`.
+pub fn with_gui<R>(f: impl FnOnce(&mut Gui) -> R) -> R {
+    G_GUI.with(|cell| f(&mut cell.borrow_mut()))
 }
 
 thread_local! {
@@ -2021,15 +2027,16 @@ thread_local! {
 
 #[must_use]
 pub fn gui_register_chain() -> ZunResult {
-    let gui_ref = gui();
-    if supervisor().is_not_loading_next_stage() != FALSE {
-        *gui_ref = Gui::new();
-        gui_ref.r#impl = Some(Box::new(GuiImpl::default()));
-    }
-    let gui_ptr = gui_ref as *mut Gui;
+    let not_loading_next = supervisor().is_not_loading_next_stage() != FALSE;
+    with_gui(|gui_ref| {
+        if not_loading_next {
+            *gui_ref = Gui::new();
+            gui_ref.r#impl = Some(Box::new(GuiImpl::default()));
+        }
+    });
     let exec = func_chain().create_elem_with(
         Gui_OnUpdate,
-        gui_ptr as *mut c_void,
+        std::ptr::null_mut(),
         Some(Gui_AddedCallback as ChainAddedCallback),
         Some(Gui_DeletedCallback as ChainDeletedCallback),
     );
@@ -2037,7 +2044,7 @@ pub fn gui_register_chain() -> ZunResult {
     if func_chain().add_to_calc_chain(exec, TH_CHAIN_PRIO_CALC_GUI) != ZunResult::ZunSuccess {
         return ZunResult::ZunError;
     }
-    let draw = func_chain().create_elem_with(Gui_OnDraw, gui_ptr as *mut c_void, None, None);
+    let draw = func_chain().create_elem_with(Gui_OnDraw, std::ptr::null_mut(), None, None);
     GUI_DRAW_HANDLE.with(|c| c.set(draw));
     func_chain().add_to_draw_chain(draw, TH_CHAIN_PRIO_DRAW_GUI);
     ZunResult::ZunSuccess

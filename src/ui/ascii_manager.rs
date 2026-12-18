@@ -23,9 +23,9 @@ use crate::game::{
     ANM_OFFSET_ASCII, ANM_OFFSET_ASCIIS, ANM_OFFSET_CAPTURE, ANM_SCRIPT_CAPTURE_PAUSE_BG,
     ANM_SPRITE_SCORE_TEXT,
 };
-use crate::ui::gui::gui;
+use crate::ui::gui::with_gui;
 use crate::ui::shims::{
-    self, anm_manager, game_manager, supervisor, Difficulty, FormatArg, Global, SupervisorState,
+    self, anm_manager, game_manager, supervisor, Difficulty, FormatArg, SupervisorState,
 };
 
 pub const TEXT_RIGHT_ARROW: u8 = 0x7f;
@@ -465,7 +465,7 @@ impl StageMenu {
                     gm.point_items_collected_in_stage = 0;
                     gm.current_power = 0;
                     gm.lives_earned = 0;
-                    gui().redraw_frames.initialize();
+                    with_gui(|g| g.redraw_frames.initialize());
                     return 0;
                 }
             }
@@ -894,49 +894,52 @@ impl Default for AsciiManager {
 #[allow(non_snake_case)] // C++ function names are preserved verbatim.
 #[must_use]
 pub extern "C" fn AsciiManager_OnUpdate(_arg: *mut c_void) -> ChainCallbackResult {
-    let mgr = ascii_manager();
-    let gm = game_manager();
-    if gm.is_in_game_menu == 0 && gm.is_in_retry_menu == 0 {
-        for popup in &mut mgr.popups {
-            if popup.in_use == 0 {
-                continue;
+    with_ascii_manager(|mgr| {
+        let gm = game_manager();
+        if gm.is_in_game_menu == 0 && gm.is_in_retry_menu == 0 {
+            for popup in &mut mgr.popups {
+                if popup.in_use == 0 {
+                    continue;
+                }
+                popup.position.y -= 0.5 * supervisor().game_speed;
+                popup.timer.increment(1);
+                if popup.timer.current > 60 {
+                    popup.in_use = 0;
+                }
             }
-            popup.position.y -= 0.5 * supervisor().game_speed;
-            popup.timer.increment(1);
-            if popup.timer.current > 60 {
-                popup.in_use = 0;
-            }
+        } else if gm.is_in_game_menu != 0 {
+            mgr.game_menu.on_update_game_menu();
         }
-    } else if gm.is_in_game_menu != 0 {
-        mgr.game_menu.on_update_game_menu();
-    }
-    if gm.is_in_retry_menu != 0 {
-        mgr.retry_menu.on_update_retry_menu();
-    }
-    ChainCallbackResult::Continue
+        if gm.is_in_retry_menu != 0 {
+            mgr.retry_menu.on_update_retry_menu();
+        }
+        ChainCallbackResult::Continue
+    })
 }
 
 #[allow(non_snake_case)] // C++ function names are preserved verbatim.
 #[must_use]
 pub extern "C" fn AsciiManager_OnDrawMenus(_arg: *mut c_void) -> ChainCallbackResult {
-    let mgr = ascii_manager();
-    mgr.draw_strings();
-    mgr.reset_strings();
-    mgr.game_menu.on_draw_game_menu();
-    mgr.retry_menu.on_draw_retry_menu();
-    ChainCallbackResult::Continue
+    with_ascii_manager(|mgr| {
+        mgr.draw_strings();
+        mgr.reset_strings();
+        mgr.game_menu.on_draw_game_menu();
+        mgr.retry_menu.on_draw_retry_menu();
+        ChainCallbackResult::Continue
+    })
 }
 
 #[allow(non_snake_case)] // C++ function names are preserved verbatim.
 #[must_use]
 pub extern "C" fn AsciiManager_OnDrawPopups(_arg: *mut c_void) -> ChainCallbackResult {
-    let mgr = ascii_manager();
-    if i32::from(supervisor().has_d3d_hardware_vertex_processing) != FALSE {
-        mgr.draw_popups_with_hw_vertex_processing();
-    } else {
-        mgr.draw_popups_without_hw_vertex_processing();
-    }
-    ChainCallbackResult::Continue
+    with_ascii_manager(|mgr| {
+        if i32::from(supervisor().has_d3d_hardware_vertex_processing) != FALSE {
+            mgr.draw_popups_with_hw_vertex_processing();
+        } else {
+            mgr.draw_popups_without_hw_vertex_processing();
+        }
+        ChainCallbackResult::Continue
+    })
 }
 
 #[allow(non_snake_case)] // C++ function names are preserved verbatim.
@@ -967,8 +970,7 @@ pub extern "C" fn AsciiManager_AddedCallback(_arg: *mut c_void) -> ZunResult {
     {
         return ZunResult::ZunError;
     }
-    let mgr = ascii_manager();
-    mgr.initialize_vms();
+    with_ascii_manager(|mgr| mgr.initialize_vms());
     ZunResult::ZunSuccess
 }
 
@@ -982,28 +984,17 @@ pub extern "C" fn AsciiManager_DeletedCallback(_arg: *mut c_void) -> ZunResult {
     ZunResult::ZunSuccess
 }
 
-static G_ASCII_MANAGER: Global<Option<AsciiManager>> = Global::new(None);
-static G_ASCII_MGR_CALC_CHAIN: Global<ChainElem> = Global::new(shims::empty_chain_elem());
-static G_ASCII_MGR_DRAW_MENUS_CHAIN: Global<ChainElem> = Global::new(shims::empty_chain_elem());
-static G_ASCII_MGR_DRAW_POPUPS_CHAIN: Global<ChainElem> = Global::new(shims::empty_chain_elem());
+thread_local! {
+    static G_ASCII_MANAGER: std::cell::RefCell<Option<AsciiManager>> =
+        const { std::cell::RefCell::new(None) };
+}
 
-#[must_use]
-pub fn ascii_manager() -> &'static mut AsciiManager {
-    // The manager is created on first use; the chain's added callback calls
-    // `initialize_vms()` again, exactly like the C++ global's constructor.
-    G_ASCII_MANAGER.get().get_or_insert_with(AsciiManager::new)
-}
-#[must_use]
-pub fn ascii_mgr_calc_chain() -> &'static mut ChainElem {
-    G_ASCII_MGR_CALC_CHAIN.get()
-}
-#[must_use]
-pub fn ascii_mgr_draw_menus_chain() -> &'static mut ChainElem {
-    G_ASCII_MGR_DRAW_MENUS_CHAIN.get()
-}
-#[must_use]
-pub fn ascii_mgr_draw_popups_chain() -> &'static mut ChainElem {
-    G_ASCII_MGR_DRAW_POPUPS_CHAIN.get()
+/// Applies `f` to the global `g_AsciiManager`, initializing it on first use.
+pub fn with_ascii_manager<R>(f: impl FnOnce(&mut AsciiManager) -> R) -> R {
+    G_ASCII_MANAGER.with(|cell| {
+        let mut slot = cell.borrow_mut();
+        f(slot.get_or_insert_with(AsciiManager::new))
+    })
 }
 
 thread_local! {
@@ -1015,10 +1006,10 @@ thread_local! {
 
 #[must_use]
 pub fn ascii_manager_register_chain() -> ZunResult {
-    let mgr = ascii_manager() as *mut AsciiManager;
+    with_ascii_manager(|_| {});
     let calc = func_chain().create_elem_with(
         AsciiManager_OnUpdate,
-        mgr as *mut c_void,
+        std::ptr::null_mut(),
         Some(AsciiManager_AddedCallback as ChainAddedCallback),
         Some(AsciiManager_DeletedCallback as ChainDeletedCallback),
     );
@@ -1028,12 +1019,20 @@ pub fn ascii_manager_register_chain() -> ZunResult {
     {
         return ZunResult::ZunError;
     }
-    let menus =
-        func_chain().create_elem_with(AsciiManager_OnDrawMenus, mgr as *mut c_void, None, None);
+    let menus = func_chain().create_elem_with(
+        AsciiManager_OnDrawMenus,
+        std::ptr::null_mut(),
+        None,
+        None,
+    );
     ASCII_MENUS_HANDLE.with(|c| c.set(menus));
     func_chain().add_to_draw_chain(menus, TH_CHAIN_PRIO_DRAW_ASCIIMANAGER_MENUS);
-    let popups =
-        func_chain().create_elem_with(AsciiManager_OnDrawPopups, mgr as *mut c_void, None, None);
+    let popups = func_chain().create_elem_with(
+        AsciiManager_OnDrawPopups,
+        std::ptr::null_mut(),
+        None,
+        None,
+    );
     func_chain().add_to_draw_chain(popups, TH_CHAIN_PRIO_DRAW_ASCIIMANAGER_POPUPS);
     ZunResult::ZunSuccess
 }

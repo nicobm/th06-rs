@@ -5,10 +5,9 @@
 //! logic is real and keeps the C++ control flow. Only the types that the
 //! screens need are mirrored here; do not edit shims in other directories.
 
-use std::cell::UnsafeCell;
+use std::cell::Cell;
 use std::ffi::c_char;
 use std::ptr;
-use std::thread::LocalKey;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::compat::{BOOL, D3DCOLOR, D3DXVECTOR3, TRUE};
@@ -18,28 +17,6 @@ use crate::core::{
 };
 use crate::game::{AnmVm, AnmVmAnchor, ReplayData, ReplayStageData, DEFAULT_ANM_FONT_SIZE};
 use crate::replay::{validate_replay_data, ReplayFileHeader};
-
-// ---------------------------------------------------------------------------
-// A single-threaded stand-in for a C++ process-wide global.
-// ---------------------------------------------------------------------------
-
-/// TODO(port): replace with the real global objects once those modules exist.
-pub(crate) struct Global<T>(UnsafeCell<T>);
-
-// SAFETY: th06 is single-threaded. Accessors hand out `&mut` only while the
-// caller logically owns the game's update/draw step, exactly as C++ globals do.
-unsafe impl<T> Sync for Global<T> {}
-
-impl<T> Global<T> {
-    pub(crate) const fn new(value: T) -> Self {
-        Self(UnsafeCell::new(value))
-    }
-
-    fn get(&self) -> &mut T {
-        // SAFETY: see the `Sync` impl above; all users are on one thread.
-        unsafe { &mut *self.0.get() }
-    }
-}
 
 // ---------------------------------------------------------------------------
 // Constants from headers that are not ported yet (all values are 1.02h).
@@ -151,34 +128,34 @@ fn with_real_anm<R>(f: impl FnOnce(&mut crate::anm::AnmManager) -> R) -> R {
 }
 
 impl AnmManagerShim {
-    pub fn set_new_script(&mut self, vm: &mut AnmVm, script: i32) {
+    pub fn set_new_script(&self, vm: &mut AnmVm, script: i32) {
         with_real_anm(|m| m.set_new_script(vm, script))
     }
-    pub fn set_script(&mut self, vm: &mut AnmVm, script: i32) {
+    pub fn set_script(&self, vm: &mut AnmVm, script: i32) {
         with_real_anm(|m| m.set_script(vm, script))
     }
-    pub fn set_new_sprite(&mut self, vm: &mut AnmVm, sprite: i32) {
+    pub fn set_new_sprite(&self, vm: &mut AnmVm, sprite: i32) {
         with_real_anm(|m| m.set_new_sprite(vm, sprite))
     }
-    pub fn set_sprite(&mut self, vm: &mut AnmVm, sprite: i32) {
+    pub fn set_sprite(&self, vm: &mut AnmVm, sprite: i32) {
         let _ = with_real_anm(|m| m.set_sprite(vm, sprite));
     }
     #[must_use]
-    pub fn run_anm(&mut self, vm: &mut AnmVm) -> i32 {
+    pub fn run_anm(&self, vm: &mut AnmVm) -> i32 {
         with_real_anm(|m| m.run_anm(vm))
     }
     #[must_use]
     pub fn should_draw(&self, vm: &AnmVm) -> BOOL {
         with_real_anm(|m| m.should_draw(vm))
     }
-    pub fn draw_2d(&mut self, vm: &mut AnmVm) {
+    pub fn draw_2d(&self, vm: &mut AnmVm) {
         let _ = with_real_anm(|m| m.draw_2d(vm));
     }
-    pub fn draw_2d_rotated(&mut self, vm: &mut AnmVm) {
+    pub fn draw_2d_rotated(&self, vm: &mut AnmVm) {
         let _ = with_real_anm(|m| m.draw_2d_rotated(vm));
     }
     pub fn draw_text_to_texture_center(
-        &mut self,
+        &self,
         vm: &mut AnmVm,
         text_color: D3DCOLOR,
         shadow_color: D3DCOLOR,
@@ -189,7 +166,7 @@ impl AnmManagerShim {
         with_real_anm(|m| m.draw_text_to_texture_center(vm, text_color, shadow_color, &text_str));
     }
     pub fn draw_text_to_texture_left(
-        &mut self,
+        &self,
         vm: &mut AnmVm,
         text_color: D3DCOLOR,
         shadow_color: D3DCOLOR,
@@ -199,35 +176,35 @@ impl AnmManagerShim {
         let text_str = crate::compat::decode_shift_jis(&text[..end]);
         with_real_anm(|m| m.draw_text_to_texture_left(vm, text_color, shadow_color, &text_str));
     }
-    pub fn load_surface(&mut self, surface: i32, path: &str) -> ZunResult {
+    pub fn load_surface(&self, surface: i32, path: &str) -> ZunResult {
         with_real_anm(|m| m.load_surface(surface, path))
     }
-    pub fn unload_surface(&mut self, surface: i32) {
+    pub fn unload_surface(&self, surface: i32) {
         with_real_anm(|m| m.unload_surface(surface))
     }
-    pub fn load_anm(&mut self, file: i32, path: &str, offset: i32) -> ZunResult {
+    pub fn load_anm(&self, file: i32, path: &str, offset: i32) -> ZunResult {
         with_real_anm(|m| m.load_anm(file, path, offset))
     }
-    pub fn unload_anm(&mut self, file: i32) {
+    pub fn unload_anm(&self, file: i32) {
         with_real_anm(|m| m.unload_anm(file))
     }
-    pub fn clear_script_range(&mut self, start: i32, count: i32) {
+    pub fn clear_script_range(&self, start: i32, count: i32) {
         with_real_anm(|m| m.clear_script_range(start, count))
     }
-    pub fn clear_texture(&mut self) {
+    pub fn clear_texture(&self) {
         with_real_anm(|m| m.clear_texture())
     }
-    pub fn clear_sprite(&mut self) {
+    pub fn clear_sprite(&self) {
         with_real_anm(|m| m.clear_sprite())
     }
-    pub fn clear_blend_mode(&mut self) {
+    pub fn clear_blend_mode(&self) {
         with_real_anm(|m| m.clear_blend_mode())
     }
-    pub fn clear_vertex_shader(&mut self) {
+    pub fn clear_vertex_shader(&self) {
         with_real_anm(|m| m.clear_vertex_shader())
     }
     pub fn copy_surface_to_back_buffer(
-        &mut self,
+        &self,
         file: i32,
         src_x: i32,
         src_y: i32,
@@ -237,7 +214,7 @@ impl AnmManagerShim {
         with_real_anm(|m| m.copy_surface_to_back_buffer(file, src_x, src_y, dst_x, dst_y))
     }
     pub fn copy_surface_to_back_buffer_rect(
-        &mut self,
+        &self,
         file: i32,
         src_x: i32,
         src_y: i32,
@@ -269,8 +246,7 @@ pub struct SoundPlayerShim {
 }
 
 impl SoundPlayerShim {
-    pub fn play_sound_id(&mut self, id: i32) {
-        self.last_sound_id = id;
+    pub fn play_sound_id(&self, id: i32) {
         crate::sound::sound_player::with_sound_player(|p| p.PlaySoundId(id, 0));
     }
 }
@@ -399,57 +375,86 @@ impl FormatArg {
     }
 }
 
+fn format_ascii_args(fmt: &str, args: &[FormatArg]) -> String {
+    let mut out = String::new();
+    let mut chars = fmt.chars().peekable();
+    let mut arg_idx = 0usize;
+    while let Some(c) = chars.next() {
+        if c != '%' {
+            out.push(c);
+            continue;
+        }
+        if chars.peek() == Some(&'%') {
+            chars.next();
+            out.push('%');
+            continue;
+        }
+        let mut spec = String::new();
+        while let Some(&ch) = chars.peek() {
+            chars.next();
+            if matches!(ch, 's' | 'd' | 'f' | 'u') {
+                break;
+            }
+            spec.push(ch);
+        }
+        if let Some(arg) = args.get(arg_idx) {
+            out.push_str(&arg.text(&spec));
+            arg_idx += 1;
+        }
+    }
+    out
+}
+
 impl AsciiManagerShim {
     pub fn set_color(&mut self, color: D3DCOLOR) {
         self.color = color;
-        crate::ui::ascii_manager::ascii_manager().set_color(color);
+        crate::ui::ascii_manager::with_ascii_manager(|am| am.set_color(color));
     }
     pub fn add_string(&mut self, pos: &D3DXVECTOR3, text: &[u8]) {
         let end = text.iter().position(|&b| b == 0).unwrap_or(text.len());
         let text_str = crate::compat::decode_shift_jis(&text[..end]);
         self.rendered
             .push(format!("@({:.0},{:.0}) {}", pos.x, pos.y, text_str));
-        crate::ui::ascii_manager::ascii_manager().add_bytes(pos, &text[..end]);
+        crate::ui::ascii_manager::with_ascii_manager(|am| am.add_bytes(pos, &text[..end]));
     }
     pub fn add_format_text(&mut self, pos: &D3DXVECTOR3, fmt: &str, args: &[FormatArg]) {
-        let mut out = String::new();
-        let mut chars = fmt.chars().peekable();
-        let mut arg_idx = 0usize;
-        while let Some(c) = chars.next() {
-            if c != '%' {
-                out.push(c);
-                continue;
-            }
-            if chars.peek() == Some(&'%') {
-                chars.next();
-                out.push('%');
-                continue;
-            }
-            let mut spec = String::new();
-            while let Some(&ch) = chars.peek() {
-                chars.next();
-                if matches!(ch, 's' | 'd' | 'f' | 'u') {
-                    break;
-                }
-                spec.push(ch);
-            }
-            if let Some(arg) = args.get(arg_idx) {
-                out.push_str(&arg.text(&spec));
-                arg_idx += 1;
-            }
-        }
+        let out = format_ascii_args(fmt, args);
         self.rendered
             .push(format!("@({:.0},{:.0}) {}", pos.x, pos.y, out));
-        crate::ui::ascii_manager::ascii_manager().add_string(pos, &out);
+        crate::ui::ascii_manager::with_ascii_manager(|am| am.add_string(pos, &out));
     }
     pub fn set_scale(&mut self, x: f32, y: f32) {
         self.scale_x = x;
         self.scale_y = y;
-        crate::ui::ascii_manager::ascii_manager().set_scale(x, y);
+        crate::ui::ascii_manager::with_ascii_manager(|am| am.set_scale(x, y));
     }
     pub fn set_is_selected(&mut self, value: BOOL) {
         self.is_selected = value;
-        crate::ui::ascii_manager::ascii_manager().set_is_selected(value);
+        crate::ui::ascii_manager::with_ascii_manager(|am| am.set_is_selected(value));
+    }
+}
+
+/// Stateless handle forwarding screen text calls to the real `AsciiManager`.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct AsciiManagerHandle;
+
+impl AsciiManagerHandle {
+    pub fn set_color(&self, color: D3DCOLOR) {
+        crate::ui::ascii_manager::with_ascii_manager(|am| am.set_color(color));
+    }
+    pub fn add_string(&self, pos: &D3DXVECTOR3, text: &[u8]) {
+        let end = text.iter().position(|&b| b == 0).unwrap_or(text.len());
+        crate::ui::ascii_manager::with_ascii_manager(|am| am.add_bytes(pos, &text[..end]));
+    }
+    pub fn add_format_text(&self, pos: &D3DXVECTOR3, fmt: &str, args: &[FormatArg]) {
+        let out = format_ascii_args(fmt, args);
+        crate::ui::ascii_manager::with_ascii_manager(|am| am.add_string(pos, &out));
+    }
+    pub fn set_scale(&self, x: f32, y: f32) {
+        crate::ui::ascii_manager::with_ascii_manager(|am| am.set_scale(x, y));
+    }
+    pub fn set_is_selected(&self, value: BOOL) {
+        crate::ui::ascii_manager::with_ascii_manager(|am| am.set_is_selected(value));
     }
 }
 
@@ -458,54 +463,55 @@ impl AsciiManagerShim {
 // ---------------------------------------------------------------------------
 
 thread_local! {
-    static CONTROLLER_STATE: Global<[u8; 32]> = Global::new([0; 32]);
+    static CONTROLLER_STATE: Cell<[u8; 32]> = const { Cell::new([0; 32]) };
     /// TODO(port): real `g_ControllerMapping`.
-    static CONTROLLER_MAPPING: Global<ControllerMapping> =
-        Global::new(ControllerMapping::default());
+    static CONTROLLER_MAPPING: Cell<ControllerMapping> =
+        Cell::new(ControllerMapping::default());
     /// TODO(port): the static key-config joystick latch (initialised to DOWN).
-    static LAST_JOYSTICK_INPUT: Global<ControllerButton> =
-        Global::new(button::TH_BUTTON_DOWN as ControllerButton);
-}
-
-/// Turns a thread-local cell into a stable mutable reference. The game is
-/// single-threaded, so the storage lives for the whole session.
-pub(crate) fn global_mut<T>(key: &'static LocalKey<Global<T>>) -> &'static mut T {
-    let ptr = key.with(|cell| cell.get() as *mut T);
-    // SAFETY: `ptr` points into thread-local storage that outlives the call,
-    // and th06 accesses each global from one thread at a time.
-    unsafe { &mut *ptr }
+    static LAST_JOYSTICK_INPUT: Cell<ControllerButton> =
+        const { Cell::new(button::TH_BUTTON_DOWN as ControllerButton) };
 }
 
 /// TODO(port): real `Controller::GetControllerState`.
 pub fn controller_get_state() -> [u8; 32] {
-    *global_mut(&CONTROLLER_STATE)
+    CONTROLLER_STATE.with(Cell::get)
 }
 
 /// TODO(port): test hook for `Controller::GetControllerState`.
 pub fn set_controller_state(state: [u8; 32]) {
-    *global_mut(&CONTROLLER_STATE) = state;
+    CONTROLLER_STATE.with(|c| c.set(state));
 }
 
 /// TODO(port): real `g_ControllerMapping`.
 #[must_use]
 pub fn controller_mapping() -> ControllerMapping {
-    *global_mut(&CONTROLLER_MAPPING)
+    CONTROLLER_MAPPING.with(Cell::get)
 }
 
-/// TODO(port): real `g_ControllerMapping`, mutable view.
-pub fn controller_mapping_mut() -> &'static mut ControllerMapping {
-    global_mut(&CONTROLLER_MAPPING)
+/// TODO(port): real `g_ControllerMapping`, mutable updater.
+pub fn with_controller_mapping<R>(f: impl FnOnce(&mut ControllerMapping) -> R) -> R {
+    CONTROLLER_MAPPING.with(|c| {
+        let mut mapping = c.get();
+        let res = f(&mut mapping);
+        c.set(mapping);
+        res
+    })
+}
+
+/// TODO(port): real `g_ControllerMapping` setter.
+pub fn set_controller_mapping(mapping: ControllerMapping) {
+    CONTROLLER_MAPPING.with(|c| c.set(mapping));
 }
 
 /// TODO(port): key-config joystick latch.
 #[must_use]
 pub fn last_joystick_input() -> ControllerButton {
-    *global_mut(&LAST_JOYSTICK_INPUT)
+    LAST_JOYSTICK_INPUT.with(Cell::get)
 }
 
 /// TODO(port): key-config joystick latch setter.
 pub fn set_last_joystick_input(button: ControllerButton) {
-    *global_mut(&LAST_JOYSTICK_INPUT) = button;
+    LAST_JOYSTICK_INPUT.with(|c| c.set(button));
 }
 
 /// TODO(port): real `timeGetTime`; milliseconds since process start.
@@ -695,26 +701,16 @@ pub fn format_date() -> [c_char; 9] {
 }
 
 // ---------------------------------------------------------------------------
-// Singleton accessors. `global_mut` hands out a stable `&mut` instead of a
-// `RefMut`, so callers never borrow two of these globals from one `with`.
+// Singleton accessors.
 // ---------------------------------------------------------------------------
 
-thread_local! {
-    /// TODO(port): real `g_AnmManager`.
-    static ANM_MANAGER: Global<AnmManagerShim> = Global::new(AnmManagerShim::default());
-    /// TODO(port): real `g_SoundPlayer`.
-    static SOUND_PLAYER: Global<SoundPlayerShim> = Global::new(SoundPlayerShim::default());
-    /// TODO(port): real `g_AsciiManager`.
-    static ASCII_MANAGER: Global<AsciiManagerShim> = Global::new(AsciiManagerShim::default());
-}
-
 /// TODO(port): real `g_AnmManager`.
-pub fn anm_manager() -> &'static mut AnmManagerShim {
-    global_mut(&ANM_MANAGER)
+pub fn anm_manager() -> AnmManagerShim {
+    AnmManagerShim::default()
 }
 /// TODO(port): real `g_SoundPlayer`.
-pub fn sound_player() -> &'static mut SoundPlayerShim {
-    global_mut(&SOUND_PLAYER)
+pub fn sound_player() -> SoundPlayerShim {
+    SoundPlayerShim::default()
 }
 /// The real `g_Supervisor` from `crate::system::supervisor`.
 pub fn supervisor() -> &'static mut crate::system::supervisor::Supervisor {
@@ -725,8 +721,8 @@ pub fn game_manager() -> &'static mut crate::system::game_manager::GameManager {
     crate::system::game_manager::game_manager()
 }
 /// TODO(port): real `g_AsciiManager`.
-pub fn ascii_manager() -> &'static mut AsciiManagerShim {
-    global_mut(&ASCII_MANAGER)
+pub fn ascii_manager() -> AsciiManagerHandle {
+    AsciiManagerHandle
 }
 
 // ---------------------------------------------------------------------------

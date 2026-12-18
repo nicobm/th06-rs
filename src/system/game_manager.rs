@@ -542,7 +542,7 @@ pub extern "C" fn game_manager_on_update(arg: *mut c_void) -> ChainCallbackResul
                         player.play_sound_id(crate::game::shims::SOUND_EXTEND)
                     });
                 }
-                crate::ui::gui::gui().redraw_frames.set_life_icons(2);
+                crate::ui::gui::with_gui(|g| g.redraw_frames.set_life_icons(2));
                 mgr.lives_earned += 1;
                 mgr.increase_subrank(200);
             }
@@ -796,7 +796,7 @@ pub extern "C" fn game_manager_added_callback(_arg: *mut c_void) -> ZunResult {
     mgr.is_time_stopped = 0;
     mgr.score = 0;
     mgr.is_game_completed = 0;
-    crate::ui::ascii_manager::ascii_manager().initialize_vms();
+    crate::ui::ascii_manager::with_ascii_manager(|am| am.initialize_vms());
     if crate::core::built_since(crate::core::BUILD_ORDER_102G) {
         if failed_to_load_replay {
             s.cur_state = SupervisorState::MainMenu as i32;
@@ -836,7 +836,7 @@ pub extern "C" fn game_manager_deleted_callback(_arg: *mut c_void) -> ZunResult 
     shims::gui_cut_chain();
     shims::save_replay("", "");
     mgr.is_in_gameplay = 0;
-    crate::ui::ascii_manager::ascii_manager().initialize_vms();
+    crate::ui::ascii_manager::with_ascii_manager(|am| am.initialize_vms());
     ZunResult::ZunSuccess
 }
 

@@ -1832,77 +1832,67 @@ pub fn Player_DeletedCallback(_player: &mut Player) -> ZunResult {
 }
 
 thread_local! {
-    static G_PLAYER: std::cell::UnsafeCell<Player> =
-        std::cell::UnsafeCell::new(Player::new());
+    static G_PLAYER: std::cell::RefCell<Player> =
+        std::cell::RefCell::new(Player::new());
 }
 
-/// TODO(port): the original `extern Player g_Player`.
-#[must_use]
-pub fn g_Player() -> &'static mut Player {
-    G_PLAYER.with(|cell| {
-        // SAFETY: the game is single-threaded per session and every callback
-        // holds logical ownership of the player while it runs, just as the
-        // original process-wide global did.
-        unsafe { &mut *cell.get() }
-    })
+/// Applies `f` to the global `g_Player`.
+pub fn with_player<R>(f: impl FnOnce(&mut Player) -> R) -> R {
+    G_PLAYER.with(|cell| f(&mut cell.borrow_mut()))
 }
 
 extern "C" fn player_on_update(_arg: *mut c_void) -> ChainCallbackResult {
-    Player_OnUpdate(g_Player())
+    with_player(Player_OnUpdate)
 }
 
 extern "C" fn player_on_draw(_arg: *mut c_void) -> ChainCallbackResult {
-    Player_OnDraw(g_Player())
+    with_player(Player_OnDraw)
 }
 
 extern "C" fn player_on_draw_effects(_arg: *mut c_void) -> ChainCallbackResult {
-    Player_OnDrawEffects(g_Player())
+    with_player(Player_OnDrawEffects)
 }
 
 extern "C" fn player_added_callback(_arg: *mut c_void) -> ZunResult {
-    Player_AddedCallback(g_Player())
+    with_player(Player_AddedCallback)
 }
 
 extern "C" fn player_deleted_callback(_arg: *mut c_void) -> ZunResult {
-    Player_DeletedCallback(g_Player())
+    with_player(Player_DeletedCallback)
 }
 
 /// `ZunResult Player_RegisterChain(u8 unk)`.
 pub fn Player_RegisterChain(unk: u8) -> ZunResult {
-    let player = g_Player();
-    *player = Player::new(); // ZERO_MEMORY(player)
-    player.state_timer.set_current(0);
-    player.unk_9e1 = unk;
-
     let chain = crate::core::func_chain();
-    let player_ptr = player as *mut Player as *mut c_void;
-    player.calc_chain = chain.create_elem_with(
-        player_on_update as ChainCallback,
-        player_ptr,
-        Some(player_added_callback as ChainAddedCallback),
-        Some(player_deleted_callback as ChainDeletedCallback),
-    );
-    player.draw_chain = chain.create_elem_with(
-        player_on_draw as ChainCallback,
-        player_ptr,
-        None,
-        None,
-    );
-    player.draw_effects_chain = chain.create_elem_with(
-        player_on_draw_effects as ChainCallback,
-        player_ptr,
-        None,
-        None,
-    );
+    let (calc_chain, draw_chain, draw_effects_chain) = with_player(|player| {
+        *player = Player::new(); // ZERO_MEMORY(player)
+        player.state_timer.set_current(0);
+        player.unk_9e1 = unk;
 
-    // Copy the pointers before adding: `add_to_calc_chain` invokes the added
-    // callback, which reborrows `g_Player()`. NLL ends the `player` borrow here
-    // so the two borrows cannot overlap, exactly as with the C++ raw pointer.
-    let (calc_chain, draw_chain, draw_effects_chain) = (
-        player.calc_chain,
-        player.draw_chain,
-        player.draw_effects_chain,
-    );
+        player.calc_chain = chain.create_elem_with(
+            player_on_update as ChainCallback,
+            std::ptr::null_mut(),
+            Some(player_added_callback as ChainAddedCallback),
+            Some(player_deleted_callback as ChainDeletedCallback),
+        );
+        player.draw_chain = chain.create_elem_with(
+            player_on_draw as ChainCallback,
+            std::ptr::null_mut(),
+            None,
+            None,
+        );
+        player.draw_effects_chain = chain.create_elem_with(
+            player_on_draw_effects as ChainCallback,
+            std::ptr::null_mut(),
+            None,
+            None,
+        );
+        (
+            player.calc_chain,
+            player.draw_chain,
+            player.draw_effects_chain,
+        )
+    });
     if chain
         .add_to_calc_chain(calc_chain, TH_CHAIN_PRIO_CALC_PLAYER)
         .is_error()
@@ -1917,13 +1907,20 @@ pub fn Player_RegisterChain(unk: u8) -> ZunResult {
 /// `void Player_CutChain()`.
 pub fn Player_CutChain() {
     let chain = crate::core::func_chain();
-    let player = g_Player();
-    chain.cut(player.calc_chain);
-    player.calc_chain = std::ptr::null_mut();
-    chain.cut(player.draw_chain);
-    player.draw_chain = std::ptr::null_mut();
-    chain.cut(player.draw_effects_chain);
-    player.draw_effects_chain = std::ptr::null_mut();
+    let (calc_chain, draw_chain, draw_effects_chain) = with_player(|player| {
+        let handles = (
+            player.calc_chain,
+            player.draw_chain,
+            player.draw_effects_chain,
+        );
+        player.calc_chain = std::ptr::null_mut();
+        player.draw_chain = std::ptr::null_mut();
+        player.draw_effects_chain = std::ptr::null_mut();
+        handles
+    });
+    chain.cut(calc_chain);
+    chain.cut(draw_chain);
+    chain.cut(draw_effects_chain);
 }
 
 // ---------------------------------------------------------------------------
@@ -2065,31 +2062,33 @@ mod tests {
             s.cur_state = crate::system::supervisor::SupervisorState::NextStage as i32;
             prev
         });
-        let player = g_Player();
-        let res = Player_AddedCallback(&mut *player);
+        let res = with_player(|player| Player_AddedCallback(player));
         supervisor(|s| s.cur_state = prev_state);
         assert_eq!(res, ZunResult::ZunSuccess);
-        assert_eq!(
-            player.player_state,
-            PlayerState::PLAYER_STATE_SPAWNING as i8
-        );
-        assert_eq!(player.orb_state, OptionState::OPTION_HIDDEN as i8);
-        assert_eq!(player.hitbox_size.x, 1.25);
-        assert_eq!(player.grab_item_size.y, 12.0);
-        assert_eq!(player.fire_bullet_timer.current, -1);
-        assert_eq!(player.respawn_timer, 8);
-        assert_eq!(player.state_timer.current, 120);
-        assert!(player.bomb.calc.is_some());
-        assert!(player.bomb.draw.is_some());
-        assert!((player.character_data.linear_movement_speed - 4.0).abs() < 1e-6);
+        with_player(|player| {
+            assert_eq!(
+                player.player_state,
+                PlayerState::PLAYER_STATE_SPAWNING as i8
+            );
+            assert_eq!(player.orb_state, OptionState::OPTION_HIDDEN as i8);
+            assert_eq!(player.hitbox_size.x, 1.25);
+            assert_eq!(player.grab_item_size.y, 12.0);
+            assert_eq!(player.fire_bullet_timer.current, -1);
+            assert_eq!(player.respawn_timer, 8);
+            assert_eq!(player.state_timer.current, 120);
+            assert!(player.bomb.calc.is_some());
+            assert!(player.bomb.draw.is_some());
+            assert!((player.character_data.linear_movement_speed - 4.0).abs() < 1e-6);
+        });
     }
 
     #[test]
     fn fire_single_bullet_spawns_one_stub_bullet() {
-        let player = g_Player();
-        let _ = Player_AddedCallback(&mut *player);
         let mut bullet = PlayerBullet::default();
-        let result = FireSingleBullet(&mut *player, &mut bullet, 0, 0, &G_POWER_DATA_REIMU_A);
+        let result = with_player(|player| {
+            let _ = Player_AddedCallback(player);
+            FireSingleBullet(player, &mut bullet, 0, 0, &G_POWER_DATA_REIMU_A)
+        });
         assert_eq!(result, 1);
         assert_eq!(
             bullet.bullet_type,

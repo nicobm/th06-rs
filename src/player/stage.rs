@@ -1129,42 +1129,32 @@ pub fn Stage_AddedCallback(stage: &mut Stage) -> ZunResult {
 }
 
 thread_local! {
-    static G_STAGE: std::cell::UnsafeCell<Stage> = std::cell::UnsafeCell::new(Stage::new());
-    static G_STAGE_CALC_CHAIN: std::cell::RefCell<ChainElem> =
-        std::cell::RefCell::new(ChainElem::new());
-    static G_STAGE_DRAW_HIGH_PRIO_CHAIN: std::cell::RefCell<ChainElem> =
-        std::cell::RefCell::new(ChainElem::new());
-    static G_STAGE_ON_DRAW_LOW_PRIO_CHAIN: std::cell::RefCell<ChainElem> =
-        std::cell::RefCell::new(ChainElem::new());
+    static G_STAGE: std::cell::RefCell<Stage> = std::cell::RefCell::new(Stage::new());
 }
 
-/// TODO(port): the original `extern Stage g_Stage`.
-#[must_use]
-pub fn g_Stage() -> &'static mut Stage {
-    G_STAGE.with(|cell| {
-        // SAFETY: single-threaded game loop; see `g_Player` in `player.rs`.
-        unsafe { &mut *cell.get() }
-    })
+/// Applies `f` to the global `g_Stage`.
+pub fn with_stage<R>(f: impl FnOnce(&mut Stage) -> R) -> R {
+    G_STAGE.with(|cell| f(&mut cell.borrow_mut()))
 }
 
 extern "C" fn stage_on_update(_arg: *mut c_void) -> ChainCallbackResult {
-    Stage_OnUpdate(g_Stage())
+    with_stage(Stage_OnUpdate)
 }
 
 extern "C" fn stage_on_draw_high_prio(_arg: *mut c_void) -> ChainCallbackResult {
-    Stage_OnDrawHighPrio(g_Stage())
+    with_stage(Stage_OnDrawHighPrio)
 }
 
 extern "C" fn stage_on_draw_low_prio(_arg: *mut c_void) -> ChainCallbackResult {
-    Stage_OnDrawLowPrio(g_Stage())
+    with_stage(Stage_OnDrawLowPrio)
 }
 
 extern "C" fn stage_added_callback(_arg: *mut c_void) -> ZunResult {
-    Stage_AddedCallback(g_Stage())
+    with_stage(Stage_AddedCallback)
 }
 
 extern "C" fn stage_deleted_callback(_arg: *mut c_void) -> ZunResult {
-    Stage_DeletedCallback(g_Stage())
+    with_stage(Stage_DeletedCallback)
 }
 
 thread_local! {
@@ -1178,11 +1168,12 @@ thread_local! {
 
 /// `ZunResult Stage_RegisterChain(u32 stage)` (Stage.cpp:312).
 pub fn Stage_RegisterChain(stage: u32) -> ZunResult {
-    let stg = g_Stage();
-    *stg = Stage::new(); // ZERO_MEMORY(stg)
-    stg.std_file = std::ptr::null_mut();
-    stg.tick_count.set_current(0);
-    stg.stage = stage;
+    with_stage(|stg| {
+        *stg = Stage::new(); // ZERO_MEMORY(stg)
+        stg.std_file = std::ptr::null_mut();
+        stg.tick_count.set_current(0);
+        stg.stage = stage;
+    });
 
     let calc_ptr = crate::core::func_chain().create_elem_with(
         stage_on_update as ChainCallback,

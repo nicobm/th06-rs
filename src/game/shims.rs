@@ -345,12 +345,12 @@ pub struct PlayerShim {
 impl PlayerShim {
     #[must_use]
     pub fn angle_to_player(&self, position: &D3DXVECTOR3) -> f32 {
-        crate::player::player::g_Player().AngleToPlayer(position)
+        crate::player::player::with_player(|p| p.AngleToPlayer(position))
     }
 
     #[must_use]
     pub fn calc_item_box_collision(&self, position: &D3DXVECTOR3, size: &D3DXVECTOR3) -> BOOL {
-        crate::player::player::g_Player().CalcItemBoxCollision(position, size)
+        crate::player::player::with_player(|p| p.CalcItemBoxCollision(position, size))
     }
 }
 
@@ -408,7 +408,7 @@ pub struct GuiShim {
 
 impl GuiShim {
     pub fn show_full_power_mode(&mut self, frames: i32) {
-        crate::ui::gui::gui().show_full_power_mode(frames);
+        crate::ui::gui::with_gui(|g| g.show_full_power_mode(frames));
     }
 }
 
@@ -422,26 +422,24 @@ pub struct AsciiManagerShim {
 impl AsciiManagerShim {
     pub fn set_color(&mut self, color: D3DCOLOR) {
         self.last_color = color;
-        crate::ui::ascii_manager::ascii_manager().set_color(color);
+        crate::ui::ascii_manager::with_ascii_manager(|am| am.set_color(color));
     }
     pub fn add_string(&mut self, pos: &D3DXVECTOR3, text: &[u8]) {
-        crate::ui::ascii_manager::ascii_manager().add_bytes(pos, text);
+        crate::ui::ascii_manager::with_ascii_manager(|am| am.add_bytes(pos, text));
     }
     pub fn add_format_text(&mut self, pos: &D3DXVECTOR3, fmt: &str, value: i32) {
-        crate::ui::ascii_manager::ascii_manager().add_format_text(
-            pos,
-            fmt,
-            &[crate::ui::shims::FormatArg::from(value)],
-        );
+        crate::ui::ascii_manager::with_ascii_manager(|am| {
+            am.add_format_text(pos, fmt, &[crate::ui::shims::FormatArg::from(value)]);
+        });
     }
     pub fn create_score_popup(&mut self, pos: &D3DXVECTOR3, score: i32, color: D3DCOLOR) {
-        crate::ui::ascii_manager::ascii_manager().create_score_popup(pos, score, color);
+        crate::ui::ascii_manager::with_ascii_manager(|am| am.create_score_popup(pos, score, color));
     }
     pub fn create_power_up_popup(&mut self, pos: &D3DXVECTOR3, color: D3DCOLOR) {
-        crate::ui::ascii_manager::ascii_manager().create_power_up_popup(pos, color);
+        crate::ui::ascii_manager::with_ascii_manager(|am| am.create_power_up_popup(pos, color));
     }
     pub fn create_star_popup(&mut self, pos: &D3DXVECTOR3, score: i32, color: D3DCOLOR) {
-        crate::ui::ascii_manager::ascii_manager().create_star_popup(pos, score, color);
+        crate::ui::ascii_manager::with_ascii_manager(|am| am.create_star_popup(pos, score, color));
     }
 }
 
@@ -515,11 +513,12 @@ pub fn game_manager<R>(f: impl FnOnce(&mut GameManagerShim) -> R) -> R {
 }
 
 pub fn player<R>(f: impl FnOnce(&mut PlayerShim) -> R) -> R {
-    let real = crate::player::player::g_Player();
+    let (position, bomb_active) =
+        crate::player::player::with_player(|real| (real.position, real.bomb.is_active));
     PLAYER_SHIM.with(|cell| {
         let mut p = cell.borrow_mut();
-        p.position = real.position;
-        p.bomb.is_active = real.bomb.is_active;
+        p.position = position;
+        p.bomb.is_active = bomb_active;
         f(&mut p)
     })
 }
@@ -533,32 +532,38 @@ pub fn sound_player<R>(f: impl FnOnce(&mut SoundPlayerShim) -> R) -> R {
 }
 
 pub fn gui<R>(f: impl FnOnce(&mut GuiShim) -> R) -> R {
-    let real = crate::ui::gui::gui();
-    GUI_SHIM.with(|cell| {
+    let (res, redraw) = GUI_SHIM.with(|cell| {
         let mut g = cell.borrow_mut();
         g.redraw_frames.power_gauge = 0;
         g.redraw_frames.point_item_counter = 0;
         g.redraw_frames.bomb_icons = 0;
         g.redraw_frames.life_icons = 0;
         let res = f(&mut g);
-        if g.redraw_frames.power_gauge != 0 {
-            real.redraw_frames
-                .set_power_gauge(g.redraw_frames.power_gauge as u32);
-        }
-        if g.redraw_frames.point_item_counter != 0 {
-            real.redraw_frames
-                .set_point_item_counter(g.redraw_frames.point_item_counter as u32);
-        }
-        if g.redraw_frames.bomb_icons != 0 {
-            real.redraw_frames
-                .set_bomb_icons(g.redraw_frames.bomb_icons as u32);
-        }
-        if g.redraw_frames.life_icons != 0 {
-            real.redraw_frames
-                .set_life_icons(g.redraw_frames.life_icons as u32);
-        }
-        res
-    })
+        (res, g.redraw_frames)
+    });
+    if redraw.power_gauge != 0
+        || redraw.point_item_counter != 0
+        || redraw.bomb_icons != 0
+        || redraw.life_icons != 0
+    {
+        crate::ui::gui::with_gui(|real| {
+            if redraw.power_gauge != 0 {
+                real.redraw_frames
+                    .set_power_gauge(redraw.power_gauge as u32);
+            }
+            if redraw.point_item_counter != 0 {
+                real.redraw_frames
+                    .set_point_item_counter(redraw.point_item_counter as u32);
+            }
+            if redraw.bomb_icons != 0 {
+                real.redraw_frames.set_bomb_icons(redraw.bomb_icons as u32);
+            }
+            if redraw.life_icons != 0 {
+                real.redraw_frames.set_life_icons(redraw.life_icons as u32);
+            }
+        });
+    }
+    res
 }
 
 pub fn ascii_manager<R>(f: impl FnOnce(&mut AsciiManagerShim) -> R) -> R {

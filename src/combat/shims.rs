@@ -262,56 +262,56 @@ pub struct Gui {
 
 impl Gui {
     pub fn EndPlayerSpellcard(&mut self) {
-        crate::ui::gui::gui().end_player_spellcard();
+        crate::ui::gui::with_gui(|g| g.end_player_spellcard());
     }
     pub fn ShowBombNamePortrait(&mut self, script: i32, name: &str) {
-        crate::ui::gui::gui().show_bomb_name_portrait(script as u32, name);
+        crate::ui::gui::with_gui(|g| g.show_bomb_name_portrait(script as u32, name));
     }
     pub fn ShowBonusScore(&mut self, score: i32) {
-        crate::ui::gui::gui().show_bonus_score(score.max(0) as u32);
+        crate::ui::gui::with_gui(|g| g.show_bonus_score(score.max(0) as u32));
     }
     #[must_use]
     pub fn IsMsgActive(&self) -> BOOL {
-        crate::ui::gui::gui().is_msg_active()
+        crate::ui::gui::with_gui(|g| g.is_msg_active())
     }
     #[must_use]
     pub fn IsBossPresent(&self) -> BOOL {
-        crate::ui::gui::gui().boss_present as BOOL
+        crate::ui::gui::with_gui(|g| g.boss_present as BOOL)
     }
     pub fn SetSpellcardSeconds(&mut self, seconds: i32) {
-        crate::ui::gui::gui().spellcard_seconds_remaining = seconds;
+        crate::ui::gui::with_gui(|g| g.spellcard_seconds_remaining = seconds);
     }
     pub fn MsgRead(&mut self, script: i32) {
-        crate::ui::gui::gui().msg_read(script);
+        crate::ui::gui::with_gui(|g| g.msg_read(script));
     }
     #[must_use]
     pub fn MsgWait(&mut self) -> BOOL {
-        crate::ui::gui::gui().msg_wait()
+        crate::ui::gui::with_gui(|g| g.msg_wait())
     }
     pub fn SetBossPresent(&mut self, present: BOOL) {
-        crate::ui::gui::gui().boss_present = present != FALSE;
+        crate::ui::gui::with_gui(|g| g.boss_present = present != FALSE);
     }
     pub fn SetBossHealthBar(&mut self, percent: f32) {
         self.boss_health_bar_value = percent;
-        crate::ui::gui::gui().boss_health_bar_value = percent;
+        crate::ui::gui::with_gui(|g| g.boss_health_bar_value = percent);
     }
     pub fn ShowSpellcard(&mut self, sprite: i32, name: &[u8]) {
         let len = name.iter().position(|&b| b == 0).unwrap_or(name.len());
         let s = crate::compat::decode_shift_jis(&name[..len]);
-        crate::ui::gui::gui().show_spellcard(sprite, &s);
+        crate::ui::gui::with_gui(|g| g.show_spellcard(sprite, &s));
     }
     pub fn EndEnemySpellcard(&mut self) {
-        crate::ui::gui::gui().end_enemy_spellcard();
+        crate::ui::gui::with_gui(|g| g.end_enemy_spellcard());
     }
     #[must_use]
     pub fn SpellcardSecondsRemaining(&self) -> i32 {
-        crate::ui::gui::gui().spellcard_seconds_remaining
+        crate::ui::gui::with_gui(|g| g.spellcard_seconds_remaining)
     }
     pub fn ShowSpellcardBonus(&mut self, score: i32) {
-        crate::ui::gui::gui().show_spellcard_bonus(score.max(0) as u32);
+        crate::ui::gui::with_gui(|g| g.show_spellcard_bonus(score.max(0) as u32));
     }
     pub fn SetLives(&mut self, lives: i32) {
-        crate::ui::gui::gui().boss_life_count = lives;
+        crate::ui::gui::with_gui(|g| g.boss_life_count = lives);
     }
 }
 
@@ -414,7 +414,7 @@ pub struct AsciiManager {
 impl AsciiManager {
     pub fn CreateScorePopup(&mut self, pos: &D3DXVECTOR3, score: i32, color: D3DCOLOR) {
         self.last_color = color;
-        crate::ui::ascii_manager::ascii_manager().create_score_popup(pos, score, color);
+        crate::ui::ascii_manager::with_ascii_manager(|am| am.create_score_popup(pos, score, color));
     }
 }
 
@@ -520,7 +520,7 @@ fn copy_catk_from_shim(src: &Catk, dst: &mut crate::system::game_manager::Catk) 
 }
 
 pub fn player<R>(f: impl FnOnce(&mut Player) -> R) -> R {
-    f(crate::player::player::g_Player())
+    crate::player::player::with_player(f)
 }
 pub fn game_manager<R>(f: impl FnOnce(&mut GameManager) -> R) -> R {
     let real = crate::system::game_manager::game_manager();
@@ -579,14 +579,19 @@ pub fn game_manager<R>(f: impl FnOnce(&mut GameManager) -> R) -> R {
     })
 }
 pub fn gui<R>(f: impl FnOnce(&mut Gui) -> R) -> R {
-    let real = crate::ui::gui::gui();
-    GUI.with(|cell| {
+    let initial_bar = crate::ui::gui::with_gui(|real| real.boss_health_bar_value);
+    let (res, new_bar) = GUI.with(|cell| {
         let mut g = cell.borrow_mut();
-        g.boss_health_bar_value = real.boss_health_bar_value;
+        g.boss_health_bar_value = initial_bar;
         let res = f(&mut g);
-        real.boss_health_bar_value = g.boss_health_bar_value;
-        res
-    })
+        (res, g.boss_health_bar_value)
+    });
+    if new_bar.to_bits() != initial_bar.to_bits() {
+        crate::ui::gui::with_gui(|real| {
+            real.boss_health_bar_value = new_bar;
+        });
+    }
+    res
 }
 pub fn anm_manager<R>(f: impl FnOnce(&mut AnmManager) -> R) -> R {
     ANM_MANAGER.with(|cell| f(&mut cell.borrow_mut()))
@@ -601,18 +606,23 @@ pub fn sound_player<R>(f: impl FnOnce(&mut SoundPlayer) -> R) -> R {
     SOUND_PLAYER.with(|cell| f(&mut cell.borrow_mut()))
 }
 pub fn stage<R>(f: impl FnOnce(&mut Stage) -> R) -> R {
-    let real = crate::player::stage::g_Stage();
-    STAGE.with(|cell| {
+    let (spellcard_state, spellcard_ticks, unpause_flag) = crate::player::stage::with_stage(|real| {
+        (real.spellcard_state, real.spellcard_ticks, real.unpause_flag as i32)
+    });
+    let (res, new_state, new_ticks, new_unpause) = STAGE.with(|cell| {
         let mut s = cell.borrow_mut();
-        s.spellcard_state = real.spellcard_state;
-        s.spellcard_ticks = real.spellcard_ticks;
-        s.unpause_flag = real.unpause_flag as i32;
+        s.spellcard_state = spellcard_state;
+        s.spellcard_ticks = spellcard_ticks;
+        s.unpause_flag = unpause_flag;
         let res = f(&mut s);
-        real.spellcard_state = s.spellcard_state;
-        real.spellcard_ticks = s.spellcard_ticks;
-        real.unpause_flag = s.unpause_flag as u8;
-        res
-    })
+        (res, s.spellcard_state, s.spellcard_ticks, s.unpause_flag as u8)
+    });
+    crate::player::stage::with_stage(|real| {
+        real.spellcard_state = new_state;
+        real.spellcard_ticks = new_ticks;
+        real.unpause_flag = new_unpause;
+    });
+    res
 }
 pub fn supervisor<R>(f: impl FnOnce(&mut SupervisorShim) -> R) -> R {
     let real = crate::system::supervisor::supervisor();

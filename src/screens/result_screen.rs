@@ -24,8 +24,8 @@ use crate::game::{AnmFileIdx, AnmVm, NO_SPRITE};
 use crate::replay::{save_replay, REPLAY_MAGIC};
 
 use super::shims::{
-    self, anm_manager, ascii_manager, game_manager, global_mut, sound_player, supervisor,
-    FormatArg, Global, ALL_CLEARED, CATK_COUNT, CHARACTER_NAMES, CLRD_NUM_DIFFICULTIES,
+    self, anm_manager, ascii_manager, game_manager, sound_player, supervisor,
+    FormatArg, ALL_CLEARED, CATK_COUNT, CHARACTER_NAMES, CLRD_NUM_DIFFICULTIES,
     DEFAULT_HIGH_SCORE_NAME, GAME_WINDOW_HEIGHT, GAME_WINDOW_WIDTH, HSCR_NUM_DIFFICULTIES,
     HSCR_NUM_SCORES_SLOTS, PSCR_NUM_DIFFICULTIES, PSCR_NUM_STAGES, RESULT_FONT_SIZE,
     RESULT_KEYBOARD, RESULT_KEYBOARD_CHARACTERS, RESULT_KEYBOARD_COLUMNS, RESULT_KEYBOARD_END,
@@ -420,11 +420,12 @@ impl ScoreDatStorage {
 }
 
 thread_local! {
-    static SCORE_DAT_STORAGE: Global<ScoreDatStorage> = Global::new(ScoreDatStorage::new());
+    static SCORE_DAT_STORAGE: std::cell::RefCell<ScoreDatStorage> =
+        std::cell::RefCell::new(ScoreDatStorage::new());
 }
 
-fn storage() -> &'static mut ScoreDatStorage {
-    global_mut(&SCORE_DAT_STORAGE)
+fn with_storage<R>(f: impl FnOnce(&mut ScoreDatStorage) -> R) -> R {
+    SCORE_DAT_STORAGE.with(|cell| f(&mut cell.borrow_mut()))
 }
 
 fn read_u16(bytes: &[u8], at: usize) -> u16 {
@@ -528,8 +529,9 @@ pub fn open_score(path: &str) -> Box<ScoreDat> {
                     remaining -= read_u16(&buf, at + 2) as i32;
                 }
                 if found {
-                    let store = storage();
-                    store.bytes = buf;
+                    with_storage(|store| {
+                        store.bytes = buf;
+                    });
                 }
             }
         }
@@ -538,15 +540,16 @@ pub fn open_score(path: &str) -> Box<ScoreDat> {
         dat.data_offset = size_of::<ScoreDat>() as u32;
         dat.file_len = size_of::<ScoreDat>() as u32;
     }
-    storage().dat_scores.clear();
+    with_storage(|store| store.dat_scores.clear());
     Box::new(dat)
 }
 
 /// `ReleaseScoreDat` — frees the list, the header and its backing bytes.
 pub fn release_score_dat(_score_dat: Option<Box<ScoreDat>>) {
-    let store = storage();
-    store.bytes.clear();
-    store.dat_scores.clear();
+    with_storage(|store| {
+        store.bytes.clear();
+        store.dat_scores.clear();
+    });
 }
 
 /// `GetHighScore` — links every matching `Hscr` and clamps the minimum to 1M.
@@ -556,40 +559,41 @@ pub fn get_high_score(
     shottype_id: u32,
     difficulty: u32,
 ) -> u32 {
-    let store = storage();
-    if target.is_none() {
-        store.dat_scores.clear();
-    }
-    let data_offset = score_dat.data_offset as usize;
-    let file_len = score_dat.file_len as usize;
-    let mut at = data_offset;
-    let mut remaining = file_len.saturating_sub(data_offset) as i32;
-    let dummy = Hscr::new();
-    while remaining > 0 && at + size_of::<Hscr>() <= store.bytes.len() {
-        let magic = read_u32(&store.bytes, at);
-        let version = store.bytes[at + 8];
-        let shot = store.bytes[at + 12];
-        let diff = store.bytes[at + 13];
-        if magic == HSCR_MAGIC
-            && version == TH6K_VERSION
-            && shot == shottype_id as u8
-            && diff == difficulty as u8
-        {
-            let hscr = read_hscr(&store.bytes, at);
-            if let Some((d, s)) = target {
-                link_score_entry(&mut store.screen_scores[d][s], ScoreEntry::Stored(hscr), &dummy);
-            } else {
-                link_dat_score(&mut store.dat_scores, hscr);
-            }
+    with_storage(|store| {
+        if target.is_none() {
+            store.dat_scores.clear();
         }
-        let length = read_u16(&store.bytes, at + 2) as i32;
-        at = at.wrapping_add(length.max(0) as usize);
-        remaining -= length;
-    }
-    store
-        .dat_scores
-        .first()
-        .map_or(1_000_000, |h| h.score.max(1_000_000))
+        let data_offset = score_dat.data_offset as usize;
+        let file_len = score_dat.file_len as usize;
+        let mut at = data_offset;
+        let mut remaining = file_len.saturating_sub(data_offset) as i32;
+        let dummy = Hscr::new();
+        while remaining > 0 && at + size_of::<Hscr>() <= store.bytes.len() {
+            let magic = read_u32(&store.bytes, at);
+            let version = store.bytes[at + 8];
+            let shot = store.bytes[at + 12];
+            let diff = store.bytes[at + 13];
+            if magic == HSCR_MAGIC
+                && version == TH6K_VERSION
+                && shot == shottype_id as u8
+                && diff == difficulty as u8
+            {
+                let hscr = read_hscr(&store.bytes, at);
+                if let Some((d, s)) = target {
+                    link_score_entry(&mut store.screen_scores[d][s], ScoreEntry::Stored(hscr), &dummy);
+                } else {
+                    link_dat_score(&mut store.dat_scores, hscr);
+                }
+            }
+            let length = read_u16(&store.bytes, at + 2) as i32;
+            at = at.wrapping_add(length.max(0) as usize);
+            remaining -= length;
+        }
+        store
+            .dat_scores
+            .first()
+            .map_or(1_000_000, |h| h.score.max(1_000_000))
+    })
 }
 
 fn read_th6k(bytes: &[u8], at: usize) -> Th6k {
@@ -662,22 +666,23 @@ fn read_pscr(bytes: &[u8], at: usize) -> Pscr {
 pub fn parse_catk(score_dat: &ScoreDat, out: &mut [Catk]) -> ZunResult {
     let data_offset = score_dat.data_offset as usize;
     let file_len = score_dat.file_len as usize;
-    let store = storage();
-    let bytes: &[u8] = &store.bytes;
-    let mut at = data_offset;
-    let mut remaining = file_len.saturating_sub(data_offset) as i32;
-    while remaining > 0 && at + size_of::<Catk>() <= bytes.len() {
-        if read_u32(bytes, at) == CATK_MAGIC && bytes[at + 8] == TH6K_VERSION {
-            let idx = read_u16(bytes, at + 0x10) as usize;
-            if idx >= CATK_COUNT || idx >= out.len() {
-                break;
+    with_storage(|store| {
+        let bytes: &[u8] = &store.bytes;
+        let mut at = data_offset;
+        let mut remaining = file_len.saturating_sub(data_offset) as i32;
+        while remaining > 0 && at + size_of::<Catk>() <= bytes.len() {
+            if read_u32(bytes, at) == CATK_MAGIC && bytes[at + 8] == TH6K_VERSION {
+                let idx = read_u16(bytes, at + 0x10) as usize;
+                if idx >= CATK_COUNT || idx >= out.len() {
+                    break;
+                }
+                out[idx] = read_catk(bytes, at);
             }
-            out[idx] = read_catk(bytes, at);
+            let length = read_u16(bytes, at + 2) as i32;
+            at = at.wrapping_add(length.max(0) as usize);
+            remaining -= length;
         }
-        let length = read_u16(bytes, at + 2) as i32;
-        at = at.wrapping_add(length.max(0) as usize);
-        remaining -= length;
-    }
+    });
     ZunResult::ZunSuccess
 }
 
@@ -700,22 +705,23 @@ pub fn parse_clrd(score_dat: &ScoreDat, out: &mut [Clrd]) -> ZunResult {
     }
     let data_offset = score_dat.data_offset as usize;
     let file_len = score_dat.file_len as usize;
-    let store = storage();
-    let bytes: &[u8] = &store.bytes;
-    let mut at = data_offset;
-    let mut remaining = file_len.saturating_sub(data_offset) as i32;
-    while remaining > 0 && at + size_of::<Clrd>() <= bytes.len() {
-        if read_u32(bytes, at) == CLRD_MAGIC && bytes[at + 8] == TH6K_VERSION {
-            let shottype = bytes[at + 0x16] as usize;
-            if shottype >= 4 {
-                break;
+    with_storage(|store| {
+        let bytes: &[u8] = &store.bytes;
+        let mut at = data_offset;
+        let mut remaining = file_len.saturating_sub(data_offset) as i32;
+        while remaining > 0 && at + size_of::<Clrd>() <= bytes.len() {
+            if read_u32(bytes, at) == CLRD_MAGIC && bytes[at + 8] == TH6K_VERSION {
+                let shottype = bytes[at + 0x16] as usize;
+                if shottype >= 4 {
+                    break;
+                }
+                out[shottype] = read_clrd(bytes, at);
             }
-            out[shottype] = read_clrd(bytes, at);
+            let length = read_u16(bytes, at + 2) as i32;
+            at = at.wrapping_add(length.max(0) as usize);
+            remaining -= length;
         }
-        let length = read_u16(bytes, at + 2) as i32;
-        at = at.wrapping_add(length.max(0) as usize);
-        remaining -= length;
-    }
+    });
     ZunResult::ZunSuccess
 }
 
@@ -740,24 +746,25 @@ pub fn parse_pscr(
     }
     let data_offset = score_dat.data_offset as usize;
     let file_len = score_dat.file_len as usize;
-    let store = storage();
-    let bytes: &[u8] = &store.bytes;
-    let mut at = data_offset;
-    let mut remaining = file_len.saturating_sub(data_offset) as i32;
-    while remaining > 0 && at + size_of::<Pscr>() <= bytes.len() {
-        if read_u32(bytes, at) == PSCR_MAGIC && bytes[at + 8] == TH6K_VERSION {
-            let shottype = bytes[at + 0x10] as usize;
-            let difficulty = bytes[at + 0x11] as usize;
-            let stage = bytes[at + 0x12] as usize;
-            if shottype >= 4 || difficulty >= PSCR_NUM_DIFFICULTIES || stage >= PSCR_NUM_STAGES {
-                break;
+    with_storage(|store| {
+        let bytes: &[u8] = &store.bytes;
+        let mut at = data_offset;
+        let mut remaining = file_len.saturating_sub(data_offset) as i32;
+        while remaining > 0 && at + size_of::<Pscr>() <= bytes.len() {
+            if read_u32(bytes, at) == PSCR_MAGIC && bytes[at + 8] == TH6K_VERSION {
+                let shottype = bytes[at + 0x10] as usize;
+                let difficulty = bytes[at + 0x11] as usize;
+                let stage = bytes[at + 0x12] as usize;
+                if shottype >= 4 || difficulty >= PSCR_NUM_DIFFICULTIES || stage >= PSCR_NUM_STAGES {
+                    break;
+                }
+                out[shottype][stage][difficulty] = read_pscr(bytes, at);
             }
-            out[shottype][stage][difficulty] = read_pscr(bytes, at);
+            let length = read_u16(bytes, at + 2) as i32;
+            at = at.wrapping_add(length.max(0) as usize);
+            remaining -= length;
         }
-        let length = read_u16(bytes, at + 2) as i32;
-        at = at.wrapping_add(length.max(0) as usize);
-        remaining -= length;
-    }
+    });
     ZunResult::ZunSuccess
 }
 
@@ -836,23 +843,25 @@ pub fn write_score(result: &ResultScreen) {
     header.version = TH6K_VERSION;
     push_th6k(&mut file, &header);
 
-    for difficulty in 0..HSCR_NUM_DIFFICULTIES {
-        for shottype in 0..4 {
-            let entries = &storage().screen_scores[difficulty][shottype];
-            for entry in entries.iter().take(HSCR_NUM_SCORES_SLOTS) {
-                let mut score = *entry.resolve(&result.hscr);
-                if score.base.magic == HSCR_MAGIC {
-                    score.shottype_id = shottype as u8;
-                    score.difficulty = difficulty as u8;
-                    score.base.unk_len = size_of::<Hscr>() as u16;
-                    score.base.length = size_of::<Hscr>() as u16;
-                    score.base.version = TH6K_VERSION;
-                    score.base.flag_9 = 0;
-                    push_hscr(&mut file, &score);
+    with_storage(|store| {
+        for difficulty in 0..HSCR_NUM_DIFFICULTIES {
+            for shottype in 0..4 {
+                let entries = &store.screen_scores[difficulty][shottype];
+                for entry in entries.iter().take(HSCR_NUM_SCORES_SLOTS) {
+                    let mut score = *entry.resolve(&result.hscr);
+                    if score.base.magic == HSCR_MAGIC {
+                        score.shottype_id = shottype as u8;
+                        score.difficulty = difficulty as u8;
+                        score.base.unk_len = size_of::<Hscr>() as u16;
+                        score.base.length = size_of::<Hscr>() as u16;
+                        score.base.version = TH6K_VERSION;
+                        score.base.flag_9 = 0;
+                        push_hscr(&mut file, &score);
+                    }
                 }
             }
         }
-    }
+    });
 
     let gm = game_manager();
     for clrd in gm.clrd.iter_mut().take(4) {
@@ -987,16 +996,20 @@ impl ResultScreen {
 
     /// `LinkScoreEx`
     pub fn link_score_ex(&mut self, out: Hscr, difficulty: i32, shottype: i32) -> i32 {
-        link_score_entry(
-            &mut storage().screen_scores[difficulty as usize][shottype as usize],
-            ScoreEntry::Stored(out),
-            &self.hscr,
-        )
+        with_storage(|store| {
+            link_score_entry(
+                &mut store.screen_scores[difficulty as usize][shottype as usize],
+                ScoreEntry::Stored(out),
+                &self.hscr,
+            )
+        })
     }
 
     /// `FreeScore`
     pub fn free_score(&mut self, difficulty: i32, shottype: i32) {
-        storage().screen_scores[difficulty as usize][shottype as usize].clear();
+        with_storage(|store| {
+            store.screen_scores[difficulty as usize][shottype as usize].clear();
+        });
     }
 
     /// `GET_NAME_CURSOR`
@@ -1115,12 +1128,14 @@ impl ResultScreen {
             self.hscr.base.flag_9 = 1;
             self.hscr.set_name("        ");
             let shot = shottype_id(self.character, gm.shot_type as i32);
-            if link_score_entry(
-                &mut storage().screen_scores[self.difficulty as usize][shot as usize],
-                ScoreEntry::ActiveHscr,
-                &self.hscr,
-            ) >= 8
-            {
+            let rank = with_storage(|store| {
+                link_score_entry(
+                    &mut store.screen_scores[self.difficulty as usize][shot as usize],
+                    ScoreEntry::ActiveHscr,
+                    &self.hscr,
+                )
+            });
+            if rank >= 8 {
                 self.return_to_stats_without_sound();
                 return 0;
             }
@@ -1905,17 +1920,17 @@ fn on_draw(result: &mut ResultScreen) -> ChainCallbackResult {
             pos.y += 36.0;
             let shot_a = shottype_id(result.character, 0) as usize;
             let shot_b = shottype_id(result.character, 1) as usize;
-            let store = storage();
-            let list_a = &store.screen_scores[result.difficulty as usize][shot_a];
-            let list_b = &store.screen_scores[result.difficulty as usize][shot_b];
-            for (i, (entry_a, entry_b)) in list_a
-                .iter()
-                .zip(list_b.iter())
-                .take(HSCR_NUM_SCORES_SLOTS)
-                .enumerate()
-            {
-                let score_a = entry_a.resolve(&result.hscr);
-                let score_b = entry_b.resolve(&result.hscr);
+            let pairs: Vec<(Hscr, Hscr)> = with_storage(|store| {
+                let list_a = &store.screen_scores[result.difficulty as usize][shot_a];
+                let list_b = &store.screen_scores[result.difficulty as usize][shot_b];
+                list_a
+                    .iter()
+                    .zip(list_b.iter())
+                    .take(HSCR_NUM_SCORES_SLOTS)
+                    .map(|(a, b)| (*a.resolve(&result.hscr), *b.resolve(&result.hscr)))
+                    .collect()
+            });
+            for (i, (score_a, score_b)) in pairs.iter().enumerate() {
                 if result.state == ResultScreenState::WritingHighscoreName as i32 {
                     if game_manager().shot_type == 0 {
                         if score_a.base.flag_9 != 0 {

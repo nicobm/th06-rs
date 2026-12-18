@@ -1203,8 +1203,9 @@ pub fn draw_fps_counter() {
         LAST_FPS_TEXT.with(|cell| {
             let text = cell.borrow();
             if !text.is_empty() {
-                crate::ui::ascii_manager::ascii_manager()
-                    .add_string(&crate::compat::D3DXVECTOR3::new(512.0, 464.0, 0.0), &text);
+                crate::ui::ascii_manager::with_ascii_manager(|am| {
+                    am.add_string(&crate::compat::D3DXVECTOR3::new(512.0, 464.0, 0.0), &text);
+                });
             }
         });
     }
