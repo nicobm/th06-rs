@@ -8,7 +8,6 @@
 
 #![allow(non_snake_case, non_camel_case_types)]
 
-use std::ffi::{c_char, CStr};
 use std::mem::size_of;
 
 use crate::compat::{
@@ -46,14 +45,22 @@ pub struct StdRawHeader {
 
 impl Default for StdRawHeader {
     fn default() -> Self {
-        // SAFETY: every field is an integer or a byte array.
-        unsafe { std::mem::zeroed() }
+        Self {
+            num_objects: 0,
+            num_quads: 0,
+            instances_offset: 0,
+            script_offset: 0,
+            unreferenced: [0; 4],
+            stage_name: [0; 128],
+            song_names: [[0; 128]; 4],
+            song_paths: [[0; 128]; 4],
+        }
     }
 }
 
 /// `struct StdRawQuadBasic` (0x1c bytes).
 #[repr(C)]
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Default)]
 pub struct StdRawQuadBasic {
     pub r#type: i16,
     pub byte_size: i16,
@@ -63,16 +70,9 @@ pub struct StdRawQuadBasic {
     pub size: Float2,
 }
 
-impl Default for StdRawQuadBasic {
-    fn default() -> Self {
-        // SAFETY: integers and floats are all-zero valid.
-        unsafe { std::mem::zeroed() }
-    }
-}
-
 /// `struct StdRawObject` (0x1c bytes, followed by flexible array members).
 #[repr(C)]
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Default)]
 pub struct StdRawObject {
     pub id: i16,
     pub layer: i8,
@@ -84,16 +84,9 @@ pub struct StdRawObject {
     pub quads: [StdRawQuadBasic; 0],
 }
 
-impl Default for StdRawObject {
-    fn default() -> Self {
-        // SAFETY: integers, floats and a zero-length array are all-zero valid.
-        unsafe { std::mem::zeroed() }
-    }
-}
-
 /// `struct StdRawInstance` (0x10 bytes).
 #[repr(C)]
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Default)]
 pub struct StdRawInstance {
     pub id: i16,
     /// `alignment_padding(0x2)` in the C++ struct.
@@ -101,29 +94,15 @@ pub struct StdRawInstance {
     pub position: D3DXVECTOR3,
 }
 
-impl Default for StdRawInstance {
-    fn default() -> Self {
-        // SAFETY: integers and floats are all-zero valid.
-        unsafe { std::mem::zeroed() }
-    }
-}
-
 /// `struct StdRawInstr` (0x14 bytes).
 #[repr(C)]
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Default)]
 pub struct StdRawInstr {
     pub time: i32,
     pub opcode: i16,
     pub size: i16,
     /// `i32 args[3]` — the original fixes arguments at three.
     pub args: [i32; 3],
-}
-
-impl Default for StdRawInstr {
-    fn default() -> Self {
-        // SAFETY: every field is an integer.
-        unsafe { std::mem::zeroed() }
-    }
 }
 
 /// `struct StageSky` (0xc bytes).
@@ -135,55 +114,46 @@ pub struct StageSky {
     pub fog_color: D3DCOLOR,
 }
 
-/// `struct StageFiles` (two `const char *`, 8 bytes on the original build).
-#[repr(C)]
+/// `struct StageFiles`
 #[derive(Clone, Copy, Debug)]
 pub struct StageFiles {
-    pub anm_file: *const c_char,
-    pub std_file: *const c_char,
-}
-
-// SAFETY: both pointers reference static, NUL-terminated byte strings that
-// are never written to; sharing this table across threads is read-only.
-unsafe impl Sync for StageFiles {}
-
-const fn cstr(bytes: &'static [u8]) -> *const c_char {
-    bytes.as_ptr() as *const c_char
+    pub anm_file: &'static str,
+    pub std_file: &'static str,
 }
 
 /// `static StageFiles g_StageFiles[]` from `Stage_AddedCallback`.
 pub static G_STAGE_FILES: [StageFiles; 8] = [
     StageFiles {
-        anm_file: cstr(b"dummy\0"),
-        std_file: cstr(b"dummy\0"),
+        anm_file: "dummy",
+        std_file: "dummy",
     },
     StageFiles {
-        anm_file: cstr(b"data/stg1bg.anm\0"),
-        std_file: cstr(b"data/stage1.std\0"),
+        anm_file: "data/stg1bg.anm",
+        std_file: "data/stage1.std",
     },
     StageFiles {
-        anm_file: cstr(b"data/stg2bg.anm\0"),
-        std_file: cstr(b"data/stage2.std\0"),
+        anm_file: "data/stg2bg.anm",
+        std_file: "data/stage2.std",
     },
     StageFiles {
-        anm_file: cstr(b"data/stg3bg.anm\0"),
-        std_file: cstr(b"data/stage3.std\0"),
+        anm_file: "data/stg3bg.anm",
+        std_file: "data/stage3.std",
     },
     StageFiles {
-        anm_file: cstr(b"data/stg4bg.anm\0"),
-        std_file: cstr(b"data/stage4.std\0"),
+        anm_file: "data/stg4bg.anm",
+        std_file: "data/stage4.std",
     },
     StageFiles {
-        anm_file: cstr(b"data/stg5bg.anm\0"),
-        std_file: cstr(b"data/stage5.std\0"),
+        anm_file: "data/stg5bg.anm",
+        std_file: "data/stage5.std",
     },
     StageFiles {
-        anm_file: cstr(b"data/stg6bg.anm\0"),
-        std_file: cstr(b"data/stage6.std\0"),
+        anm_file: "data/stg6bg.anm",
+        std_file: "data/stage6.std",
     },
     StageFiles {
-        anm_file: cstr(b"data/stg7bg.anm\0"),
-        std_file: cstr(b"data/stage7.std\0"),
+        anm_file: "data/stg7bg.anm",
+        std_file: "data/stage7.std",
     },
 ];
 
@@ -286,10 +256,41 @@ impl Stage {
     /// Mirrors `ZERO_MEMORY(stg)` in `Stage_RegisterChain`.
     #[must_use]
     pub fn new() -> Self {
-        // SAFETY: `Stage` contains only POD fields — integers, floats, raw
-        // pointers, `ZunTimer` (previous == 0 is valid) and `AnmVm` (all-zero
-        // pointers/floats are valid). No enum-typed field exists.
-        unsafe { std::mem::zeroed() }
+        Self {
+            quad_vms: std::ptr::null_mut(),
+            std_file: std::ptr::null_mut(),
+            quad_count: 0,
+            object_count: 0,
+            objects: std::ptr::null_mut(),
+            instances: std::ptr::null_mut(),
+            script: std::ptr::null_mut(),
+            script_time: ZunTimer::default(),
+            instruction_index: 0,
+            tick_count: ZunTimer::default(),
+            stage: 0,
+            position: D3DXVECTOR3::default(),
+            sky: StageSky::default(),
+            sky_interp_initial: StageSky::default(),
+            sky_interp_final: StageSky::default(),
+            sky_interp_duration: 0,
+            sky_interp_time: ZunTimer::default(),
+            sky_needs_setup: 0,
+            sky_alignment_padding: [0; 3],
+            spellcard_state: 0,
+            spellcard_ticks: 0,
+            spellcard_background: AnmVm::default(),
+            unused_vm: AnmVm::default(),
+            unpause_flag: 0,
+            unpause_alignment_padding: [0; 3],
+            facing_interp_initial: D3DXVECTOR3::default(),
+            facing_interp_final: D3DXVECTOR3::default(),
+            facing_interp_duration: 0,
+            facing_interp_time: ZunTimer::default(),
+            position_interp_final: D3DXVECTOR3::default(),
+            position_interp_end_time: 0,
+            position_interp_initial: D3DXVECTOR3::default(),
+            position_interp_start_time: 0,
+        }
     }
 
     /// `ZunResult LoadStageData(const char *anmpath, const char *stdpath)`
@@ -1004,14 +1005,7 @@ pub fn Stage_AddedCallback(stage: &mut Stage) -> ZunResult {
         return ZunResult::ZunError;
     }
     let files = G_STAGE_FILES[current_stage];
-    // SAFETY: the table contains static, NUL-terminated ASCII strings.
-    let anm_path = unsafe { CStr::from_ptr(files.anm_file) }
-        .to_string_lossy()
-        .into_owned();
-    let std_path = unsafe { CStr::from_ptr(files.std_file) }
-        .to_string_lossy()
-        .into_owned();
-    if stage.LoadStageData(&anm_path, &std_path).is_error() {
+    if stage.LoadStageData(files.anm_file, files.std_file).is_error() {
         return ZunResult::ZunError;
     }
     stage.sky.fog_color = COLOR_BLACK;
@@ -1073,29 +1067,24 @@ fn stage_on_draw_low_prio_chain() -> &'static mut ChainElem {
     })
 }
 
-extern "C" fn stage_on_update(arg: *mut c_void) -> ChainCallbackResult {
-    // SAFETY: `arg` was set to `g_Stage()` by `Stage_RegisterChain`.
-    Stage_OnUpdate(unsafe { &mut *(arg as *mut Stage) })
+extern "C" fn stage_on_update(_arg: *mut c_void) -> ChainCallbackResult {
+    Stage_OnUpdate(g_Stage())
 }
 
-extern "C" fn stage_on_draw_high_prio(arg: *mut c_void) -> ChainCallbackResult {
-    // SAFETY: see `stage_on_update`.
-    Stage_OnDrawHighPrio(unsafe { &mut *(arg as *mut Stage) })
+extern "C" fn stage_on_draw_high_prio(_arg: *mut c_void) -> ChainCallbackResult {
+    Stage_OnDrawHighPrio(g_Stage())
 }
 
-extern "C" fn stage_on_draw_low_prio(arg: *mut c_void) -> ChainCallbackResult {
-    // SAFETY: see `stage_on_update`.
-    Stage_OnDrawLowPrio(unsafe { &mut *(arg as *mut Stage) })
+extern "C" fn stage_on_draw_low_prio(_arg: *mut c_void) -> ChainCallbackResult {
+    Stage_OnDrawLowPrio(g_Stage())
 }
 
-extern "C" fn stage_added_callback(arg: *mut c_void) -> ZunResult {
-    // SAFETY: see `stage_on_update`.
-    Stage_AddedCallback(unsafe { &mut *(arg as *mut Stage) })
+extern "C" fn stage_added_callback(_arg: *mut c_void) -> ZunResult {
+    Stage_AddedCallback(g_Stage())
 }
 
-extern "C" fn stage_deleted_callback(arg: *mut c_void) -> ZunResult {
-    // SAFETY: see `stage_on_update`.
-    Stage_DeletedCallback(unsafe { &mut *(arg as *mut Stage) })
+extern "C" fn stage_deleted_callback(_arg: *mut c_void) -> ZunResult {
+    Stage_DeletedCallback(g_Stage())
 }
 
 /// `ZunResult Stage_RegisterChain(u32 stage)` (Stage.cpp:312).
@@ -1176,21 +1165,9 @@ mod tests {
     #[test]
     fn stage_file_table() {
         assert_eq!(G_STAGE_FILES.len(), 8);
-        // SAFETY: all table entries are static NUL-terminated strings.
-        unsafe {
-            assert_eq!(
-                CStr::from_ptr(G_STAGE_FILES[0].anm_file).to_bytes(),
-                b"dummy"
-            );
-            assert_eq!(
-                CStr::from_ptr(G_STAGE_FILES[1].std_file).to_bytes(),
-                b"data/stage1.std"
-            );
-            assert_eq!(
-                CStr::from_ptr(G_STAGE_FILES[7].anm_file).to_bytes(),
-                b"data/stg7bg.anm"
-            );
-        }
+        assert_eq!(G_STAGE_FILES[0].anm_file, "dummy");
+        assert_eq!(G_STAGE_FILES[1].std_file, "data/stage1.std");
+        assert_eq!(G_STAGE_FILES[7].anm_file, "data/stg7bg.anm");
     }
 
     #[test]

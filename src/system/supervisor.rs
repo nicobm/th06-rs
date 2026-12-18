@@ -649,24 +649,13 @@ impl Supervisor {
                 .as_deref()
                 .and_then(std::path::Path::to_str)
                 .unwrap_or(filename);
-            let path = match shims::to_c_string(path_name) {
-                Some(path) => path,
-                None => {
-                    self.release_pbg3(idx);
-                    return TRUE;
-                }
-            };
             // SAFETY: `pbg3_archives[slot]` was just allocated with Box.
-            let load_result = unsafe { (*self.pbg3_archives[slot]).Load(path.as_ptr()) };
+            let load_result = unsafe { (*self.pbg3_archives[slot]).Load(path_name) };
             if load_result != FALSE {
                 copy_c_string(&mut self.pbg3_archive_names[slot], filename);
                 let ver_path = format!("ver{ver:04x}.dat", ver = GAME_VERSION);
-                let ver_c = match shims::to_c_string(&ver_path) {
-                    Some(value) => value,
-                    None => return TRUE,
-                };
                 // SAFETY: the archive is alive and owns its entry table.
-                let res = unsafe { (*self.pbg3_archives[slot]).FindEntry(ver_c.as_ptr()) };
+                let res = unsafe { (*self.pbg3_archives[slot]).FindEntry(&ver_path) };
                 if res < 0 {
                     fatal(shims::ERR_WRONG_DATA_VERSION);
                     return TRUE;

@@ -6,7 +6,6 @@
 //! prefix used by the code. This module bridges those two worlds.
 
 use std::cell::RefCell;
-use std::ffi::{CStr, CString};
 use std::path::{Path, PathBuf};
 
 use crate::compat::FALSE;

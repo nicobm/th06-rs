@@ -7,11 +7,11 @@
 //! ported verbatim.
 
 use std::cell::RefCell;
-use std::ffi::{c_char, c_void, CStr};
+use std::ffi::{c_char, c_void};
 use std::ptr;
 
 use crate::compat::{BOOL, DWORD, FALSE, TRUE, WORD};
-use crate::core::{MidiCC, MidiMetaEvent, MidiOpcode, MidiTrack, ZunResult};
+use crate::core::{MidiCC, MidiMetaEvent, MidiOpcode, ZunResult};
 
 use super::shims as dev;
 
@@ -99,15 +99,13 @@ impl MidiTimer {
 }
 
 /// `void CALLBACK MidiTimer_DefaultTimerCallback(...)`
-pub unsafe extern "C" fn midi_timer_default_timer_callback(
+pub extern "C" fn midi_timer_default_timer_callback(
     _uTimerID: UINT,
     _uMsg: UINT,
     _dwUser: dev::DWORD_PTR,
     _dw1: dev::DWORD_PTR,
     _dw2: dev::DWORD_PTR,
 ) {
-    // SAFETY: the shim never fires this callback; when invoked directly by a
-    // test, the thread-local holds the live global `MidiOutput`.
     with_midi_output(|output| output.OnTimerElapsed());
 }
 
@@ -216,10 +214,15 @@ impl MidiDevice {
             &mut caps,
             std::mem::size_of::<dev::MIDIOUTCAPS>() as UINT,
         );
-        // SAFETY: `szPname` is a fixed inline char array in `caps`.
-        let source = unsafe { CStr::from_ptr(caps.szPname.as_ptr()) }.to_bytes();
-        let count = source.len().min(name.len().saturating_sub(1));
-        name[..count].copy_from_slice(&source[..count]);
+        let source_len = caps
+            .szPname
+            .iter()
+            .position(|&c| c == 0)
+            .unwrap_or(caps.szPname.len());
+        let count = source_len.min(name.len().saturating_sub(1));
+        for (dst, &src) in name[..count].iter_mut().zip(&caps.szPname[..count]) {
+            *dst = src as u8;
+        }
         if let Some(slot) = name.get_mut(count) {
             *slot = 0;
         }
@@ -286,13 +289,43 @@ pub fn get_delta_time(data: &[u8], cursor: &mut usize) -> Option<DWORD> {
     }
 }
 
-/// `class MidiOutput : MidiTimer` (0x300 bytes on the original 32-bit build).
-#[repr(C)]
+/// Safe Rust representation of a parsed SMF track and its playback cursor.
+#[derive(Clone, Debug, Default)]
+pub struct MidiTrackState {
+    pub is_playing: BOOL,
+    pub time: i32,
+    pub opcode: u8,
+    pub data: Vec<u8>,
+    pub read_cursor: usize,
+    pub loop_point_cursor: usize,
+    pub loop_point_time: i32,
+}
+
+impl MidiTrackState {
+    fn read_byte(&mut self) -> Option<u8> {
+        let byte = *self.data.get(self.read_cursor)?;
+        self.read_cursor += 1;
+        Some(byte)
+    }
+
+    fn read_delta(&mut self) -> Option<DWORD> {
+        get_delta_time(&self.data, &mut self.read_cursor)
+    }
+}
+
+/// Safe Rust owner for a prepared `MIDIHDR` and its SysEx payload buffer.
+#[derive(Clone, Debug, Default)]
+pub struct MidiHeaderSlot {
+    pub header: dev::MIDIHDR,
+    pub data: Vec<u8>,
+}
+
+/// `class MidiOutput : MidiTimer`
 pub struct MidiOutput {
     pub base: MidiTimer,
-    pub midiHeaders: [*mut dev::MIDIHDR; MAX_MIDI_FILES],
+    pub midiHeaders: [Option<MidiHeaderSlot>; MAX_MIDI_FILES],
     pub midiHeadersCursor: i32,
-    pub midiFileData: [*mut u8; MAX_MIDI_FILES],
+    pub midiFileData: [Option<Vec<u8>>; MAX_MIDI_FILES],
     pub numTracks: i32,
     pub format: u32,
     pub divisions: i32,
@@ -301,7 +334,7 @@ pub struct MidiOutput {
     pub padding_124: u32,
     pub msSinceLastTempoEvent: u64,
     pub msOfLastTempoEvent: u64,
-    pub tracks: *mut MidiTrack,
+    pub tracks: Vec<MidiTrackState>,
     pub midiOutDev: MidiDevice,
     /// `unreferenced_fields(0x10)`.
     pub unused_144: [u8; 0x10],
@@ -324,17 +357,14 @@ pub struct MidiOutput {
     pub loopMsOfLastTempoEvent: u64,
 }
 
-#[cfg(target_pointer_width = "32")]
-const _: () = assert!(std::mem::size_of::<MidiOutput>() == 0x300);
-
 impl Default for MidiOutput {
     /// `MidiOutput::MidiOutput()`
     fn default() -> Self {
         Self {
             base: MidiTimer::new(),
-            midiHeaders: [ptr::null_mut(); MAX_MIDI_FILES],
+            midiHeaders: [const { None }; MAX_MIDI_FILES],
             midiHeadersCursor: 0,
-            midiFileData: [ptr::null_mut(); MAX_MIDI_FILES],
+            midiFileData: [const { None }; MAX_MIDI_FILES],
             numTracks: 0,
             format: 0,
             divisions: 0,
@@ -342,7 +372,7 @@ impl Default for MidiOutput {
             padding_124: 0,
             msSinceLastTempoEvent: 0,
             msOfLastTempoEvent: 0,
-            tracks: ptr::null_mut(),
+            tracks: Vec::new(),
             midiOutDev: MidiDevice::new(),
             unused_144: [0; 0x10],
             channels: [MidiChannel::default(); MIDI_CHANNEL_COUNT],
@@ -365,48 +395,6 @@ impl Default for MidiOutput {
     }
 }
 
-// The original allocates file data with `new[]`/`ZUN_ALLOC`; a small header
-// before each allocation keeps its length so `ZUN_FREE` can reconstruct the
-// layout without changing the ported struct.
-fn alloc_byte_data(bytes: &[u8]) -> *mut u8 {
-    let header = std::mem::size_of::<usize>();
-    let total = match header.checked_add(bytes.len()) {
-        Some(n) => n,
-        None => return ptr::null_mut(),
-    };
-    let layout = match std::alloc::Layout::from_size_align(total, std::mem::align_of::<usize>()) {
-        Ok(l) => l,
-        Err(_) => return ptr::null_mut(),
-    };
-    // SAFETY: `layout` is non-zero and was just built from a checked length.
-    unsafe {
-        let base = std::alloc::alloc(layout);
-        if base.is_null() {
-            return ptr::null_mut();
-        }
-        ptr::write(base.cast::<usize>(), bytes.len());
-        ptr::copy_nonoverlapping(bytes.as_ptr(), base.add(header), bytes.len());
-        base.add(header)
-    }
-}
-
-fn free_byte_data(ptr: *mut u8) {
-    if ptr.is_null() {
-        return;
-    }
-    let header = std::mem::size_of::<usize>();
-    // SAFETY: `ptr` came from `alloc_byte_data`; its header holds the length.
-    unsafe {
-        let base = ptr.sub(header);
-        let len = ptr::read(base.cast::<usize>());
-        let layout = std::alloc::Layout::from_size_align_unchecked(
-            header + len,
-            std::mem::align_of::<usize>(),
-        );
-        std::alloc::dealloc(base, layout);
-    }
-}
-
 fn read_u16(data: &[u8], at: usize) -> Option<WORD> {
     let raw = data.get(at..at + 2)?;
     Some(u16::from_le_bytes([raw[0], raw[1]]))
@@ -414,59 +402,6 @@ fn read_u16(data: &[u8], at: usize) -> Option<WORD> {
 fn read_u32(data: &[u8], at: usize) -> Option<DWORD> {
     let raw = data.get(at..at + 4)?;
     Some(DWORD::from_le_bytes([raw[0], raw[1], raw[2], raw[3]]))
-}
-
-/// Returns the bytes owned by a `MidiTrack` as a slice.
-///
-/// # Safety
-/// `track` must own a live allocation of `track.length` bytes.
-unsafe fn track_data<'a>(track: *const MidiTrack) -> Option<&'a [u8]> {
-    let t = &*track;
-    if t.data.is_null() || t.length == 0 {
-        return None;
-    }
-    Some(std::slice::from_raw_parts(t.data, t.length as usize))
-}
-
-/// Byte offset of `cursor` inside the track data, or `None` if it escaped.
-///
-/// # Safety
-/// `track` must own a live allocation; both pointers must point into it.
-unsafe fn cursor_offset(track: *const MidiTrack) -> Option<usize> {
-    let t = &*track;
-    if t.data.is_null() || t.read_cursor.is_null() {
-        return None;
-    }
-    let offset = t.read_cursor.offset_from(t.data);
-    if offset < 0 || offset as usize > t.length as usize {
-        None
-    } else {
-        Some(offset as usize)
-    }
-}
-
-/// Reads one byte at `readCursor` and advances it, as `u8 code = *cursor++`.
-///
-/// # Safety
-/// `track` must own a live allocation and its cursor must be in bounds.
-unsafe fn read_byte(track: *mut MidiTrack) -> Option<u8> {
-    let offset = cursor_offset(track)?;
-    let t = &*track;
-    let value = *t.data.add(offset);
-    (*track).read_cursor = t.data.add(offset + 1);
-    Some(value)
-}
-
-/// `GetDeltaTime(&track->readCursor)` over a live track allocation.
-///
-/// # Safety
-/// See [`read_byte`].
-unsafe fn read_delta(track: *mut MidiTrack) -> Option<DWORD> {
-    let data = track_data(track)?;
-    let mut cursor = cursor_offset(track)?;
-    let value = get_delta_time(data, &mut cursor)?;
-    (*track).read_cursor = (*track).data.add(cursor);
-    Some(value)
 }
 
 impl MidiOutput {
@@ -487,10 +422,7 @@ impl MidiOutput {
                 return ZunResult::ZunError;
             }
         };
-        self.midiFileData[idx] = alloc_byte_data(&bytes);
-        if self.midiFileData[idx].is_null() {
-            return ZunResult::ZunError;
-        }
+        self.midiFileData[idx] = Some(bytes);
         ZunResult::ZunSuccess
     }
 
@@ -499,45 +431,25 @@ impl MidiOutput {
         if idx >= MAX_MIDI_FILES {
             return;
         }
-        free_byte_data(self.midiFileData[idx]);
-        self.midiFileData[idx] = ptr::null_mut();
+        self.midiFileData[idx] = None;
     }
 
     /// `void MidiOutput::ClearTracks()`
     pub fn ClearTracks(&mut self) {
-        if self.tracks.is_null() {
-            self.numTracks = 0;
-            return;
-        }
-        let num = self.numTracks.max(0) as usize;
-        // SAFETY: `tracks` was allocated by `ParseFile` with `numTracks` slots.
-        unsafe {
-            for i in 0..num {
-                free_byte_data((*self.tracks.add(i)).data);
-            }
-            // SAFETY: `tracks` came from `Box::into_raw` on a boxed slice of
-            // exactly `numTracks` `MidiTrack` elements.
-            let slice = ptr::slice_from_raw_parts_mut(self.tracks, num);
-            drop(Box::from_raw(slice));
-        }
-        self.tracks = ptr::null_mut();
+        self.tracks.clear();
         self.numTracks = 0;
     }
 
     /// `ZunResult MidiOutput::ParseFile(i32 fileIdx)`
     pub fn ParseFile(&mut self, fileIdx: usize) -> ZunResult {
         self.ClearTracks();
-        if fileIdx >= MAX_MIDI_FILES || self.midiFileData[fileIdx].is_null() {
-            dev::debug(dev::TH_JP_ERR_MIDI_NOT_LOADED);
-            return ZunResult::ZunError;
-        }
-        let file_ptr = self.midiFileData[fileIdx];
-        // SAFETY: the allocation header immediately before `file_ptr` holds
-        // the length written by `alloc_byte_data`.
-        let file_size =
-            unsafe { ptr::read(file_ptr.sub(std::mem::size_of::<usize>()).cast::<usize>()) };
-        // SAFETY: `file_ptr` is live and `file_size` is its allocation length.
-        let bytes = unsafe { std::slice::from_raw_parts(file_ptr, file_size) };
+        let bytes = match self.midiFileData.get(fileIdx).and_then(|d| d.as_deref()) {
+            Some(bytes) => bytes,
+            None => {
+                dev::debug(dev::TH_JP_ERR_MIDI_NOT_LOADED);
+                return ZunResult::ZunError;
+            }
+        };
 
         // `sizeof(MidiHeader) == 8`; `size` is big-endian in an SMF.
         let hdrLength = match read_u32(bytes, 4) {
@@ -559,52 +471,30 @@ impl MidiOutput {
         };
         let mut cursor = infoAt.saturating_add(hdrLength);
 
-        let mut tracks: Vec<MidiTrack> = Vec::with_capacity(numTracks);
+        let mut tracks = Vec::with_capacity(numTracks);
         for _ in 0..numTracks {
-            tracks.push(MidiTrack {
-                is_playing: FALSE,
-                time: 0,
-                length: 0,
-                opcode: 0,
-                padding: [0; 3],
-                data: ptr::null_mut(),
-                read_cursor: ptr::null_mut(),
-                loop_point_cursor: ptr::null_mut(),
-                loop_point_time: 0,
-            });
-        }
-        for i in 0..numTracks {
             let trackLength = match read_u32(bytes, cursor + 4) {
-                Some(v) => conv_dword(v),
-                None => {
-                    // Keep the partially built array from leaking.
-                    drop(tracks);
-                    return ZunResult::ZunError;
-                }
+                Some(v) => conv_dword(v) as usize,
+                None => return ZunResult::ZunError,
             };
             cursor += std::mem::size_of::<crate::core::MidiTrackHeader>();
-            let payload = match bytes.get(cursor..cursor + trackLength as usize) {
-                Some(v) => v,
-                None => {
-                    drop(tracks);
-                    return ZunResult::ZunError;
-                }
+            let payload = match bytes.get(cursor..cursor + trackLength) {
+                Some(v) => v.to_vec(),
+                None => return ZunResult::ZunError,
             };
-            let data = alloc_byte_data(payload);
-            if data.is_null() {
-                drop(tracks);
-                return ZunResult::ZunError;
-            }
-            tracks[i].length = trackLength;
-            tracks[i].data = data;
-            tracks[i].is_playing = TRUE;
-            cursor += trackLength as usize;
+            tracks.push(MidiTrackState {
+                is_playing: TRUE,
+                time: 0,
+                opcode: 0,
+                data: payload,
+                read_cursor: 0,
+                loop_point_cursor: 0,
+                loop_point_time: 0,
+            });
+            cursor += trackLength;
         }
 
-        // A boxed slice keeps the exact element count for `ClearTracks`,
-        // unlike a `Vec` whose capacity may exceed its length.
-        let tracks = tracks.into_boxed_slice();
-        self.tracks = Box::into_raw(tracks) as *mut MidiTrack;
+        self.tracks = tracks;
         self.numTracks = numTracks as i32;
         self.format = format as u32;
         self.divisions = divisions as i32;
@@ -630,27 +520,19 @@ impl MidiOutput {
         self.isFadingOut = FALSE;
         self.msSinceLastTempoEvent = 0;
         self.msOfLastTempoEvent = 0;
-        if self.tracks.is_null() {
-            return;
-        }
-        let num = self.numTracks.max(0) as usize;
-        // SAFETY: `tracks` owns `numTracks` entries, each with `length` bytes.
-        unsafe {
-            for i in 0..num {
-                let track = &mut *self.tracks.add(i);
-                track.read_cursor = track.data;
-                track.loop_point_cursor = track.read_cursor;
-                track.is_playing = TRUE;
-                if let Some(delta) = read_delta(track) {
-                    track.time = delta as i32;
-                }
+        for track in &mut self.tracks {
+            track.read_cursor = 0;
+            track.loop_point_cursor = 0;
+            track.is_playing = TRUE;
+            if let Some(delta) = track.read_delta() {
+                track.time = delta as i32;
             }
         }
     }
 
     /// `ZunResult MidiOutput::Play()`
     pub fn Play(&mut self) -> ZunResult {
-        if self.tracks.is_null() {
+        if self.tracks.is_empty() {
             return ZunResult::ZunError;
         }
         self.PlayTracks();
@@ -675,16 +557,15 @@ impl MidiOutput {
 
     /// `ZunResult MidiOutput::StopPlayback()`
     pub fn StopPlayback(&mut self) -> ZunResult {
-        if self.tracks.is_null() {
+        if self.tracks.is_empty() {
             return ZunResult::ZunError;
         }
         // The original reads `midiHeaders[midiHeadersCursor]` on every pass;
         // keep that loop (it just checks the same slot repeatedly).
         for _ in 0..MAX_MIDI_FILES {
             let cursor = self.midiHeadersCursor as usize;
-            if cursor < MAX_MIDI_FILES && !self.midiHeaders[cursor].is_null() {
-                let header = self.midiHeaders[cursor];
-                self.UnprepareHeader(header);
+            if cursor < MAX_MIDI_FILES && self.midiHeaders[cursor].is_some() {
+                self.UnprepareHeader(cursor);
             }
         }
         self.base.StopTimer();
@@ -692,39 +573,28 @@ impl MidiOutput {
         ZunResult::ZunSuccess
     }
 
-    /// `ZunResult MidiOutput::UnprepareHeader(LPMIDIHDR pmh)`
-    pub fn UnprepareHeader(&mut self, pmh: *mut dev::MIDIHDR) -> ZunResult {
-        if pmh.is_null() {
-            dev::debug("error :\n");
+    /// `ZunResult MidiOutput::UnprepareHeader(slot)`
+    pub fn UnprepareHeader(&mut self, slot: usize) -> ZunResult {
+        if slot >= MAX_MIDI_FILES {
+            return ZunResult::ZunError;
         }
+        let mut entry = match self.midiHeaders[slot].take() {
+            Some(entry) => entry,
+            None => {
+                dev::debug("error :\n");
+                return ZunResult::ZunError;
+            }
+        };
         if self.midiOutDev.handle.is_null() {
             dev::debug("error :\n");
         }
-        let mut found = None;
-        for i in 0..MAX_MIDI_FILES {
-            if self.midiHeaders[i] == pmh {
-                found = Some(i);
-                break;
-            }
-        }
-        let slot = match found {
-            Some(i) => i,
-            None => return ZunResult::ZunError,
-        };
-        self.midiHeaders[slot] = ptr::null_mut();
         let res = dev::midi_out_unprepare_header(
             self.midiOutDev.handle,
-            pmh,
+            &mut entry.header,
             std::mem::size_of::<dev::MIDIHDR>() as UINT,
         );
         if res != dev::MMSYSERR_NOERROR {
             dev::debug("error :\n");
-        }
-        // SAFETY: the header was allocated by `ProcessMsg` with Box and its
-        // `lpData` by `alloc_byte_data`.
-        unsafe {
-            free_byte_data((*pmh).lpData.cast::<u8>());
-            drop(Box::from_raw(pmh));
         }
         ZunResult::ZunSuccess
     }
@@ -765,25 +635,20 @@ impl MidiOutput {
                 return;
             }
         }
-        if self.tracks.is_null() {
+        if self.tracks.is_empty() {
             return;
         }
-        let num = self.numTracks.max(0) as usize;
-        // SAFETY: `tracks` owns `numTracks` entries with live data allocations.
-        unsafe {
-            for i in 0..num {
-                let track = &mut *self.tracks.add(i);
-                if track.is_playing != 0 {
-                    tracksPlaying = TRUE;
-                    while track.is_playing != 0 && (track.time as u64) <= now {
-                        self.ProcessMsg(track);
-                        if self.tempo == 0 {
-                            break;
-                        }
-                        now = self.msOfLastTempoEvent
-                            + self.msSinceLastTempoEvent * self.divisions as u64 * 1000
-                                / self.tempo as u64;
+        for i in 0..self.tracks.len() {
+            if self.tracks[i].is_playing != 0 {
+                tracksPlaying = TRUE;
+                while self.tracks[i].is_playing != 0 && (self.tracks[i].time as u64) <= now {
+                    self.ProcessMsg(i);
+                    if self.tempo == 0 {
+                        break;
                     }
+                    now = self.msOfLastTempoEvent
+                        + self.msSinceLastTempoEvent * self.divisions as u64 * 1000
+                            / self.tempo as u64;
                 }
             }
         }
@@ -794,16 +659,13 @@ impl MidiOutput {
     }
 
     /// `void MidiOutput::ProcessMsg(MidiTrack *track)`
-    pub fn ProcessMsg(&mut self, track: *mut MidiTrack) {
+    pub fn ProcessMsg(&mut self, track_idx: usize) {
         let mut arg1: u8 = 0;
         let mut arg2: u8 = 0;
 
-        // SAFETY: `track` points into `self.tracks`; see `OnTimerElapsed`.
-        let mut opcode = unsafe { read_byte(track) }.unwrap_or(0);
+        let mut opcode = self.tracks[track_idx].read_byte().unwrap_or(0);
         if opcode < MidiOpcode::NoteOff as u8 {
-            opcode = unsafe { (*track).opcode };
-        } else {
-            // `read_byte` already advanced the cursor for status bytes.
+            opcode = self.tracks[track_idx].opcode;
         }
         let opcodeHigh = opcode & 0xf0;
         let opcodeLow = opcode & 0x0f;
@@ -814,47 +676,33 @@ impl MidiOutput {
                         && (self.midiHeadersCursor as usize) < MAX_MIDI_FILES
                     {
                         let cursor = self.midiHeadersCursor as usize;
-                        if !self.midiHeaders[cursor].is_null() {
-                            let header = self.midiHeaders[cursor];
-                            self.UnprepareHeader(header);
+                        if self.midiHeaders[cursor].is_some() {
+                            self.UnprepareHeader(cursor);
                         }
-                        // Safely allocate the MIDIHDR the original creates.
-                        // TODO(port): C++ `new` aborts on OOM; Box::new does too.
-                        let midiHdr = Box::into_raw(Box::new(dev::MIDIHDR::default()));
-                        self.midiHeaders[cursor] = midiHdr;
-                        let length = unsafe { read_delta(track) }.unwrap_or(0) as usize;
-                        // SAFETY: `midiHdr` was allocated above.
-                        unsafe {
-                            *midiHdr = dev::MIDIHDR::default();
-                            (*midiHdr).lpData =
-                                alloc_byte_data(&vec![0u8; length + 1]).cast::<c_char>();
-                            if (*midiHdr).lpData.is_null() {
-                                drop(Box::from_raw(midiHdr));
-                                self.midiHeaders[cursor] = ptr::null_mut();
-                                return;
-                            }
-                            (*midiHdr).lpData.write(0xf0u8 as c_char);
-                            (*midiHdr).dwFlags = 0;
-                            (*midiHdr).dwBufferLength = (length + 1) as DWORD;
-                            for i in 0..length {
-                                let byte = read_byte(track).unwrap_or(0);
-                                (*midiHdr).lpData.add(i + 1).write(byte as c_char);
-                            }
-                            if self.midiOutDev.SendLongMsg(midiHdr) != 0 {
-                                free_byte_data((*midiHdr).lpData.cast::<u8>());
-                                drop(Box::from_raw(midiHdr));
-                                self.midiHeaders[cursor] = ptr::null_mut();
-                            }
+                        let length = self.tracks[track_idx].read_delta().unwrap_or(0) as usize;
+                        let mut data = Vec::with_capacity(length + 1);
+                        data.push(0xf0u8);
+                        for _ in 0..length {
+                            data.push(self.tracks[track_idx].read_byte().unwrap_or(0));
+                        }
+                        let mut header = dev::MIDIHDR {
+                            lpData: data.as_mut_ptr().cast::<c_char>(),
+                            dwBufferLength: (length + 1) as DWORD,
+                            dwFlags: 0,
+                            ..dev::MIDIHDR::default()
+                        };
+                        if self.midiOutDev.SendLongMsg(&mut header) == 0 {
+                            self.midiHeaders[cursor] = Some(MidiHeaderSlot { header, data });
                         }
                         self.midiHeadersCursor += 1;
                         self.midiHeadersCursor %= MAX_MIDI_FILES as i32;
                     }
                 } else if opcode == MidiOpcode::SystemReset as u8 {
                     // Meta-event: `0xff <type> <length> <data>`.
-                    let code = unsafe { read_byte(track) }.unwrap_or(0);
-                    let length = unsafe { read_delta(track) }.unwrap_or(0) as usize;
+                    let code = self.tracks[track_idx].read_byte().unwrap_or(0);
+                    let length = self.tracks[track_idx].read_delta().unwrap_or(0) as usize;
                     if code == MidiMetaEvent::EndOfTrack as u8 {
-                        unsafe { (*track).is_playing = FALSE };
+                        self.tracks[track_idx].is_playing = FALSE;
                         return;
                     }
                     if code == MidiMetaEvent::TempoChange as u8 {
@@ -866,28 +714,25 @@ impl MidiOutput {
                         self.msSinceLastTempoEvent = 0;
                         self.tempo = 0;
                         for _ in 0..length {
-                            let byte = unsafe { read_byte(track) }.unwrap_or(0) as i32;
+                            let byte = self.tracks[track_idx].read_byte().unwrap_or(0) as i32;
                             self.tempo = self
                                 .tempo
                                 .wrapping_add(self.tempo.wrapping_shl(8).wrapping_add(byte));
                         }
                         // `i32 bpm = 60000000 / this->tempo;` — unused by ZUN.
                     } else {
-                        // SAFETY: cursor stays in the track allocation.
-                        unsafe {
-                            for _ in 0..length {
-                                let _ = read_byte(track);
-                            }
+                        for _ in 0..length {
+                            let _ = self.tracks[track_idx].read_byte();
                         }
                     }
                 }
             }
             0x80 | 0x90 | 0xa0 | 0xb0 | 0xe0 => {
-                arg1 = unsafe { read_byte(track) }.unwrap_or(0);
-                arg2 = unsafe { read_byte(track) }.unwrap_or(0);
+                arg1 = self.tracks[track_idx].read_byte().unwrap_or(0);
+                arg2 = self.tracks[track_idx].read_byte().unwrap_or(0);
             }
             0xc0 | 0xd0 => {
-                arg1 = unsafe { read_byte(track) }.unwrap_or(0);
+                arg1 = self.tracks[track_idx].read_byte().unwrap_or(0);
                 arg2 = 0;
             }
             _ => {}
@@ -949,15 +794,10 @@ impl MidiOutput {
                         }
                         cc if cc == MidiCC::BreathControl as u8 => {
                             // Loop-start marker.
-                            if !self.tracks.is_null() {
-                                // SAFETY: `tracks` owns `numTracks` entries.
-                                unsafe {
-                                    let mut t = self.tracks;
-                                    for _ in 0..self.numTracks.max(0) {
-                                        (*t).loop_point_cursor = (*t).read_cursor;
-                                        (*t).loop_point_time = (*t).time;
-                                        t = t.add(1);
-                                    }
+                            if !self.tracks.is_empty() {
+                                for t in &mut self.tracks {
+                                    t.loop_point_cursor = t.read_cursor;
+                                    t.loop_point_time = t.time;
                                 }
                                 self.loopTempo = self.tempo;
                                 self.loopMsSinceLastTempoEvent = self.msSinceLastTempoEvent;
@@ -966,15 +806,10 @@ impl MidiOutput {
                         }
                         cc if cc == MidiCC::FootPedal as u8 => {
                             // Loop-end marker.
-                            if !self.tracks.is_null() {
-                                // SAFETY: `tracks` owns `numTracks` entries.
-                                unsafe {
-                                    let mut t = self.tracks;
-                                    for _ in 0..self.numTracks.max(0) {
-                                        (*t).read_cursor = (*t).loop_point_cursor;
-                                        (*t).time = (*t).loop_point_time;
-                                        t = t.add(1);
-                                    }
+                            if !self.tracks.is_empty() {
+                                for t in &mut self.tracks {
+                                    t.read_cursor = t.loop_point_cursor;
+                                    t.time = t.loop_point_time;
                                 }
                                 self.tempo = self.loopTempo;
                                 self.msSinceLastTempoEvent = self.loopMsSinceLastTempoEvent;
@@ -991,11 +826,9 @@ impl MidiOutput {
         if opcode < MidiOpcode::SystemExclusive as u8 {
             self.midiOutDev.SendShortMsgBytes(opcode, arg1, arg2);
         }
-        // SAFETY: `track` is live; `opcode` is the running status byte.
-        unsafe { (*track).opcode = opcode };
-        if let Some(delta) = unsafe { read_delta(track) } {
-            // SAFETY: `track` is live.
-            unsafe { (*track).time = (*track).time.wrapping_add(delta as i32) };
+        self.tracks[track_idx].opcode = opcode;
+        if let Some(delta) = self.tracks[track_idx].read_delta() {
+            self.tracks[track_idx].time = self.tracks[track_idx].time.wrapping_add(delta as i32);
         }
     }
 
@@ -1044,6 +877,7 @@ mod tests {
 
     #[test]
     fn layout_invariants() {
+        use crate::core::MidiTrack;
         assert_eq!(std::mem::size_of::<MidiChannel>(), 23);
         // Both structs contain a pointer; their 32-bit sizes are in the
         // module-level `size_of` assertions above.
@@ -1097,14 +931,14 @@ mod tests {
     #[test]
     fn midi_output_default_matches_constructor() {
         let output = MidiOutput::default();
-        assert!(output.tracks.is_null());
+        assert!(output.tracks.is_empty());
         assert_eq!(output.numTracks, 0);
         assert_eq!(output.transpose, 0);
         assert!(output.volumeMultiplier == 0.0);
         assert_eq!(output.isFadingOut, FALSE);
         assert_eq!(output.midiHeadersCursor, 0);
-        assert!(output.midiHeaders.iter().all(|p| p.is_null()));
-        assert!(output.midiFileData.iter().all(|p| p.is_null()));
+        assert!(output.midiHeaders.iter().all(|p| p.is_none()));
+        assert!(output.midiFileData.iter().all(|p| p.is_none()));
     }
 
     #[test]
@@ -1134,20 +968,15 @@ mod tests {
         smf.extend_from_slice(&track);
 
         let mut output = MidiOutput::default();
-        let data = alloc_byte_data(&smf);
-        output.midiFileData[0] = data;
+        output.midiFileData[0] = Some(smf);
         assert_eq!(output.ParseFile(0), ZunResult::ZunSuccess);
         assert_eq!(output.numTracks, 1);
         assert_eq!(output.divisions, 480);
         assert_eq!(output.tempo, 1_000_000);
-        // SAFETY: `ParseFile` allocated one live track.
-        unsafe {
-            assert_eq!((*output.tracks).length, track.len() as u32);
-            assert_eq!((*output.tracks).is_playing, TRUE);
-        }
+        assert_eq!(output.tracks[0].data.len(), track.len());
+        assert_eq!(output.tracks[0].is_playing, TRUE);
         output.ClearTracks();
-        assert!(output.tracks.is_null());
+        assert!(output.tracks.is_empty());
         assert_eq!(output.numTracks, 0);
-        free_byte_data(data);
     }
 }

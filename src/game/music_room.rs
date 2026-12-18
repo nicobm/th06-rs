@@ -82,7 +82,7 @@ pub struct MusicRoom {
     pub selected_song_index: i32,
     pub listing_offset: i32,
     pub num_descriptors: i32,
-    pub track_descriptors: *mut TrackDescriptor,
+    pub track_descriptors: Option<Box<[TrackDescriptor; 32]>>,
     pub main_vm: [AnmVm; 1],
     pub title_sprites: [AnmVm; 32],
     pub description_sprites: [AnmVm; 16],
@@ -100,7 +100,7 @@ impl Default for MusicRoom {
             selected_song_index: 0,
             listing_offset: 0,
             num_descriptors: 0,
-            track_descriptors: ptr::null_mut(),
+            track_descriptors: None,
             main_vm: std::array::from_fn(|_| AnmVm::default()),
             title_sprites: std::array::from_fn(|_| AnmVm::default()),
             description_sprites: std::array::from_fn(|_| AnmVm::default()),
@@ -110,8 +110,12 @@ impl Default for MusicRoom {
 
 // `static MusicRoom g_MusicRoom;`
 thread_local! {
-    static G_MUSIC_ROOM: std::cell::UnsafeCell<MusicRoom> =
-        std::cell::UnsafeCell::new(MusicRoom::default());
+    static G_MUSIC_ROOM: std::cell::RefCell<MusicRoom> =
+        std::cell::RefCell::new(MusicRoom::default());
+}
+
+fn with_music_room<R>(f: impl FnOnce(&mut MusicRoom) -> R) -> R {
+    G_MUSIC_ROOM.with(|m| f(&mut m.borrow_mut()))
 }
 
 /// `ZunResult MusicRoom::CheckInputEnable()`
@@ -198,21 +202,14 @@ pub fn process_input(music_room: &mut MusicRoom) -> BOOL {
 
     if was_pressed(button::TH_BUTTON_SELECTMENU) {
         music_room.selected_song_index = music_room.cursor;
-        // SAFETY: `selected_song_index` is kept within `num_descriptors` by
-        // the cursor handling above; the array owns `numDescriptors` entries.
-        let descriptor = if music_room.track_descriptors.is_null() {
-            None
-        } else {
-            unsafe {
-                music_room
-                    .track_descriptors
-                    .add(music_room.selected_song_index as usize)
-                    .as_ref()
-            }
-        };
+        let descriptor = music_room
+            .track_descriptors
+            .as_deref()
+            .and_then(|descs| usize::try_from(music_room.selected_song_index).ok().and_then(|idx| descs.get(idx)))
+            .copied();
         if let Some(descriptor) = descriptor {
             supervisor(|s| s.play_audio(&descriptor.path));
-            refresh_description_lines(music_room, descriptor);
+            refresh_description_lines(music_room, &descriptor);
         }
     }
 
@@ -251,9 +248,8 @@ pub fn music_room_on_update(music_room: &mut MusicRoom) -> ChainCallbackResult {
     ChainCallbackResult::Continue
 }
 
-extern "C" fn music_room_on_update_chain(arg: *mut crate::compat::c_void) -> ChainCallbackResult {
-    // SAFETY: `arg` is the `MusicRoom` owned by the chain element below.
-    music_room_on_update(unsafe { &mut *(arg as *mut MusicRoom) })
+extern "C" fn music_room_on_update_chain(_arg: *mut crate::compat::c_void) -> ChainCallbackResult {
+    with_music_room(music_room_on_update)
 }
 
 /// `static ChainCallbackResult MusicRoom_OnDraw(MusicRoom *musicRoom)`
@@ -312,9 +308,8 @@ pub fn music_room_on_draw(music_room: &mut MusicRoom) -> ChainCallbackResult {
     ChainCallbackResult::Continue
 }
 
-extern "C" fn music_room_on_draw_chain(arg: *mut crate::compat::c_void) -> ChainCallbackResult {
-    // SAFETY: `arg` is the `MusicRoom` owned by the chain element below.
-    music_room_on_draw(unsafe { &mut *(arg as *mut MusicRoom) })
+extern "C" fn music_room_on_draw_chain(_arg: *mut crate::compat::c_void) -> ChainCallbackResult {
+    with_music_room(music_room_on_draw)
 }
 
 /// Parses `musiccmt.txt` into up to 32 track descriptors.
@@ -452,35 +447,31 @@ pub fn music_room_added_callback(music_room: &mut MusicRoom) -> ZunResult {
         None => return ZunResult::ZunError,
     };
 
-    let mut descriptors = vec![TrackDescriptor::default(); music_room.title_sprites.len()];
-    let num_descriptors = parse_musiccmt(&data, &mut descriptors);
-    let boxed = descriptors.into_boxed_slice();
-    music_room.track_descriptors = Box::into_raw(boxed) as *mut TrackDescriptor;
+    let mut descriptors = Box::new([TrackDescriptor::default(); 32]);
+    let num_descriptors = parse_musiccmt(&data, descriptors.as_mut_slice());
     music_room.num_descriptors = num_descriptors;
 
-    // SAFETY: `numDescriptors` entries are initialised and the allocation
-    // holds `titleSprites.len()` slots (32), as in the original.
-    unsafe {
-        for i in 0..music_room.num_descriptors.max(0) as usize {
-            let Some(vm) = music_room.title_sprites.get_mut(i) else {
-                break;
-            };
-            let sprite = ANM_OFFSET_MUSIC01 + i as i32;
-            anm_manager(|m| m.set_new_sprite(vm, sprite));
-            let descriptor = &*music_room.track_descriptors.add(i);
-            anm_manager(|m| {
-                m.draw_text_to_texture_left(
-                    vm,
-                    COLOR_MUSIC_ROOM_SONG_TITLE_TEXT,
-                    COLOR_MUSIC_ROOM_SONG_TITLE_SHADOW,
-                    &descriptor.title,
-                )
-            });
-            vm.pos.x = 93.0;
-            vm.pos.y = 104.0 + ((i as i32 + 1) * 18) as f32 - 20.0;
-            vm.pos.z = 0.0;
-            vm.flags.set_anchor(AnmVmAnchor::AnmVmAnchorTopLeft);
-        }
+    for i in 0..music_room.num_descriptors.max(0) as usize {
+        let Some(vm) = music_room.title_sprites.get_mut(i) else {
+            break;
+        };
+        let Some(descriptor) = descriptors.get(i) else {
+            break;
+        };
+        let sprite = ANM_OFFSET_MUSIC01 + i as i32;
+        anm_manager(|m| m.set_new_sprite(vm, sprite));
+        anm_manager(|m| {
+            m.draw_text_to_texture_left(
+                vm,
+                COLOR_MUSIC_ROOM_SONG_TITLE_TEXT,
+                COLOR_MUSIC_ROOM_SONG_TITLE_SHADOW,
+                &descriptor.title,
+            )
+        });
+        vm.pos.x = 93.0;
+        vm.pos.y = 104.0 + ((i as i32 + 1) * 18) as f32 - 20.0;
+        vm.pos.z = 0.0;
+        vm.flags.set_anchor(AnmVmAnchor::AnmVmAnchorTopLeft);
     }
 
     // Two sprites are used for each line, with a split at the 32nd byte.
@@ -488,44 +479,27 @@ pub fn music_room_added_callback(music_room: &mut MusicRoom) -> ZunResult {
         let sprite = ANM_OFFSET_MUSIC02 + i as i32;
         anm_manager(|m| m.set_new_sprite(vm, sprite));
     }
-    // SAFETY: the descriptor array has at least one entry when
-    // `selectedSongIndex` is 0 (its initial value); otherwise skip the refresh.
-    unsafe {
-        if !music_room.track_descriptors.is_null()
-            && music_room.selected_song_index >= 0
-            && music_room.selected_song_index < music_room.num_descriptors
-        {
-            let descriptor = &*music_room
-                .track_descriptors
-                .add(music_room.selected_song_index as usize);
-            refresh_description_lines(music_room, descriptor);
-        }
+    if let Some(descriptor) = usize::try_from(music_room.selected_song_index)
+        .ok()
+        .filter(|&idx| idx < music_room.num_descriptors.max(0) as usize)
+        .and_then(|idx| descriptors.get(idx))
+    {
+        refresh_description_lines(music_room, descriptor);
     }
+    music_room.track_descriptors = Some(descriptors);
 
     // `data` is dropped here, matching the C++ `ZUN_FREE(fileBase)`.
     ZunResult::ZunSuccess
 }
 
-extern "C" fn music_room_added_callback_chain(arg: *mut crate::compat::c_void) -> ZunResult {
-    // SAFETY: `arg` is the `MusicRoom` owned by the chain element below.
-    music_room_added_callback(unsafe { &mut *(arg as *mut MusicRoom) })
+extern "C" fn music_room_added_callback_chain(_arg: *mut crate::compat::c_void) -> ZunResult {
+    with_music_room(music_room_added_callback)
 }
 
 /// `static ZunResult MusicRoom_DeletedCallback(MusicRoom *musicRoom)`
 #[must_use]
 pub fn music_room_deleted_callback(music_room: &mut MusicRoom) -> ZunResult {
-    // The original uses `ZUN_DELETE` here (a known bug: it should be
-    // `ZUN_DELETE_ARRAY`); freeing the full slice is the safe equivalent.
-    if !music_room.track_descriptors.is_null() {
-        // SAFETY: the pointer came from `Box::into_raw` of a 32-element slice.
-        unsafe {
-            drop(Box::from_raw(std::ptr::slice_from_raw_parts_mut(
-                music_room.track_descriptors,
-                32,
-            )));
-        }
-        music_room.track_descriptors = ptr::null_mut();
-    }
+    music_room.track_descriptors = None;
 
     anm_manager(|anm| {
         anm.unload_surface(0);
@@ -540,35 +514,29 @@ pub fn music_room_deleted_callback(music_room: &mut MusicRoom) -> ZunResult {
     ZunResult::ZunSuccess
 }
 
-extern "C" fn music_room_deleted_callback_chain(arg: *mut crate::compat::c_void) -> ZunResult {
-    // SAFETY: `arg` is the `MusicRoom` owned by the chain element below.
-    music_room_deleted_callback(unsafe { &mut *(arg as *mut MusicRoom) })
+extern "C" fn music_room_deleted_callback_chain(_arg: *mut crate::compat::c_void) -> ZunResult {
+    with_music_room(music_room_deleted_callback)
 }
 
 /// `ZunResult MusicRoom_RegisterChain()`
 #[must_use]
 pub fn music_room_register_chain() -> ZunResult {
-    let room_ptr = G_MUSIC_ROOM.with(|m| m.get());
-
     // `ZERO_MEMORY(musicRoom)` before creating the chain elements.
-    // SAFETY: `room_ptr` points at a thread-local static that outlives the
-    // chain jobs; the chain never owns it.
-    unsafe {
-        *room_ptr = MusicRoom::default();
-    }
+    with_music_room(|room| {
+        *room = MusicRoom::default();
+    });
 
     let calc = func_chain().create_elem(music_room_on_update_chain);
     let draw = func_chain().create_elem(music_room_on_draw_chain);
 
     // SAFETY: `calc`/`draw` are freshly allocated and uniquely owned here.
     unsafe {
-        (*calc).arg = room_ptr as *mut crate::compat::c_void;
         (*calc).added_callback = Some(music_room_added_callback_chain);
         (*calc).deleted_callback = Some(music_room_deleted_callback_chain);
-        (*room_ptr).calc_chain = calc;
-
-        (*draw).arg = room_ptr as *mut crate::compat::c_void;
     }
+    with_music_room(|room| {
+        room.calc_chain = calc;
+    });
 
     if func_chain().add_to_calc_chain(calc, crate::core::TH_CHAIN_PRIO_CALC_MAINMENU)
         != ZunResult::ZunSuccess
@@ -576,10 +544,9 @@ pub fn music_room_register_chain() -> ZunResult {
         return ZunResult::ZunError;
     }
 
-    // SAFETY: `draw` is still live and owned here.
-    unsafe {
-        (*room_ptr).draw_chain = draw;
-    }
+    with_music_room(|room| {
+        room.draw_chain = draw;
+    });
     func_chain().add_to_draw_chain(draw, crate::core::TH_CHAIN_PRIO_DRAW_MAINMENU);
 
     ZunResult::ZunSuccess

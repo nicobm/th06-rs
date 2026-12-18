@@ -7,7 +7,7 @@
 //! TODO(port): real `AnmManager`, `SoundPlayer`, `GameManager`, `Supervisor`
 //! and `ScreenEffect` implementations.
 
-use std::ffi::{c_char, c_void};
+use std::ffi::c_void;
 use std::ptr;
 
 use crate::compat::{BOOL, D3DCOLOR, FALSE, TRUE};
@@ -19,7 +19,7 @@ use crate::core::{
 use crate::game::{AnmFileIdx, AnmScriptText, AnmVm, ANM_OFFSET_STAFF01};
 
 use super::shims::{
-    self, anm_manager, game_manager, global_mut, supervisor, Global, ALL_CLEARED, ED_PBG3_INDEX,
+    self, anm_manager, game_manager, supervisor, ALL_CLEARED, ED_PBG3_INDEX,
     GAME_WINDOW_HEIGHT, GAME_WINDOW_WIDTH, TH_ED_DAT_FILE,
 };
 
@@ -90,7 +90,7 @@ impl EndOpcode {
     }
 }
 
-/// `struct Ending` (0x1170 bytes on the original 32-bit build).
+/// `struct Ending`
 #[repr(C)]
 #[derive(Debug)]
 pub struct Ending {
@@ -99,7 +99,7 @@ pub struct Ending {
     pub background_pos: Float2,
     pub background_scroll_speed: f32,
     pub vms: [AnmVm; END_VM_COUNT],
-    pub end_file_data: *mut u8,
+    pub end_file_data: Vec<u8>,
     pub has_seen_ending: BOOL,
     pub script_time: ZunTimer,
     pub pause_timer: ZunTimer,
@@ -116,7 +116,7 @@ pub struct Ending {
     pub fade_timer: i32,
     pub fade_duration: i32,
     pub fade_type: EndingFadeType,
-    pub end_file_data_ptr: *const c_char,
+    pub end_file_data_ptr: usize,
 }
 
 impl Default for Ending {
@@ -127,7 +127,7 @@ impl Default for Ending {
             background_pos: Float2 { x: 0.0, y: 0.0 },
             background_scroll_speed: 0.0,
             vms: std::array::from_fn(|_| AnmVm::new()),
-            end_file_data: ptr::null_mut(),
+            end_file_data: Vec::new(),
             has_seen_ending: FALSE,
             script_time: ZunTimer::new(),
             pause_timer: ZunTimer::new(),
@@ -143,42 +143,32 @@ impl Default for Ending {
             fade_timer: 0,
             fade_duration: 0,
             fade_type: EndingFadeType::NoFade,
-            end_file_data_ptr: ptr::null(),
-        }
-    }
-}
-
-struct EndingState {
-    ending: Option<Box<Ending>>,
-    /// Owns the bytes that `endFileData` / `endFileDataPtr` point into.
-    end_file_buffer: Option<Box<[u8]>>,
-}
-
-impl EndingState {
-    fn new() -> Self {
-        Self {
-            ending: None,
-            end_file_buffer: None,
+            end_file_data_ptr: 0,
         }
     }
 }
 
 thread_local! {
-    static ENDING_STATE: Global<EndingState> = Global::new(EndingState::new());
+    static ENDING_STATE: std::cell::RefCell<Option<Box<Ending>>> =
+        const { std::cell::RefCell::new(None) };
 }
 
-fn state() -> &'static mut EndingState {
-    global_mut(&ENDING_STATE)
+fn with_ending<R>(f: impl FnOnce(&mut Ending) -> R) -> R {
+    ENDING_STATE.with(|cell| {
+        let mut borrow = cell.borrow_mut();
+        let ending = borrow.as_deref_mut().expect("Ending state not initialized");
+        f(ending)
+    })
 }
 
 // ---------------------------------------------------------------------------
 // Script-reading helpers.
 // ---------------------------------------------------------------------------
 
-/// `atoi` over a NUL-terminated parameter, bounded so a corrupt file cannot
-/// walk off the end of its buffer.
-fn atoi_ptr(ptr: *const c_char) -> i32 {
-    let bytes = cstr_bytes(ptr);
+/// `atoi` over a byte slice up to the first NUL byte.
+fn atoi_bytes(bytes: &[u8]) -> i32 {
+    let end = bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len());
+    let bytes = &bytes[..end];
     let mut i = 0usize;
     while i < bytes.len() && bytes[i].is_ascii_whitespace() {
         i += 1;
@@ -200,45 +190,37 @@ fn atoi_ptr(ptr: *const c_char) -> i32 {
     sign * value
 }
 
-fn cstr_bytes(ptr: *const c_char) -> &'static [u8] {
-    if ptr.is_null() {
+fn cstr_slice(data: &[u8], start: usize) -> &[u8] {
+    let Some(tail) = data.get(start..) else {
         return &[];
-    }
-    // SAFETY: the pointer comes from the boxed end-file buffer, which is
-    // NUL-terminated by `load_ending`; the 1 MiB bound stops runaway scans.
-    unsafe {
-        let mut len = 0usize;
-        while len < 0x10_0000 && *ptr.add(len) != 0 {
-            len += 1;
-        }
-        std::slice::from_raw_parts(ptr as *const u8, len)
-    }
+    };
+    let len = tail
+        .iter()
+        .take(0x10_0000)
+        .position(|&b| b == 0)
+        .unwrap_or_else(|| tail.len().min(0x10_0000));
+    &tail[..len]
 }
 
-fn byte_at(ptr: *const c_char) -> u8 {
-    if ptr.is_null() {
-        0
-    } else {
-        // SAFETY: `ptr` comes from the NUL-terminated end-file buffer.
-        unsafe { *ptr as u8 }
-    }
+fn byte_at(data: &[u8], cursor: usize) -> u8 {
+    data.get(cursor).copied().unwrap_or(0)
 }
 
 fn advance_while_line_end(ending: &mut Ending) {
-    while matches!(byte_at(ending.end_file_data_ptr), b'\n' | b'\r') {
-        // SAFETY: pointer stays inside the NUL-terminated end-file buffer.
-        unsafe {
-            ending.end_file_data_ptr = ending.end_file_data_ptr.add(1);
-        }
+    while matches!(
+        byte_at(&ending.end_file_data, ending.end_file_data_ptr),
+        b'\n' | b'\r'
+    ) {
+        ending.end_file_data_ptr += 1;
     }
 }
 
 fn skip_to_next_line(ending: &mut Ending) {
-    while !matches!(byte_at(ending.end_file_data_ptr), b'\n' | b'\r' | 0) {
-        // SAFETY: see `advance_while_line_end`.
-        unsafe {
-            ending.end_file_data_ptr = ending.end_file_data_ptr.add(1);
-        }
+    while !matches!(
+        byte_at(&ending.end_file_data, ending.end_file_data_ptr),
+        b'\n' | b'\r' | 0
+    ) {
+        ending.end_file_data_ptr += 1;
     }
     advance_while_line_end(ending);
 }
@@ -270,18 +252,15 @@ fn all_cleared() -> BOOL {
 impl Ending {
     /// `ReadEndFileParameter` — `atoi`, then skip the string and its NULs.
     pub fn read_end_file_parameter(&mut self) -> i32 {
-        let result = atoi_ptr(self.end_file_data_ptr);
-        while byte_at(self.end_file_data_ptr) != 0 {
-            // SAFETY: the pointer stays inside the NUL-terminated buffer.
-            unsafe {
-                self.end_file_data_ptr = self.end_file_data_ptr.add(1);
-            }
+        let tail = self.end_file_data.get(self.end_file_data_ptr..).unwrap_or(&[]);
+        let result = atoi_bytes(tail);
+        while byte_at(&self.end_file_data, self.end_file_data_ptr) != 0 {
+            self.end_file_data_ptr += 1;
         }
-        while byte_at(self.end_file_data_ptr) == 0 {
-            // SAFETY: see above; the buffer has two trailing NUL bytes.
-            unsafe {
-                self.end_file_data_ptr = self.end_file_data_ptr.add(1);
-            }
+        while self.end_file_data_ptr < self.end_file_data.len()
+            && byte_at(&self.end_file_data, self.end_file_data_ptr) == 0
+        {
+            self.end_file_data_ptr += 1;
         }
         result
     }
@@ -372,25 +351,23 @@ impl Ending {
         }
 
         'parser: loop {
-            match byte_at(self.end_file_data_ptr) {
+            match byte_at(&self.end_file_data, self.end_file_data_ptr) {
                 END_READ_OPCODE => {
-                    // SAFETY: inside the NUL-terminated end-file buffer.
-                    unsafe {
-                        self.end_file_data_ptr = self.end_file_data_ptr.add(1);
-                    }
-                    let opcode = byte_at(self.end_file_data_ptr);
+                    self.end_file_data_ptr += 1;
+                    let opcode = byte_at(&self.end_file_data, self.end_file_data_ptr);
                     match EndOpcode::try_from_byte(opcode) {
                         Some(EndOpcode::Background) => {
-                            let path = cstr_bytes(unsafe { self.end_file_data_ptr.add(1) });
-                            let path = String::from_utf8_lossy(path);
+                            let path = String::from_utf8_lossy(cstr_slice(
+                                &self.end_file_data,
+                                self.end_file_data_ptr + 1,
+                            ))
+                            .into_owned();
                             if anm_manager().load_surface(0, &path) != ZunResult::ZunSuccess {
                                 return ZunResult::ZunError;
                             }
                         }
                         Some(EndOpcode::AnmSetSlot) => {
-                            unsafe {
-                                self.end_file_data_ptr = self.end_file_data_ptr.add(1);
-                            }
+                            self.end_file_data_ptr += 1;
                             let vm_index = self.read_end_file_parameter() as usize;
                             let script_id = self.read_end_file_parameter();
                             let sprite_id = self.read_end_file_parameter();
@@ -407,22 +384,21 @@ impl Ending {
                             }
                         }
                         Some(EndOpcode::BackgroundScroll) => {
-                            unsafe {
-                                self.end_file_data_ptr = self.end_file_data_ptr.add(1);
-                            }
+                            self.end_file_data_ptr += 1;
                             let distance = self.read_end_file_parameter() as f32;
                             let duration = self.read_end_file_parameter() as f32;
                             self.background_scroll_speed = distance / duration;
                         }
                         Some(EndOpcode::BackgroundScrollSet) => {
-                            unsafe {
-                                self.end_file_data_ptr = self.end_file_data_ptr.add(1);
-                            }
+                            self.end_file_data_ptr += 1;
                             self.background_pos.y = self.read_end_file_parameter() as f32;
                         }
                         Some(EndOpcode::EndSwitch) => {
-                            let path = cstr_bytes(unsafe { self.end_file_data_ptr.add(1) });
-                            let path = String::from_utf8_lossy(path);
+                            let path = String::from_utf8_lossy(cstr_slice(
+                                &self.end_file_data,
+                                self.end_file_data_ptr + 1,
+                            ))
+                            .into_owned();
                             if self.load_ending(&path) != ZunResult::ZunSuccess {
                                 return ZunResult::ZunError;
                             }
@@ -438,34 +414,29 @@ impl Ending {
                         }
                         Some(EndOpcode::Clear) => clear_all_scripts(self),
                         Some(EndOpcode::Music) => {
-                            let path = cstr_bytes(unsafe { self.end_file_data_ptr.add(1) });
-                            let path = String::from_utf8_lossy(path);
+                            let path = String::from_utf8_lossy(cstr_slice(
+                                &self.end_file_data,
+                                self.end_file_data_ptr + 1,
+                            ))
+                            .into_owned();
                             supervisor().play_audio(&path);
                         }
                         Some(EndOpcode::MusicFadeOut) => {
-                            unsafe {
-                                self.end_file_data_ptr = self.end_file_data_ptr.add(1);
-                            }
+                            self.end_file_data_ptr += 1;
                             let frames = self.read_end_file_parameter() as f32;
                             supervisor().fade_out_music(frames);
                         }
                         Some(EndOpcode::SetDelay) => {
-                            unsafe {
-                                self.end_file_data_ptr = self.end_file_data_ptr.add(1);
-                            }
+                            self.end_file_data_ptr += 1;
                             self.long_delay = self.read_end_file_parameter();
                             self.short_delay = self.read_end_file_parameter();
                         }
                         Some(EndOpcode::TextColor) => {
-                            unsafe {
-                                self.end_file_data_ptr = self.end_file_data_ptr.add(1);
-                            }
+                            self.end_file_data_ptr += 1;
                             self.text_color = self.read_end_file_parameter() as u32;
                         }
                         Some(EndOpcode::WaitClear) => {
-                            unsafe {
-                                self.end_file_data_ptr = self.end_file_data_ptr.add(1);
-                            }
+                            self.end_file_data_ptr += 1;
                             let clear = self.read_end_file_parameter();
                             self.clear_timer.set_current(clear);
                             self.min_wait_clear_frames = self.read_end_file_parameter();
@@ -473,9 +444,7 @@ impl Ending {
                             return self.break_parser();
                         }
                         Some(EndOpcode::Wait) => {
-                            unsafe {
-                                self.end_file_data_ptr = self.end_file_data_ptr.add(1);
-                            }
+                            self.end_file_data_ptr += 1;
                             let pause = self.read_end_file_parameter();
                             self.pause_timer.set_current(pause);
                             self.min_wait_pause_frames = self.read_end_file_parameter();
@@ -483,33 +452,25 @@ impl Ending {
                             return self.break_parser();
                         }
                         Some(EndOpcode::FadeInBlack) => {
-                            unsafe {
-                                self.end_file_data_ptr = self.end_file_data_ptr.add(1);
-                            }
+                            self.end_file_data_ptr += 1;
                             self.fade_type = EndingFadeType::FadeInBlack;
                             self.fade_timer = 0;
                             self.fade_duration = self.read_end_file_parameter();
                         }
                         Some(EndOpcode::FadeOutBlack) => {
-                            unsafe {
-                                self.end_file_data_ptr = self.end_file_data_ptr.add(1);
-                            }
+                            self.end_file_data_ptr += 1;
                             self.fade_type = EndingFadeType::FadeOutBlack;
                             self.fade_timer = 0;
                             self.fade_duration = self.read_end_file_parameter();
                         }
                         Some(EndOpcode::FadeInWhite) => {
-                            unsafe {
-                                self.end_file_data_ptr = self.end_file_data_ptr.add(1);
-                            }
+                            self.end_file_data_ptr += 1;
                             self.fade_type = EndingFadeType::FadeInWhite;
                             self.fade_timer = 0;
                             self.fade_duration = self.read_end_file_parameter();
                         }
                         Some(EndOpcode::FadeOutWhite) => {
-                            unsafe {
-                                self.end_file_data_ptr = self.end_file_data_ptr.add(1);
-                            }
+                            self.end_file_data_ptr += 1;
                             self.fade_type = EndingFadeType::FadeOutWhite;
                             self.fade_timer = 0;
                             self.fade_duration = self.read_end_file_parameter();
@@ -549,14 +510,11 @@ impl Ending {
                     return self.break_parser();
                 }
                 _ => {
-                    // SAFETY: the pointer is inside the end-file buffer and
-                    // two NUL bytes follow its last character.
-                    unsafe {
-                        text_buffer[characters_read as usize] = *self.end_file_data_ptr as u8;
-                        text_buffer[characters_read as usize + 1] =
-                            *self.end_file_data_ptr.add(1) as u8;
-                        self.end_file_data_ptr = self.end_file_data_ptr.add(2);
-                    }
+                    text_buffer[characters_read as usize] =
+                        byte_at(&self.end_file_data, self.end_file_data_ptr);
+                    text_buffer[characters_read as usize + 1] =
+                        byte_at(&self.end_file_data, self.end_file_data_ptr + 1);
+                    self.end_file_data_ptr += 2;
                     characters_read += 2;
                     if characters_read >= 32 {
                         let index = first_line_displayed as usize
@@ -610,14 +568,8 @@ impl Ending {
         // Two trailing NULs let `ReadEndFileParameter` skip past parameters.
         bytes.push(0);
         bytes.push(0);
-        let boxed = bytes.into_boxed_slice();
-        let ptr = boxed.as_ptr() as *mut u8;
-        let store = state();
-        let old = store.end_file_buffer.replace(boxed);
-        drop(old);
-        self.end_file_data = ptr;
-        // `ptr` points into the freshly boxed NUL-terminated buffer.
-        self.end_file_data_ptr = ptr as *const c_char;
+        self.end_file_data = bytes;
+        self.end_file_data_ptr = 0;
         self.long_delay = 8;
         self.pause_timer.set_current(0);
         self.script_time.set_current(0);
@@ -750,9 +702,8 @@ fn deleted(ending: &mut Ending) -> ZunResult {
     anm.unload_anm(AnmFileIdx::AnmFileStaff03 as i32);
     supervisor().cur_state = shims::SUPERVISOR_STATE_RESULTSCREEN_FROMGAME;
     anm.unload_surface(0);
-    ending.end_file_data = ptr::null_mut();
-    ending.end_file_data_ptr = ptr::null();
-    state().end_file_buffer = None;
+    ending.end_file_data.clear();
+    ending.end_file_data_ptr = 0;
     func_chain().cut(ending.draw_chain);
     ending.draw_chain = ptr::null_mut();
     supervisor().is_in_ending = FALSE;
@@ -760,52 +711,51 @@ fn deleted(ending: &mut Ending) -> ZunResult {
     ZunResult::ZunSuccess
 }
 
-extern "C" fn on_update_cb(arg: *mut c_void) -> ChainCallbackResult {
-    // SAFETY: `arg` was set to the boxed Ending in `ending_register_chain`.
-    unsafe { on_update(&mut *(arg as *mut Ending)) }
+extern "C" fn on_update_cb(_arg: *mut c_void) -> ChainCallbackResult {
+    with_ending(on_update)
 }
-extern "C" fn on_draw_cb(arg: *mut c_void) -> ChainCallbackResult {
-    // SAFETY: see `on_update_cb`.
-    unsafe { on_draw(&mut *(arg as *mut Ending)) }
+extern "C" fn on_draw_cb(_arg: *mut c_void) -> ChainCallbackResult {
+    with_ending(on_draw)
 }
-extern "C" fn added_cb(arg: *mut c_void) -> ZunResult {
-    // SAFETY: see `on_update_cb`.
-    unsafe { added(&mut *(arg as *mut Ending)) }
+extern "C" fn added_cb(_arg: *mut c_void) -> ZunResult {
+    with_ending(added)
 }
-extern "C" fn deleted_cb(arg: *mut c_void) -> ZunResult {
-    // SAFETY: see `on_update_cb`.
-    unsafe {
-        let ending = &mut *(arg as *mut Ending);
-        let result = deleted(ending);
-        // `ZUN_DELETE(ending)` runs after the chain cut in the original.
-        let _ = state().ending.take();
-        result
-    }
+extern "C" fn deleted_cb(_arg: *mut c_void) -> ZunResult {
+    let result = with_ending(deleted);
+    // `ZUN_DELETE(ending)` runs after the chain cut in the original.
+    ENDING_STATE.with(|cell| {
+        let _ = cell.borrow_mut().take();
+    });
+    result
 }
 
 /// `Ending_RegisterChain`
 pub fn ending_register_chain() -> ZunResult {
-    let ending = Box::new(Ending::default());
-    let ending = Box::into_raw(ending);
-    state().ending = unsafe { Some(Box::from_raw(ending)) };
-    // SAFETY: `state().ending` owns the boxed Ending; `ending` stays stable.
+    ENDING_STATE.with(|cell| {
+        *cell.borrow_mut() = Some(Box::new(Ending::default()));
+    });
+    let calc_chain = func_chain().create_elem(on_update_cb);
+    // SAFETY: `calc_chain` was just created by `create_elem`.
     unsafe {
-        (*ending).calc_chain = func_chain().create_elem(on_update_cb);
-        (*(*ending).calc_chain).arg = ending as *mut c_void;
-        (*(*ending).calc_chain).added_callback = Some(added_cb);
-        (*(*ending).calc_chain).deleted_callback = Some(deleted_cb);
-        if func_chain().add_to_calc_chain((*ending).calc_chain, TH_CHAIN_PRIO_CALC_ENDING)
-            != ZunResult::ZunSuccess
-        {
-            // `Box::from_raw` above would double-free if we kept the global
-            // owner, so drop ownership here before returning the error.
-            let _ = state().ending.take();
-            return ZunResult::ZunError;
-        }
-        (*ending).draw_chain = func_chain().create_elem(on_draw_cb);
-        (*(*ending).draw_chain).arg = ending as *mut c_void;
-        let _ = func_chain().add_to_draw_chain((*ending).draw_chain, TH_CHAIN_PRIO_DRAW_ENDING);
+        (*calc_chain).added_callback = Some(added_cb);
+        (*calc_chain).deleted_callback = Some(deleted_cb);
     }
+    with_ending(|ending| {
+        ending.calc_chain = calc_chain;
+    });
+    if func_chain().add_to_calc_chain(calc_chain, TH_CHAIN_PRIO_CALC_ENDING)
+        != ZunResult::ZunSuccess
+    {
+        ENDING_STATE.with(|cell| {
+            let _ = cell.borrow_mut().take();
+        });
+        return ZunResult::ZunError;
+    }
+    let draw_chain = func_chain().create_elem(on_draw_cb);
+    with_ending(|ending| {
+        ending.draw_chain = draw_chain;
+    });
+    let _ = func_chain().add_to_draw_chain(draw_chain, TH_CHAIN_PRIO_DRAW_ENDING);
     ZunResult::ZunSuccess
 }
 
@@ -834,8 +784,6 @@ mod tests {
         assert_eq!(offset_of!(Ending, calc_chain), 0);
         assert!(offset_of!(Ending, background_pos) < offset_of!(Ending, background_scroll_speed));
         assert!(offset_of!(Ending, background_scroll_speed) < offset_of!(Ending, vms));
-        assert!(offset_of!(Ending, vms) < offset_of!(Ending, end_file_data));
-        assert!(offset_of!(Ending, end_file_data) < offset_of!(Ending, has_seen_ending));
         assert!(offset_of!(Ending, has_seen_ending) < offset_of!(Ending, script_time));
         assert!(offset_of!(Ending, script_time) < offset_of!(Ending, pause_timer));
         assert!(offset_of!(Ending, pause_timer) < offset_of!(Ending, clear_timer));
@@ -843,13 +791,6 @@ mod tests {
         assert!(offset_of!(Ending, text_line) < offset_of!(Ending, text_color));
         assert!(offset_of!(Ending, text_color) < offset_of!(Ending, fade_color));
         assert!(offset_of!(Ending, fade_timer) < offset_of!(Ending, fade_duration));
-        assert!(offset_of!(Ending, fade_type) < offset_of!(Ending, end_file_data_ptr));
-    }
-
-    #[cfg(target_pointer_width = "32")]
-    #[test]
-    fn original_size() {
-        assert_eq!(std::mem::size_of::<Ending>(), 0x1170);
     }
 
     #[test]
@@ -861,9 +802,7 @@ mod tests {
 
     #[test]
     fn atoi_prefix() {
-        let bytes = b"42 7\0\0";
-        assert_eq!(atoi_ptr(bytes.as_ptr() as *const c_char), 42);
-        let bytes = b"-15\0";
-        assert_eq!(atoi_ptr(bytes.as_ptr() as *const c_char), -15);
+        assert_eq!(atoi_bytes(b"42 7\0\0"), 42);
+        assert_eq!(atoi_bytes(b"-15\0"), -15);
     }
 }

@@ -5,7 +5,9 @@
 
 #![allow(non_snake_case)]
 
-use crate::compat::{BOOL, DWORD, FALSE, TRUE};
+#[cfg(test)]
+use crate::compat::FALSE;
+use crate::compat::{BOOL, DWORD, TRUE};
 
 /// Fields of the C++ `IPbg3Writer` base class.
 #[repr(C)]

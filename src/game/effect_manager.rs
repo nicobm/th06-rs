@@ -451,9 +451,8 @@ pub fn effect_manager_on_update(mgr: &mut EffectManager) -> ChainCallbackResult 
     ChainCallbackResult::Continue
 }
 
-extern "C" fn effect_manager_on_update_chain(arg: *mut c_void) -> ChainCallbackResult {
-    // SAFETY: `arg` points at the global `EffectManager` installed below.
-    effect_manager_on_update(unsafe { &mut *(arg as *mut EffectManager) })
+extern "C" fn effect_manager_on_update_chain(_arg: *mut c_void) -> ChainCallbackResult {
+    effect_manager(effect_manager_on_update)
 }
 
 /// `ChainCallbackResult EffectManager_OnDraw(EffectManager *mgr)`
@@ -471,9 +470,8 @@ pub fn effect_manager_on_draw(mgr: &mut EffectManager) -> ChainCallbackResult {
     ChainCallbackResult::Continue
 }
 
-extern "C" fn effect_manager_on_draw_chain(arg: *mut c_void) -> ChainCallbackResult {
-    // SAFETY: `arg` points at the global `EffectManager` installed below.
-    effect_manager_on_draw(unsafe { &mut *(arg as *mut EffectManager) })
+extern "C" fn effect_manager_on_draw_chain(_arg: *mut c_void) -> ChainCallbackResult {
+    effect_manager(effect_manager_on_draw)
 }
 
 /// `ZunResult EffectManager_AddedCallback(EffectManager *mgr)`
@@ -505,9 +503,8 @@ pub fn effect_manager_added_callback(mgr: &mut EffectManager) -> ZunResult {
     }
 }
 
-extern "C" fn effect_manager_added_callback_chain(arg: *mut c_void) -> ZunResult {
-    // SAFETY: `arg` points at the global `EffectManager` installed below.
-    effect_manager_added_callback(unsafe { &mut *(arg as *mut EffectManager) })
+extern "C" fn effect_manager_added_callback_chain(_arg: *mut c_void) -> ZunResult {
+    effect_manager(effect_manager_added_callback)
 }
 
 /// `ZunResult EffectManager_DeletedCallback(EffectManager *p)`

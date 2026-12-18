@@ -204,7 +204,7 @@ pub struct AnmManager {
     /// `unused_field(AnmVm)` in the header.
     pub unused_vm: [u8; 0x110],
     pub textures: [*mut D3dTexture8Shim; MAX_TEXTURE_FILES + 8],
-    pub texture_files: [*mut u8; MAX_TEXTURE_FILES],
+    pub texture_files: [Option<Vec<u8>>; MAX_TEXTURE_FILES],
     pub sprite_count: i32,
     pub scripts: [*mut AnmRawInstr; MAX_ANM_SCRIPTS],
     /// Maps script IDs to the correct sprite offsets.
@@ -735,41 +735,44 @@ impl AnmManager {
         }
     }
 
-    /// `AnmManager::AnmManager()`. Allocates zeroed storage like `ZERO_MEMORY`
-    /// and then applies the constructor's explicit initializers.
+    /// `AnmManager::AnmManager()`. Initializes storage in place and applies the
+    /// constructor's explicit initializers.
     #[must_use]
     pub fn new() -> Box<Self> {
-        // SAFETY: every field of `AnmManager` is a POD integer, float, array
-        // or raw pointer, for which an all-zero representation is valid.
-        let mut this: Box<Self> = {
-            let layout = Layout::new::<Self>();
-            // SAFETY: `alloc_zeroed` returns either null or a writable block
-            // of `layout.size()` bytes suitably aligned for `Self`.
-            let raw = unsafe { std::alloc::alloc_zeroed(layout) };
-            if raw.is_null() {
-                // SAFETY: every field is POD/pointer data, for which an
-                // all-zero representation is valid.
-                Box::new(unsafe { std::mem::zeroed() })
-            } else {
-                // SAFETY: `raw` was allocated with `Layout::new::<Self>()`.
-                unsafe { Box::from_raw(raw as *mut Self) }
-            }
-        };
+        let mut this = Box::new(Self {
+            sprites: [AnmLoadedSprite::default(); MAX_ANM_SPRITES],
+            unused_vm: [0; 0x110],
+            textures: [ptr::null_mut(); MAX_TEXTURE_FILES + 8],
+            texture_files: [const { None }; MAX_TEXTURE_FILES],
+            sprite_count: 0,
+            scripts: [ptr::null_mut(); MAX_ANM_SCRIPTS],
+            id_offsets_by_script: [0; MAX_ANM_SCRIPTS],
+            anm_files: [ptr::null_mut(); MAX_ANM_FILES],
+            id_offsets_by_file: [0; MAX_ANM_FILES],
+            current_surfaces: [ptr::null_mut(); MAX_SURFACES],
+            surfaces: [ptr::null_mut(); MAX_SURFACES],
+            surface_info: [D3dxImageInfo::default(); MAX_SURFACES],
+            current_texture_factor: 1,
+            current_texture: ptr::null_mut(),
+            current_blend_mode: as_state_byte(crate::game::AnmBlendMode::AnmBlendModeNormal as i32),
+            current_color_op: as_state_byte(crate::game::AnmColorOp::AnmColorOpModulate as i32),
+            current_vertex_shader: as_state_byte(
+                crate::game::AnmVertexShader::AnmVertexShader0 as i32,
+            ),
+            current_z_write_disable: as_state_byte(AnmZWriteState::AnmZWriteStateOn as i32),
+            current_sprite: ptr::null_mut(),
+            vertex_buffer: ptr::null_mut(),
+            vertex_buffer_contents: [RenderVertexInfo::default(); 4],
+            back_buffer_copy_texture_id: NO_TEXTURE,
+            back_buffer_copy_x: 0,
+            back_buffer_copy_y: 0,
+            back_buffer_copy_width: 0,
+            back_buffer_copy_height: 0,
+        });
         for sprite in this.sprites.iter_mut() {
             sprite.texture_id = NO_TEXTURE;
         }
         init_draw_state();
-        this.vertex_buffer = ptr::null_mut();
-        this.current_texture = ptr::null_mut();
-        this.current_blend_mode =
-            as_state_byte(crate::game::AnmBlendMode::AnmBlendModeNormal as i32);
-        this.current_color_op = as_state_byte(crate::game::AnmColorOp::AnmColorOpModulate as i32);
-        // NOTE: set like a mode parameter despite being a color.
-        this.current_texture_factor = 1;
-        this.current_vertex_shader =
-            as_state_byte(crate::game::AnmVertexShader::AnmVertexShader0 as i32);
-        this.current_z_write_disable = as_state_byte(AnmZWriteState::AnmZWriteStateOn as i32);
-        this.back_buffer_copy_texture_id = NO_TEXTURE;
         this
     }
 
@@ -785,11 +788,7 @@ impl AnmManager {
             unsafe { release_shim(texture) };
         }
         for file in &mut self.texture_files {
-            if !file.is_null() {
-                // SAFETY: texture files were allocated with `zun_malloc`.
-                unsafe { crate::pbg3::zun_free(*file) };
-                *file = ptr::null_mut();
-            }
+            *file = None;
         }
         // SAFETY: the vertex buffer comes from the device shim.
         unsafe { release_shim(&mut self.vertex_buffer) };
@@ -1026,16 +1025,8 @@ impl AnmManager {
             None => return ZunResult::ZunError,
         };
         set_read_file_size(data.len() as i32);
-        // `zun_malloc` owns the returned allocation and records its size in a
-        // header; `unload_texture` frees it with `zun_free`.
-        self.texture_files[index] = crate::pbg3::zun_malloc(data.len());
-        if self.texture_files[index].is_null() {
-            return ZunResult::ZunError;
-        }
-        // SAFETY: the allocation is exactly `data.len()` bytes.
-        unsafe {
-            ptr::copy_nonoverlapping(data.as_ptr(), self.texture_files[index], data.len());
-        }
+        let decoded = decode_image_rgba(&data);
+        self.texture_files[index] = Some(data);
 
         let mut format = texture_format;
         if supervisor(|s| s.is_16bit_color_mode()) != FALSE {
@@ -1050,8 +1041,7 @@ impl AnmManager {
         supervisor(|s| {
             s.d3d_device.create_texture_calls += 1;
         });
-        let (pixel_width, pixel_height, mut pixels) =
-            decode_image_rgba(&data).unwrap_or((0, 0, Vec::new()));
+        let (pixel_width, pixel_height, mut pixels) = decoded.unwrap_or((0, 0, Vec::new()));
         if color_key != 0 {
             let kr = ((color_key >> 16) & 0xff) as u8;
             let kg = ((color_key >> 8) & 0xff) as u8;
@@ -1132,11 +1122,7 @@ impl AnmManager {
         }
         // SAFETY: pointer was allocated by this manager's texture creators.
         unsafe { release_shim(&mut self.textures[index]) };
-        if !self.texture_files[index].is_null() {
-            // SAFETY: texture files were allocated with `zun_malloc`.
-            unsafe { crate::pbg3::zun_free(self.texture_files[index]) };
-            self.texture_files[index] = ptr::null_mut();
-        }
+        self.texture_files[index] = None;
     }
 
     // ---- Archive handling -------------------------------------------------

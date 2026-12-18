@@ -599,19 +599,35 @@ pub struct AsciiManager {
 const _: () = assert!(size_of::<AsciiManager>() == 0xc1ac);
 
 impl AsciiManager {
+    fn zeroed() -> Self {
+        Self {
+            font_vm: AnmVm::default(),
+            popup_vm: AnmVm::default(),
+            strings: [AsciiManagerString::default(); ASCII_STRING_COUNT],
+            num_strings: 0,
+            color: 0,
+            scale: Float2::default(),
+            is_gui: FALSE,
+            is_selected: FALSE,
+            next_score_popup: 0,
+            next_star_popup: 0,
+            unreferenced: [0; 4],
+            game_menu: StageMenu::default(),
+            retry_menu: StageMenu::default(),
+            popups: [AsciiManagerPopup::default(); ASCII_TOTAL_POPUPS_COUNT],
+        }
+    }
+
     #[must_use]
     pub fn new() -> Self {
-        // SAFETY: every field is POD (no `Drop` glue), so all-zero is a valid
-        // starting value, matching the C++ global's zero-initialization.
-        let mut this: Self = unsafe { std::mem::zeroed() };
+        let mut this = Self::zeroed();
         this.initialize_vms();
         this
     }
 
     /// `AsciiManager::InitializeVms()`.
     pub fn initialize_vms(&mut self) {
-        // SAFETY: see `new()`; `AsciiManager` has no owned resources here.
-        unsafe { std::ptr::write_bytes(self as *mut AsciiManager, 0, 1) };
+        *self = Self::zeroed();
         self.color = COLOR_WHITE;
         self.scale.x = 1.0;
         self.scale.y = 1.0;
@@ -877,9 +893,8 @@ impl Default for AsciiManager {
 
 #[allow(non_snake_case)] // C++ function names are preserved verbatim.
 #[must_use]
-pub extern "C" fn AsciiManager_OnUpdate(arg: *mut c_void) -> ChainCallbackResult {
-    // SAFETY: `arg` was set to `&g_AsciiManager` by `AsciiManager_RegisterChain`.
-    let mgr = unsafe { &mut *(arg as *mut AsciiManager) };
+pub extern "C" fn AsciiManager_OnUpdate(_arg: *mut c_void) -> ChainCallbackResult {
+    let mgr = ascii_manager();
     let gm = game_manager();
     if gm.is_in_game_menu == 0 && gm.is_in_retry_menu == 0 {
         for popup in &mut mgr.popups {
@@ -903,9 +918,8 @@ pub extern "C" fn AsciiManager_OnUpdate(arg: *mut c_void) -> ChainCallbackResult
 
 #[allow(non_snake_case)] // C++ function names are preserved verbatim.
 #[must_use]
-pub extern "C" fn AsciiManager_OnDrawMenus(arg: *mut c_void) -> ChainCallbackResult {
-    // SAFETY: `arg` was set to `&g_AsciiManager` by `AsciiManager_RegisterChain`.
-    let mgr = unsafe { &mut *(arg as *mut AsciiManager) };
+pub extern "C" fn AsciiManager_OnDrawMenus(_arg: *mut c_void) -> ChainCallbackResult {
+    let mgr = ascii_manager();
     mgr.draw_strings();
     mgr.reset_strings();
     mgr.game_menu.on_draw_game_menu();
@@ -915,9 +929,8 @@ pub extern "C" fn AsciiManager_OnDrawMenus(arg: *mut c_void) -> ChainCallbackRes
 
 #[allow(non_snake_case)] // C++ function names are preserved verbatim.
 #[must_use]
-pub extern "C" fn AsciiManager_OnDrawPopups(arg: *mut c_void) -> ChainCallbackResult {
-    // SAFETY: `arg` was set to `&g_AsciiManager` by `AsciiManager_RegisterChain`.
-    let mgr = unsafe { &mut *(arg as *mut AsciiManager) };
+pub extern "C" fn AsciiManager_OnDrawPopups(_arg: *mut c_void) -> ChainCallbackResult {
+    let mgr = ascii_manager();
     if i32::from(supervisor().has_d3d_hardware_vertex_processing) != FALSE {
         mgr.draw_popups_with_hw_vertex_processing();
     } else {
@@ -928,7 +941,7 @@ pub extern "C" fn AsciiManager_OnDrawPopups(arg: *mut c_void) -> ChainCallbackRe
 
 #[allow(non_snake_case)] // C++ function names are preserved verbatim.
 #[must_use]
-pub extern "C" fn AsciiManager_AddedCallback(arg: *mut c_void) -> ZunResult {
+pub extern "C" fn AsciiManager_AddedCallback(_arg: *mut c_void) -> ZunResult {
     let anm = anm_manager();
     if anm.load_anm(
         AnmFileIdx::AnmFileAscii as i32,
@@ -954,8 +967,7 @@ pub extern "C" fn AsciiManager_AddedCallback(arg: *mut c_void) -> ZunResult {
     {
         return ZunResult::ZunError;
     }
-    // SAFETY: `arg` was set to `&g_AsciiManager` by `AsciiManager_RegisterChain`.
-    let mgr = unsafe { &mut *(arg as *mut AsciiManager) };
+    let mgr = ascii_manager();
     mgr.initialize_vms();
     ZunResult::ZunSuccess
 }
