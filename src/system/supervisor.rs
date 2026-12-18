@@ -412,9 +412,9 @@ pub struct Supervisor {
     pub h_instance: HINSTANCE,
     pub d3d_iface: *mut D3dInterfaceShim,
     pub d3d_device: Option<Box<D3dDeviceShim>>,
-    pub dinput_iface: *mut DinputShim,
-    pub keyboard: *mut DinputDeviceShim,
-    pub controller: *mut DinputDeviceShim,
+    pub dinput_iface: Option<Box<DinputShim>>,
+    pub keyboard: Option<Box<DinputDeviceShim>>,
+    pub controller: Option<Box<DinputDeviceShim>>,
     pub controller_caps: DidevCaps,
     pub hwnd_game_window: HWND,
     pub view_matrix: D3DXMATRIX,
@@ -460,9 +460,9 @@ impl Supervisor {
             h_instance: std::ptr::null_mut(),
             d3d_iface: std::ptr::null_mut(),
             d3d_device: None,
-            dinput_iface: std::ptr::null_mut(),
-            keyboard: std::ptr::null_mut(),
-            controller: std::ptr::null_mut(),
+            dinput_iface: None,
+            keyboard: None,
+            controller: None,
             controller_caps: DidevCaps {
                 dwSize: 0,
                 dwFlags: 0,
@@ -1169,13 +1169,11 @@ fn enum_game_controller_devices_callback(_device: *const c_void, context: *mut c
     }
     // SAFETY: `context` points at the supervisor's controller slot.
     let s = unsafe { &mut *(context as *mut Supervisor) };
-    if s.controller.is_null() {
-        let mut device: *mut DinputDeviceShim = std::ptr::null_mut();
-        let result = if s.dinput_iface.is_null() {
-            crate::compat::E_FAIL
-        } else {
-            // SAFETY: the interface is owned by this supervisor.
-            unsafe { (*s.dinput_iface).create_device(1, &mut device, std::ptr::null_mut()) }
+    if s.controller.is_none() {
+        let mut device: Option<Box<DinputDeviceShim>> = None;
+        let result = match s.dinput_iface.as_deref() {
+            None => crate::compat::E_FAIL,
+            Some(dinput) => dinput.create_device(1, &mut device, std::ptr::null_mut()),
         };
         if crate::compat::failed(result) {
             return TRUE;
@@ -1206,16 +1204,10 @@ fn enum_game_controller_objects_callback(object_type: DWORD, context: *mut c_voi
     TRUE
 }
 
-fn release_dinput_device(device: &mut *mut DinputDeviceShim) {
-    if device.is_null() {
-        return;
+fn release_dinput_device(device: &mut Option<Box<DinputDeviceShim>>) {
+    if let Some(dev) = device.take() {
+        dev.unacquire();
     }
-    // SAFETY: the device was allocated by `DinputShim::create_device`.
-    unsafe {
-        (*(*device)).unacquire();
-        drop(Box::from_raw(*device));
-    }
-    *device = std::ptr::null_mut();
 }
 
 /// `SetupDInput`; all Win32/DirectInput calls are documented no-ops.
@@ -1224,7 +1216,7 @@ pub fn setup_dinput(s: &mut Supervisor) -> ZunResult {
     if built_since(BUILD_ORDER_102G) && s.is_dinput_disabled() != FALSE {
         return ZunResult::ZunError;
     }
-    let mut dinput: *mut DinputShim = std::ptr::null_mut();
+    let mut dinput: Option<Box<DinputShim>> = None;
     if crate::compat::failed(shims::direct_input8_create(
         std::ptr::null_mut(),
         shims::DIRECTINPUT_VERSION,
@@ -1232,96 +1224,87 @@ pub fn setup_dinput(s: &mut Supervisor) -> ZunResult {
         &mut dinput,
         std::ptr::null_mut(),
     )) {
-        s.dinput_iface = std::ptr::null_mut();
+        s.dinput_iface = None;
         log(shims::ERR_DIRECTINPUT_NOT_AVAILABLE);
         return ZunResult::ZunError;
     }
     s.dinput_iface = dinput;
 
-    let mut keyboard: *mut DinputDeviceShim = std::ptr::null_mut();
-    // SAFETY: `dinput` was just allocated above.
-    if crate::compat::failed(unsafe {
-        (*s.dinput_iface).create_device(
-            shims::GUID_SYS_KEYBOARD,
-            &mut keyboard,
-            std::ptr::null_mut(),
-        )
-    }) {
+    let mut keyboard: Option<Box<DinputDeviceShim>> = None;
+    let create_res = match s.dinput_iface.as_deref() {
+        Some(di) => di.create_device(shims::GUID_SYS_KEYBOARD, &mut keyboard, std::ptr::null_mut()),
+        None => crate::compat::E_FAIL,
+    };
+    if crate::compat::failed(create_res) {
         release_dinput_interface(s);
         log(shims::ERR_DIRECTINPUT_NOT_AVAILABLE);
         return ZunResult::ZunError;
     }
-    if keyboard.is_null() {
+    if keyboard.is_none() {
         release_dinput_interface(s);
         log(shims::ERR_DIRECTINPUT_NOT_AVAILABLE);
         return ZunResult::ZunError;
     }
     s.keyboard = keyboard;
 
-    // SAFETY: `keyboard` was just allocated above.
-    if crate::compat::failed(unsafe { (*s.keyboard).set_data_format(std::ptr::null()) }) {
+    let data_format_res = s
+        .keyboard
+        .as_deref()
+        .map_or(crate::compat::E_FAIL, |kb| kb.set_data_format(std::ptr::null()));
+    if crate::compat::failed(data_format_res) {
         release_dinput_device(&mut s.keyboard);
         release_dinput_interface(s);
         log(shims::ERR_DIRECTINPUT_SETDATAFORMAT_NOT_AVAILABLE);
         return ZunResult::ZunError;
     }
-    // SAFETY: `keyboard` is alive.
-    if crate::compat::failed(unsafe {
-        (*s.keyboard).set_cooperative_level(
+    let coop_res = s.keyboard.as_deref().map_or(crate::compat::E_FAIL, |kb| {
+        kb.set_cooperative_level(
             s.hwnd_game_window,
             shims::DISCL_NONEXCLUSIVE | shims::DISCL_FOREGROUND | shims::DISCL_NOWINKEY,
         )
-    }) {
+    });
+    if crate::compat::failed(coop_res) {
         release_dinput_device(&mut s.keyboard);
         release_dinput_interface(s);
         log(shims::ERR_DIRECTINPUT_SETCOOPERATIVELEVEL_NOT_AVAILABLE);
         return ZunResult::ZunError;
     }
     // Since 1.02 the original ignores the Acquire result.
-    // SAFETY: `keyboard` is alive.
-    let _ = unsafe { (*s.keyboard).acquire() };
+    if let Some(kb) = s.keyboard.as_deref() {
+        let _ = kb.acquire();
+    }
     log(shims::ERR_DIRECTINPUT_INITIALIZED);
 
     // TODO(port): the no-op `EnumDevices` does not create a controller; keep
     // the callback registered so the original call sequence is visible.
-    // SAFETY: `dinput` is alive.
-    let _ = unsafe {
-        (*s.dinput_iface).enum_devices(
+    let s_ptr = s as *mut Supervisor as *mut c_void;
+    if let Some(di) = s.dinput_iface.as_deref() {
+        let _ = di.enum_devices(
             shims::DI8DEVCLASS_GAMECTRL,
             enum_game_controller_devices_callback as *const () as usize,
-            s as *mut Supervisor as *mut c_void,
+            s_ptr,
             shims::DIEDFL_ATTACHEDONLY,
-        )
-    };
-    if !s.controller.is_null() {
-        // SAFETY: `controller` is alive.
-        unsafe {
-            let _ = (*s.controller).set_data_format(std::ptr::null());
-            let _ = (*s.controller).set_cooperative_level(
-                s.hwnd_game_window,
-                shims::DISCL_EXCLUSIVE | shims::DISCL_FOREGROUND,
-            );
-            s.controller_caps = DidevCaps::default();
-            s.controller_caps.dwSize = std::mem::size_of::<DidevCaps>() as DWORD;
-            (*s.controller).get_capabilities(&mut s.controller_caps);
-            let _ = (*s.controller).enum_objects(
-                enum_game_controller_objects_callback as *const () as usize,
-                std::ptr::null_mut(),
-                shims::DIDFT_ALL,
-            );
-        }
+        );
+    }
+    let hwnd = s.hwnd_game_window;
+    if let Some(ctrl) = s.controller.as_deref() {
+        let _ = ctrl.set_data_format(std::ptr::null());
+        let _ = ctrl.set_cooperative_level(hwnd, shims::DISCL_EXCLUSIVE | shims::DISCL_FOREGROUND);
+        s.controller_caps = DidevCaps::default();
+        s.controller_caps.dwSize = std::mem::size_of::<DidevCaps>() as DWORD;
+        ctrl.get_capabilities(&mut s.controller_caps);
+        let _ = ctrl.enum_objects(
+            enum_game_controller_objects_callback as *const () as usize,
+            std::ptr::null_mut(),
+            shims::DIDFT_ALL,
+        );
         log(shims::ERR_PAD_FOUND);
     }
     ZunResult::ZunSuccess
 }
 
 fn release_dinput_interface(s: &mut Supervisor) {
-    if s.dinput_iface.is_null() {
-        return;
-    }
-    // SAFETY: the interface was allocated by `direct_input8_create`.
-    unsafe { drop(Box::from_raw(s.dinput_iface)) };
-    s.dinput_iface = std::ptr::null_mut();
+    s.dinput_iface = None;
 }
 
 /// `Supervisor_AddedCallback`.

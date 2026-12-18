@@ -718,12 +718,11 @@ impl DinputShim {
     pub fn create_device(
         &self,
         _guid: u32,
-        out: &mut *mut DinputDeviceShim,
+        out: &mut Option<Box<DinputDeviceShim>>,
         _unused: *mut c_void,
     ) -> HRESULT {
         if crate::compat::succeeded(self.create_device_result) {
-            // SAFETY: freshly boxed shim device, owned by the caller afterwards.
-            *out = Box::into_raw(Box::new(DinputDeviceShim::default()));
+            *out = Some(Box::new(DinputDeviceShim::default()));
         }
         self.create_device_result
     }
@@ -793,10 +792,10 @@ pub fn direct_input8_create(
     _instance: HINSTANCE,
     _version: DWORD,
     _iid: *const c_void,
-    out: &mut *mut DinputShim,
+    out: &mut Option<Box<DinputShim>>,
     _unused: *mut c_void,
 ) -> HRESULT {
-    *out = Box::into_raw(Box::new(DinputShim::default()));
+    *out = Some(Box::new(DinputShim::default()));
     D3D_OK
 }
 
