@@ -2414,12 +2414,9 @@ fn added(menu: &mut MainMenu) -> ZunResult {
     menu.current_replay = None;
     let scoredat = open_score("score.dat");
     let gm = game_manager();
-    parse_clrd(scoredat, gm.clrd.as_mut_ptr());
-    parse_pscr(
-        scoredat,
-        gm.pscr.as_mut_ptr() as *mut super::result_screen::Pscr,
-    );
-    release_score_dat(scoredat);
+    parse_clrd(&scoredat, &mut gm.clrd);
+    parse_pscr(&scoredat, &mut gm.pscr);
+    release_score_dat(Some(scoredat));
     if game_manager().demo_mode == 0 {
         if supervisor().startup_time_before_menu_music == 0 {
             supervisor().play_audio("bgm/th06_01.mid");

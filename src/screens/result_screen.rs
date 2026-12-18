@@ -355,15 +355,11 @@ const _: () = {
 // score.dat's decrypted bytes are retained so `Hscr` pointers stay valid.
 struct ScoreDatStorage {
     bytes: Vec<u8>,
-    owner: *mut ScoreDat,
 }
 
 impl ScoreDatStorage {
     fn new() -> Self {
-        Self {
-            bytes: Vec::new(),
-            owner: ptr::null_mut(),
-        }
+        Self { bytes: Vec::new() }
     }
 }
 
@@ -445,7 +441,7 @@ fn reset_score_list(scores: *mut ScoreListNode) {
 }
 
 /// `OpenScore` — reads, decrypts and validates `score.dat`.
-pub fn open_score(path: &str) -> *mut ScoreDat {
+pub fn open_score(path: &str) -> Box<ScoreDat> {
     let bytes = shims::file_bytes(path);
     let file_size = bytes.as_ref().map_or(0, |b| b.len());
     crate::core::set_read_file_size(file_size as i32);
@@ -497,55 +493,36 @@ pub fn open_score(path: &str) -> *mut ScoreDat {
         dat.data_offset = size_of::<ScoreDat>() as u32;
         dat.file_len = size_of::<ScoreDat>() as u32;
     }
-    let leaked = Box::into_raw(Box::new(dat));
-    // SAFETY: freshly boxed and non-null.
-    unsafe {
-        (*leaked).scores = Box::into_raw(Box::new(ScoreListNode::new()));
-    }
-    storage().owner = leaked;
-    leaked
+    dat.scores = Box::into_raw(Box::new(ScoreListNode::new()));
+    Box::new(dat)
 }
 
 /// `ReleaseScoreDat` — frees the list, the header and its backing bytes.
-pub fn release_score_dat(score_dat: *mut ScoreDat) {
-    if score_dat.is_null() {
-        return;
-    }
-    // SAFETY: `score_dat` is the pointer returned by `open_score`.
-    unsafe {
-        if !(*score_dat).scores.is_null() {
-            free_all_scores((*score_dat).scores);
-            drop(Box::from_raw((*score_dat).scores));
+pub fn release_score_dat(score_dat: Option<Box<ScoreDat>>) {
+    if let Some(dat) = score_dat {
+        if !dat.scores.is_null() {
+            // SAFETY: `dat.scores` was boxed in `open_score`.
+            unsafe {
+                free_all_scores(dat.scores);
+                drop(Box::from_raw(dat.scores));
+            }
         }
-        drop(Box::from_raw(score_dat));
     }
-    let store = storage();
-    store.owner = ptr::null_mut();
-    store.bytes.clear();
+    storage().bytes.clear();
 }
 
 /// `GetHighScore` — links every matching `Hscr` and clamps the minimum to 1M.
 pub fn get_high_score(
-    score_dat: *mut ScoreDat,
+    score_dat: &ScoreDat,
     node: *mut ScoreListNode,
     shottype_id: u32,
     difficulty: u32,
 ) -> u32 {
-    // SAFETY: `score_dat` comes from `open_score`.
-    unsafe {
-        if node.is_null() {
-            reset_score_list((*score_dat).scores);
-        }
+    if node.is_null() {
+        reset_score_list(score_dat.scores);
     }
-    let (data_offset, file_len) = {
-        // SAFETY: see above.
-        unsafe {
-            (
-                (*score_dat).data_offset as usize,
-                (*score_dat).file_len as usize,
-            )
-        }
-    };
+    let data_offset = score_dat.data_offset as usize;
+    let file_len = score_dat.file_len as usize;
     let store = storage();
     let bytes: &[u8] = &store.bytes;
     let mut at = data_offset;
@@ -562,17 +539,12 @@ pub fn get_high_score(
         {
             // SAFETY: `at` is a validated 0x1c-byte Hscr record in `bytes`.
             let hscr = unsafe { bytes.as_ptr().add(at) } as *mut Hscr;
-            // SAFETY: `at` is a validated 0x1c-byte Hscr record in `bytes`.
-            unsafe {
-                link_score(
-                    if node.is_null() {
-                        (*score_dat).scores
-                    } else {
-                        node
-                    },
-                    hscr,
-                );
-            }
+            let target = if node.is_null() {
+                score_dat.scores
+            } else {
+                node
+            };
+            link_score(target, hscr);
         }
         let length = read_u16(bytes, at + 2) as i32;
         at = at.wrapping_add(length.max(0) as usize);
@@ -580,7 +552,7 @@ pub fn get_high_score(
     }
     // SAFETY: the head node is valid.
     unsafe {
-        let top = (*(*score_dat).scores).next;
+        let top = (*score_dat.scores).next;
         if top.is_null() {
             1_000_000
         } else {
@@ -589,17 +561,76 @@ pub fn get_high_score(
     }
 }
 
-/// `ParseCatk`
-pub fn parse_catk(score_dat: *mut ScoreDat, out: *mut Catk) -> ZunResult {
-    if out.is_null() {
-        return ZunResult::ZunError;
+fn read_th6k(bytes: &[u8], at: usize) -> Th6k {
+    Th6k {
+        magic: read_u32(bytes, at),
+        length: read_u16(bytes, at + 4),
+        unk_len: read_u16(bytes, at + 6),
+        version: bytes[at + 8],
+        flag_9: bytes[at + 9],
+        alignment_padding: [bytes[at + 10], bytes[at + 11]],
     }
-    let (data_offset, file_len) = unsafe {
-        (
-            (*score_dat).data_offset as usize,
-            (*score_dat).file_len as usize,
-        )
-    };
+}
+
+fn read_catk(bytes: &[u8], at: usize) -> Catk {
+    let mut recent_shot_types = [0u8; 5];
+    recent_shot_types.copy_from_slice(&bytes[at + 19..at + 24]);
+    let mut name = [0 as c_char; 34];
+    for (dst, &b) in name.iter_mut().zip(&bytes[at + 24..at + 58]) {
+        *dst = b as c_char;
+    }
+    Catk {
+        base: read_th6k(bytes, at),
+        capture_score: i32::from_le_bytes([
+            bytes[at + 12],
+            bytes[at + 13],
+            bytes[at + 14],
+            bytes[at + 15],
+        ]),
+        idx: read_u16(bytes, at + 16),
+        name_csum: bytes[at + 18],
+        recent_shot_types,
+        name,
+        unreferenced: [bytes[at + 58], bytes[at + 59]],
+        attempts: read_u16(bytes, at + 60),
+        captures: read_u16(bytes, at + 62),
+    }
+}
+
+fn read_clrd(bytes: &[u8], at: usize) -> Clrd {
+    let mut stages_cleared_without_continues = [0u8; CLRD_NUM_DIFFICULTIES];
+    stages_cleared_without_continues.copy_from_slice(&bytes[at + 12..at + 17]);
+    let mut stages_cleared = [0u8; CLRD_NUM_DIFFICULTIES];
+    stages_cleared.copy_from_slice(&bytes[at + 17..at + 22]);
+    Clrd {
+        base: read_th6k(bytes, at),
+        stages_cleared_without_continues,
+        stages_cleared,
+        shottype_id: bytes[at + 22],
+        alignment_padding: [bytes[at + 23]],
+    }
+}
+
+fn read_pscr(bytes: &[u8], at: usize) -> Pscr {
+    Pscr {
+        base: read_th6k(bytes, at),
+        score: i32::from_le_bytes([
+            bytes[at + 12],
+            bytes[at + 13],
+            bytes[at + 14],
+            bytes[at + 15],
+        ]),
+        shottype_id: bytes[at + 16],
+        difficulty: bytes[at + 17],
+        stage: bytes[at + 18],
+        alignment_padding: [bytes[at + 19]],
+    }
+}
+
+/// `ParseCatk`
+pub fn parse_catk(score_dat: &ScoreDat, out: &mut [Catk]) -> ZunResult {
+    let data_offset = score_dat.data_offset as usize;
+    let file_len = score_dat.file_len as usize;
     let store = storage();
     let bytes: &[u8] = &store.bytes;
     let mut at = data_offset;
@@ -607,14 +638,10 @@ pub fn parse_catk(score_dat: *mut ScoreDat, out: *mut Catk) -> ZunResult {
     while remaining > 0 && at + size_of::<Catk>() <= bytes.len() {
         if read_u32(bytes, at) == CATK_MAGIC && bytes[at + 8] == TH6K_VERSION {
             let idx = read_u16(bytes, at + 0x10) as usize;
-            if idx >= CATK_COUNT {
+            if idx >= CATK_COUNT || idx >= out.len() {
                 break;
             }
-            // SAFETY: `out` points at `CATK_COUNT` Catk values.
-            unsafe {
-                let src = (bytes.as_ptr().add(at)) as *const Catk;
-                *out.add(idx) = ptr::read_unaligned(src);
-            }
+            out[idx] = read_catk(bytes, at);
         }
         let length = read_u16(bytes, at + 2) as i32;
         at = at.wrapping_add(length.max(0) as usize);
@@ -624,32 +651,24 @@ pub fn parse_catk(score_dat: *mut ScoreDat, out: *mut Catk) -> ZunResult {
 }
 
 /// `ParseClrd` — fills defaults first, then overlays records from score.dat.
-pub fn parse_clrd(score_dat: *mut ScoreDat, out: *mut Clrd) -> ZunResult {
-    if out.is_null() {
+pub fn parse_clrd(score_dat: &ScoreDat, out: &mut [Clrd]) -> ZunResult {
+    if out.len() < 4 {
         return ZunResult::ZunError;
     }
-    // SAFETY: `out` points at four Clrd values.
-    unsafe {
-        for shottype in 0..4 {
-            *out.add(shottype) = Clrd::new();
-            let slot = &mut *out.add(shottype);
-            slot.base.magic = CLRD_MAGIC;
-            slot.base.unk_len = size_of::<Clrd>() as u16;
-            slot.base.length = size_of::<Clrd>() as u16;
-            slot.base.version = TH6K_VERSION;
-            slot.shottype_id = shottype as u8;
-            for difficulty in 0..CLRD_NUM_DIFFICULTIES {
-                slot.stages_cleared_without_continues[difficulty] = 1;
-                slot.stages_cleared[difficulty] = 1;
-            }
+    for (shottype, slot) in out.iter_mut().take(4).enumerate() {
+        *slot = Clrd::new();
+        slot.base.magic = CLRD_MAGIC;
+        slot.base.unk_len = size_of::<Clrd>() as u16;
+        slot.base.length = size_of::<Clrd>() as u16;
+        slot.base.version = TH6K_VERSION;
+        slot.shottype_id = shottype as u8;
+        for difficulty in 0..CLRD_NUM_DIFFICULTIES {
+            slot.stages_cleared_without_continues[difficulty] = 1;
+            slot.stages_cleared[difficulty] = 1;
         }
     }
-    let (data_offset, file_len) = unsafe {
-        (
-            (*score_dat).data_offset as usize,
-            (*score_dat).file_len as usize,
-        )
-    };
+    let data_offset = score_dat.data_offset as usize;
+    let file_len = score_dat.file_len as usize;
     let store = storage();
     let bytes: &[u8] = &store.bytes;
     let mut at = data_offset;
@@ -660,11 +679,7 @@ pub fn parse_clrd(score_dat: *mut ScoreDat, out: *mut Clrd) -> ZunResult {
             if shottype >= 4 {
                 break;
             }
-            // SAFETY: `out` points at four Clrd values.
-            unsafe {
-                let src = (bytes.as_ptr().add(at)) as *const Clrd;
-                *out.add(shottype) = ptr::read_unaligned(src);
-            }
+            out[shottype] = read_clrd(bytes, at);
         }
         let length = read_u16(bytes, at + 2) as i32;
         at = at.wrapping_add(length.max(0) as usize);
@@ -674,38 +689,26 @@ pub fn parse_clrd(score_dat: *mut ScoreDat, out: *mut Clrd) -> ZunResult {
 }
 
 /// `ParsePscr` — fills defaults first, then overlays records from score.dat.
-pub fn parse_pscr(score_dat: *mut ScoreDat, out: *mut Pscr) -> ZunResult {
-    if out.is_null() {
-        return ZunResult::ZunError;
-    }
-    // SAFETY: `out` points at 4*6*4 Pscr values.
-    unsafe {
-        for shottype in 0..4 {
-            for stage in 0..PSCR_NUM_STAGES {
-                for difficulty in 0..PSCR_NUM_DIFFICULTIES {
-                    let slot = &mut *out.add(
-                        shottype * PSCR_NUM_STAGES * PSCR_NUM_DIFFICULTIES
-                            + stage * PSCR_NUM_DIFFICULTIES
-                            + difficulty,
-                    );
-                    *slot = Pscr::new();
-                    slot.base.magic = PSCR_MAGIC;
-                    slot.base.unk_len = size_of::<Pscr>() as u16;
-                    slot.base.length = size_of::<Pscr>() as u16;
-                    slot.base.version = TH6K_VERSION;
-                    slot.shottype_id = shottype as u8;
-                    slot.difficulty = difficulty as u8;
-                    slot.stage = stage as u8;
-                }
+pub fn parse_pscr(
+    score_dat: &ScoreDat,
+    out: &mut [[[Pscr; PSCR_NUM_DIFFICULTIES]; PSCR_NUM_STAGES]; 4],
+) -> ZunResult {
+    for (shottype, stages) in out.iter_mut().enumerate() {
+        for (stage, diffs) in stages.iter_mut().enumerate() {
+            for (difficulty, slot) in diffs.iter_mut().enumerate() {
+                *slot = Pscr::new();
+                slot.base.magic = PSCR_MAGIC;
+                slot.base.unk_len = size_of::<Pscr>() as u16;
+                slot.base.length = size_of::<Pscr>() as u16;
+                slot.base.version = TH6K_VERSION;
+                slot.shottype_id = shottype as u8;
+                slot.difficulty = difficulty as u8;
+                slot.stage = stage as u8;
             }
         }
     }
-    let (data_offset, file_len) = unsafe {
-        (
-            (*score_dat).data_offset as usize,
-            (*score_dat).file_len as usize,
-        )
-    };
+    let data_offset = score_dat.data_offset as usize;
+    let file_len = score_dat.file_len as usize;
     let store = storage();
     let bytes: &[u8] = &store.bytes;
     let mut at = data_offset;
@@ -715,15 +718,10 @@ pub fn parse_pscr(score_dat: *mut ScoreDat, out: *mut Pscr) -> ZunResult {
             let shottype = bytes[at + 0x10] as usize;
             let difficulty = bytes[at + 0x11] as usize;
             let stage = bytes[at + 0x12] as usize;
-            if shottype >= 4 || difficulty > PSCR_NUM_DIFFICULTIES || stage > PSCR_NUM_STAGES {
+            if shottype >= 4 || difficulty >= PSCR_NUM_DIFFICULTIES || stage >= PSCR_NUM_STAGES {
                 break;
             }
-            let idx = shottype * PSCR_NUM_STAGES * 4 + stage * PSCR_NUM_DIFFICULTIES + difficulty;
-            // SAFETY: `idx` is bounded by the dimensions of `out`.
-            unsafe {
-                let src = (bytes.as_ptr().add(at)) as *const Pscr;
-                *out.add(idx) = ptr::read_unaligned(src);
-            }
+            out[shottype][stage][difficulty] = read_pscr(bytes, at);
         }
         let length = read_u16(bytes, at + 2) as i32;
         at = at.wrapping_add(length.max(0) as usize);
@@ -788,9 +786,8 @@ fn random_byte() -> u8 {
 /// `WriteScore` — serializes the score table back to `score.dat`.
 pub fn write_score(result: &ResultScreen) {
     let mut file = Vec::with_capacity(shims::SCORE_DAT_FILE_BUFFER_SIZE);
-    let dat = {
-        // SAFETY: `score_dat` is a live header from `open_score`.
-        unsafe { &*result.score_dat }
+    let Some(dat) = result.score_dat.as_deref() else {
+        return;
     };
     file.extend_from_slice(&dat.xorseed);
     file.extend_from_slice(&dat.csum.to_le_bytes());
@@ -892,7 +889,7 @@ pub fn write_score(result: &ResultScreen) {
 #[repr(C)]
 #[derive(Debug)]
 pub struct ResultScreen {
-    pub score_dat: *mut ScoreDat,
+    pub score_dat: Option<Box<ScoreDat>>,
     pub state_timer: i32,
     pub state: i32,
     pub last_result_screen_state: i32,
@@ -932,7 +929,7 @@ impl ResultScreen {
     #[must_use]
     pub fn new() -> Self {
         Self {
-            score_dat: ptr::null_mut(),
+            score_dat: None,
             state_timer: 0,
             state: 0,
             last_result_screen_state: 0,
@@ -2235,22 +2232,23 @@ fn added(result: &mut ResultScreen) -> ZunResult {
         }
     }
     result.saved_cursor_scores = 0;
-    result.score_dat = open_score("score.dat");
+    let score_dat = open_score("score.dat");
     for difficulty in 0..HSCR_NUM_DIFFICULTIES {
         for shottype in 0..4 {
             let head: *mut ScoreListNode =
                 &mut result.scores[difficulty][shottype] as *mut ScoreListNode;
-            get_high_score(result.score_dat, head, shottype as u32, difficulty as u32);
+            get_high_score(&score_dat, head, shottype as u32, difficulty as u32);
         }
     }
     if result.state != ResultScreenState::WritingHighscoreName as i32
         && result.state != ResultScreenState::Exit as i32
     {
         let gm = game_manager();
-        parse_catk(result.score_dat, gm.catk.as_mut_ptr());
-        parse_clrd(result.score_dat, gm.clrd.as_mut_ptr());
-        parse_pscr(result.score_dat, gm.pscr.as_mut_ptr() as *mut Pscr);
+        parse_catk(&score_dat, &mut gm.catk);
+        parse_clrd(&score_dat, &mut gm.clrd);
+        parse_pscr(&score_dat, &mut gm.pscr);
     }
+    result.score_dat = Some(score_dat);
     let gm = game_manager();
     if result.state == ResultScreenState::Exit as i32 {
         let current = gm.current_shottype();
@@ -2264,11 +2262,10 @@ fn added(result: &mut ResultScreen) -> ZunResult {
 }
 
 fn deleted(result: &mut ResultScreen) -> ZunResult {
-    if !result.score_dat.is_null() {
+    if result.score_dat.is_some() {
         write_score(result);
-        release_score_dat(result.score_dat);
+        release_score_dat(result.score_dat.take());
     }
-    result.score_dat = ptr::null_mut();
     for difficulty in 0..HSCR_NUM_DIFFICULTIES {
         for shottype in 0..4 {
             result.free_score(difficulty as i32, shottype as i32);

@@ -470,7 +470,7 @@ thread_local! {
     pub static SUPERVISOR: UnsafeCell<SupervisorShim> = UnsafeCell::new(SupervisorShim::default());
     pub static ASCII_MANAGER: UnsafeCell<AsciiManager> =
         const { UnsafeCell::new(AsciiManager { last_color: 0 }) };
-    pub static EFFECTS_COLOR_TABLE: UnsafeCell<usize> = const { UnsafeCell::new(0) };
+    pub static EFFECTS_COLOR_TABLE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 fn copy_catk_to_shim(src: &crate::system::game_manager::Catk, dst: &mut Catk) {

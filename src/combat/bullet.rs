@@ -576,21 +576,17 @@ pub fn bullet_manager<R>(f: impl FnOnce(&mut BulletManager) -> R) -> R {
 #[must_use]
 pub fn effects_color(index: usize) -> D3DCOLOR {
     let idx = index.min(27);
-    EFFECTS_COLOR_TABLE.with(|table| {
-        // SAFETY: single-threaded game runtime.
-        let active = unsafe { *table.get() };
+    let active = EFFECTS_COLOR_TABLE.with(|table| table.get());
         if active == 0 {
             EFFECTS_COLOR_WITH_TEXTURE_BLENDING[idx]
         } else {
             EFFECTS_COLOR_WITHOUT_TEXTURE_BLENDING[idx]
         }
-    })
 }
 
 fn set_effects_color_table(with_texture_blending: bool) {
     EFFECTS_COLOR_TABLE.with(|table| {
-        // SAFETY: single-threaded game runtime.
-        unsafe { *table.get() = if with_texture_blending { 0 } else { 1 } };
+        table.set(if with_texture_blending { 0 } else { 1 });
     });
 }
 
