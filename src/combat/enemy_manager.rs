@@ -103,8 +103,8 @@ const _: () = assert!(std::mem::size_of::<Spellcard>() == 0x14);
 
 impl Default for EnemyManager {
     fn default() -> Self {
-        // SAFETY: all fields are POD scalars/arrays, raw pointers and repr(C)
-        // structs; zero is a valid bit pattern for each.
+        // SAFETY: `EnemyManager` is >1 MiB; `mem::zeroed()` zeroes the return
+        // slot in-place without overflowing 2 MiB test-thread stacks.
         unsafe { std::mem::zeroed() }
     }
 }
@@ -112,7 +112,21 @@ impl Default for EnemyManager {
 impl EnemyManager {
     /// `void EnemyManager::Initialize()`.
     pub fn Initialize(&mut self) {
-        *self = EnemyManager::default();
+        self.stg_enm_anm_filename = null_mut();
+        self.stg_enm2_anm_filename = null_mut();
+        self.enemy_template = Enemy::default();
+        for enemy in &mut self.enemies {
+            *enemy = Enemy::default();
+        }
+        self.bosses.fill(null_mut());
+        self.random_item_spawn_index = 0;
+        self.random_item_table_index = 0;
+        self.enemy_count = 0;
+        self.unreferenced0 = [0; 4];
+        self.spellcard = Spellcard::default();
+        self.unreferenced1 = [0; 4];
+        self.timeline_instr = null_mut();
+        self.timeline_time = ZunTimer::default();
         let e = &mut self.enemy_template;
         for vm in e.vms.iter_mut() {
             vm.script_id = crate::game::NO_SCRIPT as i16;
@@ -159,6 +173,13 @@ impl EnemyManager {
         e.bullet_rank_speed_high = 0.5;
     }
 
+    /// `EnemyManager::EnemyManager()` allocated directly on the heap.
+    pub fn new_boxed() -> Box<Self> {
+        let mut this = Box::new(Self::default());
+        this.Initialize();
+        this
+    }
+
     /// `EnemyManager::EnemyManager()`.
     pub fn new() -> Self {
         let mut this = Self::default();
@@ -166,21 +187,26 @@ impl EnemyManager {
         this
     }
 
-    /// `Enemy *EnemyManager::SpawnEnemy(i32, D3DXVECTOR3 *, i16, i16, i32)`.
-    pub fn SpawnEnemy(
+    /// Safe helper returning `&mut Enemy` for internal callers.
+    fn spawn_enemy_ref(
         &mut self,
         ecl_sub_id: i32,
         pos: &D3DXVECTOR3,
         life: i16,
         item_drop: i16,
         score: i32,
-    ) -> *mut Enemy {
+    ) -> &mut Enemy {
+        let mut slot = MAX_ENEMY_COUNT;
         for i in 0..MAX_ENEMY_COUNT {
-            let new_enemy = &mut self.enemies[i];
-            if new_enemy.flags.is_slot_occupied() {
-                continue;
+            if !self.enemies[i].flags.is_slot_occupied() {
+                slot = i;
+                break;
             }
-            *new_enemy = self.enemy_template;
+        }
+        if slot < MAX_ENEMY_COUNT {
+            let template = self.enemy_template;
+            let new_enemy = &mut self.enemies[slot];
+            *new_enemy = template;
             if life >= 0 {
                 new_enemy.life = life as i32;
             }
@@ -196,10 +222,22 @@ impl EnemyManager {
                 new_enemy.score = score;
             }
             new_enemy.max_life = new_enemy.life;
-            return new_enemy as *mut Enemy;
+            return new_enemy;
         }
         // The dummy slot at the end is returned for a failed spawn.
-        &mut self.enemies[MAX_ENEMY_COUNT] as *mut Enemy
+        &mut self.enemies[MAX_ENEMY_COUNT]
+    }
+
+    /// `Enemy *EnemyManager::SpawnEnemy(i32, D3DXVECTOR3 *, i16, i16, i32)`.
+    pub fn SpawnEnemy(
+        &mut self,
+        ecl_sub_id: i32,
+        pos: &D3DXVECTOR3,
+        life: i16,
+        item_drop: i16,
+        score: i32,
+    ) -> *mut Enemy {
+        self.spawn_enemy_ref(ecl_sub_id, pos, life, item_drop, score) as *mut Enemy
     }
 
     /// `void EnemyManager::RunEclTimeline()`.
@@ -268,16 +306,14 @@ impl EnemyManager {
                             let args = unsafe {
                                 timeline_args::<TimelineEnemyCreateArgs>(self.timeline_instr)
                             };
-                            let e = self.SpawnEnemy(
+                            let e = self.spawn_enemy_ref(
                                 instr.arg0 as i32,
                                 &args.pos,
                                 args.sub_life as i16,
                                 args.item_drop as i16,
                                 args.score as i32,
                             );
-                            // SAFETY: raw ECL pointers and thread-local globals stay live for
-                            // the duration of this call; see the module-level notes above.
-                            unsafe { (*e).flags.set_mirrored(true) };
+                            e.flags.set_mirrored(true);
                         }
                     }
                     Some(TimelineOpcode::DummyCreateMirror) => {
@@ -285,16 +321,14 @@ impl EnemyManager {
                             // SAFETY: raw ECL pointers and thread-local globals stay live for
                             // the duration of this call; see the module-level notes above.
                             let pos = unsafe { timeline_pos(self.timeline_instr) };
-                            let e = self.SpawnEnemy(
+                            let e = self.spawn_enemy_ref(
                                 instr.arg0 as i32,
                                 &pos,
                                 -1,
                                 ITEM_RANDOM_ITEM as i16,
                                 -1,
                             );
-                            // SAFETY: raw ECL pointers and thread-local globals stay live for
-                            // the duration of this call; see the module-level notes above.
-                            unsafe { (*e).flags.set_mirrored(true) };
+                            e.flags.set_mirrored(true);
                         }
                     }
                     Some(TimelineOpcode::EnemyCreateRandom) => {
@@ -336,16 +370,14 @@ impl EnemyManager {
                                 timeline_args::<TimelineEnemyCreateArgs>(self.timeline_instr)
                             };
                             let pos = randomize_pos(args.pos);
-                            let e = self.SpawnEnemy(
+                            let e = self.spawn_enemy_ref(
                                 instr.arg0 as i32,
                                 &pos,
                                 args.sub_life as i16,
                                 args.item_drop as i16,
                                 args.score as i32,
                             );
-                            // SAFETY: raw ECL pointers and thread-local globals stay live for
-                            // the duration of this call; see the module-level notes above.
-                            unsafe { (*e).flags.set_mirrored(true) };
+                            e.flags.set_mirrored(true);
                         }
                     }
                     Some(TimelineOpcode::DummyCreateMirrorRandom) => {
@@ -353,16 +385,14 @@ impl EnemyManager {
                             // SAFETY: raw ECL pointers and thread-local globals stay live for
                             // the duration of this call; see the module-level notes above.
                             let pos = randomize_pos(unsafe { timeline_pos(self.timeline_instr) });
-                            let e = self.SpawnEnemy(
+                            let e = self.spawn_enemy_ref(
                                 instr.arg0 as i32,
                                 &pos,
                                 -1,
                                 ITEM_RANDOM_ITEM as i16,
                                 -1,
                             );
-                            // SAFETY: raw ECL pointers and thread-local globals stay live for
-                            // the duration of this call; see the module-level notes above.
-                            unsafe { (*e).flags.set_mirrored(true) };
+                            e.flags.set_mirrored(true);
                         }
                     }
                     Some(TimelineOpcode::MsgRead) => {
@@ -441,7 +471,7 @@ pub fn new() -> EnemyManager {
 thread_local! {
     /// `g_EnemyManager`, boxed because it is ~0xee5ec bytes.
     pub static ENEMY_MANAGER: std::cell::UnsafeCell<Box<EnemyManager>> =
-        std::cell::UnsafeCell::new(Box::new(EnemyManager::new()));
+        std::cell::UnsafeCell::new(EnemyManager::new_boxed());
     /// `g_EnemyManagerCalcChain`.
     static CALC_CHAIN: std::cell::UnsafeCell<ChainElem> =
         std::cell::UnsafeCell::new(ChainElem::new());
@@ -531,29 +561,20 @@ pub fn kill_nonboss_enemies() {
 // Chain callbacks
 // ---------------------------------------------------------------------------
 
-extern "C" fn on_update(arg: *mut c_void) -> ChainCallbackResult {
-    // SAFETY: `arg` was set to the address of `g_EnemyManager` by
-    // `register_chain`; the box lives for the whole thread.
-    let mgr = unsafe { &mut *(arg as *mut EnemyManager) };
-    update_impl(mgr)
+extern "C" fn on_update(_arg: *mut c_void) -> ChainCallbackResult {
+    enemy_manager(update_impl)
 }
 
-extern "C" fn on_draw(arg: *mut c_void) -> ChainCallbackResult {
-    // SAFETY: see `on_update`.
-    let mgr = unsafe { &mut *(arg as *mut EnemyManager) };
-    draw_impl(mgr)
+extern "C" fn on_draw(_arg: *mut c_void) -> ChainCallbackResult {
+    enemy_manager(draw_impl)
 }
 
 pub fn update() -> ChainCallbackResult {
-    let mgr = manager_ptr();
-    // SAFETY: `mgr` is the boxed global manager.
-    update_impl(unsafe { &mut *mgr })
+    enemy_manager(update_impl)
 }
 
 pub fn draw() -> ChainCallbackResult {
-    let mgr = manager_ptr();
-    // SAFETY: see `update`.
-    draw_impl(unsafe { &mut *mgr })
+    enemy_manager(draw_impl)
 }
 
 fn update_impl(mgr: &mut EnemyManager) -> ChainCallbackResult {
@@ -833,30 +854,31 @@ fn draw_impl(mgr: &mut EnemyManager) -> ChainCallbackResult {
     ChainCallbackResult::Continue
 }
 
-extern "C" fn added_callback(arg: *mut c_void) -> ZunResult {
-    // SAFETY: `arg` points at the boxed global manager.
-    let mgr = unsafe { &mut *(arg as *mut EnemyManager) };
-    let first = if mgr.stg_enm_anm_filename.is_null() {
-        None
-    } else {
-        // SAFETY: the filename is a NUL-terminated string passed to
-        // `EnemyManager_RegisterChain`.
-        Some(
-            unsafe { std::ffi::CStr::from_ptr(mgr.stg_enm_anm_filename) }
-                .to_string_lossy()
-                .into_owned(),
-        )
-    };
-    let second = if mgr.stg_enm2_anm_filename.is_null() {
-        None
-    } else {
-        // SAFETY: see `first`.
-        Some(
-            unsafe { std::ffi::CStr::from_ptr(mgr.stg_enm2_anm_filename) }
-                .to_string_lossy()
-                .into_owned(),
-        )
-    };
+extern "C" fn added_callback(_arg: *mut c_void) -> ZunResult {
+    let (first, second) = enemy_manager(|mgr| {
+        let first = if mgr.stg_enm_anm_filename.is_null() {
+            None
+        } else {
+            // SAFETY: the filename is a NUL-terminated string passed to
+            // `EnemyManager_RegisterChain`.
+            Some(
+                unsafe { std::ffi::CStr::from_ptr(mgr.stg_enm_anm_filename) }
+                    .to_string_lossy()
+                    .into_owned(),
+            )
+        };
+        let second = if mgr.stg_enm2_anm_filename.is_null() {
+            None
+        } else {
+            // SAFETY: see `first`.
+            Some(
+                unsafe { std::ffi::CStr::from_ptr(mgr.stg_enm2_anm_filename) }
+                    .to_string_lossy()
+                    .into_owned(),
+            )
+        };
+        (first, second)
+    });
     for (file, path) in [(8i32, first), (9i32, second)] {
         if let Some(path) = path {
             if path.is_empty() || path == "dummy" {
@@ -874,10 +896,12 @@ extern "C" fn added_callback(arg: *mut c_void) -> ZunResult {
             rng.get_random_u16_in_range(ITEM_TABLES),
         )
     });
-    mgr.random_item_spawn_index = a;
-    mgr.random_item_table_index = b;
-    mgr.spellcard.ticks_active = 0;
-    mgr.timeline_instr = null_mut();
+    enemy_manager(|mgr| {
+        mgr.random_item_spawn_index = a;
+        mgr.random_item_table_index = b;
+        mgr.spellcard.ticks_active = 0;
+        mgr.timeline_instr = null_mut();
+    });
     ZunResult::ZunSuccess
 }
 
@@ -951,7 +975,7 @@ mod tests {
 
     #[test]
     fn initialize_template() {
-        let mgr = EnemyManager::new();
+        let mgr = EnemyManager::new_boxed();
         assert!(mgr.enemy_template.flags.is_slot_occupied());
         assert!(mgr.enemy_template.flags.is_interactable());
         assert_eq!(mgr.enemy_template.life, 1);

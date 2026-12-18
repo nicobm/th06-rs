@@ -57,9 +57,23 @@ pub struct EnemyShooter {
 
 impl Default for EnemyShooter {
     fn default() -> Self {
-        // SAFETY: every field is a POD scalar or repr(C) array; the constructor
-        // in builds since 1.03 zeroes the whole struct.
-        unsafe { std::mem::zeroed() }
+        Self {
+            sprite: 0,
+            color: 0,
+            position: D3DXVECTOR3::default(),
+            angle1: 0.0,
+            angle2: 0.0,
+            speed1: 0.0,
+            speed2: 0.0,
+            ex_floats: [0.0; 4],
+            ex_ints: [0; 5],
+            count1: 0,
+            count2: 0,
+            aim_mode: 0,
+            unk_4a: 0,
+            flags: 0,
+            shoot_sfx: 0,
+        }
     }
 }
 
@@ -159,9 +173,26 @@ pub struct EclContext {
 
 impl Default for EclContext {
     fn default() -> Self {
-        // SAFETY: all fields are POD scalars, an optional function pointer
-        // (null = `None`), a timer and raw pointers.
-        unsafe { std::mem::zeroed() }
+        Self {
+            current_instr: std::ptr::null_mut(),
+            time: ZunTimer::default(),
+            func_set_func: None,
+            int0: 0,
+            int1: 0,
+            int2: 0,
+            int3: 0,
+            float0: 0.0,
+            float1: 0.0,
+            float2: 0.0,
+            float3: 0.0,
+            counter0: 0,
+            counter1: 0,
+            counter2: 0,
+            counter3: 0,
+            compare_register: 0,
+            sub_id: 0,
+            alignment_padding: [0; 2],
+        }
     }
 }
 
@@ -454,10 +485,71 @@ const _: () = assert!(std::mem::size_of::<Enemy>() == 0xec8);
 
 impl Default for Enemy {
     fn default() -> Self {
-        // SAFETY: every field is a POD scalar, a repr(C) array/struct, an
-        // optional function pointer or a raw pointer; zero is a valid
-        // bit-pattern for all of them (`EnemyPose` is stored as u8).
-        unsafe { std::mem::zeroed() }
+        Self {
+            primary_vm: AnmVm::default(),
+            vms: [AnmVm::default(); ENEMY_ANM_SLOTS],
+            current_context: EclContext::default(),
+            saved_context_stack: [EclContext::default(); MAX_ECL_STACK_DEPTH + 1],
+            stack_depth: 0,
+            unreferenced: [0; 4],
+            death_callback_sub: 0,
+            interrupts: [0; ENEMY_INTERRUPT_SLOTS],
+            pending_interrupt: 0,
+            position: D3DXVECTOR3::default(),
+            hitbox_size: D3DXVECTOR3::default(),
+            axis_speed: D3DXVECTOR3::default(),
+            angle: 0.0,
+            angular_velocity: 0.0,
+            speed: 0.0,
+            acceleration: 0.0,
+            shoot_offset: D3DXVECTOR3::default(),
+            move_interp_offset: D3DXVECTOR3::default(),
+            move_interp_initial_pos: D3DXVECTOR3::default(),
+            move_interp_time: ZunTimer::default(),
+            move_interp_duration: 0,
+            bullet_rank_speed_low: 0.0,
+            bullet_rank_speed_high: 0.0,
+            bullet_rank_amount1_low: 0,
+            bullet_rank_amount1_high: 0,
+            bullet_rank_amount2_low: 0,
+            bullet_rank_amount2_high: 0,
+            life: 0,
+            max_life: 0,
+            score: 0,
+            phase_timer: ZunTimer::default(),
+            color: 0,
+            bullet_props: EnemyShooter::default(),
+            shoot_interval: 0,
+            shoot_interval_timer: ZunTimer::default(),
+            laser_props: EnemyShooter::default(),
+            lasers: [std::ptr::null_mut(); MAX_LASERS_PER_ENEMY],
+            laser_store: 0,
+            death_particle: 0,
+            death_spark_particle: 0,
+            unk_particle: 0,
+            item_drop: 0,
+            boss_id: 0,
+            hit_effect_delay: 0,
+            alignment_padding: [0; 2],
+            transform_timer: ZunTimer::default(),
+            flags: EnemyFlags { bits: [0; 3] },
+            anm_pose_current: 0,
+            anm_pose_default: 0,
+            anm_pose_neutral_from_left: 0,
+            anm_pose_neutral_from_right: 0,
+            anm_pose_left: 0,
+            anm_pose_right: 0,
+            move_limit: FloatRect::default(),
+            spell_effects: [std::ptr::null_mut(); MAX_ENEMY_SPELL_EFFECTS],
+            spell_effect_count: 0,
+            spell_effect_radius: 0.0,
+            life_callback_threshold: 0,
+            life_callback_sub: 0,
+            timer_callback_threshold: 0,
+            timer_callback_sub: 0,
+            bat_wing_effect_angle: 0.0,
+            bat_wing_effect_timer: ZunTimer::default(),
+        }
     }
 }
 
