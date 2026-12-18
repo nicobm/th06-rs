@@ -571,6 +571,16 @@ pub unsafe fn arg_struct<T: Copy>(instr: *const EclRawInstr, n: usize) -> T {
 }
 
 #[must_use]
+fn instr_header(instr: *const EclRawInstr) -> Option<&'static EclRawInstr> {
+    if instr.is_null() {
+        None
+    } else {
+        // SAFETY: `instr` points to an initialized instruction header in a live ECL script.
+        Some(unsafe { &*instr })
+    }
+}
+
+#[must_use]
 unsafe fn instr_next(instr: *const EclRawInstr) -> *mut EclRawInstr {
     // SAFETY: the header is initialized and `offset_to_next` is a byte offset
     // within the same ECL script buffer.
@@ -1124,14 +1134,13 @@ pub fn run_ecl(enemy: &mut Enemy) -> ZunResult {
         }
 
         loop {
-            // SAFETY: `cur` points into the loaded ECL script and the while
-            // condition reads its initialized `time` header.
-            if enemy.current_context.time.current != unsafe { (*cur).time } {
+            let Some(hdr) = instr_header(cur) else {
+                break;
+            };
+            if enemy.current_context.time.current != hdr.time {
                 break;
             }
-            // SAFETY: raw ECL pointers and thread-local globals stay live for
-            // the duration of this call; see the module-level notes above.
-            let skip = unsafe { (*cur).skip_for_difficulty };
+            let skip = hdr.skip_for_difficulty;
             let difficulty = game_manager(|g| g.difficulty);
             if skip & (1 << difficulty) == 0 {
                 // SAFETY: raw ECL pointers and thread-local globals stay live for
@@ -1140,12 +1149,8 @@ pub fn run_ecl(enemy: &mut Enemy) -> ZunResult {
                 enemy.current_context.current_instr = cur;
                 continue;
             }
-            if cur.is_null() {
-                break;
-            }
 
-            // SAFETY: the opcode header is initialized.
-            let op = unsafe { (*cur).op_code as i32 };
+            let op = hdr.op_code as i32;
             let opcode = EclOpcode::from_raw(op);
             let mut do_jump = false;
             let mut do_call: Option<i32> = None;

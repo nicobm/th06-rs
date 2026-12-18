@@ -269,107 +269,33 @@ impl EnemyManager {
             }
             if self.timeline_time.current == instr.time as i32 {
                 match TimelineOpcode::from_raw(instr.op_code as i32) {
-                    Some(TimelineOpcode::EnemyCreate) => {
+                    Some(
+                        op @ (TimelineOpcode::EnemyCreate
+                        | TimelineOpcode::EnemyCreateMirror
+                        | TimelineOpcode::EnemyCreateRandom
+                        | TimelineOpcode::EnemyCreateMirrorRandom),
+                    ) => {
                         if gui(|g| g.IsBossPresent()) == FALSE {
                             // SAFETY: raw ECL pointers and thread-local globals stay live for
                             // the duration of this call; see the module-level notes above.
                             let args = unsafe {
                                 timeline_args::<TimelineEnemyCreateArgs>(self.timeline_instr)
                             };
-                            self.SpawnEnemy(
-                                instr.arg0 as i32,
-                                &args.pos,
-                                args.sub_life as i16,
-                                args.item_drop as i16,
-                                args.score as i32,
+                            let random = matches!(
+                                op,
+                                TimelineOpcode::EnemyCreateRandom
+                                    | TimelineOpcode::EnemyCreateMirrorRandom
                             );
-                        }
-                    }
-                    Some(TimelineOpcode::DummyCreate) => {
-                        if gui(|g| g.IsBossPresent()) == FALSE {
-                            // SAFETY: raw ECL pointers and thread-local globals stay live for
-                            // the duration of this call; see the module-level notes above.
-                            let pos = unsafe { timeline_pos(self.timeline_instr) };
-                            self.SpawnEnemy(
-                                instr.arg0 as i32,
-                                &pos,
-                                -1,
-                                ITEM_RANDOM_ITEM as i16,
-                                -1,
+                            let mirrored = matches!(
+                                op,
+                                TimelineOpcode::EnemyCreateMirror
+                                    | TimelineOpcode::EnemyCreateMirrorRandom
                             );
-                        }
-                    }
-                    Some(TimelineOpcode::EnemyCreateMirror) => {
-                        if gui(|g| g.IsBossPresent()) == FALSE {
-                            // SAFETY: raw ECL pointers and thread-local globals stay live for
-                            // the duration of this call; see the module-level notes above.
-                            let args = unsafe {
-                                timeline_args::<TimelineEnemyCreateArgs>(self.timeline_instr)
+                            let pos = if random {
+                                randomize_pos(args.pos)
+                            } else {
+                                args.pos
                             };
-                            let e = self.spawn_enemy_ref(
-                                instr.arg0 as i32,
-                                &args.pos,
-                                args.sub_life as i16,
-                                args.item_drop as i16,
-                                args.score as i32,
-                            );
-                            e.flags.set_mirrored(true);
-                        }
-                    }
-                    Some(TimelineOpcode::DummyCreateMirror) => {
-                        if gui(|g| g.IsBossPresent()) == FALSE {
-                            // SAFETY: raw ECL pointers and thread-local globals stay live for
-                            // the duration of this call; see the module-level notes above.
-                            let pos = unsafe { timeline_pos(self.timeline_instr) };
-                            let e = self.spawn_enemy_ref(
-                                instr.arg0 as i32,
-                                &pos,
-                                -1,
-                                ITEM_RANDOM_ITEM as i16,
-                                -1,
-                            );
-                            e.flags.set_mirrored(true);
-                        }
-                    }
-                    Some(TimelineOpcode::EnemyCreateRandom) => {
-                        if gui(|g| g.IsBossPresent()) == FALSE {
-                            // SAFETY: raw ECL pointers and thread-local globals stay live for
-                            // the duration of this call; see the module-level notes above.
-                            let args = unsafe {
-                                timeline_args::<TimelineEnemyCreateArgs>(self.timeline_instr)
-                            };
-                            let pos = randomize_pos(args.pos);
-                            self.SpawnEnemy(
-                                instr.arg0 as i32,
-                                &pos,
-                                args.sub_life as i16,
-                                args.item_drop as i16,
-                                args.score as i32,
-                            );
-                        }
-                    }
-                    Some(TimelineOpcode::DummyCreateRandom) => {
-                        if gui(|g| g.IsBossPresent()) == FALSE {
-                            // SAFETY: raw ECL pointers and thread-local globals stay live for
-                            // the duration of this call; see the module-level notes above.
-                            let pos = randomize_pos(unsafe { timeline_pos(self.timeline_instr) });
-                            self.SpawnEnemy(
-                                instr.arg0 as i32,
-                                &pos,
-                                -1,
-                                ITEM_RANDOM_ITEM as i16,
-                                -1,
-                            );
-                        }
-                    }
-                    Some(TimelineOpcode::EnemyCreateMirrorRandom) => {
-                        if gui(|g| g.IsBossPresent()) == FALSE {
-                            // SAFETY: raw ECL pointers and thread-local globals stay live for
-                            // the duration of this call; see the module-level notes above.
-                            let args = unsafe {
-                                timeline_args::<TimelineEnemyCreateArgs>(self.timeline_instr)
-                            };
-                            let pos = randomize_pos(args.pos);
                             let e = self.spawn_enemy_ref(
                                 instr.arg0 as i32,
                                 &pos,
@@ -377,14 +303,36 @@ impl EnemyManager {
                                 args.item_drop as i16,
                                 args.score as i32,
                             );
-                            e.flags.set_mirrored(true);
+                            if mirrored {
+                                e.flags.set_mirrored(true);
+                            }
                         }
                     }
-                    Some(TimelineOpcode::DummyCreateMirrorRandom) => {
+                    Some(
+                        op @ (TimelineOpcode::DummyCreate
+                        | TimelineOpcode::DummyCreateMirror
+                        | TimelineOpcode::DummyCreateRandom
+                        | TimelineOpcode::DummyCreateMirrorRandom),
+                    ) => {
                         if gui(|g| g.IsBossPresent()) == FALSE {
                             // SAFETY: raw ECL pointers and thread-local globals stay live for
                             // the duration of this call; see the module-level notes above.
-                            let pos = randomize_pos(unsafe { timeline_pos(self.timeline_instr) });
+                            let raw_pos = unsafe { timeline_pos(self.timeline_instr) };
+                            let random = matches!(
+                                op,
+                                TimelineOpcode::DummyCreateRandom
+                                    | TimelineOpcode::DummyCreateMirrorRandom
+                            );
+                            let mirrored = matches!(
+                                op,
+                                TimelineOpcode::DummyCreateMirror
+                                    | TimelineOpcode::DummyCreateMirrorRandom
+                            );
+                            let pos = if random {
+                                randomize_pos(raw_pos)
+                            } else {
+                                raw_pos
+                            };
                             let e = self.spawn_enemy_ref(
                                 instr.arg0 as i32,
                                 &pos,
@@ -392,7 +340,9 @@ impl EnemyManager {
                                 ITEM_RANDOM_ITEM as i16,
                                 -1,
                             );
-                            e.flags.set_mirrored(true);
+                            if mirrored {
+                                e.flags.set_mirrored(true);
+                            }
                         }
                     }
                     Some(TimelineOpcode::MsgRead) => {
