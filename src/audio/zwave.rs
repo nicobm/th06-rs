@@ -7,8 +7,8 @@
 
 use crate::audio::dsound_shim::*;
 use crate::compat::{
-    c_void, failed, mmio_fourcc, BOOL, DWORD, E_FAIL, FALSE, HANDLE, HRESULT, HWND, LONG, S_FALSE,
-    S_OK, TRUE,
+    failed, mmio_fourcc, BOOL, DWORD, E_FAIL, FALSE, HANDLE, HRESULT, HWND, LONG, S_FALSE, S_OK,
+    TRUE,
 };
 use std::ptr::{null, null_mut};
 
@@ -371,7 +371,6 @@ impl CSoundManager {
         };
 
         let mut pDSBuffer: Option<Box<DirectSoundBuffer>> = None;
-        let mut pDSNotify: LPDIRECTSOUNDNOTIFY = null_mut();
         let mut pWaveFile = Box::new(CWaveFile::new());
         let count = dwNotifyCount as usize;
         let mut aPosNotify: Vec<DSBPOSITIONNOTIFY> = Vec::new();
@@ -402,20 +401,13 @@ impl CSoundManager {
         if failed(create_hr) {
             return E_FAIL;
         }
-        let Some(mut ds_buf) = pDSBuffer else {
+        let Some(ds_buf) = pDSBuffer else {
             return E_FAIL;
         };
 
-        let qi_hr = ds_buf.QueryInterface(
-            IID_IDirectSoundNotify,
-            (&mut pDSNotify as *mut LPDIRECTSOUNDNOTIFY).cast::<*mut c_void>(),
-        );
-        if failed(qi_hr) {
-            return E_FAIL;
-        }
+        let mut ds_notify = ds_buf.query_notify();
 
         if aPosNotify.try_reserve_exact(count).is_err() {
-            safe_release(&mut pDSNotify);
             return E_OUTOFMEMORY;
         }
         for i in 0..count {
@@ -425,15 +417,12 @@ impl CSoundManager {
             });
         }
 
-        // SAFETY: `pDSNotify` is live and `aPosNotify` has `count` entries.
-        hr = unsafe { (*pDSNotify).SetNotificationPositions(dwNotifyCount, aPosNotify.as_ptr()) };
+        hr = ds_notify.SetNotificationPositions(&aPosNotify);
         if failed(hr) {
-            safe_release(&mut pDSNotify);
             aPosNotify.clear();
             return E_FAIL;
         }
 
-        safe_release(&mut pDSNotify);
         aPosNotify.clear();
 
         *ppStreamingSound = Some(Box::new(CStreamingSound::new(
@@ -644,7 +633,7 @@ impl CSound {
     pub fn Get3DBufferInterface(
         &mut self,
         dwIndex: DWORD,
-        ppDS3DBuffer: *mut LPDIRECTSOUND3DBUFFER,
+        ppDS3DBuffer: &mut Option<Box<DirectSound3DBuffer>>,
     ) -> HRESULT {
         if self.m_apDSBuffer.is_empty() {
             return CO_E_NOTINITIALIZED;
@@ -653,18 +642,13 @@ impl CSound {
             return E_INVALIDARG;
         }
 
-        if !ppDS3DBuffer.is_null() {
-            // SAFETY: the out param is writable.
-            unsafe { *ppDS3DBuffer = null_mut() };
-        }
+        *ppDS3DBuffer = None;
 
-        let Some(buffer) = self.m_apDSBuffer[dwIndex as usize].as_deref_mut() else {
+        let Some(buffer) = self.m_apDSBuffer[dwIndex as usize].as_deref() else {
             return CO_E_NOTINITIALIZED;
         };
-        buffer.QueryInterface(
-            IID_IDirectSound3DBuffer,
-            (ppDS3DBuffer as *mut LPDIRECTSOUND3DBUFFER).cast::<*mut c_void>(),
-        )
+        *ppDS3DBuffer = buffer.query_3d_buffer();
+        S_OK
     }
 
     pub fn Play(&mut self, dwPriority: DWORD, dwFlags: DWORD) -> HRESULT {

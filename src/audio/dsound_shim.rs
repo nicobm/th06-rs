@@ -386,40 +386,6 @@ pub fn mmio_advance(file: &MmioFile, _info: &mut MMIOINFO, _flags: UINT) -> MMRE
 // DirectSound COM shims
 // ---------------------------------------------------------------------------
 
-/// Allocates `new LPDIRECTSOUNDBUFFER[n]`-style storage for the buffer array.
-#[must_use]
-pub fn alloc_buffer_array(n: usize) -> *mut LPDIRECTSOUNDBUFFER {
-    let mut v = vec![std::ptr::null_mut(); n].into_boxed_slice();
-    let ptr = v.as_mut_ptr();
-    std::mem::forget(v);
-    ptr
-}
-
-/// Frees storage returned by [`alloc_buffer_array`].
-pub fn free_buffer_array(ptr: *mut LPDIRECTSOUNDBUFFER, n: usize) {
-    if ptr.is_null() {
-        return;
-    }
-    // SAFETY: `ptr` was produced by `alloc_buffer_array` with the same length.
-    unsafe { drop(Box::from_raw(std::slice::from_raw_parts_mut(ptr, n))) }
-}
-
-/// `SAFE_RELEASE` / `SAFE_DELETE` for shim objects created with `Box::into_raw`.
-pub fn safe_release<T>(pp: &mut *mut T) {
-    if !(*pp).is_null() {
-        // SAFETY: every shim interface pointer is produced by `Box::into_raw`
-        // inside this module (or is a caller-owned object handed to the
-        // matching `Box::from_raw` drop in `zwave.rs`).
-        unsafe { drop(Box::from_raw(*pp)) };
-        *pp = std::ptr::null_mut();
-    }
-}
-
-/// `SAFE_DELETE` spelling used for `CWaveFile`/`CSound` owned by the C++ code.
-pub fn safe_delete<T>(pp: &mut *mut T) {
-    safe_release(pp);
-}
-
 #[must_use]
 pub fn direct_sound_create8(
     _device: *const GUID,
@@ -436,26 +402,6 @@ pub struct DirectSound8;
 impl DirectSound8 {
     // TODO(port): cooperative level has no meaning without a real device.
     pub fn SetCooperativeLevel(&mut self, _hWnd: HWND, _dwLevel: DWORD) -> HRESULT {
-        S_OK
-    }
-
-    pub fn CreateSoundBuffer(
-        &mut self,
-        dsbd: *const DSBUFFERDESC,
-        out: *mut LPDIRECTSOUNDBUFFER,
-        _reserved: *mut c_void,
-    ) -> HRESULT {
-        if dsbd.is_null() || out.is_null() {
-            return E_INVALIDARG;
-        }
-        // TODO(port): real DSound validates the format, alignment and caps.
-        // Here we only size the backing buffer.
-        unsafe {
-            let size = (*dsbd).dwBufferBytes as usize;
-            *out = Box::into_raw(Box::new(DirectSoundBuffer {
-                data: vec![0u8; size],
-            }));
-        }
         S_OK
     }
 
@@ -479,27 +425,6 @@ impl DirectSound8 {
         *out = Some(Box::new(DirectSoundBuffer { data }));
         S_OK
     }
-
-    pub fn DuplicateSoundBuffer(
-        &mut self,
-        src: LPDIRECTSOUNDBUFFER,
-        out: *mut LPDIRECTSOUNDBUFFER,
-    ) -> HRESULT {
-        if out.is_null() {
-            return E_INVALIDARG;
-        }
-        // TODO(port): a real duplicate shares the buffer memory; copying the
-        // initial contents is enough for the game's read-only use.
-        unsafe {
-            let data = if src.is_null() {
-                Vec::new()
-            } else {
-                (*src).data.clone()
-            };
-            *out = Box::into_raw(Box::new(DirectSoundBuffer { data }));
-        }
-        S_OK
-    }
 }
 
 pub struct DirectSoundBuffer {
@@ -510,48 +435,6 @@ pub struct DirectSoundBuffer {
 impl DirectSoundBuffer {
     // TODO(port): SetFormat is a no-op; the format is remembered in `wfx`.
     pub fn SetFormat(&mut self, _pwfx: *const WAVEFORMATEX) -> HRESULT {
-        S_OK
-    }
-
-    pub fn Lock(
-        &mut self,
-        dwOffset: DWORD,
-        dwSize: DWORD,
-        ppvAudioPtr1: *mut *mut c_void,
-        pdwAudioBytes1: *mut DWORD,
-        ppvAudioPtr2: *mut *mut c_void,
-        pdwAudioBytes2: *mut DWORD,
-        _dwFlags: DWORD,
-    ) -> HRESULT {
-        // TODO(port): real locking wraps the circular buffer and may return a
-        // second region. Our whole buffer is contiguous in memory.
-        unsafe {
-            let start = (dwOffset as usize).min(self.data.len());
-            let n = (dwSize as usize).min(self.data.len() - start);
-            if !ppvAudioPtr1.is_null() {
-                *ppvAudioPtr1 = self.data.as_mut_ptr().add(start).cast::<c_void>();
-            }
-            if !pdwAudioBytes1.is_null() {
-                *pdwAudioBytes1 = n as DWORD;
-            }
-            if !ppvAudioPtr2.is_null() {
-                *ppvAudioPtr2 = std::ptr::null_mut();
-            }
-            if !pdwAudioBytes2.is_null() {
-                *pdwAudioBytes2 = 0;
-            }
-        }
-        S_OK
-    }
-
-    // TODO(port): no real lock to release.
-    pub fn Unlock(
-        &mut self,
-        _pvAudioPtr1: *mut c_void,
-        _dwAudioBytes1: DWORD,
-        _pvAudioPtr2: *mut c_void,
-        _dwAudioBytes2: DWORD,
-    ) -> HRESULT {
         S_OK
     }
 
@@ -599,37 +482,22 @@ impl DirectSoundBuffer {
         S_OK
     }
 
-    pub fn QueryInterface(&mut self, riid: GUID, ppvObj: *mut *mut c_void) -> HRESULT {
-        if ppvObj.is_null() {
-            return E_INVALIDARG;
-        }
-        // SAFETY: `ppvObj` is a valid out parameter supplied by the caller.
-        unsafe {
-            if riid == IID_IDirectSoundNotify {
-                *ppvObj = Box::into_raw(Box::new(DirectSoundNotify)).cast::<c_void>();
-            } else if riid == IID_IDirectSound3DBuffer {
-                *ppvObj = Box::into_raw(Box::new(DirectSound3DBuffer)).cast::<c_void>();
-            } else {
-                *ppvObj = std::ptr::null_mut();
-                return E_NOTIMPLEMENTED;
-            }
-        }
-        S_OK
+    #[must_use]
+    pub fn query_notify(&self) -> DirectSoundNotify {
+        DirectSoundNotify
+    }
+
+    #[must_use]
+    pub fn query_3d_buffer(&self) -> Option<Box<DirectSound3DBuffer>> {
+        Some(Box::new(DirectSound3DBuffer))
     }
 }
-
-/// `E_NOINTERFACE`, returned by `QueryInterface` for unknown IIDs.
-const E_NOTIMPLEMENTED: HRESULT = 0x8000_4002u32 as i32;
 
 pub struct DirectSoundNotify;
 
 impl DirectSoundNotify {
     // TODO(port): notification events are never signalled without a device.
-    pub fn SetNotificationPositions(
-        &mut self,
-        _cPositions: DWORD,
-        _apositionNotify: *const DSBPOSITIONNOTIFY,
-    ) -> HRESULT {
+    pub fn SetNotificationPositions(&mut self, _positions: &[DSBPOSITIONNOTIFY]) -> HRESULT {
         S_OK
     }
 }
