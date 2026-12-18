@@ -74,23 +74,6 @@ pub struct D3dVertexBuffer8Shim {
     pub stride: u32,
 }
 
-fn alloc_shim<T: Default>() -> *mut T {
-    Box::into_raw(Box::new(T::default()))
-}
-
-/// Releases a handle previously returned by [`alloc_shim`].
-///
-/// # Safety
-/// `ptr` must be null or a pointer returned by `alloc_shim::<T>()` that has not
-/// been released yet.
-pub unsafe fn release_shim<T>(ptr: &mut *mut T) {
-    if !ptr.is_null() {
-        // SAFETY: caller guarantees the pointer came from `alloc_shim::<T>`.
-        drop(Box::from_raw(*ptr));
-        *ptr = std::ptr::null_mut();
-    }
-}
-
 /// `D3DXIMAGE_INFO`; seven `UINT`s / enums, 0x1c bytes on 32-bit builds.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -130,21 +113,21 @@ impl D3dDeviceShim {
         _stride: u32,
         _fvf: u32,
         _pool: u32,
-    ) -> *mut D3dVertexBuffer8Shim {
+    ) -> Option<Box<D3dVertexBuffer8Shim>> {
         self.create_vertex_buffer_calls += 1;
-        alloc_shim::<D3dVertexBuffer8Shim>()
+        Some(Box::new(D3dVertexBuffer8Shim::default()))
     }
 
-    pub fn lock_vertex_buffer(&mut self, _buffer: *mut D3dVertexBuffer8Shim) -> *mut c_void {
+    pub fn lock_vertex_buffer(&mut self, _buffer: Option<&D3dVertexBuffer8Shim>) -> *mut c_void {
         std::ptr::null_mut()
     }
 
-    pub fn unlock_vertex_buffer(&mut self, _buffer: *mut D3dVertexBuffer8Shim) {}
+    pub fn unlock_vertex_buffer(&mut self, _buffer: Option<&D3dVertexBuffer8Shim>) {}
 
     pub fn set_stream_source(
         &mut self,
         _stream: u32,
-        _buffer: *mut D3dVertexBuffer8Shim,
+        _buffer: Option<&D3dVertexBuffer8Shim>,
         _stride: u32,
     ) {
     }
@@ -183,33 +166,41 @@ impl D3dDeviceShim {
         self.draw_primitive_up_calls += 1;
     }
 
-    pub fn create_image_surface(&mut self, width: u32, height: u32) -> *mut D3dSurface8Shim {
+    pub fn create_image_surface(
+        &mut self,
+        width: u32,
+        height: u32,
+    ) -> Option<Box<D3dSurface8Shim>> {
         self.create_surface_calls += 1;
-        Box::into_raw(Box::new(D3dSurface8Shim {
+        Some(Box::new(D3dSurface8Shim {
             width,
             height,
             ..D3dSurface8Shim::default()
         }))
     }
 
-    pub fn create_render_target(&mut self, width: u32, height: u32) -> *mut D3dSurface8Shim {
+    pub fn create_render_target(
+        &mut self,
+        width: u32,
+        height: u32,
+    ) -> Option<Box<D3dSurface8Shim>> {
         self.create_surface_calls += 1;
-        Box::into_raw(Box::new(D3dSurface8Shim {
+        Some(Box::new(D3dSurface8Shim {
             width,
             height,
             ..D3dSurface8Shim::default()
         }))
     }
 
-    pub fn get_back_buffer(&mut self) -> *mut D3dSurface8Shim {
-        alloc_shim::<D3dSurface8Shim>()
+    pub fn get_back_buffer(&mut self) -> Option<Box<D3dSurface8Shim>> {
+        Some(Box::new(D3dSurface8Shim::default()))
     }
 
     pub fn copy_rects(
         &mut self,
-        _src: *mut D3dSurface8Shim,
+        _src: Option<&D3dSurface8Shim>,
         _src_rect: &crate::compat::RECT,
-        _dst: *mut D3dSurface8Shim,
+        _dst: Option<&D3dSurface8Shim>,
         _dst_point: &crate::compat::POINT,
     ) -> HRESULT {
         S_OK

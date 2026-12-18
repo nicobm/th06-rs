@@ -211,8 +211,8 @@ pub struct AnmManager {
     pub anm_files: [Option<Vec<u8>>; MAX_ANM_FILES],
     /// Maps file IDs to the correct sprite/script offsets.
     pub id_offsets_by_file: [u32; MAX_ANM_FILES],
-    pub current_surfaces: [*mut D3dSurface8Shim; MAX_SURFACES],
-    pub surfaces: [*mut D3dSurface8Shim; MAX_SURFACES],
+    pub current_surfaces: [Option<Box<D3dSurface8Shim>>; MAX_SURFACES],
+    pub surfaces: [Option<Box<D3dSurface8Shim>>; MAX_SURFACES],
     pub surface_info: [D3dxImageInfo; MAX_SURFACES],
     /// Stored as `D3DCOLOR`, used like a mode parameter (the original comment).
     pub current_texture_factor: D3DCOLOR,
@@ -223,7 +223,7 @@ pub struct AnmManager {
     pub current_vertex_shader: u8,
     pub current_z_write_disable: u8,
     pub current_sprite: *mut AnmLoadedSprite,
-    pub vertex_buffer: *mut D3dVertexBuffer8Shim,
+    pub vertex_buffer: Option<Box<D3dVertexBuffer8Shim>>,
     pub vertex_buffer_contents: [RenderVertexInfo; 4],
     pub back_buffer_copy_texture_id: i32,
     pub back_buffer_copy_x: i32,
@@ -722,8 +722,8 @@ impl AnmManager {
             id_offsets_by_script: [0; MAX_ANM_SCRIPTS],
             anm_files: [const { None }; MAX_ANM_FILES],
             id_offsets_by_file: [0; MAX_ANM_FILES],
-            current_surfaces: [ptr::null_mut(); MAX_SURFACES],
-            surfaces: [ptr::null_mut(); MAX_SURFACES],
+            current_surfaces: std::array::from_fn(|_| None),
+            surfaces: std::array::from_fn(|_| None),
             surface_info: [D3dxImageInfo::default(); MAX_SURFACES],
             current_texture_factor: 1,
             current_texture: ptr::null_mut(),
@@ -734,7 +734,7 @@ impl AnmManager {
             ),
             current_z_write_disable: as_state_byte(AnmZWriteState::AnmZWriteStateOn as i32),
             current_sprite: ptr::null_mut(),
-            vertex_buffer: ptr::null_mut(),
+            vertex_buffer: None,
             vertex_buffer_contents: [RenderVertexInfo::default(); 4],
             back_buffer_copy_texture_id: NO_TEXTURE,
             back_buffer_copy_x: 0,
@@ -753,8 +753,7 @@ impl AnmManager {
     pub fn release(&mut self) {
         self.release_current_surfaces();
         for surface in &mut self.surfaces {
-            // SAFETY: pointers come from the device shim's surface creators.
-            unsafe { release_shim(surface) };
+            *surface = None;
         }
         for texture in &mut self.textures {
             *texture = None;
@@ -762,8 +761,7 @@ impl AnmManager {
         for file in &mut self.texture_files {
             *file = None;
         }
-        // SAFETY: the vertex buffer comes from the device shim.
-        unsafe { release_shim(&mut self.vertex_buffer) };
+        self.vertex_buffer = None;
         for slot in 0..MAX_ANM_FILES {
             self.unload_anm(slot as i32);
         }
@@ -774,8 +772,7 @@ impl AnmManager {
     /// `Clear out surfaces used on the current frame.`
     pub fn release_current_surfaces(&mut self) {
         for surface in &mut self.current_surfaces {
-            // SAFETY: pointers come from the device shim's surface creators.
-            unsafe { release_shim(surface) };
+            *surface = None;
         }
     }
 
@@ -890,8 +887,7 @@ impl AnmManager {
     }
 
     pub fn release_vertex_buffer(&mut self) {
-        // SAFETY: pointer comes from the device shim's vertex buffer creator.
-        unsafe { release_shim(&mut self.vertex_buffer) };
+        self.vertex_buffer = None;
     }
 
     // ---- Vertex buffer and textures ---------------------------------------
@@ -939,13 +935,13 @@ impl AnmManager {
                 )
             });
             self.vertex_buffer = buffer;
-            if !buffer.is_null() {
+            if let Some(buf) = self.vertex_buffer.as_deref() {
                 // TODO(port): real Lock / memcpy / Unlock. The CPU-side copy
                 // above is already in `vertex_buffer_contents`.
                 supervisor(|s| {
-                    let _ = s.d3d_device.lock_vertex_buffer(buffer);
-                    s.d3d_device.unlock_vertex_buffer(buffer);
-                    s.d3d_device.set_stream_source(0, buffer, stride);
+                    let _ = s.d3d_device.lock_vertex_buffer(Some(buf));
+                    s.d3d_device.unlock_vertex_buffer(Some(buf));
+                    s.d3d_device.set_stream_source(0, Some(buf), stride);
                 });
             }
         }
@@ -1536,12 +1532,7 @@ impl AnmManager {
         surface_idx: i32,
     ) -> Option<(u32, u32, crate::platform::TextureKey)> {
         let index = valid_surface_index(surface_idx)?;
-        let ptr = self.surfaces[index];
-        if ptr.is_null() {
-            return None;
-        }
-        // SAFETY: `ptr` points into this manager's owned surface table.
-        let surf = unsafe { &*ptr };
+        let surf = self.surfaces[index].as_deref()?;
         if surf.width == 0 || surf.height == 0 || surf.data.is_empty() {
             return None;
         }
@@ -1986,7 +1977,7 @@ impl AnmManager {
             if supervisor(|s| s.is_vertex_buffer_disabled()) == FALSE {
                 supervisor(|s| {
                     s.d3d_device.set_vertex_shader(D3DFVF_TEX1 | D3DFVF_XYZ);
-                    let buffer = self.vertex_buffer;
+                    let buffer = self.vertex_buffer.as_deref();
                     s.d3d_device.set_stream_source(
                         0,
                         buffer,
@@ -2568,7 +2559,7 @@ impl AnmManager {
             Some(idx) => idx,
             None => return ZunResult::ZunError,
         };
-        if !self.current_surfaces[index].is_null() {
+        if self.current_surfaces[index].is_some() {
             self.unload_surface(surface_idx);
         }
         let data = match file_system::open_path(path, FALSE) {
@@ -2582,16 +2573,11 @@ impl AnmManager {
         let (width, height, pixels) = match decode_image_rgba(&data) {
             Some(decoded) => decoded,
             None => {
-                let fallback = supervisor(|s| s.d3d_device.create_image_surface(640, 1024));
-                if fallback.is_null() {
-                    return ZunResult::ZunError;
-                }
-                // SAFETY: `fallback` was allocated by `create_image_surface`.
-                let (w, h) = unsafe { ((*fallback).width, (*fallback).height) };
-                let mut f = fallback;
-                // SAFETY: `f` came from `create_image_surface`.
-                unsafe { release_shim(&mut f) };
-                (w, h, Vec::new())
+                let fallback = match supervisor(|s| s.d3d_device.create_image_surface(640, 1024)) {
+                    Some(f) => f,
+                    None => return ZunResult::ZunError,
+                };
+                (fallback.width, fallback.height, Vec::new())
             }
         };
         let gen = next_texture_gen();
@@ -2602,26 +2588,23 @@ impl AnmManager {
             ..D3dxImageInfo::default()
         };
         let current = supervisor(|s| s.d3d_device.create_render_target(width, height));
-        let stored = if current.is_null() {
-            supervisor(|s| s.d3d_device.create_image_surface(width, height))
-        } else {
-            current
+        let stored = match current
+            .or_else(|| supervisor(|s| s.d3d_device.create_image_surface(width, height)))
+        {
+            Some(s) => s,
+            None => return ZunResult::ZunError,
         };
-        if stored.is_null() {
-            return ZunResult::ZunError;
-        }
-        self.current_surfaces[index] = stored;
-        let copy = supervisor(|s| s.d3d_device.create_image_surface(width, height));
-        if copy.is_null() {
-            self.unload_surface(surface_idx);
-            return ZunResult::ZunError;
-        }
-        // SAFETY: `copy` was just allocated by `create_image_surface` and is unaliased.
-        unsafe {
-            (*copy).data = pixels;
-            (*copy).generation = gen;
-        }
-        self.surfaces[index] = copy;
+        self.current_surfaces[index] = Some(stored);
+        let mut copy = match supervisor(|s| s.d3d_device.create_image_surface(width, height)) {
+            Some(c) => c,
+            None => {
+                self.unload_surface(surface_idx);
+                return ZunResult::ZunError;
+            }
+        };
+        copy.data = pixels;
+        copy.generation = gen;
+        self.surfaces[index] = Some(copy);
         ZunResult::ZunSuccess
     }
 
@@ -2635,11 +2618,8 @@ impl AnmManager {
             UPLOADED_SURF_GENS.with(|cell| cell.borrow_mut()[index] = 0);
             crate::platform::unload_texture(crate::platform::TextureKey::Surface(surface_idx));
         }
-        // SAFETY: pointers come from the device shim's surface creators.
-        unsafe {
-            release_shim(&mut self.current_surfaces[index]);
-            release_shim(&mut self.surfaces[index]);
-        }
+        self.current_surfaces[index] = None;
+        self.surfaces[index] = None;
     }
 
     /// The four-argument overload from the header.
@@ -2655,16 +2635,14 @@ impl AnmManager {
             Some(idx) => idx,
             None => return,
         };
-        if self.surfaces[index].is_null() {
+        if self.surfaces[index].is_none() {
             return;
         }
-        let mut back_buffer = supervisor(|s| s.d3d_device.get_back_buffer());
-        if back_buffer.is_null() {
-            return;
-        }
-        if self.ensure_current_surface(index).is_none() {
-            // SAFETY: `back_buffer` came from the device shim.
-            unsafe { release_shim(&mut back_buffer) };
+        let back_buffer = match supervisor(|s| s.d3d_device.get_back_buffer()) {
+            Some(bb) => bb,
+            None => return,
+        };
+        if !self.ensure_current_surface(index) {
             return;
         }
         let width = self.surface_info[index].width as i32;
@@ -2680,9 +2658,12 @@ impl AnmManager {
             y: dst_y as crate::compat::LONG,
         };
         supervisor(|s| {
-            let _ = s
-                .d3d_device
-                .copy_rects(self.current_surfaces[index], &src, back_buffer, &dst);
+            let _ = s.d3d_device.copy_rects(
+                self.current_surfaces[index].as_deref(),
+                &src,
+                Some(back_buffer.as_ref()),
+                &dst,
+            );
         });
         #[cfg(feature = "vulkan")]
         self.emit_surface_quad(
@@ -2694,8 +2675,6 @@ impl AnmManager {
             dst_x,
             dst_y,
         );
-        // SAFETY: `back_buffer` came from the device shim and has not been freed.
-        unsafe { release_shim(&mut back_buffer) };
     }
 
     /// The seven-argument overload from the header.
@@ -2713,16 +2692,14 @@ impl AnmManager {
             Some(idx) => idx,
             None => return,
         };
-        if self.surfaces[index].is_null() {
+        if self.surfaces[index].is_none() {
             return;
         }
-        let mut back_buffer = supervisor(|s| s.d3d_device.get_back_buffer());
-        if back_buffer.is_null() {
-            return;
-        }
-        if self.ensure_current_surface(index).is_none() {
-            // SAFETY: `back_buffer` came from the device shim.
-            unsafe { release_shim(&mut back_buffer) };
+        let back_buffer = match supervisor(|s| s.d3d_device.get_back_buffer()) {
+            Some(bb) => bb,
+            None => return,
+        };
+        if !self.ensure_current_surface(index) {
             return;
         }
         let src = crate::compat::RECT {
@@ -2736,33 +2713,34 @@ impl AnmManager {
             y: dst_y as crate::compat::LONG,
         };
         supervisor(|s| {
-            let _ = s
-                .d3d_device
-                .copy_rects(self.current_surfaces[index], &src, back_buffer, &dst);
+            let _ = s.d3d_device.copy_rects(
+                self.current_surfaces[index].as_deref(),
+                &src,
+                Some(back_buffer.as_ref()),
+                &dst,
+            );
         });
         #[cfg(feature = "vulkan")]
         self.emit_surface_quad(surface_idx, src_x, src_y, width, height, dst_x, dst_y);
-        // SAFETY: `back_buffer` came from the device shim and has not been freed.
-        unsafe { release_shim(&mut back_buffer) };
     }
 
     /// Recreates `currentSurfaces[idx]` from `surfaces[idx]` when it is null.
-    fn ensure_current_surface(&mut self, index: usize) -> Option<*mut D3dSurface8Shim> {
-        if !self.current_surfaces[index].is_null() {
-            return Some(self.current_surfaces[index]);
+    fn ensure_current_surface(&mut self, index: usize) -> bool {
+        if self.current_surfaces[index].is_some() {
+            return true;
         }
         let w = self.surface_info[index].width;
         let h = self.surface_info[index].height;
-        let mut surface = supervisor(|s| s.d3d_device.create_render_target(w, h));
-        if surface.is_null() {
-            surface = supervisor(|s| s.d3d_device.create_image_surface(w, h));
+        let surface = supervisor(|s| s.d3d_device.create_render_target(w, h))
+            .or_else(|| supervisor(|s| s.d3d_device.create_image_surface(w, h)));
+        match surface {
+            Some(surface) => {
+                // TODO(port): real D3DXLoadSurfaceFromSurface.
+                self.current_surfaces[index] = Some(surface);
+                true
+            }
+            None => false,
         }
-        if surface.is_null() {
-            return None;
-        }
-        // TODO(port): real D3DXLoadSurfaceFromSurface.
-        self.current_surfaces[index] = surface;
-        Some(surface)
     }
 
     pub fn copy_back_buffer_to_texture(
@@ -2780,10 +2758,10 @@ impl AnmManager {
         if self.textures[index].is_none() {
             return;
         }
-        let mut back_buffer = supervisor(|s| s.d3d_device.get_back_buffer());
-        if back_buffer.is_null() {
-            return;
-        }
+        let back_buffer = match supervisor(|s| s.d3d_device.get_back_buffer()) {
+            Some(bb) => bb,
+            None => return,
+        };
         // TODO(port): real texture GetSurfaceLevel and D3DXLoadSurfaceFromSurface.
         let rect = crate::compat::RECT {
             left: src_x as crate::compat::LONG,
@@ -2792,12 +2770,10 @@ impl AnmManager {
             bottom: (src_y + height) as crate::compat::LONG,
         };
         supervisor(|_s| {
-            let _ = (back_buffer, rect);
+            let _ = (&back_buffer, rect);
             // TODO(port): use the surface returned by GetSurfaceLevel and
             // perform the real D3DXLoadSurfaceFromSurface copy.
         });
-        // SAFETY: `back_buffer` came from the device shim.
-        unsafe { release_shim(&mut back_buffer) };
     }
 }
 
@@ -3125,7 +3101,7 @@ mod tests {
         let mgr = AnmManager::new();
         assert_eq!(mgr.sprite_count, 0);
         assert!(mgr.sprites.iter().all(|s| s.texture_id == NO_TEXTURE));
-        assert!(mgr.vertex_buffer.is_null());
+        assert!(mgr.vertex_buffer.is_none());
         assert!(mgr.current_texture.is_null());
         assert_eq!(signed(mgr.current_blend_mode), 0);
         assert_eq!(signed(mgr.current_color_op), 0);
