@@ -207,223 +207,175 @@ fn read_u32(data: &[u8], at: usize) -> DWORD {
 
 /// `mmioOpen`: loads the whole file so the rest of the MMIO API can be a
 /// cursor over a byte slice.
-pub fn mmio_open(file_name: LPCTSTR, info: *mut MMIOINFO, _flags: DWORD) -> HMMIO {
+pub fn mmio_open(file_name: LPCTSTR, info: Option<&mut MMIOINFO>, _flags: DWORD) -> Option<Box<MmioFile>> {
     if file_name.is_null() {
-        return std::ptr::null_mut();
+        return None;
     }
     // SAFETY: `file_name` is a null-terminated string supplied by the caller.
     let path = unsafe { CStr::from_ptr(file_name) };
     let path = match path.to_str() {
         Ok(p) => p,
         Err(_) => {
-            if !info.is_null() {
-                // SAFETY: caller supplied a valid MMIOINFO or null.
-                unsafe { (*info).wErrorRet = MMIOERR_PATHNOTFOUND };
+            if let Some(info) = info {
+                info.wErrorRet = MMIOERR_PATHNOTFOUND;
             }
-            return std::ptr::null_mut();
+            return None;
         }
     };
     match std::fs::read(path) {
-        Ok(data) => Box::into_raw(Box::new(MmioFile {
+        Ok(data) => Some(Box::new(MmioFile {
             data,
             pos: 0,
             error: 0,
         })),
         Err(_) => {
-            if !info.is_null() {
-                // SAFETY: caller supplied a valid MMIOINFO or null.
-                unsafe { (*info).wErrorRet = MMIOERR_PATHNOTFOUND };
+            if let Some(info) = info {
+                info.wErrorRet = MMIOERR_PATHNOTFOUND;
             }
-            std::ptr::null_mut()
+            None
         }
     }
 }
 
-/// Wraps an in-memory image as an `HMMIO`. Used by the header tests.
+/// Wraps an in-memory image as an `MmioFile`. Used by the header tests.
 #[must_use]
-pub fn mmio_open_memory(data: Vec<u8>) -> HMMIO {
-    Box::into_raw(Box::new(MmioFile {
+pub fn mmio_open_memory(data: Vec<u8>) -> Option<Box<MmioFile>> {
+    Some(Box::new(MmioFile {
         data,
         pos: 0,
         error: 0,
     }))
 }
 
-pub fn mmio_close(hmmio: HMMIO, _flags: UINT) -> MMRESULT {
-    if hmmio.is_null() {
+pub fn mmio_close(hmmio: &mut Option<Box<MmioFile>>, _flags: UINT) -> MMRESULT {
+    if hmmio.take().is_none() {
         return MMIOERR_INVALIDFILE;
     }
-    // SAFETY: `hmmio` came from `mmio_open`/`mmio_open_memory`; the caller
-    // must not use it again after this call, just like Windows `mmioClose`.
-    unsafe { drop(Box::from_raw(hmmio)) };
     0
 }
 
-pub fn mmio_read(hmmio: HMMIO, buffer: HPSTR, count: usize) -> LONG {
-    if hmmio.is_null() || buffer.is_null() {
-        return -1;
-    }
-    // SAFETY: the handle is live and `count` is clamped to the buffered data.
-    unsafe {
-        let file = &mut *hmmio;
-        let available = file.data.len().saturating_sub(file.pos);
-        let n = count.min(available);
-        std::ptr::copy_nonoverlapping(file.data.as_ptr().add(file.pos), buffer.cast::<u8>(), n);
-        file.pos += n;
-        n as LONG
-    }
+pub fn mmio_read(file: &mut MmioFile, buffer: &mut [u8]) -> LONG {
+    let available = file.data.len().saturating_sub(file.pos);
+    let n = buffer.len().min(available);
+    buffer[..n].copy_from_slice(&file.data[file.pos..file.pos + n]);
+    file.pos += n;
+    n as LONG
 }
 
-pub fn mmio_seek(hmmio: HMMIO, offset: LONG, origin: i32) -> LONG {
-    if hmmio.is_null() {
+pub fn mmio_seek(file: &mut MmioFile, offset: LONG, origin: i32) -> LONG {
+    let base = match origin {
+        SEEK_SET => 0i64,
+        SEEK_CUR => file.pos as i64,
+        SEEK_END => file.data.len() as i64,
+        _ => return -1,
+    };
+    let target = base + offset as i64;
+    if target < 0 || target as usize > file.data.len() {
+        file.error = MMIOERR_CANNOTSEEK;
         return -1;
     }
-    // SAFETY: the handle is live; only the `pos` field is touched.
-    unsafe {
-        let file = &mut *hmmio;
-        let base = match origin {
-            SEEK_SET => 0i64,
-            SEEK_CUR => file.pos as i64,
-            SEEK_END => file.data.len() as i64,
-            _ => return -1,
-        };
-        let target = base + offset as i64;
-        if target < 0 || target as usize > file.data.len() {
-            file.error = MMIOERR_CANNOTSEEK;
-            return -1;
-        }
-        file.pos = target as usize;
-        file.pos as LONG
-    }
+    file.pos = target as usize;
+    file.pos as LONG
 }
 
 /// `mmioDescend`: when `flags` has `MMIO_FINDCHUNK`, scans forward for the
 /// requested `ckid`; otherwise reads the chunk at the current offset.
 pub fn mmio_descend(
-    hmmio: HMMIO,
-    ckinfo: *mut MMCKINFO,
-    parent: *const MMCKINFO,
+    file: &mut MmioFile,
+    ckinfo: &mut MMCKINFO,
+    parent: Option<&MMCKINFO>,
     flags: UINT,
 ) -> MMRESULT {
-    if hmmio.is_null() || ckinfo.is_null() {
-        return MMIOERR_INVALIDFILE;
-    }
-    // SAFETY: the handle and the caller's MMCKINFO pointers are live for the
-    // duration of this call.
-    unsafe {
-        let file = &mut *hmmio;
-        let limit = if parent.is_null() {
-            file.data.len()
-        } else {
-            let p = &*parent;
+    let limit = match parent {
+        None => file.data.len(),
+        Some(p) => {
             (p.dwDataOffset as i64 + p.cksize as i64).clamp(0, file.data.len() as i64) as usize
+        }
+    };
+    let find = (flags & MMIO_FINDCHUNK) != 0;
+    let wanted = if find { ckinfo.ckid } else { 0 };
+    let mut cur = file.pos;
+
+    loop {
+        if cur + 8 > limit {
+            file.error = MMIOERR_INVALIDFILE;
+            return MMIOERR_INVALIDFILE;
+        }
+        let ckid = read_u32(&file.data, cur);
+        let raw_size = read_u32(&file.data, cur + 4);
+        let is_riff = ckid == FOURCC_RIFF;
+        if is_riff && cur + 12 > limit {
+            file.error = MMIOERR_INVALIDFILE;
+            return MMIOERR_INVALIDFILE;
+        }
+        let fccType = if is_riff {
+            read_u32(&file.data, cur + 8)
+        } else {
+            0
         };
-        let find = (flags & MMIO_FINDCHUNK) != 0;
-        let wanted = if find { (*ckinfo).ckid } else { 0 };
-        let mut cur = file.pos;
-
-        loop {
-            if cur + 8 > limit {
-                file.error = MMIOERR_INVALIDFILE;
-                return MMIOERR_INVALIDFILE;
-            }
-            let ckid = read_u32(&file.data, cur);
-            let raw_size = read_u32(&file.data, cur + 4);
-            let is_riff = ckid == FOURCC_RIFF;
-            if is_riff && cur + 12 > limit {
-                file.error = MMIOERR_INVALIDFILE;
-                return MMIOERR_INVALIDFILE;
-            }
-            let fccType = if is_riff {
-                read_u32(&file.data, cur + 8)
-            } else {
-                0
-            };
-            // RIFF's `cksize` includes the four-byte form type; Windows keeps
-            // it as-is and sets `dwDataOffset` to the form-type position.
-            let cksize = raw_size;
-            if !find || ckid == wanted {
-                (*ckinfo).ckid = ckid;
-                (*ckinfo).cksize = cksize;
-                (*ckinfo).fccType = fccType;
-                // Matches Windows: dwDataOffset points just past ckid+cksize.
-                (*ckinfo).dwDataOffset = (cur + 8) as LONG;
-                (*ckinfo).dwFlags = 0;
-                // A RIFF chunk's payload starts after the four-byte form type;
-                // Windows leaves the cursor there so FINDCHUNK scans chunks.
-                file.pos = cur + if is_riff { 12 } else { 8 };
-                return 0;
-            }
-            let next = cur + 8 + cksize as usize + (cksize as usize & 1);
-            if next <= cur {
-                file.error = MMIOERR_INVALIDFILE;
-                return MMIOERR_INVALIDFILE;
-            }
-            cur = next;
+        // RIFF's `cksize` includes the four-byte form type; Windows keeps
+        // it as-is and sets `dwDataOffset` to the form-type position.
+        let cksize = raw_size;
+        if !find || ckid == wanted {
+            ckinfo.ckid = ckid;
+            ckinfo.cksize = cksize;
+            ckinfo.fccType = fccType;
+            // Matches Windows: dwDataOffset points just past ckid+cksize.
+            ckinfo.dwDataOffset = (cur + 8) as LONG;
+            ckinfo.dwFlags = 0;
+            // A RIFF chunk's payload starts after the four-byte form type;
+            // Windows leaves the cursor there so FINDCHUNK scans chunks.
+            file.pos = cur + if is_riff { 12 } else { 8 };
+            return 0;
         }
+        let next = cur + 8 + cksize as usize + (cksize as usize & 1);
+        if next <= cur {
+            file.error = MMIOERR_INVALIDFILE;
+            return MMIOERR_INVALIDFILE;
+        }
+        cur = next;
     }
 }
 
-pub fn mmio_ascend(hmmio: HMMIO, ckinfo: *mut MMCKINFO, _flags: UINT) -> MMRESULT {
-    if hmmio.is_null() || ckinfo.is_null() {
-        return MMIOERR_INVALIDFILE;
+pub fn mmio_ascend(file: &mut MmioFile, ckinfo: &mut MMCKINFO, _flags: UINT) -> MMRESULT {
+    let end = ckinfo.dwDataOffset as i64 + ckinfo.cksize as i64;
+    if end < 0 || end as usize > file.data.len() {
+        return MMIOERR_CANNOTSEEK;
     }
-    // SAFETY: the handle is live; we only move the cursor.
-    unsafe {
-        let file = &mut *hmmio;
-        let end = (*ckinfo).dwDataOffset as i64 + (*ckinfo).cksize as i64;
-        if end < 0 || end as usize > file.data.len() {
-            return MMIOERR_CANNOTSEEK;
-        }
-        file.pos = end as usize;
-    }
+    file.pos = end as usize;
     0
 }
 
-pub fn mmio_get_info(hmmio: HMMIO, info: *mut MMIOINFO, _flags: UINT) -> MMRESULT {
-    if hmmio.is_null() || info.is_null() {
-        return MMIOERR_INVALIDFILE;
-    }
-    // SAFETY: the handle is live and the data Vec is heap allocated, so the
-    // raw pointers stay valid until the handle is closed.
+pub fn mmio_get_info(file: &mut MmioFile, info: &mut MMIOINFO, _flags: UINT) -> MMRESULT {
+    let hmmio = file as *mut MmioFile;
+    let base = file.data.as_mut_ptr();
+    info.cchBuffer = file.data.len() as LONG;
+    info.pchBuffer = base.cast::<c_char>();
+    // SAFETY: `file.pos` is clamped to `file.data.len()`, so both pointers are
+    // within (or one past) the allocated slice.
     unsafe {
-        let file = &mut *hmmio;
-        let base = file.data.as_mut_ptr();
-        (*info).cchBuffer = file.data.len() as LONG;
-        (*info).pchBuffer = base.cast::<c_char>();
-        (*info).pchNext = base.add(file.pos).cast::<c_char>();
-        (*info).pchEndRead = base.add(file.data.len()).cast::<c_char>();
-        (*info).pchEndWrite = base.add(file.data.len()).cast::<c_char>();
-        (*info).hmmio = hmmio;
+        info.pchNext = base.add(file.pos).cast::<c_char>();
+        info.pchEndRead = base.add(file.data.len()).cast::<c_char>();
+        info.pchEndWrite = base.add(file.data.len()).cast::<c_char>();
     }
+    info.hmmio = hmmio;
     0
 }
 
-pub fn mmio_set_info(hmmio: HMMIO, info: *mut MMIOINFO, _flags: UINT) -> MMRESULT {
-    if hmmio.is_null() || info.is_null() {
-        return MMIOERR_INVALIDFILE;
-    }
+pub fn mmio_set_info(file: &mut MmioFile, info: &MMIOINFO, _flags: UINT) -> MMRESULT {
     // SAFETY: `pchNext` was produced by `mmio_get_info` for this handle.
-    unsafe {
-        let file = &mut *hmmio;
-        let used = (*info).pchNext.offset_from((*info).pchBuffer);
-        if used < 0 || used as usize > file.data.len() {
-            return MMIOERR_CANNOTSEEK;
-        }
-        file.pos = used as usize;
+    let used = unsafe { info.pchNext.offset_from(info.pchBuffer) };
+    if used < 0 || used as usize > file.data.len() {
+        return MMIOERR_CANNOTSEEK;
     }
+    file.pos = used as usize;
     0
 }
 
 /// The buffered image is complete, so there is nothing to refill. `pchNext`
 /// stays where it was; callers still detect end-of-data as in the original.
-pub fn mmio_advance(hmmio: HMMIO, _info: *mut MMIOINFO, _flags: UINT) -> MMRESULT {
-    if hmmio.is_null() {
-        return MMIOERR_INVALIDFILE;
-    }
-    // SAFETY: the handle is live; only `pos` is read.
-    let at_end = unsafe { (*hmmio).pos >= (*hmmio).data.len() };
-    if at_end {
+pub fn mmio_advance(file: &MmioFile, _info: &mut MMIOINFO, _flags: UINT) -> MMRESULT {
+    if file.pos >= file.data.len() {
         MMIOERR_CANNOTSEEK
     } else {
         0

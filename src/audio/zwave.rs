@@ -10,7 +10,6 @@ use crate::compat::{
     c_void, failed, mmio_fourcc, BOOL, DWORD, E_FAIL, FALSE, HANDLE, HRESULT, HWND, LONG, S_FALSE,
     S_OK, TRUE,
 };
-use std::ffi::c_char;
 use std::ptr::{null, null_mut};
 
 pub const WAVEFILE_READ: DWORD = 1;
@@ -1201,7 +1200,7 @@ impl CStreamingSound {
 #[repr(C)]
 pub struct CWaveFile {
     pub m_pwfx: LPWAVEFORMATEX,
-    pub m_hmmio: HMMIO,
+    pub m_hmmio: Option<Box<MmioFile>>,
     pub m_ck: MMCKINFO,
     pub m_ckRiff: MMCKINFO,
     pub m_dwSize: DWORD,
@@ -1228,7 +1227,7 @@ impl CWaveFile {
     pub fn new() -> Self {
         Self {
             m_pwfx: null_mut(),
-            m_hmmio: null_mut(),
+            m_hmmio: None,
             // The C++ constructor leaves these uninitialised; zeroing them is
             // observable only for invalid files and avoids undefined reads.
             m_ck: MMCKINFO::default(),
@@ -1264,8 +1263,8 @@ impl CWaveFile {
             self.m_pwfx = null_mut();
 
             let mut mmioInfo = MMIOINFO::default();
-            self.m_hmmio = mmio_open(strFileName, &mut mmioInfo, MMIO_ALLOCBUF | MMIO_READ);
-            if self.m_hmmio.is_null() {
+            self.m_hmmio = mmio_open(strFileName, Some(&mut mmioInfo), MMIO_ALLOCBUF | MMIO_READ);
+            if self.m_hmmio.is_none() {
                 match mmioInfo.wErrorRet {
                     MMIOERR_ACCESSDENIED => {
                         crate::debug_print!("The file is protected and cannot be opened. \n")
@@ -1288,8 +1287,7 @@ impl CWaveFile {
 
             hr = self.ReadMMIO();
             if failed(hr) {
-                mmio_close(self.m_hmmio, 0);
-                self.m_hmmio = null_mut();
+                mmio_close(&mut self.m_hmmio, 0);
                 crate::debug_print!("error : ReadOpen in CWaveFile::Open()\n");
                 return E_FAIL;
             }
@@ -1336,7 +1334,11 @@ impl CWaveFile {
 
         self.m_pwfx = null_mut();
 
-        if mmio_descend(self.m_hmmio, &mut self.m_ckRiff, null(), 0) != 0 {
+        let Some(hmmio) = self.m_hmmio.as_deref_mut() else {
+            return dxtrace_err("mmioDescend", E_FAIL);
+        };
+
+        if mmio_descend(hmmio, &mut self.m_ckRiff, None, 0) != 0 {
             return dxtrace_err("mmioDescend", E_FAIL);
         }
 
@@ -1347,13 +1349,7 @@ impl CWaveFile {
 
         // Search the input file for the 'fmt ' chunk.
         ckIn.ckid = mmio_fourcc(b'f', b'm', b't', b' ');
-        if mmio_descend(
-            self.m_hmmio,
-            &mut ckIn,
-            &self.m_ckRiff as *const MMCKINFO,
-            MMIO_FINDCHUNK,
-        ) != 0
-        {
+        if mmio_descend(hmmio, &mut ckIn, Some(&self.m_ckRiff), MMIO_FINDCHUNK) != 0 {
             return dxtrace_err("mmioDescend", E_FAIL);
         }
 
@@ -1364,9 +1360,7 @@ impl CWaveFile {
 
         // Read the 'fmt ' chunk into `pcmWaveFormat`.
         let mut raw = [0u8; std::mem::size_of::<PCMWAVEFORMAT>()];
-        if mmio_read(self.m_hmmio, raw.as_mut_ptr().cast::<c_char>(), raw.len())
-            != raw.len() as LONG
-        {
+        if mmio_read(hmmio, &mut raw) != raw.len() as LONG {
             return dxtrace_err("mmioRead", E_FAIL);
         }
         // SAFETY: `raw` is exactly sizeof(PCMWAVEFORMAT) bytes.
@@ -1383,22 +1377,12 @@ impl CWaveFile {
             }
         } else {
             let mut cb_extra_bytes = [0u8; 2];
-            if mmio_read(
-                self.m_hmmio,
-                cb_extra_bytes.as_mut_ptr().cast::<c_char>(),
-                2,
-            ) != 2
-            {
+            if mmio_read(hmmio, &mut cb_extra_bytes) != 2 {
                 return dxtrace_err("mmioRead", E_FAIL);
             }
             let cb = read_u16_le(&cb_extra_bytes, 0) as usize;
             let mut extra = vec![0u8; cb];
-            if mmio_read(
-                self.m_hmmio,
-                extra.as_mut_ptr().cast::<c_char>(),
-                extra.len(),
-            ) != extra.len() as LONG
-            {
+            if mmio_read(hmmio, &mut extra) != extra.len() as LONG {
                 free_waveformatex(self.m_pwfx);
                 self.m_pwfx = null_mut();
                 return dxtrace_err("mmioRead", E_FAIL);
@@ -1410,7 +1394,7 @@ impl CWaveFile {
         }
 
         // Ascend the input file out of the 'fmt ' chunk.
-        if mmio_ascend(self.m_hmmio, &mut ckIn, 0) != 0 {
+        if mmio_ascend(hmmio, &mut ckIn, 0) != 0 {
             free_waveformatex(self.m_pwfx);
             self.m_pwfx = null_mut();
             return dxtrace_err("mmioAscend", E_FAIL);
@@ -1428,15 +1412,15 @@ impl CWaveFile {
         if self.m_bIsReadingFromMemory != 0 {
             self.m_pbDataCur = self.m_pbData;
         } else {
-            if self.m_hmmio.is_null() {
+            let Some(hmmio) = self.m_hmmio.as_deref_mut() else {
                 crate::debug_print!("error : m_hmmio\t== NULL in CWaveFile::ResetFile\n");
                 return CO_E_NOTINITIALIZED;
-            }
+            };
 
             if self.m_dwFlags == WAVEFILE_READ {
                 // Seek to the data, then search for the 'data' chunk.
                 if mmio_seek(
-                    self.m_hmmio,
+                    hmmio,
                     self.m_ckRiff.dwDataOffset + std::mem::size_of::<FOURCC>() as LONG,
                     SEEK_SET,
                 ) == -1
@@ -1446,12 +1430,7 @@ impl CWaveFile {
                 }
 
                 self.m_ck.ckid = mmio_fourcc(b'd', b'a', b't', b'a');
-                let res = mmio_descend(
-                    self.m_hmmio,
-                    &mut self.m_ck,
-                    &self.m_ckRiff as *const MMCKINFO,
-                    MMIO_FINDCHUNK,
-                );
+                let res = mmio_descend(hmmio, &mut self.m_ck, Some(&self.m_ckRiff), MMIO_FINDCHUNK);
                 if res != 0 {
                     crate::debug_print!("error : mmioDescend in CWaveFile::ResetFile\n");
                     return dxtrace_err("mmioDescend", E_FAIL);
@@ -1462,13 +1441,13 @@ impl CWaveFile {
                 }
                 if loop_ && 0 < self.m_loopStartPoint {
                     let mut mmioinfoIn = MMIOINFO::default();
-                    if mmio_get_info(self.m_hmmio, &mut mmioinfoIn, 0) != 0 {
+                    if mmio_get_info(hmmio, &mut mmioinfoIn, 0) != 0 {
                         crate::debug_print!("error : mmioGetInfo in CWaveFile::ResetFile\n");
                         return E_FAIL;
                     }
                     for _ in 0..self.m_loopStartPoint {
                         if mmioinfoIn.pchNext == mmioinfoIn.pchEndRead {
-                            if mmio_advance(self.m_hmmio, &mut mmioinfoIn, 0) != 0 {
+                            if mmio_advance(hmmio, &mut mmioinfoIn, 0) != 0 {
                                 crate::debug_print!(
                                     "error : mmioAdvance in CWaveFile::ResetFile\n"
                                 );
@@ -1487,7 +1466,7 @@ impl CWaveFile {
                         .m_ck
                         .cksize
                         .wrapping_sub(self.m_loopStartPoint as DWORD);
-                    if mmio_set_info(self.m_hmmio, &mut mmioinfoIn, 0) != 0 {
+                    if mmio_set_info(hmmio, &mmioinfoIn, 0) != 0 {
                         crate::debug_print!("error : mmioSetInfo in CWaveFile::ResetFile\n");
                         return E_FAIL;
                     }
@@ -1532,9 +1511,9 @@ impl CWaveFile {
                 return S_OK;
             }
 
-            if self.m_hmmio.is_null() {
+            let Some(hmmio) = self.m_hmmio.as_deref_mut() else {
                 return CO_E_NOTINITIALIZED;
-            }
+            };
             if pBuffer.is_null() || pdwSizeRead.is_null() {
                 return E_INVALIDARG;
             }
@@ -1542,7 +1521,7 @@ impl CWaveFile {
             *pdwSizeRead = 0;
 
             let mut mmioinfoIn = MMIOINFO::default();
-            if mmio_get_info(self.m_hmmio, &mut mmioinfoIn, 0) != 0 {
+            if mmio_get_info(hmmio, &mut mmioinfoIn, 0) != 0 {
                 crate::debug_print!("error :\t{}:{}\n", file!(), line!());
                 return dxtrace_err("mmioGetInfo", E_FAIL);
             }
@@ -1555,7 +1534,7 @@ impl CWaveFile {
 
             for cT in 0..cbDataIn {
                 if mmioinfoIn.pchNext == mmioinfoIn.pchEndRead {
-                    if mmio_advance(self.m_hmmio, &mut mmioinfoIn, MMIO_READ) != 0 {
+                    if mmio_advance(hmmio, &mut mmioinfoIn, MMIO_READ) != 0 {
                         crate::debug_print!("error :\t{}:{}\n", file!(), line!());
                         return dxtrace_err("mmioAdvance", E_FAIL);
                     }
@@ -1569,7 +1548,7 @@ impl CWaveFile {
                 mmioinfoIn.pchNext = mmioinfoIn.pchNext.add(1);
             }
 
-            if mmio_set_info(self.m_hmmio, &mut mmioinfoIn, 0) != 0 {
+            if mmio_set_info(hmmio, &mmioinfoIn, 0) != 0 {
                 crate::debug_print!("error :\t{}:{}\n", file!(), line!());
                 return dxtrace_err("mmioSetInfo", E_FAIL);
             }
@@ -1581,8 +1560,7 @@ impl CWaveFile {
 
     pub fn Close(&mut self) -> HRESULT {
         if self.m_dwFlags == WAVEFILE_READ {
-            mmio_close(self.m_hmmio, 0);
-            self.m_hmmio = null_mut();
+            mmio_close(&mut self.m_hmmio, 0);
         }
         S_OK
     }
