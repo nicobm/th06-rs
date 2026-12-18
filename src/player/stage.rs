@@ -330,6 +330,29 @@ impl Stage {
             unsafe { std::slice::from_raw_parts_mut(self.quad_vms, self.quad_count as usize) }
         }
     }
+}
+
+fn object_first_quad(obj: *mut StdRawObject) -> *mut StdRawQuadBasic {
+    // SAFETY: `addr_of_mut!` yields the address of the flexible array member
+    // without creating a reference to a zero-sized array.
+    unsafe { std::ptr::addr_of_mut!((*obj).quads) as *mut StdRawQuadBasic }
+}
+
+fn quad_header(quad: *const StdRawQuadBasic) -> Option<&'static StdRawQuadBasic> {
+    if quad.is_null() {
+        None
+    } else {
+        // SAFETY: `quad` points to a quad record inside the loaded STD file.
+        Some(unsafe { &*quad })
+    }
+}
+
+fn advance_quad(quad: *mut StdRawQuadBasic, step: isize) -> *mut StdRawQuadBasic {
+    // SAFETY: `step` is the positive record stride stored in the STD file.
+    unsafe { (quad as *mut u8).add(step as usize) as *mut StdRawQuadBasic }
+}
+
+impl Stage {
 
     /// `ZunResult LoadStageData(const char *anmpath, const char *stdpath)`
     /// (Stage.cpp:357).
@@ -398,13 +421,11 @@ impl Stage {
             }
             // SAFETY: `obj_ptr` points to a `StdRawObject` inside our buffer.
             unsafe { (*obj_ptr).flags = STD_OBJECT_RUN_ANMS as i8 };
-            // SAFETY: `addr_of_mut!` forms a pointer to the flexible array
-            // member without creating a reference to a zero-sized array.
-            let mut quad =
-                unsafe { std::ptr::addr_of_mut!((*obj_ptr).quads) as *mut StdRawQuadBasic };
-            while vm_idx < self.quad_count && !quad.is_null() {
-                // SAFETY: `quad` points at a quad record inside the file.
-                let q = unsafe { &*quad };
+            let mut quad = object_first_quad(obj_ptr);
+            while vm_idx < self.quad_count {
+                let Some(q) = quad_header(quad) else {
+                    break;
+                };
                 if q.r#type < 0 {
                     break;
                 }
@@ -421,8 +442,7 @@ impl Stage {
                 if step <= 0 {
                     break;
                 }
-                // SAFETY: `step` is the record stride stored in the STD file.
-                quad = unsafe { (quad as *mut u8).add(step as usize) as *mut StdRawQuadBasic };
+                quad = advance_quad(quad, step);
             }
         }
         ZunResult::ZunSuccess
@@ -442,12 +462,8 @@ impl Stage {
                 continue;
             }
             let mut vms_running = 0;
-            // SAFETY: `addr_of_mut!` yields the address of the flexible array.
-            let mut quad =
-                unsafe { std::ptr::addr_of_mut!((*obj_ptr).quads) as *mut StdRawQuadBasic };
-            loop {
-                // SAFETY: `quad` is a quad record in the loaded STD file.
-                let q = unsafe { &*quad };
+            let mut quad = object_first_quad(obj_ptr);
+            while let Some(q) = quad_header(quad) {
                 if q.r#type < 0 {
                     break;
                 }
@@ -472,8 +488,7 @@ impl Stage {
                 if step <= 0 {
                     break;
                 }
-                // SAFETY: the record stride is part of the loaded STD data.
-                quad = unsafe { (quad as *mut u8).add(step as usize) as *mut StdRawQuadBasic };
+                quad = advance_quad(quad, step);
             }
             if vms_running == 0 {
                 // SAFETY: `obj_ptr` is still the same valid object pointer.
@@ -509,10 +524,7 @@ impl Stage {
                 // SAFETY: `obj_ptr` points into the loaded STD file buffer.
                 let obj = unsafe { &*obj_ptr };
                 if obj.layer as i32 == layer {
-                    // SAFETY: `addr_of_mut!` gives the first flexible-array
-                    // record without dereferencing a zero-sized array.
-                    let mut cur_quad =
-                        unsafe { std::ptr::addr_of_mut!((*obj_ptr).quads) as *mut StdRawQuadBasic };
+                    let mut cur_quad = object_first_quad(obj_ptr);
 
                     // C, G, E, A, D, H, F, B — the eight cube corners.
                     world_matrix.m[3][0] = obj.position.x + inst.position.x - self.position.x;
@@ -629,10 +641,7 @@ impl Stage {
 
                     if visible != FALSE {
                         did_draw = TRUE;
-                        loop {
-                            // SAFETY: `cur_quad` walks quad records in the
-                            // loaded STD file, stopping at a negative type.
-                            let quad = unsafe { &*cur_quad };
+                        while let Some(quad) = quad_header(cur_quad) {
                             if quad.r#type < 0 {
                                 break;
                             }
@@ -698,9 +707,7 @@ impl Stage {
                             if step <= 0 {
                                 break;
                             }
-                            cur_quad = unsafe {
-                                (cur_quad as *mut u8).add(step as usize) as *mut StdRawQuadBasic
-                            };
+                            cur_quad = advance_quad(cur_quad, step);
                         }
                         instances_drawn += 1;
                     }
