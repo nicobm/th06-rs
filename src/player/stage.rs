@@ -788,45 +788,44 @@ pub fn Stage_OnUpdate(stage: &mut Stage) -> ChainCallbackResult {
         return ChainCallbackResult::Continue;
     }
 
-    loop {
+    fn script_instr_at(script: *const StdRawInstr, index: usize) -> &'static StdRawInstr {
         // SAFETY: `script` is a loaded, terminated STD instruction array and
-        // `instructionIndex` is advanced only to existing instructions.
-        let mut cur_instr = unsafe { stage.script.add(stage.instruction_index as usize) };
-        // SAFETY: every `cur_instr` dereference in the arms below reads/writes
-        // an instruction inside the loaded STD script. The pointer is only
-        // advanced within that script and the format terminates the scan.
-        let opcode = unsafe { (*cur_instr).opcode } as i32;
+        // `index` only advances within that array.
+        unsafe { &*script.add(index) }
+    }
+
+    loop {
+        let mut cur_instr = script_instr_at(stage.script, stage.instruction_index as usize);
+        let opcode = cur_instr.opcode as i32;
         match opcode {
             x if x == StdOpcode::STD_OPCODE_CAMERA_POSITION_KEY as i32 => {
-                let time = unsafe { (*cur_instr).time };
+                let time = cur_instr.time;
                 if time == -1 {
-                    // SAFETY: `cur_instr` has three i32 argument slots.
-                    stage.position_interp_initial = get_float3_arg(unsafe { &*cur_instr });
+                    stage.position_interp_initial = get_float3_arg(cur_instr);
                     stage.position = stage.position_interp_initial;
                 } else if stage.script_time >= time {
-                    let pos = get_float3_arg(unsafe { &*cur_instr });
+                    let pos = get_float3_arg(cur_instr);
                     stage.position = pos;
                     stage.position_interp_initial = pos;
                     stage.position_interp_start_time = time;
                     stage.instruction_index += 1;
-                    // SAFETY: scanning forward within the STD script, which
-                    // the format terminates with a camera-position key.
-                    cur_instr = unsafe { cur_instr.add(1) };
-                    while unsafe { (*cur_instr).opcode } as i32
+                    let mut scan = stage.instruction_index as usize;
+                    while script_instr_at(stage.script, scan).opcode as i32
                         != StdOpcode::STD_OPCODE_CAMERA_POSITION_KEY as i32
                     {
-                        cur_instr = unsafe { cur_instr.add(1) };
+                        scan += 1;
                     }
-                    stage.position_interp_end_time = unsafe { (*cur_instr).time };
-                    stage.position_interp_final = get_float3_arg(unsafe { &*cur_instr });
+                    cur_instr = script_instr_at(stage.script, scan);
+                    stage.position_interp_end_time = cur_instr.time;
+                    stage.position_interp_final = get_float3_arg(cur_instr);
                 }
             }
             x if x == StdOpcode::STD_OPCODE_FOG as i32 => {
-                let time = unsafe { (*cur_instr).time };
+                let time = cur_instr.time;
                 if stage.script_time >= time {
-                    stage.sky.fog_color = get_int_arg(unsafe { &*cur_instr }, 0) as D3DCOLOR;
-                    stage.sky.near_plane = get_float_arg(unsafe { &*cur_instr }, 1);
-                    stage.sky.far_plane = get_float_arg(unsafe { &*cur_instr }, 2);
+                    stage.sky.fog_color = get_int_arg(cur_instr, 0) as D3DCOLOR;
+                    stage.sky.near_plane = get_float_arg(cur_instr, 1);
+                    stage.sky.far_plane = get_float_arg(cur_instr, 2);
                     if stage.sky_interp_duration == 0 {
                         let fog_color = stage.sky.fog_color;
                         let near_bits = stage.sky.near_plane.to_bits();
@@ -841,28 +840,28 @@ pub fn Stage_OnUpdate(stage: &mut Stage) -> ChainCallbackResult {
                 }
             }
             x if x == StdOpcode::STD_OPCODE_FOG_INTERP as i32 => {
-                let time = unsafe { (*cur_instr).time };
+                let time = cur_instr.time;
                 if stage.script_time >= time {
                     stage.sky_interp_initial = stage.sky;
-                    stage.sky_interp_duration = get_int_arg(unsafe { &*cur_instr }, 0);
+                    stage.sky_interp_duration = get_int_arg(cur_instr, 0);
                     stage.sky_interp_time.set_current(0);
                     stage.instruction_index += 1;
                     continue;
                 }
             }
             x if x == StdOpcode::STD_OPCODE_CAMERA_FACING as i32 => {
-                let time = unsafe { (*cur_instr).time };
+                let time = cur_instr.time;
                 if stage.script_time >= time {
                     stage.facing_interp_initial = stage.facing_interp_final;
-                    stage.facing_interp_final = get_float3_arg(unsafe { &*cur_instr });
+                    stage.facing_interp_final = get_float3_arg(cur_instr);
                     stage.instruction_index += 1;
                     continue;
                 }
             }
             x if x == StdOpcode::STD_OPCODE_CAMERA_FACING_INTERP_LINEAR as i32 => {
-                let time = unsafe { (*cur_instr).time };
+                let time = cur_instr.time;
                 if stage.script_time >= time {
-                    stage.facing_interp_duration = get_int_arg(unsafe { &*cur_instr }, 0);
+                    stage.facing_interp_duration = get_int_arg(cur_instr, 0);
                     stage.facing_interp_time.set_current(0);
                     stage.instruction_index += 1;
                     continue;
@@ -880,7 +879,7 @@ pub fn Stage_OnUpdate(stage: &mut Stage) -> ChainCallbackResult {
 
         // Common interpolation / per-frame work. Reached by CAMERA_POSITION_KEY
         // and by any instruction whose time has not arrived yet.
-        if unsafe { (*cur_instr).time } != -1 {
+        if cur_instr.time != -1 {
             let pos_interp_ratio = (stage.script_time.value_f32()
                 - stage.position_interp_start_time as f32)
                 / (stage.position_interp_end_time - stage.position_interp_start_time) as f32;
@@ -939,7 +938,7 @@ pub fn Stage_OnUpdate(stage: &mut Stage) -> ChainCallbackResult {
                 stage.sky_interp_duration = 0;
             }
         }
-        if unsafe { (*cur_instr).opcode } as i32 != StdOpcode::STD_OPCODE_STD_PAUSE as i32 {
+        if cur_instr.opcode as i32 != StdOpcode::STD_OPCODE_STD_PAUSE as i32 {
             stage.script_time.tick();
         }
         let _ = stage.UpdateObjects();
