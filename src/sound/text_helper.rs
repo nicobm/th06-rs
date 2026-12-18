@@ -507,53 +507,41 @@ impl TextHelper {
     }
 
     /// `bool TextHelper::CopyTextToSurface(LPDIRECT3DSURFACE8 outSurface)`
-    pub fn CopyTextToSurface(&mut self, outSurface: *mut dev::Direct3DSurface8) -> bool {
-        if !self.IsAllocated() || outSurface.is_null() || self.buffer.is_null() {
+    pub fn CopyTextToSurface(&mut self, outSurface: &mut dev::Direct3DSurface8) -> bool {
+        if !self.IsAllocated() || self.buffer.is_null() {
             return false;
         }
-        // SAFETy: `outSurface` was checked above.
         let mut surfaceDesc = dev::D3DSurfaceDesc {
             format: dev::D3DFormat::Unknown,
             width: 0,
             height: 0,
         };
-        unsafe { (*outSurface).GetDesc(&mut surfaceDesc) };
-        let rectToLock = make_rect(0, 0, self.GetWidth(), self.GetHeight());
-        let mut lockedRect = dev::D3DLockedRect {
-            pitch: 0,
-            pBits: ptr::null_mut(),
-        };
-        // SAFETY: `outSurface` is live and `lockedRect`/`rectToLock` are locals.
-        if unsafe {
-            (*outSurface).LockRect(&mut lockedRect, &rectToLock as *const RECT as *mut RECT, 0)
-        } != 0
-        {
-            return false;
-        }
-        let dstWidthBytes = lockedRect.pitch;
+        outSurface.GetDesc(&mut surfaceDesc);
         let srcWidthBytes = self.GetImageWidthInBytes();
-        if dstWidthBytes <= 0 || srcWidthBytes <= 0 || lockedRect.pBits.is_null() {
-            // Unlock before returning, like the original does after the copy.
-            // SAFETY: `outSurface` is live.
-            unsafe { (*outSurface).UnlockRect() };
+        let srcFormat = self.GetFormat();
+        let height = self.GetHeight().max(0) as usize;
+        let imageSize = self.imageSizeInBytes as usize;
+        let (dstWidthBytes, dstPixels) = outSurface.lock_pixels();
+        if dstWidthBytes <= 0 || srcWidthBytes <= 0 {
             return false;
         }
-        let srcBuf = self.buffer.cast::<u8>();
-        let dstBuf = lockedRect.pBits.cast::<u8>();
-        let copy = (srcWidthBytes.max(0) as usize).min(dstWidthBytes.max(0) as usize);
+        let dstStride = dstWidthBytes as usize;
+        let srcStride = srcWidthBytes as usize;
+        let copy = srcStride.min(dstStride);
         // The original only copies when the surface and buffer formats match.
-        let formats_match = surfaceDesc.format == self.GetFormat();
-        // SAFETY: `srcBuf` owns `imageSizeInBytes` bytes; `dstBuf` is the locked
-        // surface region with `dstWidthBytes` bytes per row.
-        unsafe {
-            if formats_match {
-                for row in 0..self.GetHeight().max(0) {
-                    let src = srcBuf.add(row as usize * srcWidthBytes as usize);
-                    let dst = dstBuf.add(row as usize * dstWidthBytes as usize);
-                    ptr::copy_nonoverlapping(src, dst, copy);
+        if surfaceDesc.format == srcFormat {
+            // SAFETY: `self.buffer` owns `self.imageSizeInBytes` bytes.
+            let srcBuf = unsafe { std::slice::from_raw_parts(self.buffer.cast::<u8>(), imageSize) };
+            for row in 0..height {
+                let s_from = row * srcStride;
+                let d_from = row * dstStride;
+                if let (Some(src_row), Some(dst_row)) = (
+                    srcBuf.get(s_from..s_from + copy),
+                    dstPixels.get_mut(d_from..d_from + copy),
+                ) {
+                    dst_row.copy_from_slice(src_row);
                 }
             }
-            (*outSurface).UnlockRect();
         }
         true
     }
@@ -622,7 +610,7 @@ pub fn TextHelper_RenderTextToTexture(
     textColor: D3DCOLOR,
     shadowColor: D3DCOLOR,
     string: *const c_char,
-    outTexture: *mut dev::Direct3DTexture8,
+    outTexture: Option<&mut dev::Direct3DTexture8>,
 ) {
     let face = match CString::new(dev::TH_FONT_NAME) {
         Ok(s) => s,
@@ -644,10 +632,13 @@ pub fn TextHelper_RenderTextToTexture(
         dev::FF_ROMAN | dev::FIXED_PITCH,
         face.as_c_str(),
     );
-    if outTexture.is_null() || string.is_null() {
-        let _ = dev::delete_object(font);
-        return;
-    }
+    let outTexture = match outTexture {
+        Some(tex) if !string.is_null() => tex,
+        _ => {
+            let _ = dev::delete_object(font);
+            return;
+        }
+    };
     // SAFETY: the caller passes a NUL-terminated string.
     let text = unsafe { CStr::from_ptr(string) }.to_bytes();
 
@@ -685,22 +676,14 @@ pub fn TextHelper_RenderTextToTexture(
         let _ = dev::text_out(hdc, xPos * 2, 0, text);
         let _ = dev::select_object(hdc, h);
         textHelper.InvertAlpha(0, 0, spriteWidth * 2, fontHeight * 2 + 6);
-        textHelper.CopyTextToSurface(surface as *mut dev::Direct3DSurface8);
+        textHelper.CopyTextToSurface(surface);
         let _ = dev::select_object(hdc, h);
     });
     let _ = dev::delete_object(font);
 
     let destRect = make_rect(0, yPos, spriteWidth, yPos + 16);
     let srcRect = make_rect(0, 0, spriteWidth * 2 - 2, fontHeight * 2 - 2);
-    // SAFETY: `outTexture` was checked above and owns one surface at level 0.
-    unsafe {
-        let mut destSurface: *mut dev::Direct3DSurface8 = ptr::null_mut();
-        if (*outTexture).GetSurfaceLevel(0, &mut destSurface) == 0 {
-            let srcSurface: *const dev::Direct3DSurface8 = &(*outTexture).surface;
-            dev::d3dx_load_surface_from_surface(destSurface, &destRect, srcSurface, &srcRect);
-            dev::safe_release_borrowed_surface(destSurface);
-        }
-    }
+    outTexture.surface.copy_rect_from_self(&destRect, &srcRect);
     let _ = spriteHeight;
 }
 

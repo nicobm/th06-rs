@@ -360,18 +360,12 @@ pub struct DibSectionShim {
 
 /// TODO(port): no real DIB section; allocate the pixel buffer the same way
 /// `CreateDIBSection` does and return it through `ppvBits`.
-pub fn create_dib_section(info: &BITMAPV4HEADER, ppvBits: *mut *mut c_void) -> HBITMAP {
-    let section = Box::new(DibSectionShim {
+pub fn create_dib_section(info: &BITMAPV4HEADER, ppvBits: &mut *mut c_void) -> HBITMAP {
+    let mut section = Box::new(DibSectionShim {
         data: vec![0u8; info.bV4SizeImage as usize],
     });
-    let section = Box::into_raw(section);
-    // SAFETY: `ppvBits` is a local out parameter in `TryAllocateBuffer`.
-    unsafe {
-        if !ppvBits.is_null() {
-            *ppvBits = (*section).data.as_mut_ptr().cast::<c_void>();
-        }
-    }
-    section.cast::<c_void>()
+    *ppvBits = section.data.as_mut_ptr().cast::<c_void>();
+    Box::into_raw(section).cast::<c_void>()
 }
 
 /// TODO(port): no real device context. A sentinel handle keeps the
@@ -499,35 +493,45 @@ pub struct Direct3DSurface8 {
 
 impl Direct3DSurface8 {
     // TODO(port): real D3D8 `GetDesc`.
-    pub fn GetDesc(&mut self, out: *mut D3DSurfaceDesc) -> HRESULT {
-        if !out.is_null() {
-            // SAFETY: caller supplied a writable out parameter or null.
-            unsafe { *out = self.desc };
-        }
+    pub fn GetDesc(&self, out: &mut D3DSurfaceDesc) -> HRESULT {
+        *out = self.desc;
         S_OK
     }
 
     // TODO(port): real D3D8 `LockRect`; the shim exposes the whole surface as
-    // one contiguous region, like the DirectSound buffer shim does.
-    pub fn LockRect(
-        &mut self,
-        out: *mut D3DLockedRect,
-        _rect: *const crate::compat::RECT,
-        _flags: DWORD,
-    ) -> HRESULT {
-        if out.is_null() {
-            return crate::audio::E_INVALIDARG;
-        }
-        // SAFETY: `out` was checked above; `pixels` stays alive until unlock.
-        unsafe {
-            (*out).pitch = self.pitch;
-            (*out).pBits = self.pixels.as_mut_ptr().cast::<c_void>();
-        }
-        S_OK
+    // one contiguous slice.
+    pub fn lock_pixels(&mut self) -> (i32, &mut [u8]) {
+        (self.pitch, &mut self.pixels)
     }
 
-    // TODO(port): nothing to unlock in the shim.
-    pub fn UnlockRect(&mut self) -> HRESULT {
+    /// TODO(port): real `D3DXLoadSurfaceFromSurface` within a single texture surface.
+    pub fn copy_rect_from_self(
+        &mut self,
+        dest_rect: &crate::compat::RECT,
+        src_rect: &crate::compat::RECT,
+    ) -> HRESULT {
+        let w = (dest_rect.right - dest_rect.left).max(0) as usize;
+        let h = (dest_rect.bottom - dest_rect.top).max(0) as usize;
+        let stride = self.pitch.max(0) as usize;
+        for row in 0..h {
+            let sy = (src_rect.top.max(0) as usize).saturating_add(row);
+            let dy = (dest_rect.top.max(0) as usize).saturating_add(row);
+            let sx = src_rect.left.max(0) as usize;
+            let dx = dest_rect.left.max(0) as usize;
+            if sy >= self.desc.height as usize || dy >= self.desc.height as usize {
+                break;
+            }
+            let s_from = sy * stride + sx;
+            let d_from = dy * stride + dx;
+            let count = w
+                .min(stride.saturating_sub(sx))
+                .min(stride.saturating_sub(dx));
+            if s_from.saturating_add(count) <= self.pixels.len()
+                && d_from.saturating_add(count) <= self.pixels.len()
+            {
+                self.pixels.copy_within(s_from..s_from + count, d_from);
+            }
+        }
         S_OK
     }
 }
@@ -536,71 +540,6 @@ impl Direct3DSurface8 {
 pub struct Direct3DTexture8 {
     pub surface: Direct3DSurface8,
 }
-
-impl Direct3DTexture8 {
-    /// TODO(port): a real texture owns up to `D3DUSAGE_RENDERTARGET` surfaces;
-    /// the shim keeps a single one.
-    pub fn GetSurfaceLevel(&mut self, level: u32, out: *mut *mut Direct3DSurface8) -> HRESULT {
-        if out.is_null() || level != 0 {
-            return crate::audio::E_INVALIDARG;
-        }
-        // SAFETY: `out` was checked; the returned pointer borrows `self`.
-        unsafe { *out = &mut self.surface as *mut Direct3DSurface8 };
-        S_OK
-    }
-}
-
-/// TODO(port): `D3DX_FILTER_TRIANGLE` from `d3dx8tex.h`.
-pub const D3DX_FILTER_TRIANGLE: DWORD = 0x0000_0004;
-
-/// TODO(port): real `D3DXLoadSurfaceFromSurface`. Copies the rectangular
-/// region from `src` to `dest` so the text-rendering logic can be exercised.
-pub fn d3dx_load_surface_from_surface(
-    dest: *mut Direct3DSurface8,
-    dest_rect: *const crate::compat::RECT,
-    src: *const Direct3DSurface8,
-    src_rect: *const crate::compat::RECT,
-) -> HRESULT {
-    if dest.is_null() || src.is_null() || dest_rect.is_null() || src_rect.is_null() {
-        return crate::audio::E_INVALIDARG;
-    }
-    // SAFETY: all four pointers were checked above. The rectangles come from
-    // `TextHelper_RenderTextToTexture` and are clamped to the surfaces.
-    unsafe {
-        let (dest, src) = (&mut *dest, &*src);
-        let d = *dest_rect;
-        let s = *src_rect;
-        let w = (d.right - d.left).max(0) as usize;
-        let h = (d.bottom - d.top).max(0) as usize;
-        let src_stride = src.pitch as usize;
-        let dst_stride = dest.pitch as usize;
-        for row in 0..h {
-            let sy = (s.top as usize).saturating_add(row);
-            let dy = (d.top as usize).saturating_add(row);
-            let sx = s.left.max(0) as usize;
-            let dx = d.left.max(0) as usize;
-            if sy >= src.desc.height as usize || dy >= dest.desc.height as usize {
-                break;
-            }
-            let s_from = sy * src_stride + sx;
-            let d_from = dy * dst_stride + dx;
-            let count = w
-                .min(src_stride.saturating_sub(sx))
-                .min(dst_stride.saturating_sub(dx));
-            if let (Some(s_row), Some(d_row)) = (
-                src.pixels.get(s_from..s_from.saturating_add(count)),
-                dest.pixels.get_mut(d_from..d_from.saturating_add(count)),
-            ) {
-                d_row.copy_from_slice(s_row);
-            }
-        }
-    }
-    S_OK
-}
-
-/// TODO(port): borrowed surface obtained via `GetSurfaceLevel`; releasing it
-/// must not free the texture's own surface.
-pub fn safe_release_borrowed_surface(_surface: *mut Direct3DSurface8) {}
 
 // ---------------------------------------------------------------------------
 // Not-yet-ported game objects and globals
