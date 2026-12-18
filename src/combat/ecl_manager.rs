@@ -7,7 +7,7 @@
 
 #![allow(non_snake_case)]
 
-use std::cell::{RefCell, UnsafeCell};
+use std::cell::RefCell;
 use std::mem::size_of;
 use std::ptr::null_mut;
 
@@ -651,17 +651,6 @@ impl EclVarRef {
     }
 }
 
-struct StaticF32(UnsafeCell<f32>);
-struct StaticI32(UnsafeCell<i32>);
-// SAFETY: the game is single-threaded and these scratch values are only
-// written immediately before being handed to the ECL VM on the same thread.
-unsafe impl Sync for StaticF32 {}
-unsafe impl Sync for StaticI32 {}
-
-static PLAYER_ANGLE: StaticF32 = StaticF32(UnsafeCell::new(0.0));
-static PLAYER_DISTANCE: StaticF32 = StaticF32(UnsafeCell::new(0.0));
-static PLAYER_SHOT: StaticI32 = StaticI32(UnsafeCell::new(0));
-
 /// `static i32 *EclGetVar(Enemy *, EclVarId *, EclValueType *)`.
 pub fn EclGetVar(
     enemy: &mut Enemy,
@@ -724,15 +713,11 @@ pub fn EclGetVar(
             }
             x if x == EclVarId::Difficulty as i32 => {
                 set_type(&mut value_type, EclValueType::Readonly);
-                let dst = DIFFICULTY_SCRATCH.0.get();
-                *dst = game_manager(|g| g.difficulty);
-                EclVarRef::Int(dst)
+                EclVarRef::LiteralInt(game_manager(|g| g.difficulty))
             }
             x if x == EclVarId::Rank as i32 => {
                 set_type(&mut value_type, EclValueType::Readonly);
-                let dst = RANK_SCRATCH.0.get();
-                *dst = game_manager(|g| g.rank);
-                EclVarRef::Int(dst)
+                EclVarRef::LiteralInt(game_manager(|g| g.rank))
             }
             x if x == EclVarId::SelfPosX as i32 => {
                 set_type(&mut value_type, EclValueType::Float);
@@ -752,23 +737,15 @@ pub fn EclGetVar(
             {
                 set_type(&mut value_type, EclValueType::Readonly);
                 let idx = (x - EclVarId::PlayerPosX as i32) as usize;
-                let dst = match idx {
-                    0 => PLAYER_POS_SCRATCH[0].0.get(),
-                    1 => PLAYER_POS_SCRATCH[1].0.get(),
-                    _ => PLAYER_POS_SCRATCH[2].0.get(),
-                };
-                *dst = player(|p| match idx {
+                EclVarRef::LiteralFloat(player(|p| match idx {
                     0 => p.position.x,
                     1 => p.position.y,
                     _ => p.position.z,
-                });
-                EclVarRef::Float(dst)
+                }))
             }
             x if x == EclVarId::PlayerAngle as i32 => {
                 set_type(&mut value_type, EclValueType::Readonly);
-                let dst = PLAYER_ANGLE.0.get();
-                *dst = player(|p| p.AngleToPlayer(&enemy.position));
-                EclVarRef::Float(dst)
+                EclVarRef::LiteralFloat(player(|p| p.AngleToPlayer(&enemy.position)))
             }
             x if x == EclVarId::EnemyTimer as i32 => {
                 set_type(&mut value_type, EclValueType::Int);
@@ -776,11 +753,9 @@ pub fn EclGetVar(
             }
             x if x == EclVarId::PlayerDistance as i32 => {
                 set_type(&mut value_type, EclValueType::Readonly);
-                let dst = PLAYER_DISTANCE.0.get();
                 let pos = player(|p| p.position);
                 let delta = pos - enemy.position;
-                *dst = delta.length();
-                EclVarRef::Float(dst)
+                EclVarRef::LiteralFloat(delta.length())
             }
             x if x == EclVarId::EnemyLife as i32 => {
                 set_type(&mut value_type, EclValueType::Int);
@@ -788,9 +763,7 @@ pub fn EclGetVar(
             }
             x if x == EclVarId::PlayerShot as i32 => {
                 set_type(&mut value_type, EclValueType::Int);
-                let dst = PLAYER_SHOT.0.get();
-                *dst = current_shottype();
-                EclVarRef::Int(dst)
+                EclVarRef::LiteralInt(current_shottype())
             }
             _ => EclVarRef::LiteralInt(id),
         };
@@ -803,14 +776,6 @@ fn set_type(value_type: &mut Option<&mut EclValueType>, value: EclValueType) {
         *out = value;
     }
 }
-
-static DIFFICULTY_SCRATCH: StaticI32 = StaticI32(UnsafeCell::new(1));
-static RANK_SCRATCH: StaticI32 = StaticI32(UnsafeCell::new(0));
-static PLAYER_POS_SCRATCH: [StaticF32; 3] = [
-    StaticF32(UnsafeCell::new(0.0)),
-    StaticF32(UnsafeCell::new(0.0)),
-    StaticF32(UnsafeCell::new(0.0)),
-];
 
 #[must_use]
 pub fn current_shottype() -> i32 {
