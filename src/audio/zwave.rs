@@ -258,7 +258,7 @@ impl CSoundManager {
     pub fn Create(
         &mut self,
         ppSound: &mut Option<Box<CSound>>,
-        strWaveFileName: LPTSTR,
+        strWaveFileName: &str,
         dwCreationFlags: DWORD,
         guid3DAlgorithm: GUID,
         dwNumBuffers: DWORD,
@@ -308,7 +308,7 @@ impl CSoundManager {
     pub fn CreateFromMemory(
         &mut self,
         ppSound: &mut Option<Box<CSound>>,
-        pbData: *mut u8,
+        pbData: &[u8],
         ulDataSize: ULONG,
         pwfx: Option<WAVEFORMATEX>,
         dwCreationFlags: DWORD,
@@ -359,7 +359,7 @@ impl CSoundManager {
     pub fn CreateStreaming(
         &mut self,
         ppStreamingSound: &mut Option<Box<CStreamingSound>>,
-        strWaveFileName: LPTSTR,
+        strWaveFileName: &str,
         dwCreationFlags: DWORD,
         guid3DAlgorithm: GUID,
         dwNotifyCount: DWORD,
@@ -983,8 +983,8 @@ pub struct CWaveFile {
     pub m_mmioinfoOut: MMIOINFO,
     pub m_dwFlags: DWORD,
     pub m_bIsReadingFromMemory: BOOL,
-    pub m_pbData: *mut u8,
-    pub m_pbDataCur: *mut u8,
+    pub m_pbData: Vec<u8>,
+    pub m_pbDataCur: usize,
     pub m_ulDataSize: ULONG,
 
     // Zun extensions
@@ -1013,8 +1013,8 @@ impl CWaveFile {
             m_mmioinfoOut: MMIOINFO::default(),
             m_dwFlags: 0,
             m_bIsReadingFromMemory: FALSE,
-            m_pbData: null_mut(),
-            m_pbDataCur: null_mut(),
+            m_pbData: Vec::new(),
+            m_pbDataCur: 0,
             m_ulDataSize: 0,
             m_loopEndPoint: 0,
             m_loopStartPoint: 0,
@@ -1026,14 +1026,14 @@ impl CWaveFile {
         self.m_loopEndPoint = end;
     }
 
-    pub fn Open(&mut self, strFileName: LPTSTR, pwfx: Option<WAVEFORMATEX>, dwFlags: DWORD) -> HRESULT {
+    pub fn Open(&mut self, strFileName: &str, pwfx: Option<WAVEFORMATEX>, dwFlags: DWORD) -> HRESULT {
         let mut hr = S_OK;
 
         self.m_dwFlags = dwFlags;
         self.m_bIsReadingFromMemory = FALSE;
 
         if self.m_dwFlags == WAVEFILE_READ {
-            if strFileName.is_null() {
+            if strFileName.is_empty() {
                 return E_INVALIDARG;
             }
             self.m_wfx = None;
@@ -1085,16 +1085,17 @@ impl CWaveFile {
 
     pub fn OpenFromMemory(
         &mut self,
-        pbData: *mut u8,
+        pbData: &[u8],
         ulDataSize: ULONG,
         pwfx: Option<WAVEFORMATEX>,
         dwFlags: DWORD,
     ) -> HRESULT {
         self.m_wfx = pwfx;
         self.m_wfx_extra.clear();
-        self.m_ulDataSize = ulDataSize;
-        self.m_pbData = pbData;
-        self.m_pbDataCur = pbData;
+        let len = (ulDataSize as usize).min(pbData.len());
+        self.m_ulDataSize = len as ULONG;
+        self.m_pbData = pbData[..len].to_vec();
+        self.m_pbDataCur = 0;
         self.m_bIsReadingFromMemory = TRUE;
 
         if dwFlags != WAVEFILE_READ {
@@ -1187,7 +1188,7 @@ impl CWaveFile {
 
     pub fn ResetFile(&mut self, loop_: bool) -> HRESULT {
         if self.m_bIsReadingFromMemory != 0 {
-            self.m_pbDataCur = self.m_pbData;
+            self.m_pbDataCur = 0;
         } else {
             let Some(hmmio) = self.m_hmmio.as_deref_mut() else {
                 crate::debug_print!("error : m_hmmio\t== NULL in CWaveFile::ResetFile\n");
@@ -1254,20 +1255,14 @@ impl CWaveFile {
 
     pub fn Read(&mut self, buffer: &mut [u8], pdwSizeRead: &mut DWORD) -> HRESULT {
         if self.m_bIsReadingFromMemory != 0 {
-            if self.m_pbDataCur.is_null() {
+            if self.m_pbData.is_empty() {
                 return CO_E_NOTINITIALIZED;
             }
             *pdwSizeRead = 0;
 
-            // SAFETY: `m_pbDataCur` points within `[m_pbData, m_pbData + m_ulDataSize]`.
-            let used = unsafe { self.m_pbDataCur.offset_from(self.m_pbData) };
-            if used < 0 {
-                return CO_E_NOTINITIALIZED;
-            }
-            let available = (self.m_ulDataSize as isize - used).max(0) as usize;
+            let available = self.m_pbData.len().saturating_sub(self.m_pbDataCur);
             let n = buffer.len().min(available);
-            // SAFETY: `m_pbDataCur` has `n` readable bytes and `buffer` has `n` writable bytes.
-            unsafe { std::ptr::copy_nonoverlapping(self.m_pbDataCur, buffer.as_mut_ptr(), n) };
+            buffer[..n].copy_from_slice(&self.m_pbData[self.m_pbDataCur..self.m_pbDataCur + n]);
             *pdwSizeRead = n as DWORD;
             // The original does not advance m_pbDataCur here; keep that
             // behaviour (ResetFile is the only thing that moves it).

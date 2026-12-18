@@ -5,7 +5,7 @@
 //! The pixel-format table, buffer stride calculation, alpha manipulation and
 //! the ordering of the text/shadow draws are ported from the C++ source.
 
-use std::ffi::{c_char, c_void, CStr, CString};
+use std::ffi::{c_void, CStr, CString};
 use std::ptr;
 
 use crate::compat::{D3DCOLOR, LONG, RECT};
@@ -224,35 +224,30 @@ impl TextHelper {
         Self::default()
     }
 
-    /// Returns the DIB backing buffer as a shared byte slice.
+    /// Returns a copy of the DIB backing buffer bytes, if allocated.
     #[must_use]
-    pub fn buffer_slice(&self) -> Option<&[u8]> {
+    pub fn buffer_slice(&self) -> Option<Vec<u8>> {
         if self.buffer.is_null() {
             return None;
         }
-        // SAFETY: `buffer` points to the DIB section with `imageSizeInBytes`
-        // readable bytes, allocated in `TryAllocateBuffer`.
-        Some(unsafe {
-            std::slice::from_raw_parts(self.buffer.cast::<u8>(), self.imageSizeInBytes as usize)
-        })
+        let len = self.imageSizeInBytes as usize;
+        dev::with_dib_bytes(self.gdiObj2, |b| b.get(..len).unwrap_or(b).to_vec())
     }
 
-    fn buffer_slice_mut(&mut self) -> Option<&mut [u8]> {
+    fn with_buffer_mut<R>(&mut self, f: impl FnOnce(&mut [u8]) -> R) -> Option<R> {
         if self.buffer.is_null() {
             return None;
         }
-        // SAFETY: `buffer` points to the DIB section with `imageSizeInBytes`
-        // writable bytes, allocated in `TryAllocateBuffer`.
-        Some(unsafe {
-            std::slice::from_raw_parts_mut(self.buffer.cast::<u8>(), self.imageSizeInBytes as usize)
+        let len = self.imageSizeInBytes as usize;
+        dev::with_dib_bytes_mut(self.gdiObj2, |b| {
+            let capped = len.min(b.len());
+            f(&mut b[..capped])
         })
     }
 
     /// `void TextHelper::ClearBuffer()`
     pub fn ClearBuffer(&mut self) {
-        if let Some(buf) = self.buffer_slice_mut() {
-            buf.fill(0);
-        }
+        let _ = self.with_buffer_mut(|buf| buf.fill(0));
     }
 
     /// `bool TextHelper::ReleaseBuffer()`
@@ -363,37 +358,37 @@ impl TextHelper {
         }
         let size = size as usize;
         let format = self.format;
-        let Some(full) = self.buffer_slice_mut() else {
-            return false;
-        };
-        let Some(buffer) = full.get_mut(..size) else {
-            return false;
-        };
-        match format {
-            dev::D3DFormat::A8R8G8B8 => {
-                let mut i = 2usize;
-                while i < size {
-                    buffer[i] = alpha;
-                    i += 4;
+        self.with_buffer_mut(|full| {
+            let Some(buffer) = full.get_mut(..size) else {
+                return false;
+            };
+            match format {
+                dev::D3DFormat::A8R8G8B8 => {
+                    let mut i = 2usize;
+                    while i < size {
+                        buffer[i] = alpha;
+                        i += 4;
+                    }
                 }
-            }
-            dev::D3DFormat::A1R5G5B5 => {
-                let mut i = 1usize;
-                while i < size {
-                    buffer[i] = (buffer[i] & 0x7f) | if alpha != 0 { 0x80 } else { 0 };
-                    i += 2;
+                dev::D3DFormat::A1R5G5B5 => {
+                    let mut i = 1usize;
+                    while i < size {
+                        buffer[i] = (buffer[i] & 0x7f) | if alpha != 0 { 0x80 } else { 0 };
+                        i += 2;
+                    }
                 }
-            }
-            dev::D3DFormat::A4R4G4B4 => {
-                let mut i = 1usize;
-                while i < size {
-                    buffer[i] = (buffer[i] & 0x0f) | (alpha & 0xf0);
-                    i += 2;
+                dev::D3DFormat::A4R4G4B4 => {
+                    let mut i = 1usize;
+                    while i < size {
+                        buffer[i] = (buffer[i] & 0x0f) | (alpha & 0xf0);
+                        i += 2;
+                    }
                 }
+                _ => return false,
             }
-            _ => return false,
-        }
-        true
+            true
+        })
+        .unwrap_or(false)
     }
 
     /// `bool TextHelper::InvertAlpha(i32 x, i32 y, i32 width, i32 height)`
@@ -414,59 +409,59 @@ impl TextHelper {
             return false;
         };
         let format = self.format;
-        let Some(full) = self.buffer_slice_mut() else {
-            return false;
-        };
-        let Some(region) = full.get_mut(start..end) else {
-            return false;
-        };
-        match format {
-            dev::D3DFormat::A8R8G8B8 => {
-                let mut i = 3usize;
-                while i < doubleArea {
-                    region[i] ^= 0xff;
-                    i += 4;
-                }
-            }
-            dev::D3DFormat::A1R5G5B5 => {
-                // `A1R5G5B5` bitfield order (little endian): blue 0-4, green
-                // 5-9, red 10-14, alpha 15.
-                let mut i = 0usize;
-                while i < doubleArea {
-                    let word = u16::from_le_bytes([region[i], region[i + 1]]);
-                    let mut blue = (word & 0x001f) as i32;
-                    let mut green = ((word >> 5) & 0x1f) as i32;
-                    let mut red = ((word >> 10) & 0x1f) as i32;
-                    let alpha = (word >> 15) & 1;
-                    if alpha == 0 {
-                        red = 31 - i as i32 * 31 / doubleArea as i32 / 2;
-                        green = 31 - i as i32 * 31 / doubleArea as i32 / 2;
-                        blue = 31 - i as i32 * 31 / doubleArea as i32 / 4;
-                    } else {
-                        red -= red * i as i32 / doubleArea as i32 / 2;
-                        green -= green * i as i32 / doubleArea as i32 / 2;
-                        blue -= blue * i as i32 / doubleArea as i32 / 4;
+        self.with_buffer_mut(|full| {
+            let Some(region) = full.get_mut(start..end) else {
+                return false;
+            };
+            match format {
+                dev::D3DFormat::A8R8G8B8 => {
+                    let mut i = 3usize;
+                    while i < doubleArea {
+                        region[i] ^= 0xff;
+                        i += 4;
                     }
-                    let out = (blue as u16 & 0x1f)
-                        | ((green as u16 & 0x1f) << 5)
-                        | ((red as u16 & 0x1f) << 10)
-                        | ((alpha as u16 ^ 1) << 15);
-                    let bytes = out.to_le_bytes();
-                    region[i] = bytes[0];
-                    region[i + 1] = bytes[1];
-                    i += 2;
                 }
-            }
-            dev::D3DFormat::A4R4G4B4 => {
-                let mut i = 1usize;
-                while i < doubleArea {
-                    region[i] ^= 0xf0;
-                    i += 2;
+                dev::D3DFormat::A1R5G5B5 => {
+                    // `A1R5G5B5` bitfield order (little endian): blue 0-4, green
+                    // 5-9, red 10-14, alpha 15.
+                    let mut i = 0usize;
+                    while i < doubleArea {
+                        let word = u16::from_le_bytes([region[i], region[i + 1]]);
+                        let mut blue = (word & 0x001f) as i32;
+                        let mut green = ((word >> 5) & 0x1f) as i32;
+                        let mut red = ((word >> 10) & 0x1f) as i32;
+                        let alpha = (word >> 15) & 1;
+                        if alpha == 0 {
+                            red = 31 - i as i32 * 31 / doubleArea as i32 / 2;
+                            green = 31 - i as i32 * 31 / doubleArea as i32 / 2;
+                            blue = 31 - i as i32 * 31 / doubleArea as i32 / 4;
+                        } else {
+                            red -= red * i as i32 / doubleArea as i32 / 2;
+                            green -= green * i as i32 / doubleArea as i32 / 2;
+                            blue -= blue * i as i32 / doubleArea as i32 / 4;
+                        }
+                        let out = (blue as u16 & 0x1f)
+                            | ((green as u16 & 0x1f) << 5)
+                            | ((red as u16 & 0x1f) << 10)
+                            | ((alpha as u16 ^ 1) << 15);
+                        let bytes = out.to_le_bytes();
+                        region[i] = bytes[0];
+                        region[i + 1] = bytes[1];
+                        i += 2;
+                    }
                 }
+                dev::D3DFormat::A4R4G4B4 => {
+                    let mut i = 1usize;
+                    while i < doubleArea {
+                        region[i] ^= 0xf0;
+                        i += 2;
+                    }
+                }
+                _ => return false,
             }
-            _ => return false,
-        }
-        true
+            true
+        })
+        .unwrap_or(false)
     }
 
     /// `bool TextHelper::DrawString(...)`
@@ -477,7 +472,7 @@ impl TextHelper {
         fontSize: i32,
         color: D3DCOLOR,
         shadow: D3DCOLOR,
-        text: *const c_char,
+        text: &[u8],
     ) -> bool {
         let mut font = TextFont::new();
         font.SetFontSize(fontSize, 0);
@@ -493,13 +488,11 @@ impl TextHelper {
         font: dev::HFONT,
         color: D3DCOLOR,
         shadow: D3DCOLOR,
-        text: *const c_char,
+        text: &[u8],
     ) -> bool {
-        if text.is_null() || self.hdc.is_null() {
+        if self.hdc.is_null() {
             return false;
         }
-        // SAFETY: the caller supplies a NUL-terminated string (C++ `const char *`).
-        let text = unsafe { CStr::from_ptr(text) }.to_bytes();
         let previous = dev::select_object(self.hdc, font);
         dev::set_bk_mode(self.hdc, dev::TRANSPARENT);
         if shadow != COLOR_WHITE {
@@ -627,7 +620,7 @@ pub fn TextHelper_RenderTextToTexture(
     fontWidth: i32,
     textColor: D3DCOLOR,
     shadowColor: D3DCOLOR,
-    string: *const c_char,
+    string: &[u8],
     outTexture: Option<&mut dev::Direct3DTexture8>,
 ) {
     let face = match CString::new(dev::TH_FONT_NAME) {
@@ -651,14 +644,13 @@ pub fn TextHelper_RenderTextToTexture(
         face.as_c_str(),
     );
     let outTexture = match outTexture {
-        Some(tex) if !string.is_null() => tex,
-        _ => {
+        Some(tex) => tex,
+        None => {
             let _ = dev::delete_object(font);
             return;
         }
     };
-    // SAFETY: the caller passes a NUL-terminated string.
-    let text = unsafe { CStr::from_ptr(string) }.to_bytes();
+    let text = string;
 
     dev::text_buffer_surface(|surface| {
         let surface = match surface {

@@ -9,8 +9,8 @@
 //! `HRESULT` the original expects. `mmio_*` is the exception — it works over a
 //! fully buffered, in-memory WAVE image so header parsing can be tested.
 
-use crate::compat::{c_void, DWORD, HANDLE, HRESULT, HWND, LONG, LPCTSTR, S_OK, UINT};
-use std::ffi::{c_char, CStr};
+use crate::compat::{c_void, DWORD, HANDLE, HRESULT, HWND, LONG, S_OK, UINT};
+use std::ffi::c_char;
 
 pub type ULONG = u32;
 /// `LPTSTR` is `LPSTR` in the non-unicode build used by the decompilation.
@@ -209,21 +209,10 @@ fn read_u32(data: &[u8], at: usize) -> DWORD {
 
 /// `mmioOpen`: loads the whole file so the rest of the MMIO API can be a
 /// cursor over a byte slice.
-pub fn mmio_open(file_name: LPCTSTR, info: Option<&mut MMIOINFO>, _flags: DWORD) -> Option<Box<MmioFile>> {
-    if file_name.is_null() {
+pub fn mmio_open(path: &str, info: Option<&mut MMIOINFO>, _flags: DWORD) -> Option<Box<MmioFile>> {
+    if path.is_empty() {
         return None;
     }
-    // SAFETY: `file_name` is a null-terminated string supplied by the caller.
-    let path = unsafe { CStr::from_ptr(file_name) };
-    let path = match path.to_str() {
-        Ok(p) => p,
-        Err(_) => {
-            if let Some(info) = info {
-                info.wErrorRet = MMIOERR_PATHNOTFOUND;
-            }
-            return None;
-        }
-    };
     match std::fs::read(path) {
         Ok(data) => Some(Box::new(MmioFile {
             data,

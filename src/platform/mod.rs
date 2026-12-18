@@ -414,15 +414,37 @@ fn script_key_bits(frame: u32) -> u16 {
         .fold(0u16, |acc, &(_, _, bit)| acc | bit)
 }
 
+fn has_xkbcommon_lib() -> bool {
+    if let Ok(out) = std::process::Command::new("ldconfig").arg("-p").output() {
+        if out.status.success() {
+            let text = String::from_utf8_lossy(&out.stdout);
+            if text.contains("libxkbcommon.so.0") || text.contains("libxkbcommon.so") {
+                return true;
+            }
+        }
+    }
+    let mut dirs: Vec<std::path::PathBuf> = vec![
+        "/usr/lib".into(),
+        "/usr/lib64".into(),
+        "/lib".into(),
+        "/lib64".into(),
+        "/usr/lib/x86_64-linux-gnu".into(),
+        "/usr/lib/aarch64-linux-gnu".into(),
+    ];
+    if let Ok(ld_path) = std::env::var("LD_LIBRARY_PATH") {
+        for p in std::env::split_paths(&ld_path) {
+            dirs.push(p);
+        }
+    }
+    dirs.iter().any(|dir| {
+        dir.join("libxkbcommon.so.0").exists() || dir.join("libxkbcommon.so").exists()
+    })
+}
+
 fn check_wayland_runtime_deps() -> Result<(), String> {
     // Probe `libxkbcommon.so.0` before starting `winit` so missing XKB fails
     // with a friendly distro install hint instead of an `XKBNotFound` panic.
-    let has_xkb = unsafe {
-        libloading::Library::new("libxkbcommon.so.0")
-            .or_else(|_| libloading::Library::new("libxkbcommon.so"))
-            .is_ok()
-    };
-    if has_xkb {
+    if has_xkbcommon_lib() {
         return Ok(());
     }
     let hint = detect_xkb_install_hint();

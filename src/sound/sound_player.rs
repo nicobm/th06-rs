@@ -5,7 +5,6 @@
 //! uses the inert objects in [`crate::audio`]; the WAV parsing, sound-effect
 //! table, SFX queue and mixing logic are fully ported.
 
-use std::ffi::CString;
 use std::ptr;
 
 use crate::audio::dsound_shim::{
@@ -14,7 +13,7 @@ use crate::audio::dsound_shim::{
     DSBUFFERDESC, GUID, WAVEFORMATEX, WAVE_FORMAT_PCM,
 };
 use crate::audio::{CSoundManager, CStreamingSound, CWaveFile, WAVEFILE_READ};
-use crate::compat::{failed, DWORD, FALSE, HANDLE, HWND, LPSTR, TRUE};
+use crate::compat::{failed, DWORD, FALSE, HANDLE, HWND, TRUE};
 use crate::core::ZunResult;
 
 use super::shims as dev;
@@ -570,14 +569,8 @@ impl SoundPlayer {
             .unwrap_or_else(|| path.to_owned());
         let _ = crate::audio::output::load_bgm_wav(&resolved_path);
 
-        let path_c = match CString::new(resolved_path.as_str()) {
-            Ok(p) => p,
-            Err(_) => return ZunResult::ZunError,
-        };
         let mut waveFile = CWaveFile::new();
-        // `path_c` is a valid NUL-terminated string for the duration of the
-        // call; `pwfx` is null on the READ path in the original.
-        let res = waveFile.Open(path_c.as_ptr() as LPSTR, None, WAVEFILE_READ);
+        let res = waveFile.Open(&resolved_path, None, WAVEFILE_READ);
         if failed(res) {
             dev::debug("error : wav file load error %s\n");
             waveFile.Close();
@@ -611,7 +604,7 @@ impl SoundPlayer {
         let res = match self.manager.as_deref_mut() {
             Some(manager) => manager.CreateStreaming(
                 &mut self.backgroundMusic,
-                path_c.as_ptr() as LPSTR,
+                &resolved_path,
                 DSBCAPS_GETCURRENTPOSITION2 | DSBCAPS_CTRLPOSITIONNOTIFY,
                 GUID::default(),
                 BACKGROUND_MUSIC_STREAM_NOTIFICATIONS,

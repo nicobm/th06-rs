@@ -346,14 +346,46 @@ pub struct DibSectionShim {
     pub data: Vec<u8>,
 }
 
-/// TODO(port): no real DIB section; allocate the pixel buffer the same way
-/// `CreateDIBSection` does and return it through `ppvBits`.
+const DIB_HANDLE_BASE: usize = 10;
+
+thread_local! {
+    static DIB_SECTIONS: RefCell<Vec<Option<DibSectionShim>>> = const { RefCell::new(Vec::new()) };
+}
+
+/// TODO(port): no real DIB section; allocate the pixel buffer in `DIB_SECTIONS`
+/// and return an opaque handle through both the return value and `ppvBits`.
 pub fn create_dib_section(info: &BITMAPV4HEADER, ppvBits: &mut *mut c_void) -> HBITMAP {
-    let mut section = Box::new(DibSectionShim {
+    let section = DibSectionShim {
         data: vec![0u8; info.bV4SizeImage as usize],
+    };
+    let handle = DIB_SECTIONS.with(|cell| {
+        let mut list = cell.borrow_mut();
+        if let Some(idx) = list.iter().position(Option::is_none) {
+            list[idx] = Some(section);
+            idx + DIB_HANDLE_BASE
+        } else {
+            list.push(Some(section));
+            list.len() - 1 + DIB_HANDLE_BASE
+        }
     });
-    *ppvBits = section.data.as_mut_ptr().cast::<c_void>();
-    Box::into_raw(section).cast::<c_void>()
+    let ptr = handle as *mut c_void;
+    *ppvBits = ptr;
+    ptr
+}
+
+pub fn with_dib_bytes<R>(handle: HGDIOBJ, f: impl FnOnce(&[u8]) -> R) -> Option<R> {
+    let idx = (handle as usize).checked_sub(DIB_HANDLE_BASE)?;
+    DIB_SECTIONS.with(|cell| cell.borrow().get(idx)?.as_ref().map(|s| f(&s.data)))
+}
+
+pub fn with_dib_bytes_mut<R>(handle: HGDIOBJ, f: impl FnOnce(&mut [u8]) -> R) -> Option<R> {
+    let idx = (handle as usize).checked_sub(DIB_HANDLE_BASE)?;
+    DIB_SECTIONS.with(|cell| {
+        cell.borrow_mut()
+            .get_mut(idx)?
+            .as_mut()
+            .map(|s| f(&mut s.data))
+    })
 }
 
 /// TODO(port): no real device context. A sentinel handle keeps the
@@ -373,12 +405,14 @@ pub fn delete_dc(_hdc: HDC) -> BOOL {
 }
 /// TODO(port): frees the DIB section created by [`create_dib_section`].
 pub fn delete_object(obj: HGDIOBJ) -> BOOL {
-    if obj.is_null() || obj as usize <= 2 {
-        return TRUE;
+    if let Some(idx) = (obj as usize).checked_sub(DIB_HANDLE_BASE) {
+        DIB_SECTIONS.with(|cell| {
+            let mut list = cell.borrow_mut();
+            if let Some(slot) = list.get_mut(idx) {
+                *slot = None;
+            }
+        });
     }
-    // SAFETY: non-sentinel handles come from `create_dib_section`/`create_font`.
-    // Fonts are sentinels and are skipped by the guard above.
-    unsafe { drop(Box::from_raw(obj.cast::<DibSectionShim>())) };
     TRUE
 }
 
