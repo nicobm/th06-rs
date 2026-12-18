@@ -2483,24 +2483,24 @@ pub fn main_menu_register_chain(is_demo: BOOL) -> ZunResult {
         MenuState::Startup as i32
     };
     supervisor().framerate_multiplier = 0.0;
-    menu.calc_chain = func_chain().create_elem(on_update_cb);
-    // SAFETY: `menu` lives in thread-local storage for the whole session.
-    unsafe {
-        (*menu.calc_chain).arg = menu as *mut MainMenu as *mut c_void;
-        (*menu.calc_chain).added_callback = Some(added_cb);
-        (*menu.calc_chain).deleted_callback = Some(deleted_cb);
-    }
+    menu.calc_chain = func_chain().create_elem_with(
+        on_update_cb,
+        menu as *mut MainMenu as *mut c_void,
+        Some(added_cb),
+        Some(deleted_cb),
+    );
     menu.state_timer = 0;
     if func_chain().add_to_calc_chain(menu.calc_chain, TH_CHAIN_PRIO_CALC_MAINMENU)
         != ZunResult::ZunSuccess
     {
         return ZunResult::ZunError;
     }
-    menu.draw_chain = func_chain().create_elem(on_draw_cb);
-    // SAFETY: see above.
-    unsafe {
-        (*menu.draw_chain).arg = menu as *mut MainMenu as *mut c_void;
-    }
+    menu.draw_chain = func_chain().create_elem_with(
+        on_draw_cb,
+        menu as *mut MainMenu as *mut c_void,
+        None,
+        None,
+    );
     let _ = func_chain().add_to_draw_chain(menu.draw_chain, TH_CHAIN_PRIO_DRAW_MAINMENU);
     menu.last_frame_time = 0;
     menu.state_timer = 60;

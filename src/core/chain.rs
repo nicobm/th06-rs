@@ -318,8 +318,23 @@ impl Chain {
     /// `ZUN_NEW(ChainElem)` + `SetCallback`.
     #[must_use]
     pub fn create_elem(&self, callback: ChainCallback) -> *mut ChainElem {
+        self.create_elem_with(callback, std::ptr::null_mut(), None, None)
+    }
+
+    /// `ZUN_NEW(ChainElem)` + `SetCallback` + lifecycle callbacks + `arg`.
+    #[must_use]
+    pub fn create_elem_with(
+        &self,
+        callback: ChainCallback,
+        arg: *mut c_void,
+        added: Option<ChainAddedCallback>,
+        deleted: Option<ChainDeletedCallback>,
+    ) -> *mut ChainElem {
         let mut elem = Box::new(ChainElem::new());
         elem.set_callback(callback);
+        elem.added_callback = added;
+        elem.deleted_callback = deleted;
+        elem.arg = arg;
         elem.is_heap_allocated = 1;
         Box::into_raw(elem)
     }
