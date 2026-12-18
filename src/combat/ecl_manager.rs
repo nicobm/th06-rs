@@ -830,19 +830,19 @@ pub fn timeline_advance(offset: usize, size: i16) -> usize {
 // ECL variables
 // ---------------------------------------------------------------------------
 
-/// A resolved ECL variable: either a pointer into the context or a literal
-/// (the C++ code returns `EclVarId *` itself for immediate values).
-#[derive(Clone, Copy, Debug)]
-pub enum EclVarRef {
-    Int(*mut i32),
-    Float(*mut f32),
+/// A resolved ECL variable: either a mutable borrow into the context/enemy
+/// or a literal (the C++ code returns `EclVarId *` itself for immediate values).
+#[derive(Debug)]
+pub enum EclVarRef<'a> {
+    Int(&'a mut i32),
+    Float(&'a mut f32),
     LiteralInt(i32),
     LiteralFloat(f32),
 }
 
-impl EclVarRef {
+impl EclVarRef<'_> {
     #[must_use]
-    pub fn value_type(self) -> EclValueType {
+    pub fn value_type(&self) -> EclValueType {
         match self {
             EclVarRef::Int(_) => EclValueType::Int,
             EclVarRef::Float(_) => EclValueType::Float,
@@ -852,165 +852,149 @@ impl EclVarRef {
     }
 
     #[must_use]
-    pub fn as_i32(self) -> i32 {
-        // SAFETY: pointers point at live i32/f32 slots in the enemy context or
-        // in the game globals; these are read for the duration of this call.
-        unsafe {
-            match self {
-                EclVarRef::Int(p) => *p,
-                EclVarRef::Float(p) => (*p).to_bits() as i32,
-                EclVarRef::LiteralInt(v) => v,
-                EclVarRef::LiteralFloat(v) => v.to_bits() as i32,
-            }
+    pub fn as_i32(&self) -> i32 {
+        match self {
+            EclVarRef::Int(p) => **p,
+            EclVarRef::Float(p) => p.to_bits() as i32,
+            EclVarRef::LiteralInt(v) => *v,
+            EclVarRef::LiteralFloat(v) => v.to_bits() as i32,
         }
     }
 
     #[must_use]
-    pub fn as_f32(self) -> f32 {
-        // SAFETY: see `as_i32`.
-        unsafe {
-            match self {
-                EclVarRef::Int(p) => f32::from_bits(*p as u32),
-                EclVarRef::Float(p) => *p,
-                EclVarRef::LiteralInt(v) => f32::from_bits(v as u32),
-                EclVarRef::LiteralFloat(v) => v,
-            }
+    pub fn as_f32(&self) -> f32 {
+        match self {
+            EclVarRef::Int(p) => f32::from_bits(**p as u32),
+            EclVarRef::Float(p) => **p,
+            EclVarRef::LiteralInt(v) => f32::from_bits(*v as u32),
+            EclVarRef::LiteralFloat(v) => *v,
         }
     }
 
-    pub fn set_i32(self, value: i32) {
-        // SAFETY: see `as_i32`; writes replace the slot's previous value.
-        unsafe {
-            match self {
-                EclVarRef::Int(p) => *p = value,
-                EclVarRef::Float(p) => *p = f32::from_bits(value as u32),
-                EclVarRef::LiteralInt(_) | EclVarRef::LiteralFloat(_) => {}
-            }
+    pub fn set_i32(&mut self, value: i32) {
+        match self {
+            EclVarRef::Int(p) => **p = value,
+            EclVarRef::Float(p) => **p = f32::from_bits(value as u32),
+            EclVarRef::LiteralInt(_) | EclVarRef::LiteralFloat(_) => {}
         }
     }
 
-    pub fn set_f32(self, value: f32) {
+    pub fn set_f32(&mut self, value: f32) {
         self.set_i32(value.to_bits() as i32);
     }
 }
 
 /// `static i32 *EclGetVar(Enemy *, EclVarId *, EclValueType *)`.
-pub fn EclGetVar(
-    enemy: &mut Enemy,
+pub fn EclGetVar<'a>(
+    enemy: &'a mut Enemy,
     id: i32,
     mut value_type: Option<&mut EclValueType>,
-) -> EclVarRef {
+) -> EclVarRef<'a> {
     set_type(&mut value_type, EclValueType::Undefined);
-    let ctx = std::ptr::addr_of_mut!(enemy.current_context);
-    // SAFETY: all accesses below are to distinct fields of `enemy`, reached
-    // through raw pointers, or to game globals via their accessors.
-    unsafe {
-        let res = match id {
-            x if x == EclVarId::I0 as i32 => {
-                set_type(&mut value_type, EclValueType::Int);
-                EclVarRef::Int(std::ptr::addr_of_mut!((*ctx).int0))
-            }
-            x if x == EclVarId::I1 as i32 => {
-                set_type(&mut value_type, EclValueType::Int);
-                EclVarRef::Int(std::ptr::addr_of_mut!((*ctx).int1))
-            }
-            x if x == EclVarId::I2 as i32 => {
-                set_type(&mut value_type, EclValueType::Int);
-                EclVarRef::Int(std::ptr::addr_of_mut!((*ctx).int2))
-            }
-            x if x == EclVarId::I3 as i32 => {
-                set_type(&mut value_type, EclValueType::Int);
-                EclVarRef::Int(std::ptr::addr_of_mut!((*ctx).int3))
-            }
-            x if x == EclVarId::F0 as i32 => {
-                set_type(&mut value_type, EclValueType::Float);
-                EclVarRef::Float(std::ptr::addr_of_mut!((*ctx).float0))
-            }
-            x if x == EclVarId::F1 as i32 => {
-                set_type(&mut value_type, EclValueType::Float);
-                EclVarRef::Float(std::ptr::addr_of_mut!((*ctx).float1))
-            }
-            x if x == EclVarId::F2 as i32 => {
-                set_type(&mut value_type, EclValueType::Float);
-                EclVarRef::Float(std::ptr::addr_of_mut!((*ctx).float2))
-            }
-            x if x == EclVarId::F3 as i32 => {
-                set_type(&mut value_type, EclValueType::Float);
-                EclVarRef::Float(std::ptr::addr_of_mut!((*ctx).float3))
-            }
-            x if x == EclVarId::Ic0 as i32 => {
-                set_type(&mut value_type, EclValueType::Int);
-                EclVarRef::Int(std::ptr::addr_of_mut!((*ctx).counter0))
-            }
-            x if x == EclVarId::Ic1 as i32 => {
-                set_type(&mut value_type, EclValueType::Int);
-                EclVarRef::Int(std::ptr::addr_of_mut!((*ctx).counter1))
-            }
-            x if x == EclVarId::Ic2 as i32 => {
-                set_type(&mut value_type, EclValueType::Int);
-                EclVarRef::Int(std::ptr::addr_of_mut!((*ctx).counter2))
-            }
-            x if x == EclVarId::Ic3 as i32 => {
-                set_type(&mut value_type, EclValueType::Int);
-                EclVarRef::Int(std::ptr::addr_of_mut!((*ctx).counter3))
-            }
-            x if x == EclVarId::Difficulty as i32 => {
-                set_type(&mut value_type, EclValueType::Readonly);
-                EclVarRef::LiteralInt(game_manager(|g| g.difficulty))
-            }
-            x if x == EclVarId::Rank as i32 => {
-                set_type(&mut value_type, EclValueType::Readonly);
-                EclVarRef::LiteralInt(game_manager(|g| g.rank))
-            }
-            x if x == EclVarId::SelfPosX as i32 => {
-                set_type(&mut value_type, EclValueType::Float);
-                EclVarRef::Float(std::ptr::addr_of_mut!(enemy.position.x))
-            }
-            x if x == EclVarId::SelfPosY as i32 => {
-                set_type(&mut value_type, EclValueType::Float);
-                EclVarRef::Float(std::ptr::addr_of_mut!(enemy.position.y))
-            }
-            x if x == EclVarId::SelfPosZ as i32 => {
-                set_type(&mut value_type, EclValueType::Float);
-                EclVarRef::Float(std::ptr::addr_of_mut!(enemy.position.z))
-            }
-            x if x == EclVarId::PlayerPosX as i32
-                || x == EclVarId::PlayerPosY as i32
-                || x == EclVarId::PlayerPosZ as i32 =>
-            {
-                set_type(&mut value_type, EclValueType::Readonly);
-                let idx = (x - EclVarId::PlayerPosX as i32) as usize;
-                EclVarRef::LiteralFloat(player(|p| match idx {
-                    0 => p.position.x,
-                    1 => p.position.y,
-                    _ => p.position.z,
-                }))
-            }
-            x if x == EclVarId::PlayerAngle as i32 => {
-                set_type(&mut value_type, EclValueType::Readonly);
-                EclVarRef::LiteralFloat(player(|p| p.AngleToPlayer(&enemy.position)))
-            }
-            x if x == EclVarId::EnemyTimer as i32 => {
-                set_type(&mut value_type, EclValueType::Int);
-                EclVarRef::Int(std::ptr::addr_of_mut!(enemy.phase_timer.current))
-            }
-            x if x == EclVarId::PlayerDistance as i32 => {
-                set_type(&mut value_type, EclValueType::Readonly);
-                let pos = player(|p| p.position);
-                let delta = pos - enemy.position;
-                EclVarRef::LiteralFloat(delta.length())
-            }
-            x if x == EclVarId::EnemyLife as i32 => {
-                set_type(&mut value_type, EclValueType::Int);
-                EclVarRef::Int(std::ptr::addr_of_mut!(enemy.life))
-            }
-            x if x == EclVarId::PlayerShot as i32 => {
-                set_type(&mut value_type, EclValueType::Int);
-                EclVarRef::LiteralInt(current_shottype())
-            }
-            _ => EclVarRef::LiteralInt(id),
-        };
-        res
+    match id {
+        x if x == EclVarId::I0 as i32 => {
+            set_type(&mut value_type, EclValueType::Int);
+            EclVarRef::Int(&mut enemy.current_context.int0)
+        }
+        x if x == EclVarId::I1 as i32 => {
+            set_type(&mut value_type, EclValueType::Int);
+            EclVarRef::Int(&mut enemy.current_context.int1)
+        }
+        x if x == EclVarId::I2 as i32 => {
+            set_type(&mut value_type, EclValueType::Int);
+            EclVarRef::Int(&mut enemy.current_context.int2)
+        }
+        x if x == EclVarId::I3 as i32 => {
+            set_type(&mut value_type, EclValueType::Int);
+            EclVarRef::Int(&mut enemy.current_context.int3)
+        }
+        x if x == EclVarId::F0 as i32 => {
+            set_type(&mut value_type, EclValueType::Float);
+            EclVarRef::Float(&mut enemy.current_context.float0)
+        }
+        x if x == EclVarId::F1 as i32 => {
+            set_type(&mut value_type, EclValueType::Float);
+            EclVarRef::Float(&mut enemy.current_context.float1)
+        }
+        x if x == EclVarId::F2 as i32 => {
+            set_type(&mut value_type, EclValueType::Float);
+            EclVarRef::Float(&mut enemy.current_context.float2)
+        }
+        x if x == EclVarId::F3 as i32 => {
+            set_type(&mut value_type, EclValueType::Float);
+            EclVarRef::Float(&mut enemy.current_context.float3)
+        }
+        x if x == EclVarId::Ic0 as i32 => {
+            set_type(&mut value_type, EclValueType::Int);
+            EclVarRef::Int(&mut enemy.current_context.counter0)
+        }
+        x if x == EclVarId::Ic1 as i32 => {
+            set_type(&mut value_type, EclValueType::Int);
+            EclVarRef::Int(&mut enemy.current_context.counter1)
+        }
+        x if x == EclVarId::Ic2 as i32 => {
+            set_type(&mut value_type, EclValueType::Int);
+            EclVarRef::Int(&mut enemy.current_context.counter2)
+        }
+        x if x == EclVarId::Ic3 as i32 => {
+            set_type(&mut value_type, EclValueType::Int);
+            EclVarRef::Int(&mut enemy.current_context.counter3)
+        }
+        x if x == EclVarId::Difficulty as i32 => {
+            set_type(&mut value_type, EclValueType::Readonly);
+            EclVarRef::LiteralInt(game_manager(|g| g.difficulty))
+        }
+        x if x == EclVarId::Rank as i32 => {
+            set_type(&mut value_type, EclValueType::Readonly);
+            EclVarRef::LiteralInt(game_manager(|g| g.rank))
+        }
+        x if x == EclVarId::SelfPosX as i32 => {
+            set_type(&mut value_type, EclValueType::Float);
+            EclVarRef::Float(&mut enemy.position.x)
+        }
+        x if x == EclVarId::SelfPosY as i32 => {
+            set_type(&mut value_type, EclValueType::Float);
+            EclVarRef::Float(&mut enemy.position.y)
+        }
+        x if x == EclVarId::SelfPosZ as i32 => {
+            set_type(&mut value_type, EclValueType::Float);
+            EclVarRef::Float(&mut enemy.position.z)
+        }
+        x if x == EclVarId::PlayerPosX as i32
+            || x == EclVarId::PlayerPosY as i32
+            || x == EclVarId::PlayerPosZ as i32 =>
+        {
+            set_type(&mut value_type, EclValueType::Readonly);
+            let idx = (x - EclVarId::PlayerPosX as i32) as usize;
+            EclVarRef::LiteralFloat(player(|p| match idx {
+                0 => p.position.x,
+                1 => p.position.y,
+                _ => p.position.z,
+            }))
+        }
+        x if x == EclVarId::PlayerAngle as i32 => {
+            set_type(&mut value_type, EclValueType::Readonly);
+            EclVarRef::LiteralFloat(player(|p| p.AngleToPlayer(&enemy.position)))
+        }
+        x if x == EclVarId::EnemyTimer as i32 => {
+            set_type(&mut value_type, EclValueType::Int);
+            EclVarRef::Int(&mut enemy.phase_timer.current)
+        }
+        x if x == EclVarId::PlayerDistance as i32 => {
+            set_type(&mut value_type, EclValueType::Readonly);
+            let pos = player(|p| p.position);
+            let delta = pos - enemy.position;
+            EclVarRef::LiteralFloat(delta.length())
+        }
+        x if x == EclVarId::EnemyLife as i32 => {
+            set_type(&mut value_type, EclValueType::Int);
+            EclVarRef::Int(&mut enemy.life)
+        }
+        x if x == EclVarId::PlayerShot as i32 => {
+            set_type(&mut value_type, EclValueType::Int);
+            EclVarRef::LiteralInt(current_shottype())
+        }
+        _ => EclVarRef::LiteralInt(id),
     }
 }
 
@@ -1031,11 +1015,11 @@ pub fn shottype_id(character: i32, shot_type: i32) -> i32 {
 }
 
 /// `static f32 *EclGetVarFloat(Enemy *, f32 *, EclValueType *)`.
-pub fn EclGetVarFloat(
-    enemy: &mut Enemy,
+pub fn EclGetVarFloat<'a>(
+    enemy: &'a mut Enemy,
     value: f32,
     value_type: Option<&mut EclValueType>,
-) -> EclVarRef {
+) -> EclVarRef<'a> {
     // C++ converts `*eclVarId` from `f32` to `i32` (`i32 varId = *eclVarId;`),
     // so ECL float variable ids are stored as `-10005.0f`..`-10025.0f`, not
     // raw integer bit patterns.
@@ -1047,9 +1031,9 @@ pub fn EclGetVarFloat(
 }
 
 /// `static void EclSetVar(Enemy *, EclVarId, void *)`.
-pub fn EclSetVar(enemy: &mut Enemy, out_id: i32, value: EclVarRef) {
+pub fn EclSetVar(enemy: &mut Enemy, out_id: i32, value: EclVarRef<'_>) {
     let mut out_type = EclValueType::Undefined;
-    let out = EclGetVar(enemy, out_id, Some(&mut out_type));
+    let mut out = EclGetVar(enemy, out_id, Some(&mut out_type));
     match out_type {
         EclValueType::Int => out.set_i32(value.as_i32()),
         EclValueType::Float => out.set_f32(value.as_f32()),
@@ -1058,32 +1042,32 @@ pub fn EclSetVar(enemy: &mut Enemy, out_id: i32, value: EclVarRef) {
 }
 
 fn math_binary(enemy: &mut Enemy, out_id: i32, lhs: i32, rhs: i32, op: u8) {
+    let l_i = EclGetVar(enemy, lhs, None).as_i32();
+    let r_i = EclGetVar(enemy, rhs, None).as_i32();
+    let l_f = EclGetVarFloat(enemy, f32::from_bits(lhs as u32), None).as_f32();
+    let r_f = EclGetVarFloat(enemy, f32::from_bits(rhs as u32), None).as_f32();
     let mut out_type = EclValueType::Undefined;
-    let out = EclGetVar(enemy, out_id, Some(&mut out_type));
+    let mut out = EclGetVar(enemy, out_id, Some(&mut out_type));
     match out_type {
         EclValueType::Int => {
-            let l = EclGetVar(enemy, lhs, None).as_i32();
-            let r = EclGetVar(enemy, rhs, None).as_i32();
             let result = match op {
-                0 => l.wrapping_add(r),
-                1 => l.wrapping_sub(r),
-                2 => l.wrapping_mul(r),
-                3 => l.wrapping_div(r),
-                4 => l.wrapping_rem(r),
-                _ => l,
+                0 => l_i.wrapping_add(r_i),
+                1 => l_i.wrapping_sub(r_i),
+                2 => l_i.wrapping_mul(r_i),
+                3 => l_i.wrapping_div(r_i),
+                4 => l_i.wrapping_rem(r_i),
+                _ => l_i,
             };
             out.set_i32(result);
         }
         EclValueType::Float => {
-            let l = EclGetVarFloat(enemy, f32::from_bits(lhs as u32), None).as_f32();
-            let r = EclGetVarFloat(enemy, f32::from_bits(rhs as u32), None).as_f32();
             let result = match op {
-                0 => l + r,
-                1 => l - r,
-                2 => l * r,
-                3 => l / r,
-                4 => l % r,
-                _ => l,
+                0 => l_f + r_f,
+                1 => l_f - r_f,
+                2 => l_f * r_f,
+                3 => l_f / r_f,
+                4 => l_f % r_f,
+                _ => l_f,
             };
             out.set_f32(result);
         }
@@ -1395,7 +1379,7 @@ pub fn run_ecl(enemy: &mut Enemy) -> ZunResult {
             match opcode {
                     Some(EclOpcode::EnemyDelete) => delete_enemy = true,
                     Some(EclOpcode::Loop) => {
-                        let var = EclGetVar(enemy, arg_i32(cur, 2), None);
+                        let mut var = EclGetVar(enemy, arg_i32(cur, 2), None);
                         let value = var.as_i32() - 1;
                         var.set_i32(value);
                         if value > 0 {
@@ -1404,12 +1388,13 @@ pub fn run_ecl(enemy: &mut Enemy) -> ZunResult {
                     }
                     Some(EclOpcode::Jump) => do_jump = true,
                     Some(EclOpcode::SetInt) | Some(EclOpcode::SetFloat) => {
-                        let value = EclGetVar(enemy, arg_i32(cur, 1), None);
-                        EclSetVar(enemy, arg_i32(cur, 0), value);
+                        let bits = EclGetVar(enemy, arg_i32(cur, 1), None).as_i32();
+                        EclSetVar(enemy, arg_i32(cur, 0), EclVarRef::LiteralInt(bits));
                     }
                     Some(EclOpcode::MathReduceAngle) => {
-                        let var = EclGetVar(enemy, arg_i32(cur, 0), None);
-                        var.set_f32(reduce_angle(var.as_f32()));
+                        let mut var = EclGetVar(enemy, arg_i32(cur, 0), None);
+                        let reduced = reduce_angle(var.as_f32());
+                        var.set_f32(reduced);
                     }
                     Some(EclOpcode::SetIntRand) => {
                         let range = EclGetVar(enemy, arg_i32(cur, 1), None).as_i32() as u32;
@@ -1435,15 +1420,15 @@ pub fn run_ecl(enemy: &mut Enemy) -> ZunResult {
                         EclSetVar(enemy, arg_i32(cur, 0), EclVarRef::LiteralFloat(value));
                     }
                     Some(EclOpcode::SetVarSelfX) => {
-                        let value = EclVarRef::Float(std::ptr::addr_of_mut!(enemy.position.x));
+                        let value = EclVarRef::LiteralFloat(enemy.position.x);
                         EclSetVar(enemy, arg_i32(cur, 0), value);
                     }
                     Some(EclOpcode::SetVarSelfY) => {
-                        let value = EclVarRef::Float(std::ptr::addr_of_mut!(enemy.position.y));
+                        let value = EclVarRef::LiteralFloat(enemy.position.y);
                         EclSetVar(enemy, arg_i32(cur, 0), value);
                     }
                     Some(EclOpcode::SetVarSelfZ) => {
-                        let value = EclVarRef::Float(std::ptr::addr_of_mut!(enemy.position.z));
+                        let value = EclVarRef::LiteralFloat(enemy.position.z);
                         EclSetVar(enemy, arg_i32(cur, 0), value);
                     }
                     Some(EclOpcode::MathIntAdd) | Some(EclOpcode::MathFloatAdd) => {
@@ -1462,23 +1447,25 @@ pub fn run_ecl(enemy: &mut Enemy) -> ZunResult {
                         math_binary(enemy, arg_i32(cur, 0), arg_i32(cur, 1), arg_i32(cur, 2), 4);
                     }
                     Some(EclOpcode::MathLineAngle) => {
-                        let out = EclGetVar(enemy, arg_i32(cur, 0), None);
                         let x1 = EclGetVarFloat(enemy, arg_f32(cur, 1), None).as_f32();
                         let y1 = EclGetVarFloat(enemy, arg_f32(cur, 2), None).as_f32();
                         let y2 = EclGetVarFloat(enemy, arg_f32(cur, 3), None).as_f32();
                         let x2 = EclGetVarFloat(enemy, arg_f32(cur, 4), None).as_f32();
+                        let mut out = EclGetVar(enemy, arg_i32(cur, 0), None);
                         // BUG: the C++ passes (y1, y2) and (x2, x1) swapped.
                         if out.value_type() == EclValueType::Float {
                             out.set_f32((x2 - x1).atan2(y2 - y1));
                         }
                     }
                     Some(EclOpcode::MathInc) => {
-                        let var = EclGetVar(enemy, arg_i32(cur, 0), None);
-                        var.set_i32(var.as_i32().wrapping_add(1));
+                        let mut var = EclGetVar(enemy, arg_i32(cur, 0), None);
+                        let next = var.as_i32().wrapping_add(1);
+                        var.set_i32(next);
                     }
                     Some(EclOpcode::MathDec) => {
-                        let var = EclGetVar(enemy, arg_i32(cur, 0), None);
-                        var.set_i32(var.as_i32().wrapping_sub(1));
+                        let mut var = EclGetVar(enemy, arg_i32(cur, 0), None);
+                        let next = var.as_i32().wrapping_sub(1);
+                        var.set_i32(next);
                     }
                     Some(EclOpcode::CmpInt) => {
                         let lhs = EclGetVar(enemy, arg_i32(cur, 0), None).as_i32();
@@ -2449,7 +2436,7 @@ mod tests {
     #[test]
     fn variable_refs() {
         let mut value = 7i32;
-        let r = EclVarRef::Int(&mut value as *mut i32);
+        let mut r = EclVarRef::Int(&mut value);
         assert_eq!(r.as_i32(), 7);
         r.set_i32(9);
         assert_eq!(value, 9);
