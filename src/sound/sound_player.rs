@@ -9,9 +9,9 @@ use std::ffi::CString;
 use std::ptr;
 
 use crate::audio::dsound_shim::{
-    safe_delete, safe_release, DSBCAPS_CTRLPOSITIONNOTIFY, DSBCAPS_CTRLVOLUME,
-    DSBCAPS_GETCURRENTPOSITION2, DSBCAPS_GLOBALFOCUS, DSBCAPS_LOCSOFTWARE, DSBPLAY_LOOPING,
-    DSBUFFERDESC, GUID, WAVEFORMATEX, WAVE_FORMAT_PCM,
+    safe_release, DSBCAPS_CTRLPOSITIONNOTIFY, DSBCAPS_CTRLVOLUME, DSBCAPS_GETCURRENTPOSITION2,
+    DSBCAPS_GLOBALFOCUS, DSBCAPS_LOCSOFTWARE, DSBPLAY_LOOPING, DSBUFFERDESC, GUID, WAVEFORMATEX,
+    WAVE_FORMAT_PCM,
 };
 use crate::audio::{CSoundManager, CStreamingSound, CWaveFile, WAVEFILE_READ};
 use crate::compat::{c_void, failed, DWORD, FALSE, HANDLE, HWND, LPSTR, TRUE};
@@ -332,13 +332,13 @@ pub struct SoundPlayer {
     pub unk408: [i32; SOUND_EFFECT_COUNT],
     pub initSoundBuffer: crate::audio::LPDIRECTSOUNDBUFFER,
     pub gameWindow: HWND,
-    pub manager: *mut CSoundManager,
+    pub manager: Option<Box<CSoundManager>>,
     pub backgroundMusicThreadId: DWORD,
     pub backgroundMusicThreadHandle: HANDLE,
     /// `unreferenced_fields(0x4)`.
     pub unused_5f0: [u8; 4],
     pub soundBuffersToPlay: [i32; SFX_QUEUE_LENGTH],
-    pub backgroundMusic: *mut CStreamingSound,
+    pub backgroundMusic: Option<Box<CStreamingSound>>,
     pub backgroundMusicUpdateEvent: HANDLE,
     pub isLooping: crate::compat::BOOL,
 }
@@ -357,12 +357,12 @@ impl Default for SoundPlayer {
             unk408: [-1; SOUND_EFFECT_COUNT],
             initSoundBuffer: ptr::null_mut(),
             gameWindow: ptr::null_mut(),
-            manager: ptr::null_mut(),
+            manager: None,
             backgroundMusicThreadId: 0,
             backgroundMusicThreadHandle: ptr::null_mut(),
             unused_5f0: [0; 4],
             soundBuffersToPlay: [SoundIdx::NoSound as i32; SFX_QUEUE_LENGTH],
-            backgroundMusic: ptr::null_mut(),
+            backgroundMusic: None,
             backgroundMusicUpdateEvent: ptr::null_mut(),
             isLooping: FALSE,
         }
@@ -414,17 +414,15 @@ pub fn parse_waveformatex(data: &[u8]) -> Option<WAVEFORMATEX> {
 impl SoundPlayer {
     /// `SoundPlayer::InitializeDSound(HWND)`
     pub fn InitializeDSound(&mut self, game_window: HWND) -> ZunResult {
-        self.manager = Box::into_raw(Box::new(CSoundManager::new()));
+        let mut manager = Box::new(CSoundManager::new());
 
-        // SAFETY: `manager` was just allocated and is dropped only in `Release`.
-        let hr = unsafe { (*self.manager).Initialize(game_window, 2, 2, 44100, 16) };
+        let hr = manager.Initialize(game_window, 2, 2, 44100, 16);
         if failed(hr) {
             dev::log_error(dev::TH_ERR_SOUNDPLAYER_FAILED_TO_INITIALIZE_OBJECT, None);
-            safe_delete(&mut self.manager);
             return ZunResult::ZunError;
         }
-        // SAFETY: `Initialize` succeeded, so `m_pDS` is live.
-        self.dsoundHdl = unsafe { (*self.manager).GetDirectSound() };
+        self.dsoundHdl = manager.GetDirectSound();
+        self.manager = Some(manager);
 
         self.backgroundMusicThreadHandle = ptr::null_mut();
         let mut bufDesc = DSBUFFERDESC::default();
@@ -502,7 +500,7 @@ impl SoundPlayer {
     /// `SoundPlayer::Release()`
     pub fn Release(&mut self) -> ZunResult {
         crate::audio::output::stop_bgm();
-        if self.manager.is_null() {
+        if self.manager.is_none() {
             return ZunResult::ZunSuccess;
         }
         for i in 0..SOUND_EFFECT_COUNT {
@@ -517,14 +515,14 @@ impl SoundPlayer {
             unsafe { (*self.initSoundBuffer).Stop() };
             safe_release(&mut self.initSoundBuffer);
         }
-        safe_delete(&mut self.backgroundMusic);
-        safe_delete(&mut self.manager);
+        self.backgroundMusic = None;
+        self.manager = None;
         ZunResult::ZunSuccess
     }
 
     /// `SoundPlayer::LoadSound(i32 idx, const char *path)`
     pub fn LoadSound(&mut self, idx: usize, path: &str) -> ZunResult {
-        if self.manager.is_null() || idx >= SOUND_EFFECT_COUNT {
+        if self.manager.is_none() || idx >= SOUND_EFFECT_COUNT {
             return ZunResult::ZunSuccess;
         }
         safe_release(&mut self.soundBuffers[idx]);
@@ -627,7 +625,7 @@ impl SoundPlayer {
 
     /// `SoundPlayer::LoadWav(char *path)`
     pub fn LoadWav(&mut self, path: &str) -> ZunResult {
-        if self.manager.is_null() {
+        if self.manager.is_none() {
             return ZunResult::ZunError;
         }
         if dev::supervisor(|s| s.cfg.play_sounds) == 0 {
@@ -687,10 +685,8 @@ impl SoundPlayer {
         self.backgroundMusicThreadHandle =
             dev::create_event(ptr::null(), FALSE, FALSE, ptr::null());
 
-        // SAFETY: `manager` is live (checked above) and `path_c` outlives the
-        // call; `CreateStreaming` takes over the event handle.
-        let res = unsafe {
-            (*self.manager).CreateStreaming(
+        let res = match self.manager.as_deref_mut() {
+            Some(manager) => manager.CreateStreaming(
                 &mut self.backgroundMusic,
                 path_c.as_ptr() as LPSTR,
                 DSBCAPS_GETCURRENTPOSITION2 | DSBCAPS_CTRLPOSITIONNOTIFY,
@@ -698,7 +694,8 @@ impl SoundPlayer {
                 BACKGROUND_MUSIC_STREAM_NOTIFICATIONS,
                 notifySize,
                 self.backgroundMusicUpdateEvent,
-            )
+            ),
+            None => return ZunResult::ZunError,
         };
         if failed(res) {
             dev::debug(dev::TH_ERR_SOUNDPLAYER_FAILED_TO_CREATE_BGM_SOUND_BUFFER);
@@ -710,13 +707,13 @@ impl SoundPlayer {
 
     /// `SoundPlayer::LoadPos(const char *path)`
     pub fn LoadPos(&mut self, path: &str) -> ZunResult {
-        if self.manager.is_null() {
+        if self.manager.is_none() {
             return ZunResult::ZunError;
         }
         if dev::supervisor(|s| s.cfg.play_sounds) == 0 {
             return ZunResult::ZunError;
         }
-        if self.backgroundMusic.is_null() {
+        if self.backgroundMusic.is_none() {
             return ZunResult::ZunError;
         }
         let bytes = match crate::core::file_system::open_path(path, FALSE) {
@@ -729,9 +726,10 @@ impl SoundPlayer {
         let loop_start = i32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
         let loop_end = i32::from_le_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]);
         crate::audio::output::set_bgm_loop(loop_start, loop_end);
-        // SAFETY: `backgroundMusic` was checked above; `GetWaveFile` returns
-        // the `CWaveFile` owned by that streaming sound.
-        let bgmFile = unsafe { (*self.backgroundMusic).base.GetWaveFile() };
+        let Some(bgm) = self.backgroundMusic.as_deref_mut() else {
+            return ZunResult::ZunError;
+        };
+        let bgmFile = bgm.base.GetWaveFile();
         if bgmFile.is_null() {
             return ZunResult::ZunError;
         }
@@ -743,23 +741,17 @@ impl SoundPlayer {
     /// `SoundPlayer::PlayBGM(BOOL isLooping)`
     pub fn PlayBGM(&mut self, isLooping: crate::compat::BOOL) -> ZunResult {
         dev::debug("play BGM\n");
-        if self.backgroundMusic.is_null() {
+        let Some(bgm) = self.backgroundMusic.as_deref_mut() else {
+            return ZunResult::ZunError;
+        };
+        if failed(bgm.Reset()) {
             return ZunResult::ZunError;
         }
-        // SAFETY: `backgroundMusic` was checked above.
-        if failed(unsafe { (*self.backgroundMusic).Reset() }) {
+        let buffer = bgm.base.GetBuffer(0);
+        if failed(bgm.base.FillBufferWithSound(buffer, isLooping)) {
             return ZunResult::ZunError;
         }
-        // SAFETY: slot 0 of a live `CStreamingSound`.
-        let buffer = unsafe { (*self.backgroundMusic).base.GetBuffer(0) };
-        if failed(unsafe {
-            (*self.backgroundMusic)
-                .base
-                .FillBufferWithSound(buffer, isLooping)
-        }) {
-            return ZunResult::ZunError;
-        }
-        if failed(unsafe { (*self.backgroundMusic).base.Play(0, DSBPLAY_LOOPING) }) {
+        if failed(bgm.base.Play(0, DSBPLAY_LOOPING)) {
             return ZunResult::ZunError;
         }
         crate::audio::output::play_bgm(isLooping != FALSE);
@@ -771,11 +763,10 @@ impl SoundPlayer {
     /// `SoundPlayer::StopBGM()`
     pub fn StopBGM(&mut self) {
         crate::audio::output::stop_bgm();
-        if self.backgroundMusic.is_null() {
+        let Some(bgm) = self.backgroundMusic.as_deref_mut() else {
             return;
-        }
-        // SAFETY: `backgroundMusic` owns the streaming buffer.
-        unsafe { (*self.backgroundMusic).base.Stop() };
+        };
+        bgm.base.Stop();
         if !self.backgroundMusicThreadHandle.is_null() {
             dev::post_thread_message(self.backgroundMusicThreadId, dev::WM_QUIT, 0, 0);
             dev::debug("stop m_dwNotifyThreadID\n");
@@ -785,13 +776,13 @@ impl SoundPlayer {
             dev::close_handle(self.backgroundMusicUpdateEvent);
             self.backgroundMusicThreadHandle = ptr::null_mut();
         }
-        safe_delete(&mut self.backgroundMusic);
+        self.backgroundMusic = None;
         dev::debug("stop BGM\n");
     }
 
     /// `SoundPlayer::InitSoundBuffers()`
     pub fn InitSoundBuffers(&mut self) -> ZunResult {
-        if self.manager.is_null() {
+        if self.manager.is_none() {
             return ZunResult::ZunError;
         } else if self.dsoundHdl.is_null() {
             return ZunResult::ZunSuccess;
@@ -857,7 +848,7 @@ impl SoundPlayer {
 
     /// `SoundPlayer::PlaySounds()`
     pub fn PlaySounds(&mut self) {
-        if self.manager.is_null() {
+        if self.manager.is_none() {
             return;
         }
         if dev::supervisor(|s| s.cfg.play_sounds) == 0 {
@@ -893,22 +884,16 @@ impl SoundPlayer {
 
     /// `SoundPlayer::UpdateFades()`
     pub fn UpdateFades(&mut self) {
-        // SAFETY: `backgroundMusic` may be null; checked before dereference.
-        unsafe {
-            if !self.backgroundMusic.is_null() {
-                (*self.backgroundMusic).UpdateFadeOut();
-            }
+        if let Some(bgm) = self.backgroundMusic.as_deref_mut() {
+            bgm.UpdateFadeOut();
         }
     }
 
     /// `SoundPlayer::FadeOut(float seconds)`
     pub fn FadeOut(&mut self, seconds: f32) {
         crate::audio::output::fade_out_bgm(seconds);
-        // SAFETY: see `UpdateFades`.
-        unsafe {
-            if !self.backgroundMusic.is_null() {
-                (*self.backgroundMusic).StartFadeOut(seconds);
-            }
+        if let Some(bgm) = self.backgroundMusic.as_deref_mut() {
+            bgm.StartFadeOut(seconds);
         }
     }
 }
@@ -931,16 +916,14 @@ pub fn sound_player_background_music_player_thread(_lpThreadParameter: HANDLE) -
             dev::INFINITE,
             dev::QS_ALLEVENTS,
         );
-        if with_sound_player(|p| p.backgroundMusic.is_null()) {
+        if with_sound_player(|p| p.backgroundMusic.is_none()) {
             stopped = true;
         }
         match waitObj {
             dev::WAIT_OBJECT_0 => {
                 with_sound_player(|p| {
-                    if !p.backgroundMusic.is_null() {
-                        // SAFETY: checked above; the streaming sound is live.
-                        let _res =
-                            unsafe { (*p.backgroundMusic).HandleWaveStreamNotification(looped) };
+                    if let Some(bgm) = p.backgroundMusic.as_deref_mut() {
+                        let _res = bgm.HandleWaveStreamNotification(looped);
                     }
                 });
             }
@@ -1077,7 +1060,7 @@ mod tests {
     #[test]
     fn sound_player_default_initializes_queue_and_unk408() {
         let player = SoundPlayer::default();
-        assert!(player.manager.is_null());
+        assert!(player.manager.is_none());
         assert!(player.unk408.iter().all(|&v| v == -1));
         assert!(player
             .soundBuffersToPlay

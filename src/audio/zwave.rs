@@ -374,7 +374,7 @@ impl CSoundManager {
 
     pub fn CreateStreaming(
         &mut self,
-        ppStreamingSound: *mut *mut CStreamingSound,
+        ppStreamingSound: &mut Option<Box<CStreamingSound>>,
         strWaveFileName: LPTSTR,
         dwCreationFlags: DWORD,
         guid3DAlgorithm: GUID,
@@ -459,15 +459,12 @@ impl CSoundManager {
         safe_release(&mut pDSNotify);
         aPosNotify.clear();
 
-        // SAFETY: `CStreamingSound::new` takes over `pDSBuffer` and `pWaveFile`.
-        unsafe {
-            *ppStreamingSound = Box::into_raw(Box::new(CStreamingSound::new(
-                pDSBuffer,
-                dwDSBufferSize,
-                pWaveFile,
-                dwNotifySize,
-            )));
-        }
+        *ppStreamingSound = Some(Box::new(CStreamingSound::new(
+            pDSBuffer,
+            dwDSBufferSize,
+            pWaveFile,
+            dwNotifySize,
+        )));
 
         S_OK
     }
