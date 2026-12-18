@@ -324,18 +324,18 @@ const _: () = {
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct ScoreListNode {
-    pub prev: *mut ScoreListNode,
-    pub next: *mut ScoreListNode,
-    pub data: *mut Hscr,
+    pub prev: usize,
+    pub next: usize,
+    pub data: usize,
 }
 
 impl ScoreListNode {
     #[must_use]
     pub const fn new() -> Self {
         Self {
-            prev: ptr::null_mut(),
-            next: ptr::null_mut(),
-            data: ptr::null_mut(),
+            prev: 0,
+            next: 0,
+            data: 0,
         }
     }
 }
@@ -356,7 +356,7 @@ pub struct ScoreDat {
     /// `alignment_padding(0x1)` in the C++ struct.
     pub alignment_padding: [u8; 1],
     pub data_offset: u32,
-    pub scores: *mut ScoreListNode,
+    pub scores: usize,
     pub file_len: u32,
 }
 
@@ -370,7 +370,7 @@ impl ScoreDat {
             unk_9: 0,
             alignment_padding: [0; 1],
             data_offset: 0,
-            scores: ptr::null_mut(),
+            scores: 0,
             file_len: 0,
         }
     }
@@ -387,14 +387,35 @@ const _: () = {
     assert!(size_of::<ScoreDat>() == 0x14);
 };
 
-// score.dat's decrypted bytes are retained so `Hscr` pointers stay valid.
+#[derive(Clone, Copy, Debug)]
+enum ScoreEntry {
+    Stored(Hscr),
+    ActiveHscr,
+}
+
+impl ScoreEntry {
+    fn resolve<'a>(&'a self, active: &'a Hscr) -> &'a Hscr {
+        match self {
+            ScoreEntry::Stored(h) => h,
+            ScoreEntry::ActiveHscr => active,
+        }
+    }
+}
+
+// score.dat's decrypted bytes and parsed score lists are retained safely.
 struct ScoreDatStorage {
     bytes: Vec<u8>,
+    dat_scores: Vec<Hscr>,
+    screen_scores: [[Vec<ScoreEntry>; 4]; HSCR_NUM_DIFFICULTIES],
 }
 
 impl ScoreDatStorage {
     fn new() -> Self {
-        Self { bytes: Vec::new() }
+        Self {
+            bytes: Vec::new(),
+            dat_scores: Vec::new(),
+            screen_scores: std::array::from_fn(|_| std::array::from_fn(|_| Vec::new())),
+        }
     }
 }
 
@@ -424,54 +445,43 @@ fn read_u32(bytes: &[u8], at: usize) -> u32 {
 // score.dat helpers (`OpenScore`, `GetHighScore`, parsers, `WriteScore`).
 // ---------------------------------------------------------------------------
 
-/// `LinkScore` — inserts a node before the first score that beats `new_score`.
-fn link_score(mut prev_node: *mut ScoreListNode, new_score: *mut Hscr) -> i32 {
-    let mut amount = 0i32;
-    // SAFETY: `prev_node` is a valid list node owned by ResultScreen/ScoreDat.
-    unsafe {
-        while !(*prev_node).next.is_null() {
-            let next = (*prev_node).next;
-            if !(*next).data.is_null() && (*(*next).data).score <= (*new_score).score {
-                break;
-            }
-            prev_node = next;
-            amount += 1;
+/// `LinkScore` — inserts a score before the first entry that beats `new_score`.
+fn link_score_entry(list: &mut Vec<ScoreEntry>, entry: ScoreEntry, active: &Hscr) -> i32 {
+    let new_score = entry.resolve(active).score;
+    let mut amount = 0usize;
+    while amount < list.len() {
+        if list[amount].resolve(active).score <= new_score {
+            break;
         }
-        let next_node = (*prev_node).next;
-        let inserted = Box::into_raw(Box::new(ScoreListNode::new()));
-        (*inserted).prev = prev_node;
-        (*prev_node).next = inserted;
-        (*inserted).data = new_score;
-        (*inserted).next = next_node;
+        amount += 1;
     }
-    amount
+    list.insert(amount, entry);
+    amount as i32
 }
 
-/// `FreeAllScores` — frees every node after the head.
-fn free_all_scores(scores: *mut ScoreListNode) {
-    // SAFETY: all nodes are boxed by `link_score`; the head is owned by its
-    // caller and is deliberately left alone, as in C++.
-    unsafe {
-        let mut current = if scores.is_null() {
-            ptr::null_mut()
-        } else {
-            (*scores).next
-        };
-        while !current.is_null() {
-            let next = (*current).next;
-            drop(Box::from_raw(current));
-            current = next;
+fn link_dat_score(list: &mut Vec<Hscr>, entry: Hscr) {
+    let mut amount = 0usize;
+    while amount < list.len() {
+        if list[amount].score <= entry.score {
+            break;
         }
+        amount += 1;
     }
+    list.insert(amount, entry);
 }
 
-fn reset_score_list(scores: *mut ScoreListNode) {
-    // SAFETY: `scores` is a valid head node.
-    unsafe {
-        free_all_scores(scores);
-        (*scores).next = ptr::null_mut();
-        (*scores).data = ptr::null_mut();
-        (*scores).prev = ptr::null_mut();
+fn read_hscr(bytes: &[u8], at: usize) -> Hscr {
+    let mut name = [0 as c_char; 9];
+    for (dst, &b) in name.iter_mut().zip(bytes[at + 19..at + 28].iter()) {
+        *dst = b as c_char;
+    }
+    Hscr {
+        base: read_th6k(bytes, at),
+        score: read_u32(bytes, at + 12),
+        shottype_id: bytes[at + 16],
+        difficulty: bytes[at + 17],
+        stage: bytes[at + 18],
+        name,
     }
 }
 
@@ -528,72 +538,58 @@ pub fn open_score(path: &str) -> Box<ScoreDat> {
         dat.data_offset = size_of::<ScoreDat>() as u32;
         dat.file_len = size_of::<ScoreDat>() as u32;
     }
-    dat.scores = Box::into_raw(Box::new(ScoreListNode::new()));
+    storage().dat_scores.clear();
     Box::new(dat)
 }
 
 /// `ReleaseScoreDat` — frees the list, the header and its backing bytes.
-pub fn release_score_dat(score_dat: Option<Box<ScoreDat>>) {
-    if let Some(dat) = score_dat {
-        if !dat.scores.is_null() {
-            // SAFETY: `dat.scores` was boxed in `open_score`.
-            unsafe {
-                free_all_scores(dat.scores);
-                drop(Box::from_raw(dat.scores));
-            }
-        }
-    }
-    storage().bytes.clear();
+pub fn release_score_dat(_score_dat: Option<Box<ScoreDat>>) {
+    let store = storage();
+    store.bytes.clear();
+    store.dat_scores.clear();
 }
 
 /// `GetHighScore` — links every matching `Hscr` and clamps the minimum to 1M.
 pub fn get_high_score(
     score_dat: &ScoreDat,
-    node: *mut ScoreListNode,
+    target: Option<(usize, usize)>,
     shottype_id: u32,
     difficulty: u32,
 ) -> u32 {
-    if node.is_null() {
-        reset_score_list(score_dat.scores);
+    let store = storage();
+    if target.is_none() {
+        store.dat_scores.clear();
     }
     let data_offset = score_dat.data_offset as usize;
     let file_len = score_dat.file_len as usize;
-    let store = storage();
-    let bytes: &[u8] = &store.bytes;
     let mut at = data_offset;
     let mut remaining = file_len.saturating_sub(data_offset) as i32;
-    while remaining > 0 && at + size_of::<Hscr>() <= bytes.len() {
-        let magic = read_u32(bytes, at);
-        let version = bytes[at + 8];
-        let shot = bytes[at + 12];
-        let diff = bytes[at + 13];
+    let dummy = Hscr::new();
+    while remaining > 0 && at + size_of::<Hscr>() <= store.bytes.len() {
+        let magic = read_u32(&store.bytes, at);
+        let version = store.bytes[at + 8];
+        let shot = store.bytes[at + 12];
+        let diff = store.bytes[at + 13];
         if magic == HSCR_MAGIC
             && version == TH6K_VERSION
             && shot == shottype_id as u8
             && diff == difficulty as u8
         {
-            // SAFETY: `at` is a validated 0x1c-byte Hscr record in `bytes`.
-            let hscr = unsafe { bytes.as_ptr().add(at) } as *mut Hscr;
-            let target = if node.is_null() {
-                score_dat.scores
+            let hscr = read_hscr(&store.bytes, at);
+            if let Some((d, s)) = target {
+                link_score_entry(&mut store.screen_scores[d][s], ScoreEntry::Stored(hscr), &dummy);
             } else {
-                node
-            };
-            link_score(target, hscr);
+                link_dat_score(&mut store.dat_scores, hscr);
+            }
         }
-        let length = read_u16(bytes, at + 2) as i32;
+        let length = read_u16(&store.bytes, at + 2) as i32;
         at = at.wrapping_add(length.max(0) as usize);
         remaining -= length;
     }
-    // SAFETY: the head node is valid.
-    unsafe {
-        let top = (*score_dat.scores).next;
-        if top.is_null() {
-            1_000_000
-        } else {
-            (*(*top).data).score.max(1_000_000)
-        }
-    }
+    store
+        .dat_scores
+        .first()
+        .map_or(1_000_000, |h| h.score.max(1_000_000))
 }
 
 fn read_th6k(bytes: &[u8], at: usize) -> Th6k {
@@ -842,23 +838,17 @@ pub fn write_score(result: &ResultScreen) {
 
     for difficulty in 0..HSCR_NUM_DIFFICULTIES {
         for shottype in 0..4 {
-            let mut node = result.scores[difficulty][shottype].next;
-            let mut slot = 0usize;
-            // SAFETY: nodes are owned by the ResultScreen score lists.
-            unsafe {
-                while !node.is_null() && slot < HSCR_NUM_SCORES_SLOTS {
-                    let score = &mut *(*node).data;
-                    if score.base.magic == HSCR_MAGIC {
-                        score.shottype_id = shottype as u8;
-                        score.difficulty = difficulty as u8;
-                        score.base.unk_len = size_of::<Hscr>() as u16;
-                        score.base.length = size_of::<Hscr>() as u16;
-                        score.base.version = TH6K_VERSION;
-                        score.base.flag_9 = 0;
-                        push_hscr(&mut file, score);
-                    }
-                    node = (*node).next;
-                    slot += 1;
+            let entries = &storage().screen_scores[difficulty][shottype];
+            for entry in entries.iter().take(HSCR_NUM_SCORES_SLOTS) {
+                let mut score = *entry.resolve(&result.hscr);
+                if score.base.magic == HSCR_MAGIC {
+                    score.shottype_id = shottype as u8;
+                    score.difficulty = difficulty as u8;
+                    score.base.unk_len = size_of::<Hscr>() as u16;
+                    score.base.length = size_of::<Hscr>() as u16;
+                    score.base.version = TH6K_VERSION;
+                    score.base.flag_9 = 0;
+                    push_hscr(&mut file, &score);
                 }
             }
         }
@@ -996,18 +986,17 @@ impl ResultScreen {
     }
 
     /// `LinkScoreEx`
-    pub fn link_score_ex(&mut self, out: *mut Hscr, difficulty: i32, shottype: i32) -> i32 {
-        link_score(
-            &mut self.scores[difficulty as usize][shottype as usize] as *mut ScoreListNode,
-            out,
+    pub fn link_score_ex(&mut self, out: Hscr, difficulty: i32, shottype: i32) -> i32 {
+        link_score_entry(
+            &mut storage().screen_scores[difficulty as usize][shottype as usize],
+            ScoreEntry::Stored(out),
+            &self.hscr,
         )
     }
 
     /// `FreeScore`
     pub fn free_score(&mut self, difficulty: i32, shottype: i32) {
-        free_all_scores(
-            &mut self.scores[difficulty as usize][shottype as usize] as *mut ScoreListNode,
-        );
+        storage().screen_scores[difficulty as usize][shottype as usize].clear();
     }
 
     /// `GET_NAME_CURSOR`
@@ -1126,12 +1115,10 @@ impl ResultScreen {
             self.hscr.base.flag_9 = 1;
             self.hscr.set_name("        ");
             let shot = shottype_id(self.character, gm.shot_type as i32);
-            // A raw pointer to `hscr` avoids borrowing `self` twice;
-            // `link_score` only mutates the score list, not `hscr`.
-            let hscr_ptr: *mut Hscr = &self.hscr as *const Hscr as *mut Hscr;
-            if link_score(
-                &mut self.scores[self.difficulty as usize][shot as usize] as *mut ScoreListNode,
-                hscr_ptr,
+            if link_score_entry(
+                &mut storage().screen_scores[self.difficulty as usize][shot as usize],
+                ScoreEntry::ActiveHscr,
+                &self.hscr,
             ) >= 8
             {
                 self.return_to_stats_without_sound();
@@ -1918,129 +1905,123 @@ fn on_draw(result: &mut ResultScreen) -> ChainCallbackResult {
             pos.y += 36.0;
             let shot_a = shottype_id(result.character, 0) as usize;
             let shot_b = shottype_id(result.character, 1) as usize;
-            let mut node_a = result.scores[result.difficulty as usize][shot_a].next;
-            let mut node_b = result.scores[result.difficulty as usize][shot_b].next;
-            for i in 0..HSCR_NUM_SCORES_SLOTS {
-                // SAFETY: default scores keep ten nodes in every list.
-                unsafe {
-                    if node_a.is_null()
-                        || node_b.is_null()
-                        || (*node_a).data.is_null()
-                        || (*node_b).data.is_null()
-                    {
-                        break;
-                    }
-                    let score_a = &*(*node_a).data;
-                    let score_b = &*(*node_b).data;
-                    if result.state == ResultScreenState::WritingHighscoreName as i32 {
-                        if game_manager().shot_type == 0 {
-                            if score_a.base.flag_9 != 0 {
-                                ascii_manager().set_color(COLOR_BARELY_BLUE);
-                                let mut name = [b' '; 9];
-                                name[8] = 0;
-                                name[result.name_cursor()] = b'_';
-                                ascii_manager().add_format_text(
-                                    &pos,
-                                    "   %8s",
-                                    &[FormatArg::Str(name[..8].to_vec())],
-                                );
-                            } else {
-                                ascii_manager()
-                                    .set_color(color_set_alpha(COLOR_PASTEL_YELLOW, 0x80));
-                            }
+            let store = storage();
+            let list_a = &store.screen_scores[result.difficulty as usize][shot_a];
+            let list_b = &store.screen_scores[result.difficulty as usize][shot_b];
+            for (i, (entry_a, entry_b)) in list_a
+                .iter()
+                .zip(list_b.iter())
+                .take(HSCR_NUM_SCORES_SLOTS)
+                .enumerate()
+            {
+                let score_a = entry_a.resolve(&result.hscr);
+                let score_b = entry_b.resolve(&result.hscr);
+                if result.state == ResultScreenState::WritingHighscoreName as i32 {
+                    if game_manager().shot_type == 0 {
+                        if score_a.base.flag_9 != 0 {
+                            ascii_manager().set_color(COLOR_BARELY_BLUE);
+                            let mut name = [b' '; 9];
+                            name[8] = 0;
+                            name[result.name_cursor()] = b'_';
+                            ascii_manager().add_format_text(
+                                &pos,
+                                "   %8s",
+                                &[FormatArg::Str(name[..8].to_vec())],
+                            );
                         } else {
-                            ascii_manager().set_color(0x80ffc0c0);
+                            ascii_manager()
+                                .set_color(color_set_alpha(COLOR_PASTEL_YELLOW, 0x80));
                         }
                     } else {
-                        ascii_manager().set_color(0xffffc0c0);
+                        ascii_manager().set_color(0x80ffc0c0);
                     }
-                    ascii_manager().add_format_text(&pos, "%2d", &[FormatArg::Int(i as i32 + 1)]);
-                    pos.x += 36.0;
-                    if score_a.stage <= 6 {
-                        ascii_manager().add_format_text(
-                            &pos,
-                            "%8s %9d(%d)",
-                            &[
-                                FormatArg::Str(shims::c_char_bytes(&score_a.name)),
-                                FormatArg::Uint(score_a.score),
-                                FormatArg::Int(score_a.stage as i32),
-                            ],
-                        );
-                    } else if score_a.stage == 7 {
-                        ascii_manager().add_format_text(
-                            &pos,
-                            "%8s %9d(1)",
-                            &[
-                                FormatArg::Str(shims::c_char_bytes(&score_a.name)),
-                                FormatArg::Uint(score_a.score),
-                            ],
-                        );
-                    } else {
-                        ascii_manager().add_format_text(
-                            &pos,
-                            "%8s %9d(C)",
-                            &[
-                                FormatArg::Str(shims::c_char_bytes(&score_a.name)),
-                                FormatArg::Uint(score_a.score),
-                            ],
-                        );
-                    }
-                    pos.x += 300.0;
-                    if result.state == ResultScreenState::WritingHighscoreName as i32 {
-                        if game_manager().shot_type == 1 {
-                            if score_b.base.flag_9 != 0 {
-                                ascii_manager().set_color(COLOR_BARELY_RED);
-                                let mut name = [b' '; 9];
-                                name[8] = 0;
-                                name[result.name_cursor()] = b'_';
-                                ascii_manager().add_format_text(
-                                    &pos,
-                                    "%8s",
-                                    &[FormatArg::Str(name[..8].to_vec())],
-                                );
-                            } else {
-                                ascii_manager().set_color(color_set_alpha(COLOR_PASTEL_BLUE, 0xc0));
-                            }
-                        } else {
-                            ascii_manager().set_color(color_set_alpha(COLOR_PASTEL_BLUE, 0x80));
-                        }
-                    } else {
-                        ascii_manager().set_color(COLOR_PASTEL_BLUE);
-                    }
-                    if score_b.stage <= 6 {
-                        ascii_manager().add_format_text(
-                            &pos,
-                            "%8s %9d(%d)",
-                            &[
-                                FormatArg::Str(shims::c_char_bytes(&score_b.name)),
-                                FormatArg::Uint(score_b.score),
-                                FormatArg::Int(score_b.stage as i32),
-                            ],
-                        );
-                    } else if score_b.stage == 7 {
-                        ascii_manager().add_format_text(
-                            &pos,
-                            "%8s %9d(1)",
-                            &[
-                                FormatArg::Str(shims::c_char_bytes(&score_b.name)),
-                                FormatArg::Uint(score_b.score),
-                            ],
-                        );
-                    } else {
-                        ascii_manager().add_format_text(
-                            &pos,
-                            "%8s %9d(C)",
-                            &[
-                                FormatArg::Str(shims::c_char_bytes(&score_b.name)),
-                                FormatArg::Uint(score_b.score),
-                            ],
-                        );
-                    }
-                    pos.x -= 336.0;
-                    pos.y += 18.0;
-                    node_a = (*node_a).next;
-                    node_b = (*node_b).next;
+                } else {
+                    ascii_manager().set_color(0xffffc0c0);
                 }
+                ascii_manager().add_format_text(&pos, "%2d", &[FormatArg::Int(i as i32 + 1)]);
+                pos.x += 36.0;
+                if score_a.stage <= 6 {
+                    ascii_manager().add_format_text(
+                        &pos,
+                        "%8s %9d(%d)",
+                        &[
+                            FormatArg::Str(shims::c_char_bytes(&score_a.name)),
+                            FormatArg::Uint(score_a.score),
+                            FormatArg::Int(score_a.stage as i32),
+                        ],
+                    );
+                } else if score_a.stage == 7 {
+                    ascii_manager().add_format_text(
+                        &pos,
+                        "%8s %9d(1)",
+                        &[
+                            FormatArg::Str(shims::c_char_bytes(&score_a.name)),
+                            FormatArg::Uint(score_a.score),
+                        ],
+                    );
+                } else {
+                    ascii_manager().add_format_text(
+                        &pos,
+                        "%8s %9d(C)",
+                        &[
+                            FormatArg::Str(shims::c_char_bytes(&score_a.name)),
+                            FormatArg::Uint(score_a.score),
+                        ],
+                    );
+                }
+                pos.x += 300.0;
+                if result.state == ResultScreenState::WritingHighscoreName as i32 {
+                    if game_manager().shot_type == 1 {
+                        if score_b.base.flag_9 != 0 {
+                            ascii_manager().set_color(COLOR_BARELY_RED);
+                            let mut name = [b' '; 9];
+                            name[8] = 0;
+                            name[result.name_cursor()] = b'_';
+                            ascii_manager().add_format_text(
+                                &pos,
+                                "%8s",
+                                &[FormatArg::Str(name[..8].to_vec())],
+                            );
+                        } else {
+                            ascii_manager().set_color(color_set_alpha(COLOR_PASTEL_BLUE, 0xc0));
+                        }
+                    } else {
+                        ascii_manager().set_color(color_set_alpha(COLOR_PASTEL_BLUE, 0x80));
+                    }
+                } else {
+                    ascii_manager().set_color(COLOR_PASTEL_BLUE);
+                }
+                if score_b.stage <= 6 {
+                    ascii_manager().add_format_text(
+                        &pos,
+                        "%8s %9d(%d)",
+                        &[
+                            FormatArg::Str(shims::c_char_bytes(&score_b.name)),
+                            FormatArg::Uint(score_b.score),
+                            FormatArg::Int(score_b.stage as i32),
+                        ],
+                    );
+                } else if score_b.stage == 7 {
+                    ascii_manager().add_format_text(
+                        &pos,
+                        "%8s %9d(1)",
+                        &[
+                            FormatArg::Str(shims::c_char_bytes(&score_b.name)),
+                            FormatArg::Uint(score_b.score),
+                        ],
+                    );
+                } else {
+                    ascii_manager().add_format_text(
+                        &pos,
+                        "%8s %9d(C)",
+                        &[
+                            FormatArg::Str(shims::c_char_bytes(&score_b.name)),
+                            FormatArg::Uint(score_b.score),
+                        ],
+                    );
+                }
+                pos.x -= 336.0;
+                pos.y += 18.0;
             }
         } else {
             let mut pos = vm_pos;
@@ -2261,8 +2242,8 @@ fn added(result: &mut ResultScreen) -> ZunResult {
                 score.stage = 1;
                 score.base.flag_9 = 0;
                 score.set_name(DEFAULT_HIGH_SCORE_NAME);
-                let ptr: *mut Hscr = score as *mut Hscr;
-                result.link_score_ex(ptr, difficulty as i32, shottype as i32);
+                let copy = *score;
+                result.link_score_ex(copy, difficulty as i32, shottype as i32);
             }
         }
     }
@@ -2270,9 +2251,12 @@ fn added(result: &mut ResultScreen) -> ZunResult {
     let score_dat = open_score("score.dat");
     for difficulty in 0..HSCR_NUM_DIFFICULTIES {
         for shottype in 0..4 {
-            let head: *mut ScoreListNode =
-                &mut result.scores[difficulty][shottype] as *mut ScoreListNode;
-            get_high_score(&score_dat, head, shottype as u32, difficulty as u32);
+            get_high_score(
+                &score_dat,
+                Some((difficulty, shottype)),
+                shottype as u32,
+                difficulty as u32,
+            );
         }
     }
     if result.state != ResultScreenState::WritingHighscoreName as i32
