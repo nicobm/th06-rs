@@ -471,14 +471,11 @@ pub fn safe_delete<T>(pp: &mut *mut T) {
 #[must_use]
 pub fn direct_sound_create8(
     _device: *const GUID,
-    out: *mut LPDIRECTSOUND8,
+    out: &mut LPDIRECTSOUND8,
     _outer: *mut c_void,
 ) -> HRESULT {
-    if out.is_null() {
-        return E_INVALIDARG;
-    }
     // TODO(port): no audio device; just hand back an inert interface.
-    unsafe { *out = Box::into_raw(Box::new(DirectSound8)) };
+    *out = Box::into_raw(Box::new(DirectSound8));
     S_OK
 }
 
@@ -586,11 +583,8 @@ impl DirectSoundBuffer {
     }
 
     // TODO(port): buffers never get lost in the shim, so status is always 0.
-    pub fn GetStatus(&mut self, lpdwStatus: *mut DWORD) -> HRESULT {
-        if !lpdwStatus.is_null() {
-            // SAFETY: caller supplied a valid out pointer.
-            unsafe { *lpdwStatus = 0 };
-        }
+    pub fn GetStatus(&self, lpdwStatus: &mut DWORD) -> HRESULT {
+        *lpdwStatus = 0;
         S_OK
     }
 
@@ -618,18 +612,16 @@ impl DirectSoundBuffer {
     }
 
     pub fn GetCurrentPosition(
-        &mut self,
-        lpdwCurrent: *mut DWORD,
-        lpdwWrite: *mut DWORD,
+        &self,
+        lpdwCurrent: Option<&mut DWORD>,
+        lpdwWrite: Option<&mut DWORD>,
     ) -> HRESULT {
         // TODO(port): always report position 0.
-        unsafe {
-            if !lpdwCurrent.is_null() {
-                *lpdwCurrent = 0;
-            }
-            if !lpdwWrite.is_null() {
-                *lpdwWrite = 0;
-            }
+        if let Some(cur) = lpdwCurrent {
+            *cur = 0;
+        }
+        if let Some(write) = lpdwWrite {
+            *write = 0;
         }
         S_OK
     }

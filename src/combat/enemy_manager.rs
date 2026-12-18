@@ -581,12 +581,8 @@ fn update_impl(mgr: &mut EnemyManager) -> ChainCallbackResult {
     mgr.RunEclTimeline();
     let mut hit_by_bomb: BOOL;
     let mut count = 0i32;
-    let enemies_ptr = mgr.enemies.as_mut_ptr();
 
-    for i in 0..MAX_ENEMY_COUNT {
-        // SAFETY: each slot is visited exactly once; every access below is
-        // through the raw pointer or short-lived `&mut` to that slot.
-        let cur = unsafe { &mut *enemies_ptr.add(i) };
+    for (i, cur) in mgr.enemies.iter_mut().enumerate() {
         if !cur.flags.is_slot_occupied() {
             continue;
         }
@@ -815,10 +811,7 @@ fn update_impl(mgr: &mut EnemyManager) -> ChainCallbackResult {
 }
 
 fn draw_impl(mgr: &mut EnemyManager) -> ChainCallbackResult {
-    let enemies_ptr = mgr.enemies.as_mut_ptr();
-    for i in 0..MAX_ENEMY_COUNT {
-        // SAFETY: each slot is visited once; VM pointers are non-owning.
-        let cur = unsafe { &mut *enemies_ptr.add(i) };
+    for cur in &mut mgr.enemies {
         if !cur.flags.is_slot_occupied() || cur.flags.is_invisible() {
             continue;
         }

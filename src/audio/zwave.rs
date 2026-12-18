@@ -1119,7 +1119,7 @@ impl CStreamingSound {
             );
 
             // Figure out how much data has been played so far.
-            hr = (*(*self.base.m_apDSBuffer)).GetCurrentPosition(&mut dwCurrentPlayPos, null_mut());
+            hr = (*(*self.base.m_apDSBuffer)).GetCurrentPosition(Some(&mut dwCurrentPlayPos), None);
             if failed(hr) {
                 crate::debug_print!(
                     "error : m_apDSBuffer[0]->GetCurrentPosition in HandleWaveStreamNotification\n"
