@@ -5,6 +5,8 @@
 //! original data layout, function names and control flow; Windows/DirectX
 //! types that the game relies on live in [`compat`].
 
+#![forbid(unsafe_code)]
+
 pub mod anm;
 pub mod assets;
 pub mod audio;

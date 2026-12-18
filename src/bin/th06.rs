@@ -5,6 +5,8 @@
 //! `verify`, `--assets <DIR>`, and clear terminal guidance when assets are
 //! missing.
 
+#![forbid(unsafe_code)]
+
 use std::path::{Path, PathBuf};
 
 use th06::assets::{dir_has_required_dats, init_from_dir, resolve_assets_root};
