@@ -439,14 +439,21 @@ fn decode_image_rgba(data: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
     None
 }
 
+/// Returns the loaded sprite referenced by an animation VM, if any.
+#[must_use]
+pub fn sprite_ref(vm: &crate::game::AnmVm) -> Option<&AnmLoadedSprite> {
+    if vm.sprite.is_null() {
+        None
+    } else {
+        // SAFETY: `vm.sprite` points into a live `AnmManager` sprite table.
+        Some(unsafe { &*vm.sprite })
+    }
+}
+
 /// Texture slot referenced by an animation VM's current sprite.
 #[must_use]
 pub fn sprite_texture_id(vm: &crate::game::AnmVm) -> Option<i32> {
-    if vm.sprite.is_null() {
-        return None;
-    }
-    // SAFETY: `vm.sprite` points into a live `AnmManager` sprite table.
-    Some(unsafe { (*vm.sprite).texture_id })
+    sprite_ref(vm).map(|s| s.texture_id)
 }
 
 /// Raw `XYZRHW | TEX1` vertices produced by the last `draw_sprite` call.
@@ -549,11 +556,7 @@ fn set_color_channel(color: &mut D3DCOLOR, channel: usize, value: u8) {
 /// `vm->sprite->width` / `vm->sprite->height`. `AnmVm` does not own the
 /// sprite, so the port reads the descriptor through its raw pointer.
 fn sprite_size(vm: &AnmVm) -> (f32, f32) {
-    if vm.sprite.is_null() {
-        return (0.0, 0.0);
-    }
-    // SAFETY: `AnmVm::sprite` points into the owning manager's sprite table.
-    unsafe { ((*vm.sprite).width, (*vm.sprite).height) }
+    sprite_ref(vm).map_or((0.0, 0.0), |s| (s.width, s.height))
 }
 
 /// `this->idOffsetsByScript[vm->scriptId]`, guarded so an out-of-range script
@@ -814,11 +817,10 @@ impl AnmManager {
 
     #[must_use]
     pub fn should_draw(&self, vm: &AnmVm) -> BOOL {
-        if vm.sprite.is_null() {
+        let Some(sp) = sprite_ref(vm) else {
             return FALSE;
-        }
-        // SAFETY: `AnmVm::sprite` points into this manager's `sprites` table.
-        let texture_id = unsafe { (*vm.sprite).texture_id };
+        };
+        let texture_id = sp.texture_id;
         if !is_valid_texture_id(texture_id) {
             return FALSE;
         }
@@ -1555,12 +1557,8 @@ impl AnmManager {
 
     #[cfg(feature = "vulkan")]
     fn emit_2d_quad(&self, vm: &AnmVm, add_half_pixel: bool) {
-        let texture_id = if vm.sprite.is_null() {
-            NO_TEXTURE
-        } else {
-            // SAFETY: `vm.sprite` points into this manager's sprite table.
-            unsafe { (*vm.sprite).texture_id }
-        };
+        let sp_opt = sprite_ref(vm);
+        let texture_id = sp_opt.map_or(NO_TEXTURE, |s| s.texture_id);
         let texture = self.sync_anm_texture(texture_id);
         let color = crate::platform::decode_argb(vm.color);
         let color_op_add =
@@ -1578,9 +1576,7 @@ impl AnmManager {
         let viewport = crate::platform::current_viewport();
         let half_px = if add_half_pixel { 0.5 } else { 0.0 };
 
-        let uv_clamp = if !vm.sprite.is_null() && vm.uv_scroll.x == 0.0 && vm.uv_scroll.y == 0.0 {
-            // SAFETY: `vm.sprite` points into this manager's sprite table.
-            let sp = unsafe { &*vm.sprite };
+        let uv_clamp = if let Some(sp) = sp_opt.filter(|_| vm.uv_scroll.x == 0.0 && vm.uv_scroll.y == 0.0) {
             let (u_min, u_max) = if sp.texture_width > 0.0
                 && sp.width < sp.texture_width
                 && (sp.uv.right - sp.uv.left).abs() > 1.0 / sp.texture_width
@@ -1656,45 +1652,37 @@ impl AnmManager {
 
     #[cfg(feature = "vulkan")]
     fn emit_3d_quad(&self, vm: &AnmVm, world: &D3DXMATRIX) {
-        let texture_id = if vm.sprite.is_null() {
-            NO_TEXTURE
-        } else {
-            // SAFETY: `vm.sprite` points into this manager's sprite table.
-            unsafe { (*vm.sprite).texture_id }
-        };
+        let sp_opt = sprite_ref(vm);
+        let texture_id = sp_opt.map_or(NO_TEXTURE, |s| s.texture_id);
         let texture = self.sync_anm_texture(texture_id);
-        let tex_mat = if vm.sprite.is_null() {
-            vm.matrix
-        } else {
+        let tex_mat = if let Some(sp) = sp_opt {
             let mut m = vm.matrix;
-            // SAFETY: `vm.sprite` belongs to this manager's sprite table.
-            unsafe {
-                let sp = &*vm.sprite;
-                m.m[2][0] = sp.uv.left + vm.uv_scroll.x;
-                m.m[2][1] = sp.uv.top + vm.uv_scroll.y;
-                // Inset atlas sub-sprites by half a texel when not UV-scrolling
-                // so linear filtering at scaled resolutions never bleeds
-                // adjacent atlas cells (e.g. Power/Point items in etama3.png).
-                if vm.uv_scroll.x == 0.0 && vm.uv_scroll.y == 0.0 {
-                    if sp.texture_width > 0.0 && sp.width < sp.texture_width {
-                        let half_u = 0.5 / sp.texture_width;
-                        if m.m[0][0].abs() > 2.0 * half_u {
-                            let s = m.m[0][0].signum();
-                            m.m[2][0] += half_u * s;
-                            m.m[0][0] -= 2.0 * half_u * s;
-                        }
+            m.m[2][0] = sp.uv.left + vm.uv_scroll.x;
+            m.m[2][1] = sp.uv.top + vm.uv_scroll.y;
+            // Inset atlas sub-sprites by half a texel when not UV-scrolling
+            // so linear filtering at scaled resolutions never bleeds
+            // adjacent atlas cells (e.g. Power/Point items in etama3.png).
+            if vm.uv_scroll.x == 0.0 && vm.uv_scroll.y == 0.0 {
+                if sp.texture_width > 0.0 && sp.width < sp.texture_width {
+                    let half_u = 0.5 / sp.texture_width;
+                    if m.m[0][0].abs() > 2.0 * half_u {
+                        let s = m.m[0][0].signum();
+                        m.m[2][0] += half_u * s;
+                        m.m[0][0] -= 2.0 * half_u * s;
                     }
-                    if sp.texture_height > 0.0 && sp.height < sp.texture_height {
-                        let half_v = 0.5 / sp.texture_height;
-                        if m.m[1][1].abs() > 2.0 * half_v {
-                            let s = m.m[1][1].signum();
-                            m.m[2][1] += half_v * s;
-                            m.m[1][1] -= 2.0 * half_v * s;
-                        }
+                }
+                if sp.texture_height > 0.0 && sp.height < sp.texture_height {
+                    let half_v = 0.5 / sp.texture_height;
+                    if m.m[1][1].abs() > 2.0 * half_v {
+                        let s = m.m[1][1].signum();
+                        m.m[2][1] += half_v * s;
+                        m.m[1][1] -= 2.0 * half_v * s;
                     }
                 }
             }
             m
+        } else {
+            vm.matrix
         };
         let (view, proj, fog_disabled) = view_projection_and_fog();
         let world_view = crate::compat::d3dx_matrix_multiply(world, &view);
@@ -1943,22 +1931,15 @@ impl AnmManager {
 
     fn set_sprite_transform(&mut self, vm: &AnmVm) {
         let uv_scroll = vm.uv_scroll;
-        let texture_id = if vm.sprite.is_null() {
-            NO_TEXTURE
-        } else {
-            // SAFETY: sprite pointer belongs to this manager's sprite table.
-            unsafe { (*vm.sprite).texture_id }
-        };
-        let texture_matrix = if vm.sprite.is_null() {
-            vm.matrix
-        } else {
+        let sp_opt = sprite_ref(vm);
+        let texture_id = sp_opt.map_or(NO_TEXTURE, |s| s.texture_id);
+        let texture_matrix = if let Some(sp) = sp_opt {
             let mut m = vm.matrix;
-            // SAFETY: see above.
-            unsafe {
-                m.m[2][0] = (*vm.sprite).uv.left + uv_scroll.x;
-                m.m[2][1] = (*vm.sprite).uv.top + uv_scroll.y;
-            }
+            m.m[2][0] = sp.uv.left + uv_scroll.x;
+            m.m[2][1] = sp.uv.top + uv_scroll.y;
             m
+        } else {
+            vm.matrix
         };
         supervisor(|s| s.d3d_device.set_transform(D3DTS_TEXTURE0, &texture_matrix));
         let texture = valid_texture_index(texture_id)
@@ -2820,12 +2801,7 @@ fn sprite_bounds(
 /// The float coordinates stay float until passed to `DrawTextToTexture`,
 /// which truncates them exactly like the C++ implicit conversion does.
 fn sprite_text_metrics(vm: &AnmVm) -> (i32, f32, f32, i32, i32) {
-    if vm.sprite.is_null() {
-        return (0, 0.0, 0.0, 0, 0);
-    }
-    // SAFETY: `AnmVm::sprite` points into the manager's sprite table.
-    unsafe {
-        let s = &*vm.sprite;
+    sprite_ref(vm).map_or((0, 0.0, 0.0, 0, 0), |s| {
         (
             s.texture_id,
             s.bounds.left,
@@ -2833,7 +2809,7 @@ fn sprite_text_metrics(vm: &AnmVm) -> (i32, f32, f32, i32, i32) {
             s.texture_width as i32,
             s.texture_height as i32,
         )
-    }
+    })
 }
 
 fn text_font_width(vm: &AnmVm) -> i32 {

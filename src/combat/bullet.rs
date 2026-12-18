@@ -595,12 +595,7 @@ fn set_effects_color_table(with_texture_blending: bool) {
 /// would in the original code.
 #[must_use]
 pub fn sprite_height(vm: &AnmVm) -> f32 {
-    if vm.sprite.is_null() {
-        return 0.0;
-    }
-    // SAFETY: `AnmVm::sprite` is a non-owning pointer into the animation
-    // manager's loaded sprite table, which outlives the VM.
-    unsafe { (*vm.sprite).height }
+    crate::anm::anm_manager::sprite_ref(vm).map_or(0.0, |s| s.height)
 }
 
 /// Clamps a bullet colour before indexing one of the colour tables. C++ uses
@@ -1410,12 +1405,7 @@ fn laser_length(laser: &Laser) -> f32 {
 
 #[must_use]
 pub fn sprite_width(vm: &AnmVm) -> f32 {
-    if vm.sprite.is_null() {
-        return 0.0;
-    }
-    // SAFETY: `sprite` is a non-owning pointer to an AnmLoadedSprite in the
-    // animation manager, which outlives the VM.
-    unsafe { (*vm.sprite).width }
+    crate::anm::anm_manager::sprite_ref(vm).map_or(0.0, |s| s.width)
 }
 
 fn draw_vm_for_state(bullet: &mut Bullet) -> &mut AnmVm {
