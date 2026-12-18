@@ -324,17 +324,13 @@ impl TextHelper {
         if bitmapObj.is_null() || bitmapData.is_null() {
             return false;
         }
-        // SAFETY: `bitmapData` points to a freshly allocated DIB section of
-        // `bV4SizeImage` bytes.
-        unsafe {
-            ptr::write_bytes(bitmapData.cast::<u8>(), 0, bitmapInfo.bV4SizeImage as usize);
-        }
         let deviceContext = dev::create_compatible_dc(ptr::null_mut());
         let originalBitmapObj = dev::select_object(deviceContext, bitmapObj);
         self.hdc = deviceContext;
         self.gdiObj2 = bitmapObj;
         self.buffer = bitmapData;
         self.imageSizeInBytes = bitmapInfo.bV4SizeImage;
+        self.ClearBuffer();
         self.gdiObj = originalBitmapObj;
         self.width = width;
         self.height = height;

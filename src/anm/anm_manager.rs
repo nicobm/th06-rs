@@ -461,16 +461,22 @@ pub fn sprite_texture_id(vm: &crate::game::AnmVm) -> Option<i32> {
 #[must_use]
 pub fn current_draw_vertices() -> Vec<u8> {
     draw_state(|state| {
-        let vertices = &state.primitives_to_draw_vertex_buf;
-        // SAFETY: the vertices are a plain-old-data array with no padding
-        // between fields and are only read here.
-        unsafe {
-            std::slice::from_raw_parts(
-                vertices.as_ptr() as *const u8,
-                std::mem::size_of_val(vertices),
-            )
-            .to_vec()
+        let mut out = Vec::with_capacity(
+            state.primitives_to_draw_vertex_buf.len() * std::mem::size_of::<VertexTex1Xyzrwh>(),
+        );
+        for v in &state.primitives_to_draw_vertex_buf {
+            for f in [
+                v.position.x,
+                v.position.y,
+                v.position.z,
+                v.position_w,
+                v.texture_u,
+                v.texture_v,
+            ] {
+                out.extend_from_slice(&f.to_le_bytes());
+            }
         }
+        out
     })
 }
 

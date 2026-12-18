@@ -1448,14 +1448,13 @@ pub fn supervisor_register_chain() -> ZunResult {
     s.calc_count = 0;
 
     let chain_mgr = func_chain();
-    let calc = chain_mgr.create_elem(supervisor_on_update as ChainCallback);
-    // SAFETY: `calc` was just allocated by `create_elem` and is owned by the
-    // chain; `s` is a process-wide static that outlives the chain.
-    unsafe {
-        (*calc).arg = s as *mut Supervisor as *mut c_void;
-        (*calc).added_callback = Some(supervisor_added_callback as ChainAddedCallback);
-        (*calc).deleted_callback = Some(supervisor_deleted_callback as ChainDeletedCallback);
-    }
+    let s_ptr = s as *mut Supervisor as *mut c_void;
+    let calc = chain_mgr.create_elem_with(
+        supervisor_on_update as ChainCallback,
+        s_ptr,
+        Some(supervisor_added_callback as ChainAddedCallback),
+        Some(supervisor_deleted_callback as ChainDeletedCallback),
+    );
     if chain_mgr
         .add_to_calc_chain(calc, crate::core::TH_CHAIN_PRIO_CALC_SUPERVISOR)
         .is_error()
@@ -1463,9 +1462,7 @@ pub fn supervisor_register_chain() -> ZunResult {
         return ZunResult::ZunError;
     }
 
-    let draw = chain_mgr.create_elem(supervisor_on_draw as ChainCallback);
-    // SAFETY: see above.
-    unsafe { (*draw).arg = s as *mut Supervisor as *mut c_void };
+    let draw = chain_mgr.create_elem_with(supervisor_on_draw as ChainCallback, s_ptr, None, None);
     let _ = chain_mgr.add_to_draw_chain(draw, crate::core::TH_CHAIN_PRIO_DRAW_SUPERVISOR);
     ZunResult::ZunSuccess
 }
