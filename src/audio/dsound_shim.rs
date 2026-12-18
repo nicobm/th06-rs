@@ -423,11 +423,11 @@ pub fn safe_delete<T>(pp: &mut *mut T) {
 #[must_use]
 pub fn direct_sound_create8(
     _device: *const GUID,
-    out: &mut LPDIRECTSOUND8,
+    out: &mut Option<Box<DirectSound8>>,
     _outer: *mut c_void,
 ) -> HRESULT {
     // TODO(port): no audio device; just hand back an inert interface.
-    *out = Box::into_raw(Box::new(DirectSound8));
+    *out = Some(Box::new(DirectSound8));
     S_OK
 }
 

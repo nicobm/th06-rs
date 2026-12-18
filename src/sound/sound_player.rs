@@ -324,7 +324,7 @@ pub struct PosFile {
 /// `struct SoundPlayer` (0x638 bytes on the original 32-bit build).
 #[repr(C)]
 pub struct SoundPlayer {
-    pub dsoundHdl: crate::audio::LPDIRECTSOUND,
+    pub dsoundHdl: Option<Box<crate::audio::dsound_shim::DirectSound8>>,
     /// `unreferenced_fields(0x4)` — possibly a primary sound buffer.
     pub unused_004: [u8; 4],
     pub soundBuffers: [Option<Box<DirectSoundBuffer>>; SOUND_EFFECT_COUNT],
@@ -350,7 +350,7 @@ impl Default for SoundPlayer {
     /// `SoundPlayer()` — `ZERO_MEMORY(this)` then `unk408[i] = -1`.
     fn default() -> Self {
         Self {
-            dsoundHdl: ptr::null_mut(),
+            dsoundHdl: None,
             unused_004: [0; 4],
             soundBuffers: std::array::from_fn(|_| None),
             duplicateSoundBuffers: std::array::from_fn(|_| None),
@@ -439,13 +439,10 @@ impl SoundPlayer {
         wavFormat.wBitsPerSample = BACKGROUND_MUSIC_WAV_BITS_PER_SAMPLE as u16;
         bufDesc.lpwfxFormat = &mut wavFormat;
 
-        if self.dsoundHdl.is_null() {
+        let Some(ds) = self.dsoundHdl.as_deref() else {
             return ZunResult::ZunError;
-        }
-        // SAFETY: `dsoundHdl` was checked above; the out param is a field.
-        if failed(unsafe {
-            (*self.dsoundHdl).create_sound_buffer_box(&bufDesc, &mut self.initSoundBuffer)
-        }) {
+        };
+        if failed(ds.create_sound_buffer_box(&bufDesc, &mut self.initSoundBuffer)) {
             return ZunResult::ZunError;
         }
         let Some(buf) = self.initSoundBuffer.as_deref_mut() else {
@@ -476,7 +473,7 @@ impl SoundPlayer {
         }
         dev::kill_timer(self.gameWindow, 1);
         self.StopBGM();
-        self.dsoundHdl = ptr::null_mut();
+        self.dsoundHdl = None;
         if let Some(mut buf) = self.initSoundBuffer.take() {
             buf.Stop();
         }
@@ -539,13 +536,10 @@ impl SoundPlayer {
         dsBuffer.dwBufferBytes = format_size as DWORD;
         dsBuffer.lpwfxFormat = &wavData as *const WAVEFORMATEX as *mut WAVEFORMATEX;
 
-        if self.dsoundHdl.is_null() {
+        let Some(ds) = self.dsoundHdl.as_deref() else {
             return ZunResult::ZunError;
-        }
-        // SAFETY: `dsoundHdl` was checked above; the out param is an owned slot.
-        let hr = unsafe {
-            (*self.dsoundHdl).create_sound_buffer_box(&dsBuffer, &mut self.soundBuffers[idx])
         };
+        let hr = ds.create_sound_buffer_box(&dsBuffer, &mut self.soundBuffers[idx]);
         if failed(hr) {
             return ZunResult::ZunError;
         }
@@ -565,7 +559,7 @@ impl SoundPlayer {
         if dev::supervisor(|s| s.cfg.play_sounds) == 0 {
             return ZunResult::ZunError;
         }
-        if self.dsoundHdl.is_null() {
+        if self.dsoundHdl.is_none() {
             return ZunResult::ZunError;
         }
         self.StopBGM();
@@ -679,8 +673,7 @@ impl SoundPlayer {
         if failed(bgm.Reset()) {
             return ZunResult::ZunError;
         }
-        let buffer = bgm.base.GetBuffer(0);
-        if failed(bgm.base.FillBufferWithSound(buffer, isLooping)) {
+        if failed(bgm.base.fill_buffer_slot(0, isLooping)) {
             return ZunResult::ZunError;
         }
         if failed(bgm.base.Play(0, DSBPLAY_LOOPING)) {
@@ -716,7 +709,7 @@ impl SoundPlayer {
     pub fn InitSoundBuffers(&mut self) -> ZunResult {
         if self.manager.is_none() {
             return ZunResult::ZunError;
-        } else if self.dsoundHdl.is_null() {
+        } else if self.dsoundHdl.is_none() {
             return ZunResult::ZunSuccess;
         }
         for slot in &mut self.soundBuffersToPlay {
@@ -737,13 +730,13 @@ impl SoundPlayer {
             if idx >= SOUND_EFFECT_COUNT || self.soundBuffers[idx].is_none() {
                 continue;
             }
-            // SAFETY: `dsoundHdl` was checked above.
-            unsafe {
-                (*self.dsoundHdl).duplicate_sound_buffer_box(
-                    self.soundBuffers[idx].as_deref(),
-                    &mut self.duplicateSoundBuffers[i],
-                );
-            }
+            let Some(ds) = self.dsoundHdl.as_deref() else {
+                continue;
+            };
+            ds.duplicate_sound_buffer_box(
+                self.soundBuffers[idx].as_deref(),
+                &mut self.duplicateSoundBuffers[i],
+            );
             if let Some(dup) = self.duplicateSoundBuffers[i].as_deref_mut() {
                 dup.SetCurrentPosition(0);
                 dup.SetVolume(effect.volume as i32);
