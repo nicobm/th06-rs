@@ -18,7 +18,7 @@ pub enum EffectCallbackResult {
 /// `Option<extern "C" fn ...>` preserves the nullable function pointer:
 /// `None` is the null representation (niche optimization), so it has the same
 /// size as a raw function pointer on both 32- and 64-bit targets.
-pub type EffectUpdateCallback = Option<extern "C" fn(*mut Effect) -> EffectCallbackResult>;
+pub type EffectUpdateCallback = Option<fn(&mut Effect) -> EffectCallbackResult>;
 
 /// `struct Effect` (0x17c bytes on the original 32-bit build).
 #[repr(C)]

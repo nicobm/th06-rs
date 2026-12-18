@@ -318,25 +318,6 @@ pub fn effect_random_attract_slow(effect: &mut Effect) -> EffectCallbackResult {
     EffectCallbackResult::EffectCallbackResultDone
 }
 
-// The C++ functions are plain functions cast to `EffectUpdateCallback`. Rust
-// needs explicitly C-ABI wrappers for the cast; each one forwards to the
-// same-typed safe function above.
-macro_rules! effect_callback {
-    ($safe:ident, $wrapper:ident) => {
-        extern "C" fn $wrapper(effect: *mut Effect) -> EffectCallbackResult {
-            // SAFETY: the effect manager only passes slots from its own pool.
-            $safe(unsafe { &mut *effect })
-        }
-    };
-}
-
-effect_callback!(effect_random_spray, effect_random_spray_cb);
-effect_callback!(effect_random_spray_large, effect_random_spray_large_cb);
-effect_callback!(effect_move, effect_move_cb);
-effect_callback!(effect_spell_orbit, effect_spell_orbit_cb);
-effect_callback!(effect_random_attract, effect_random_attract_cb);
-effect_callback!(effect_random_attract_slow, effect_random_attract_slow_cb);
-
 const fn script(script_id: AnmScriptBullet4) -> i32 {
     script_id as i32
 }
@@ -357,39 +338,39 @@ const G_EFFECTS: [EffectInfo; 20] = [
     },
     EffectInfo {
         anm_script: script(AnmScriptBullet4::AnmScriptParticleFlashLarge),
-        update_callback: Some(effect_random_spray_large_cb),
+        update_callback: Some(effect_random_spray_large),
     },
     EffectInfo {
         anm_script: script(AnmScriptBullet4::AnmScriptParticleSpark),
-        update_callback: Some(effect_random_spray_cb),
+        update_callback: Some(effect_random_spray),
     },
     EffectInfo {
         anm_script: script(AnmScriptBullet4::AnmScriptParticleSparkRed),
-        update_callback: Some(effect_random_spray_cb),
+        update_callback: Some(effect_random_spray),
     },
     EffectInfo {
         anm_script: script(AnmScriptBullet4::AnmScriptParticleSparkGreen),
-        update_callback: Some(effect_random_spray_cb),
+        update_callback: Some(effect_random_spray),
     },
     EffectInfo {
         anm_script: script(AnmScriptBullet4::AnmScriptParticleSparkBlue),
-        update_callback: Some(effect_random_spray_cb),
+        update_callback: Some(effect_random_spray),
     },
     EffectInfo {
         anm_script: script(AnmScriptBullet4::AnmScriptParticleSmallSpark),
-        update_callback: Some(effect_random_spray_cb),
+        update_callback: Some(effect_random_spray),
     },
     EffectInfo {
         anm_script: script(AnmScriptBullet4::AnmScriptParticleSmallSparkRed),
-        update_callback: Some(effect_random_spray_cb),
+        update_callback: Some(effect_random_spray),
     },
     EffectInfo {
         anm_script: script(AnmScriptBullet4::AnmScriptParticleSmallSparkGreen),
-        update_callback: Some(effect_random_spray_cb),
+        update_callback: Some(effect_random_spray),
     },
     EffectInfo {
         anm_script: script(AnmScriptBullet4::AnmScriptParticleSmallSparkBlue),
-        update_callback: Some(effect_random_spray_cb),
+        update_callback: Some(effect_random_spray),
     },
     EffectInfo {
         anm_script: script(AnmScriptBullet4::AnmScriptParticleFlash),
@@ -397,15 +378,15 @@ const G_EFFECTS: [EffectInfo; 20] = [
     },
     EffectInfo {
         anm_script: script(AnmScriptBullet4::AnmScriptParticleSpellOrbit),
-        update_callback: Some(effect_spell_orbit_cb),
+        update_callback: Some(effect_spell_orbit),
     },
     EffectInfo {
         anm_script: script(AnmScriptBullet4::AnmScriptParticleSpellOrbit),
-        update_callback: Some(effect_spell_orbit_cb),
+        update_callback: Some(effect_spell_orbit),
     },
     EffectInfo {
         anm_script: script(AnmScriptBullet4::AnmScriptParticleSpellOrbit),
-        update_callback: Some(effect_spell_orbit_cb),
+        update_callback: Some(effect_spell_orbit),
     },
     EffectInfo {
         anm_script: ANM_SCRIPT_EFFECTS_SPELLCARD_BACKGROUND,
@@ -413,15 +394,15 @@ const G_EFFECTS: [EffectInfo; 20] = [
     },
     EffectInfo {
         anm_script: script(AnmScriptBullet4::AnmScriptParticleGlow),
-        update_callback: Some(effect_random_attract_cb),
+        update_callback: Some(effect_random_attract),
     },
     EffectInfo {
         anm_script: script(AnmScriptBullet4::AnmScriptParticleDimGlow),
-        update_callback: Some(effect_random_attract_slow_cb),
+        update_callback: Some(effect_random_attract_slow),
     },
     EffectInfo {
         anm_script: script(AnmScriptBullet4::AnmScriptParticleDimSpark),
-        update_callback: Some(effect_move_cb),
+        update_callback: Some(effect_move),
     },
 ];
 
@@ -436,7 +417,7 @@ pub fn effect_manager_on_update(mgr: &mut EffectManager) -> ChainCallbackResult 
 
         mgr.active_effects += 1;
         if let Some(callback) = effect.update_callback {
-            if callback(effect as *mut Effect) != EffectCallbackResult::EffectCallbackResultDone {
+            if callback(effect) != EffectCallbackResult::EffectCallbackResultDone {
                 effect.in_use_flag = 0;
             }
         }
