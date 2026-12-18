@@ -139,12 +139,10 @@ pub fn parse_wave_fmt_chunk(bytes: &[u8]) -> Option<WaveFmt<'_>> {
     None
 }
 
-/// The `new CHAR[sizeof(WAVEFORMATEX) + cbExtraBytes]` allocation from
-/// `ReadMMIO`. Free it with [`free_waveformatex`].
+/// Builds a `WAVEFORMATEX` header and its trailing extra bytes from a parsed
+/// `PCMWAVEFORMAT` chunk.
 #[must_use]
-pub fn alloc_waveformatex(pcm: &PCMWAVEFORMAT, extra: &[u8]) -> *mut WAVEFORMATEX {
-    let total = std::mem::size_of::<WAVEFORMATEX>() + extra.len();
-    let mut bytes = vec![0u8; total];
+pub fn build_waveformatex(pcm: &PCMWAVEFORMAT, extra: &[u8]) -> (WAVEFORMATEX, Vec<u8>) {
     let wfx = WAVEFORMATEX {
         wFormatTag: pcm.wf.wFormatTag,
         nChannels: pcm.wf.nChannels,
@@ -154,30 +152,7 @@ pub fn alloc_waveformatex(pcm: &PCMWAVEFORMAT, extra: &[u8]) -> *mut WAVEFORMATE
         wBitsPerSample: pcm.wBitsPerSample,
         cbSize: extra.len() as u16,
     };
-    // SAFETY: `bytes` is at least `size_of::<WAVEFORMATEX>()` long.
-    unsafe {
-        std::ptr::write(bytes.as_mut_ptr().cast::<WAVEFORMATEX>(), wfx);
-        if !extra.is_empty() {
-            let tail = bytes.as_mut_ptr().add(std::mem::size_of::<WAVEFORMATEX>());
-            std::ptr::copy_nonoverlapping(extra.as_ptr(), tail, extra.len());
-        }
-    }
-    let ptr = bytes.as_mut_ptr();
-    std::mem::forget(bytes);
-    ptr.cast::<WAVEFORMATEX>()
-}
-
-/// Frees an allocation made by [`alloc_waveformatex`].
-pub fn free_waveformatex(p: *mut WAVEFORMATEX) {
-    if p.is_null() {
-        return;
-    }
-    // SAFETY: `p` came from `alloc_waveformatex`; its `cbSize` gives back the
-    // same `Vec<u8>` length that was leaked there.
-    unsafe {
-        let len = std::mem::size_of::<WAVEFORMATEX>() + (*p).cbSize as usize;
-        drop(Vec::from_raw_parts(p.cast::<u8>(), len, len));
-    }
+    (wfx, extra.to_vec())
 }
 
 // ---------------------------------------------------------------------------
@@ -282,7 +257,7 @@ impl CSoundManager {
 
     pub fn Create(
         &mut self,
-        ppSound: *mut *mut CSound,
+        ppSound: &mut Option<Box<CSound>>,
         strWaveFileName: LPTSTR,
         dwCreationFlags: DWORD,
         guid3DAlgorithm: GUID,
@@ -298,15 +273,20 @@ impl CSoundManager {
         }
         let mut pWaveFile = Box::new(CWaveFile::new());
 
-        pWaveFile.Open(strWaveFileName, null_mut(), WAVEFILE_READ);
+        pWaveFile.Open(strWaveFileName, None, WAVEFILE_READ);
         let dwDSBufferSize = pWaveFile.GetSize();
 
+        let mut wfx = pWaveFile.m_wfx.unwrap_or_default();
         let mut dsbd = DSBUFFERDESC::default();
         dsbd.dwSize = std::mem::size_of::<DSBUFFERDESC>() as DWORD;
         dsbd.dwFlags = dwCreationFlags;
         dsbd.dwBufferBytes = dwDSBufferSize;
         dsbd.guid3DAlgorithm = guid3DAlgorithm;
-        dsbd.lpwfxFormat = pWaveFile.m_pwfx;
+        dsbd.lpwfxFormat = if pWaveFile.m_wfx.is_some() {
+            &mut wfx
+        } else {
+            null_mut()
+        };
 
         ds.create_sound_buffer_box(&dsbd, &mut apDSBuffer[0]);
         for i in 1..count {
@@ -315,25 +295,22 @@ impl CSoundManager {
             ds.duplicate_sound_buffer_box(src, &mut dup);
             apDSBuffer[i] = dup;
         }
-        // SAFETY: `ppSound` is a valid out parameter supplied by the caller.
-        unsafe {
-            *ppSound = Box::into_raw(Box::new(CSound::new(
-                apDSBuffer,
-                dwDSBufferSize,
-                dwNumBuffers,
-                Some(pWaveFile),
-            )));
-        }
+        *ppSound = Some(Box::new(CSound::new(
+            apDSBuffer,
+            dwDSBufferSize,
+            dwNumBuffers,
+            Some(pWaveFile),
+        )));
 
         S_OK
     }
 
     pub fn CreateFromMemory(
         &mut self,
-        ppSound: *mut *mut CSound,
+        ppSound: &mut Option<Box<CSound>>,
         pbData: *mut u8,
         ulDataSize: ULONG,
-        pwfx: LPWAVEFORMATEX,
+        pwfx: Option<WAVEFORMATEX>,
         dwCreationFlags: DWORD,
         guid3DAlgorithm: GUID,
         dwNumBuffers: DWORD,
@@ -350,12 +327,17 @@ impl CSoundManager {
 
         pWaveFile.OpenFromMemory(pbData, ulDataSize, pwfx, WAVEFILE_READ);
 
+        let mut wfx = pwfx.unwrap_or_default();
         let mut dsbd = DSBUFFERDESC::default();
         dsbd.dwSize = std::mem::size_of::<DSBUFFERDESC>() as DWORD;
         dsbd.dwFlags = dwCreationFlags;
         dsbd.dwBufferBytes = ulDataSize;
         dsbd.guid3DAlgorithm = guid3DAlgorithm;
-        dsbd.lpwfxFormat = pwfx;
+        dsbd.lpwfxFormat = if pwfx.is_some() {
+            &mut wfx
+        } else {
+            null_mut()
+        };
 
         ds.create_sound_buffer_box(&dsbd, &mut apDSBuffer[0]);
         for i in 1..count {
@@ -364,15 +346,12 @@ impl CSoundManager {
             ds.duplicate_sound_buffer_box(src, &mut dup);
             apDSBuffer[i] = dup;
         }
-        // SAFETY: `ppSound` is a valid out parameter supplied by the caller.
-        unsafe {
-            *ppSound = Box::into_raw(Box::new(CSound::new(
-                apDSBuffer,
-                ulDataSize,
-                dwNumBuffers,
-                Some(pWaveFile),
-            )));
-        }
+        *ppSound = Some(Box::new(CSound::new(
+            apDSBuffer,
+            ulDataSize,
+            dwNumBuffers,
+            Some(pWaveFile),
+        )));
 
         S_OK
     }
@@ -398,10 +377,11 @@ impl CSoundManager {
         let mut aPosNotify: Vec<DSBPOSITIONNOTIFY> = Vec::new();
         let hr;
 
-        pWaveFile.Open(strWaveFileName, null_mut(), WAVEFILE_READ);
+        pWaveFile.Open(strWaveFileName, None, WAVEFILE_READ);
 
         let dwDSBufferSize = dwNotifySize * dwNotifyCount;
 
+        let mut wfx = pWaveFile.m_wfx.unwrap_or_default();
         let mut dsbd = DSBUFFERDESC::default();
         dsbd.dwSize = std::mem::size_of::<DSBUFFERDESC>() as DWORD;
         dsbd.dwFlags = dwCreationFlags
@@ -412,7 +392,11 @@ impl CSoundManager {
             | DSBCAPS_LOCSOFTWARE;
         dsbd.dwBufferBytes = dwDSBufferSize;
         dsbd.guid3DAlgorithm = guid3DAlgorithm;
-        dsbd.lpwfxFormat = pWaveFile.m_pwfx;
+        dsbd.lpwfxFormat = if pWaveFile.m_wfx.is_some() {
+            &mut wfx
+        } else {
+            null_mut()
+        };
 
         let create_hr = ds.create_sound_buffer_box(&dsbd, &mut pDSBuffer);
         if failed(create_hr) {
@@ -525,15 +509,10 @@ impl CSound {
         let Some(wave) = self.m_pWaveFile.as_deref() else {
             return 0;
         };
-        // SAFETY: `m_pwfx` may still be null when CWaveFile::Open failed, in
-        // which case we fall back to 0.
-        unsafe {
-            let pwfx = wave.m_pwfx;
-            if pwfx.is_null() || (*pwfx).wBitsPerSample != 8 {
-                0
-            } else {
-                128
-            }
+        if wave.m_wfx.is_some_and(|wfx| wfx.wBitsPerSample == 8) {
+            128
+        } else {
+            0
         }
     }
 
@@ -556,7 +535,7 @@ impl CSound {
         wave.ResetFile(false);
 
         let locked_len = buffer_size.min(pDSB.data.len());
-        hr = wave.Read(pDSB.data.as_mut_ptr(), locked_len as DWORD, &mut dwWavDataRead);
+        hr = wave.Read(&mut pDSB.data[..locked_len], &mut dwWavDataRead);
         if failed(hr) {
             return dxtrace_err("Read", hr);
         }
@@ -572,8 +551,7 @@ impl CSound {
                         return dxtrace_err("ResetFile", hr);
                     }
                     hr = wave.Read(
-                        pDSB.data[dwReadSoFar..locked_len].as_mut_ptr(),
-                        (locked_len - dwReadSoFar) as DWORD,
+                        &mut pDSB.data[dwReadSoFar..locked_len],
                         &mut dwWavDataRead,
                     );
                     if failed(hr) {
@@ -876,18 +854,14 @@ impl CStreamingSound {
         let Some(wave) = self.base.m_pWaveFile.as_deref_mut() else {
             return CO_E_NOTINITIALIZED;
         };
-        // SAFETY: `wave.m_pwfx` may be null on failed Open; fall back to 0.
-        let fill = unsafe {
-            if !wave.m_pwfx.is_null() && (*wave.m_pwfx).wBitsPerSample == 8 {
-                128
-            } else {
-                0
-            }
+        let fill = if wave.m_wfx.is_some_and(|wfx| wfx.wBitsPerSample == 8) {
+            128
+        } else {
+            0
         };
         if self.m_bFillNextNotificationWithSilence == 0 {
             hr = wave.Read(
-                locked.as_mut_ptr(),
-                dwDSLockedBufferSize as DWORD,
+                &mut locked[..dwDSLockedBufferSize],
                 &mut dwBytesWrittenToBuffer,
             );
             if failed(hr) {
@@ -917,8 +891,7 @@ impl CStreamingSound {
                         return dxtrace_err("ResetFile", hr);
                     }
                     hr = wave.Read(
-                        locked[dwReadSoFar..].as_mut_ptr(),
-                        (dwDSLockedBufferSize - dwReadSoFar) as DWORD,
+                        &mut locked[dwReadSoFar..dwDSLockedBufferSize],
                         &mut dwBytesWrittenToBuffer,
                     );
                     if failed(hr) {
@@ -1017,7 +990,8 @@ impl CStreamingSound {
 
 #[repr(C)]
 pub struct CWaveFile {
-    pub m_pwfx: LPWAVEFORMATEX,
+    pub m_wfx: Option<WAVEFORMATEX>,
+    pub m_wfx_extra: Vec<u8>,
     pub m_hmmio: Option<Box<MmioFile>>,
     pub m_ck: MMCKINFO,
     pub m_ckRiff: MMCKINFO,
@@ -1044,7 +1018,8 @@ impl CWaveFile {
     #[must_use]
     pub fn new() -> Self {
         Self {
-            m_pwfx: null_mut(),
+            m_wfx: None,
+            m_wfx_extra: Vec::new(),
             m_hmmio: None,
             // The C++ constructor leaves these uninitialised; zeroing them is
             // observable only for invalid files and avoids undefined reads.
@@ -1067,7 +1042,7 @@ impl CWaveFile {
         self.m_loopEndPoint = end;
     }
 
-    pub fn Open(&mut self, strFileName: LPTSTR, pwfx: LPWAVEFORMATEX, dwFlags: DWORD) -> HRESULT {
+    pub fn Open(&mut self, strFileName: LPTSTR, pwfx: Option<WAVEFORMATEX>, dwFlags: DWORD) -> HRESULT {
         let mut hr = S_OK;
 
         self.m_dwFlags = dwFlags;
@@ -1077,8 +1052,8 @@ impl CWaveFile {
             if strFileName.is_null() {
                 return E_INVALIDARG;
             }
-            free_waveformatex(self.m_pwfx);
-            self.m_pwfx = null_mut();
+            self.m_wfx = None;
+            self.m_wfx_extra.clear();
 
             let mut mmioInfo = MMIOINFO::default();
             self.m_hmmio = mmio_open(strFileName, Some(&mut mmioInfo), MMIO_ALLOCBUF | MMIO_READ);
@@ -1128,10 +1103,11 @@ impl CWaveFile {
         &mut self,
         pbData: *mut u8,
         ulDataSize: ULONG,
-        pwfx: LPWAVEFORMATEX,
+        pwfx: Option<WAVEFORMATEX>,
         dwFlags: DWORD,
     ) -> HRESULT {
-        self.m_pwfx = pwfx;
+        self.m_wfx = pwfx;
+        self.m_wfx_extra.clear();
         self.m_ulDataSize = ulDataSize;
         self.m_pbData = pbData;
         self.m_pbDataCur = pbData;
@@ -1150,7 +1126,8 @@ impl CWaveFile {
         let mut ckIn = MMCKINFO::default();
         let pcmWaveFormat: PCMWAVEFORMAT;
 
-        self.m_pwfx = null_mut();
+        self.m_wfx = None;
+        self.m_wfx_extra.clear();
 
         let Some(hmmio) = self.m_hmmio.as_deref_mut() else {
             return dxtrace_err("mmioDescend", E_FAIL);
@@ -1189,10 +1166,9 @@ impl CWaveFile {
 
         // Allocate WAVEFORMATEX, reading the extra byte count for non-PCM data.
         if pcmWaveFormat.wf.wFormatTag == WAVE_FORMAT_PCM {
-            self.m_pwfx = alloc_waveformatex(&pcmWaveFormat, &[]);
-            if self.m_pwfx.is_null() {
-                return dxtrace_err("m_pwfx", E_FAIL);
-            }
+            let (wfx, extra) = build_waveformatex(&pcmWaveFormat, &[]);
+            self.m_wfx = Some(wfx);
+            self.m_wfx_extra = extra;
         } else {
             let mut cb_extra_bytes = [0u8; 2];
             if mmio_read(hmmio, &mut cb_extra_bytes) != 2 {
@@ -1201,20 +1177,19 @@ impl CWaveFile {
             let cb = read_u16_le(&cb_extra_bytes, 0) as usize;
             let mut extra = vec![0u8; cb];
             if mmio_read(hmmio, &mut extra) != extra.len() as LONG {
-                free_waveformatex(self.m_pwfx);
-                self.m_pwfx = null_mut();
+                self.m_wfx = None;
+                self.m_wfx_extra.clear();
                 return dxtrace_err("mmioRead", E_FAIL);
             }
-            self.m_pwfx = alloc_waveformatex(&pcmWaveFormat, &extra);
-            if self.m_pwfx.is_null() {
-                return dxtrace_err("new", E_FAIL);
-            }
+            let (wfx, extra_vec) = build_waveformatex(&pcmWaveFormat, &extra);
+            self.m_wfx = Some(wfx);
+            self.m_wfx_extra = extra_vec;
         }
 
         // Ascend the input file out of the 'fmt ' chunk.
         if mmio_ascend(hmmio, &mut ckIn, 0) != 0 {
-            free_waveformatex(self.m_pwfx);
-            self.m_pwfx = null_mut();
+            self.m_wfx = None;
+            self.m_wfx_extra.clear();
             return dxtrace_err("mmioAscend", E_FAIL);
         }
 
@@ -1295,85 +1270,69 @@ impl CWaveFile {
         S_OK
     }
 
-    pub fn Read(
-        &mut self,
-        pBuffer: *mut u8,
-        dwSizeToRead: DWORD,
-        pdwSizeRead: *mut DWORD,
-    ) -> HRESULT {
-        // SAFETY: out parameter is either null or writable, as in the original.
-        unsafe {
-            if self.m_bIsReadingFromMemory != 0 {
-                if self.m_pbDataCur.is_null() {
-                    return CO_E_NOTINITIALIZED;
-                }
-                if !pdwSizeRead.is_null() {
-                    *pdwSizeRead = 0;
-                }
-
-                let used = self.m_pbDataCur.offset_from(self.m_pbData);
-                if used < 0 {
-                    return CO_E_NOTINITIALIZED;
-                }
-                let available = (self.m_ulDataSize as isize - used).max(0) as usize;
-                let mut n = dwSizeToRead as usize;
-                if n > available {
-                    n = available;
-                }
-                std::ptr::copy_nonoverlapping(self.m_pbDataCur, pBuffer, n);
-                if !pdwSizeRead.is_null() {
-                    *pdwSizeRead = n as DWORD;
-                }
-                // The original does not advance m_pbDataCur here; keep that
-                // behaviour (ResetFile is the only thing that moves it).
-                return S_OK;
-            }
-
-            let Some(hmmio) = self.m_hmmio.as_deref_mut() else {
+    pub fn Read(&mut self, buffer: &mut [u8], pdwSizeRead: &mut DWORD) -> HRESULT {
+        if self.m_bIsReadingFromMemory != 0 {
+            if self.m_pbDataCur.is_null() {
                 return CO_E_NOTINITIALIZED;
-            };
-            if pBuffer.is_null() || pdwSizeRead.is_null() {
-                return E_INVALIDARG;
             }
-
             *pdwSizeRead = 0;
 
-            let mut mmioinfoIn = MMIOINFO::default();
-            if mmio_get_info(hmmio, &mut mmioinfoIn, 0) != 0 {
-                crate::debug_print!("error :\t{}:{}\n", file!(), line!());
-                return dxtrace_err("mmioGetInfo", E_FAIL);
+            // SAFETY: `m_pbDataCur` points within `[m_pbData, m_pbData + m_ulDataSize]`.
+            let used = unsafe { self.m_pbDataCur.offset_from(self.m_pbData) };
+            if used < 0 {
+                return CO_E_NOTINITIALIZED;
             }
+            let available = (self.m_ulDataSize as isize - used).max(0) as usize;
+            let n = buffer.len().min(available);
+            // SAFETY: `m_pbDataCur` has `n` readable bytes and `buffer` has `n` writable bytes.
+            unsafe { std::ptr::copy_nonoverlapping(self.m_pbDataCur, buffer.as_mut_ptr(), n) };
+            *pdwSizeRead = n as DWORD;
+            // The original does not advance m_pbDataCur here; keep that
+            // behaviour (ResetFile is the only thing that moves it).
+            return S_OK;
+        }
 
-            let mut cbDataIn = dwSizeToRead;
-            if cbDataIn > self.m_ck.cksize {
-                cbDataIn = self.m_ck.cksize;
-            }
-            self.m_ck.cksize -= cbDataIn;
+        let Some(hmmio) = self.m_hmmio.as_deref_mut() else {
+            return CO_E_NOTINITIALIZED;
+        };
 
-            for cT in 0..cbDataIn {
-                if mmioinfoIn.pchNext == mmioinfoIn.pchEndRead {
-                    if mmio_advance(hmmio, &mut mmioinfoIn, MMIO_READ) != 0 {
-                        crate::debug_print!("error :\t{}:{}\n", file!(), line!());
-                        return dxtrace_err("mmioAdvance", E_FAIL);
-                    }
-                    if mmioinfoIn.pchNext == mmioinfoIn.pchEndRead {
-                        crate::debug_print!("error :\t{}:{}\n", file!(), line!());
-                        return dxtrace_err("mmioinfoIn.pchNext", E_FAIL);
-                    }
+        *pdwSizeRead = 0;
+
+        let mut mmioinfoIn = MMIOINFO::default();
+        if mmio_get_info(hmmio, &mut mmioinfoIn, 0) != 0 {
+            crate::debug_print!("error :\t{}:{}\n", file!(), line!());
+            return dxtrace_err("mmioGetInfo", E_FAIL);
+        }
+
+        let cbDataIn = (buffer.len().min(self.m_ck.cksize as usize)) as DWORD;
+        self.m_ck.cksize -= cbDataIn;
+
+        for dst in &mut buffer[..cbDataIn as usize] {
+            if mmioinfoIn.pchNext == mmioinfoIn.pchEndRead {
+                if mmio_advance(hmmio, &mut mmioinfoIn, MMIO_READ) != 0 {
+                    crate::debug_print!("error :\t{}:{}\n", file!(), line!());
+                    return dxtrace_err("mmioAdvance", E_FAIL);
                 }
+                if mmioinfoIn.pchNext == mmioinfoIn.pchEndRead {
+                    crate::debug_print!("error :\t{}:{}\n", file!(), line!());
+                    return dxtrace_err("mmioinfoIn.pchNext", E_FAIL);
+                }
+            }
 
-                *pBuffer.add(cT as usize) = *mmioinfoIn.pchNext.cast::<u8>();
+            // SAFETY: `pchNext < pchEndRead` points to the next buffered byte.
+            unsafe {
+                *dst = *mmioinfoIn.pchNext.cast::<u8>();
                 mmioinfoIn.pchNext = mmioinfoIn.pchNext.add(1);
             }
-
-            if mmio_set_info(hmmio, &mmioinfoIn, 0) != 0 {
-                crate::debug_print!("error :\t{}:{}\n", file!(), line!());
-                return dxtrace_err("mmioSetInfo", E_FAIL);
-            }
-
-            *pdwSizeRead = cbDataIn;
-            S_OK
         }
+
+        if mmio_set_info(hmmio, &mmioinfoIn, 0) != 0 {
+            crate::debug_print!("error :\t{}:{}\n", file!(), line!());
+            return dxtrace_err("mmioSetInfo", E_FAIL);
+        }
+
+        *pdwSizeRead = cbDataIn;
+        S_OK
     }
 
     pub fn Close(&mut self) -> HRESULT {
@@ -1384,18 +1343,14 @@ impl CWaveFile {
     }
 
     #[must_use]
-    pub fn GetFormat(&self) -> LPWAVEFORMATEX {
-        self.m_pwfx
+    pub fn GetFormat(&self) -> Option<&WAVEFORMATEX> {
+        self.m_wfx.as_ref()
     }
 }
 
 impl Drop for CWaveFile {
     fn drop(&mut self) {
         self.Close();
-        if self.m_bIsReadingFromMemory == FALSE {
-            free_waveformatex(self.m_pwfx);
-            self.m_pwfx = null_mut();
-        }
     }
 }
 
@@ -1479,15 +1434,12 @@ mod tests {
         wave.m_dwFlags = WAVEFILE_READ;
         wave.m_hmmio = mmio_open_memory(make_wave(WAVE_FORMAT_PCM, &[]));
         assert_eq!(wave.ReadMMIO(), S_OK);
-        // SAFETY: ReadMMIO allocated a WAVEFORMATEX with alloc_waveformatex.
-        unsafe {
-            let wfx = std::ptr::read_unaligned(wave.m_pwfx);
-            assert!(wfx.wFormatTag == WAVE_FORMAT_PCM);
-            assert!(wfx.nChannels == 2);
-            assert!(wfx.nSamplesPerSec == 44_100);
-            assert!(wfx.wBitsPerSample == 16);
-            assert!(wfx.cbSize == 0);
-        }
+        let wfx = wave.m_wfx.expect("WAVEFORMATEX parsed");
+        assert!(wfx.wFormatTag == WAVE_FORMAT_PCM);
+        assert!(wfx.nChannels == 2);
+        assert!(wfx.nSamplesPerSec == 44_100);
+        assert!(wfx.wBitsPerSample == 16);
+        assert!(wfx.cbSize == 0);
     }
 
     #[test]
@@ -1496,15 +1448,10 @@ mod tests {
         wave.m_dwFlags = WAVEFILE_READ;
         wave.m_hmmio = mmio_open_memory(make_wave(0x0055, &[0xAA, 0xBB]));
         assert_eq!(wave.ReadMMIO(), S_OK);
-        // SAFETY: ReadMMIO allocated a WAVEFORMATEX with two extra bytes.
-        unsafe {
-            let wfx = std::ptr::read_unaligned(wave.m_pwfx);
-            assert!(wfx.wFormatTag == 0x0055);
-            assert!(wfx.cbSize == 2);
-            let tail = (wave.m_pwfx as *const u8).add(std::mem::size_of::<WAVEFORMATEX>());
-            assert_eq!(*tail, 0xAA);
-            assert_eq!(*tail.add(1), 0xBB);
-        }
+        let wfx = wave.m_wfx.expect("WAVEFORMATEX parsed");
+        assert!(wfx.wFormatTag == 0x0055);
+        assert!(wfx.cbSize == 2);
+        assert_eq!(wave.m_wfx_extra, [0xAA, 0xBB]);
     }
 
     #[test]
@@ -1516,7 +1463,7 @@ mod tests {
         assert_eq!(wave.ResetFile(false), S_OK);
         let mut out = [0u8; 32];
         let mut read = 0;
-        assert_eq!(wave.Read(out.as_mut_ptr(), 32, &mut read), S_OK);
+        assert_eq!(wave.Read(&mut out, &mut read), S_OK);
         assert_eq!(read, 32);
         assert!(out.iter().all(|b| *b == 0x80));
     }

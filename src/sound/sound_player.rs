@@ -577,7 +577,7 @@ impl SoundPlayer {
         let mut waveFile = CWaveFile::new();
         // `path_c` is a valid NUL-terminated string for the duration of the
         // call; `pwfx` is null on the READ path in the original.
-        let res = waveFile.Open(path_c.as_ptr() as LPSTR, ptr::null_mut(), WAVEFILE_READ);
+        let res = waveFile.Open(path_c.as_ptr() as LPSTR, None, WAVEFILE_READ);
         if failed(res) {
             dev::debug("error : wav file load error %s\n");
             waveFile.Close();
@@ -589,15 +589,10 @@ impl SoundPlayer {
         }
         // TODO(port): 100ms `timeGetTime()` wait in 1.01/1.02h; no timers.
         waveFile.Close();
-        // SAFETY: `Open` filled `m_pwfx` on success; `CWaveFile` keeps it alive
-        // until the end of this function.
-        let (blockAlign, numSamplesPerSec) = unsafe {
-            let wfx = waveFile.m_pwfx;
-            if wfx.is_null() {
-                return ZunResult::ZunError;
-            }
-            ((*wfx).nBlockAlign as DWORD, (*wfx).nSamplesPerSec)
+        let Some(wfx) = waveFile.m_wfx else {
+            return ZunResult::ZunError;
         };
+        let (blockAlign, numSamplesPerSec) = (wfx.nBlockAlign as DWORD, wfx.nSamplesPerSec);
         if blockAlign == 0 {
             return ZunResult::ZunError;
         }
