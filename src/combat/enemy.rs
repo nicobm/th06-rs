@@ -11,7 +11,7 @@ use crate::core::{FloatRect, ZunTimer, ZUN_PI};
 use crate::game::{is_valid_script_id, AnmVm, Effect, NO_SCRIPT};
 
 use super::bullet::Laser;
-use super::ecl_manager::{EclRawInstr, ExInsn};
+use super::ecl_manager::ExInsn;
 use super::shims::*;
 use super::{bullet, ecl_manager, enemy_manager};
 
@@ -144,13 +144,13 @@ impl EnemyShooter {
 }
 
 /// `typedef void (*ExInsn)(Enemy *, EclRawInstr *)`
-pub type ExInsnFn = extern "C" fn(*mut Enemy, *mut EclRawInstr);
+pub type ExInsnFn = extern "C" fn(*mut Enemy, usize);
 
 /// `struct EclContext` (0x4c bytes on the original 32-bit build).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct EclContext {
-    pub current_instr: *mut EclRawInstr,
+    pub current_instr: usize,
     pub time: ZunTimer,
     pub func_set_func: ExInsn,
     pub int0: i32,
@@ -174,7 +174,7 @@ pub struct EclContext {
 impl Default for EclContext {
     fn default() -> Self {
         Self {
-            current_instr: std::ptr::null_mut(),
+            current_instr: 0,
             time: ZunTimer::default(),
             func_set_func: None,
             int0: 0,

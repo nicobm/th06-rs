@@ -18,9 +18,7 @@ use crate::core::{
 use crate::game::AnmAutoRotate;
 
 use super::bullet::{self, BULLET_CLEAR};
-use super::ecl_manager::{
-    self, ecl_manager, TimelineEnemyCreateArgs, TimelineInstr, TimelineOpcode,
-};
+use super::ecl_manager::{self, TimelineOpcode};
 use super::enemy::{self, Enemy, EnemyDeathMode, NO_SUB};
 use super::shims::*;
 
@@ -92,7 +90,7 @@ pub struct EnemyManager {
     pub unreferenced0: [u8; 4],
     pub spellcard: Spellcard,
     pub unreferenced1: [u8; 4],
-    pub timeline_instr: *mut TimelineInstr,
+    pub timeline_instr: usize,
     pub timeline_time: ZunTimer,
 }
 
@@ -125,7 +123,7 @@ impl EnemyManager {
         self.unreferenced0 = [0; 4];
         self.spellcard = Spellcard::default();
         self.unreferenced1 = [0; 4];
-        self.timeline_instr = null_mut();
+        self.timeline_instr = 0;
         self.timeline_time = ZunTimer::default();
         let e = &mut self.enemy_template;
         for vm in e.vms.iter_mut() {
@@ -242,10 +240,10 @@ impl EnemyManager {
 
     /// `void EnemyManager::RunEclTimeline()`.
     pub fn RunEclTimeline(&mut self) {
-        if self.timeline_instr.is_null() {
-            self.timeline_instr = ecl_manager(|mgr| mgr.timeline);
+        if self.timeline_instr == 0 {
+            self.timeline_instr = ecl_manager::timeline_offset();
         }
-        if self.timeline_instr.is_null() {
+        if self.timeline_instr == 0 {
             return;
         }
         let msg_active = gui(|g| g.IsMsgActive());
@@ -260,10 +258,10 @@ impl EnemyManager {
             }
         }
 
-        while !self.timeline_instr.is_null() {
-            // SAFETY: `timelineInstr` walks a loaded ECL timeline whose
-            // instructions are 8-byte headers followed by typed arguments.
-            let instr = unsafe { &*self.timeline_instr };
+        while self.timeline_instr != 0 {
+            let Some(instr) = ecl_manager::timeline_header(self.timeline_instr) else {
+                break;
+            };
             if instr.time < 0 {
                 break;
             }
@@ -276,11 +274,7 @@ impl EnemyManager {
                         | TimelineOpcode::EnemyCreateMirrorRandom),
                     ) => {
                         if gui(|g| g.IsBossPresent()) == FALSE {
-                            // SAFETY: raw ECL pointers and thread-local globals stay live for
-                            // the duration of this call; see the module-level notes above.
-                            let args = unsafe {
-                                timeline_args::<TimelineEnemyCreateArgs>(self.timeline_instr)
-                            };
+                            let args = ecl_manager::timeline_enemy_create_args(self.timeline_instr);
                             let random = matches!(
                                 op,
                                 TimelineOpcode::EnemyCreateRandom
@@ -315,9 +309,7 @@ impl EnemyManager {
                         | TimelineOpcode::DummyCreateMirrorRandom),
                     ) => {
                         if gui(|g| g.IsBossPresent()) == FALSE {
-                            // SAFETY: raw ECL pointers and thread-local globals stay live for
-                            // the duration of this call; see the module-level notes above.
-                            let raw_pos = unsafe { timeline_pos(self.timeline_instr) };
+                            let raw_pos = ecl_manager::timeline_pos(self.timeline_instr);
                             let random = matches!(
                                 op,
                                 TimelineOpcode::DummyCreateRandom
@@ -365,14 +357,10 @@ impl EnemyManager {
                         }
                     }
                     Some(TimelineOpcode::BossInterrupt) => {
-                        // SAFETY: raw ECL pointers and thread-local globals stay live for
-                        // the duration of this call; see the module-level notes above.
-                        let (id, sub) = unsafe {
-                            (
-                                timeline_u32(self.timeline_instr, 0) as usize,
-                                timeline_u32(self.timeline_instr, 1) as i32,
-                            )
-                        };
+                        let (id, sub) = (
+                            ecl_manager::timeline_u32(self.timeline_instr, 0) as usize,
+                            ecl_manager::timeline_u32(self.timeline_instr, 1) as i32,
+                        );
                         if let Some(boss) = self.bosses.get(id).copied() {
                             if !boss.is_null() {
                                 // SAFETY: raw ECL pointers and thread-local globals stay live for
@@ -403,9 +391,7 @@ impl EnemyManager {
             if instr.size <= 0 {
                 break;
             }
-            // SAFETY: raw ECL pointers and thread-local globals stay live for
-            // the duration of this call; see the module-level notes above.
-            self.timeline_instr = unsafe { timeline_advance(self.timeline_instr, instr.size) };
+            self.timeline_instr = ecl_manager::timeline_advance(self.timeline_instr, instr.size);
         }
         if gui(|g| g.IsMsgActive()) == FALSE {
             game_manager(|g| g.gameplay_ticks += 1);
@@ -438,29 +424,8 @@ pub fn enemy_manager<R>(f: impl FnOnce(&mut EnemyManager) -> R) -> R {
 // ---------------------------------------------------------------------------
 // Timeline argument readers
 // ---------------------------------------------------------------------------
-
-unsafe fn timeline_args<T: Copy>(instr: *const TimelineInstr) -> T {
-    let ptr = (instr as *const u8).add(std::mem::size_of::<TimelineInstr>()) as *const T;
-    // SAFETY: the timeline instruction's `size` covers its argument block.
-    ptr.read_unaligned()
-}
-
-// SAFETY: raw ECL pointers and thread-local globals stay live for
-// the duration of this call; see the module-level notes above.
-unsafe fn timeline_pos(instr: *const TimelineInstr) -> D3DXVECTOR3 {
-    timeline_args::<D3DXVECTOR3>(instr)
-}
-
-unsafe fn timeline_u32(instr: *const TimelineInstr, n: usize) -> u32 {
-    let ptr = (instr as *const u8).add(std::mem::size_of::<TimelineInstr>() + n * 4) as *const u32;
-    // SAFETY: see `timeline_args`.
-    ptr.read_unaligned()
-}
-
-unsafe fn timeline_advance(instr: *const TimelineInstr, size: i16) -> *mut TimelineInstr {
-    // SAFETY: `size` is the byte size of the current instruction.
-    (instr as *mut u8).add(size as usize) as *mut TimelineInstr
-}
+// Helpers
+// ---------------------------------------------------------------------------
 
 fn randomize_pos(mut pos: D3DXVECTOR3) -> D3DXVECTOR3 {
     let size = game_manager(|g| g.player_movement_area_size);
@@ -830,7 +795,7 @@ extern "C" fn added_callback(_arg: *mut c_void) -> ZunResult {
         mgr.random_item_spawn_index = a;
         mgr.random_item_table_index = b;
         mgr.spellcard.ticks_active = 0;
-        mgr.timeline_instr = null_mut();
+        mgr.timeline_instr = 0;
     });
     ZunResult::ZunSuccess
 }

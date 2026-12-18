@@ -27,7 +27,7 @@ use super::bullet::{
     self, bullet_manager, BulletAimMode, BulletColor16, BulletColor8, BulletState, BulletType,
     LaserAimMode, LaserSprite, EX_ACCELERATION, MAX_ENEMY_BULLETS,
 };
-use super::ecl_manager::{self, arg_i32, ecl_manager};
+use super::ecl_manager::{arg_i32, ecl_manager};
 use super::enemy::{self, Enemy, EnemyShooter};
 use super::shims::*;
 
@@ -89,10 +89,10 @@ const _: () = assert!(PATCHOULI_SPELL_ORDER.len() == 5);
 /// `void ExInsCirnoRainbowBallJank(Enemy *, EclRawInstr *)`.
 pub fn ExInsCirnoRainbowBallJank(
     enemy: &mut Enemy,
-    cur_instr: *mut ecl_manager::EclRawInstr,
+    cur_instr: usize,
 ) {
     // SAFETY: the instruction has one initialized i32 argument.
-    let variant = unsafe { arg_i32(cur_instr, 1) };
+    let variant = arg_i32(cur_instr, 1);
     let pos = enemy.position;
     effect_manager(|mgr| {
         let _ = mgr.SpawnParticles(PARTICLE_FLASH, &pos, 1, COLOR_WHITE);
@@ -128,10 +128,10 @@ pub fn ExInsCirnoRainbowBallJank(
 /// `void ExInsShootAtRandomArea(Enemy *, EclRawInstr *)`.
 pub fn ExInsShootAtRandomArea(
     enemy: &mut Enemy,
-    cur_instr: *mut ecl_manager::EclRawInstr,
+    cur_instr: usize,
 ) {
     // SAFETY: the instruction has one initialized i32 argument.
-    let mut bullet_speed = unsafe { arg_i32(cur_instr, 1) as f32 };
+    let mut bullet_speed = arg_i32(cur_instr, 1) as f32;
     enemy.bullet_props.position = enemy.position + enemy.shoot_offset;
     let position = enemy.position;
     let shoot_offset = enemy.shoot_offset;
@@ -149,7 +149,7 @@ pub fn ExInsShootAtRandomArea(
 /// `void ExInsShootStarPattern(Enemy *, EclRawInstr *)`.
 pub fn ExInsShootStarPattern(
     enemy: &mut Enemy,
-    _cur_instr: *mut ecl_manager::EclRawInstr,
+    _cur_instr: usize,
 ) {
     // All mutable extra data lives in one closure so the borrow is short-lived.
     let mut spawn_at = Vec::new();
@@ -224,7 +224,7 @@ pub fn ExInsShootStarPattern(
 /// `void ExInsPatchouliShottypeSetVars(Enemy *, EclRawInstr *)`.
 pub fn ExInsPatchouliShottypeSetVars(
     enemy: &mut Enemy,
-    _cur_instr: *mut ecl_manager::EclRawInstr,
+    _cur_instr: usize,
 ) {
     let (character, shot_type) = game_manager(|g| (g.character, g.shot_type));
     let row = (character as usize).min(1);
@@ -236,9 +236,9 @@ pub fn ExInsPatchouliShottypeSetVars(
 }
 
 /// `void ExInsStage56Func4(Enemy *, EclRawInstr *)`.
-pub fn ExInsStage56Func4(enemy: &mut Enemy, cur_instr: *mut ecl_manager::EclRawInstr) {
+pub fn ExInsStage56Func4(enemy: &mut Enemy, cur_instr: usize) {
     // SAFETY: the instruction has one initialized i32 argument.
-    let time_stop = unsafe { arg_i32(cur_instr, 1) };
+    let time_stop = arg_i32(cur_instr, 1);
     if time_stop < 2 {
         let pos = enemy.position;
         effect_manager(|mgr| {
@@ -297,7 +297,7 @@ pub fn ExInsStage56Func4(enemy: &mut Enemy, cur_instr: *mut ecl_manager::EclRawI
 }
 
 /// `void ExInsStage5Func5(Enemy *, EclRawInstr *)`.
-pub fn ExInsStage5Func5(enemy: &mut Enemy, _cur_instr: *mut ecl_manager::EclRawInstr) {
+pub fn ExInsStage5Func5(enemy: &mut Enemy, _cur_instr: usize) {
     let enemy_pos = enemy.position;
     let int2 = enemy.current_context.int2;
     if int2 % 9 != 0 {
@@ -364,7 +364,7 @@ pub fn ExInsStage5Func5(enemy: &mut Enemy, _cur_instr: *mut ecl_manager::EclRawI
 }
 
 /// `void ExInsBatWingEffect(Enemy *, EclRawInstr *)`.
-pub fn ExInsBatWingEffect(enemy: &mut Enemy, _cur_instr: *mut ecl_manager::EclRawInstr) {
+pub fn ExInsBatWingEffect(enemy: &mut Enemy, _cur_instr: usize) {
     if enemy.flags.is_invisible() {
         enemy::ResetSpellEffects(enemy);
         return;
@@ -414,9 +414,9 @@ pub fn ExInsBatWingEffect(enemy: &mut Enemy, _cur_instr: *mut ecl_manager::EclRa
 }
 
 /// `void ExInsStage6Func7(Enemy *, EclRawInstr *)`.
-pub fn ExInsStage6Func7(enemy: &mut Enemy, cur_instr: *mut ecl_manager::EclRawInstr) {
+pub fn ExInsStage6Func7(enemy: &mut Enemy, cur_instr: usize) {
     // SAFETY: the instruction has one initialized i32 argument.
-    let attack_type = unsafe { arg_i32(cur_instr, 1) };
+    let attack_type = arg_i32(cur_instr, 1);
     let enemy_pos = enemy.position;
     let random_angle_modifier = with_rng(|rng| rng.get_random_f32_in_range(ZUN_2PI));
     let normal = game_manager(|g| g.difficulty) <= Difficulty::Normal as i32;
@@ -483,7 +483,7 @@ pub fn ExInsStage6Func7(enemy: &mut Enemy, cur_instr: *mut ecl_manager::EclRawIn
 }
 
 /// `void ExInsStage6Func8(Enemy *, EclRawInstr *)`.
-pub fn ExInsStage6Func8(enemy: &mut Enemy, _cur_instr: *mut ecl_manager::EclRawInstr) {
+pub fn ExInsStage6Func8(enemy: &mut Enemy, _cur_instr: usize) {
     let mut changed_bullets = 0i32;
     bullet_manager(|mgr| {
         for i in 0..MAX_ENEMY_BULLETS {
@@ -512,7 +512,7 @@ pub fn ExInsStage6Func8(enemy: &mut Enemy, _cur_instr: *mut ecl_manager::EclRawI
 }
 
 /// `void ExInsStage6Func9(Enemy *, EclRawInstr *)`.
-pub fn ExInsStage6Func9(enemy: &mut Enemy, _cur_instr: *mut ecl_manager::EclRawInstr) {
+pub fn ExInsStage6Func9(enemy: &mut Enemy, _cur_instr: usize) {
     let enemy_pos = enemy.position;
     let random_angle_modifier = with_rng(|rng| rng.get_random_f32_in_range(ZUN_2PI)) - ZUN_PI;
     effect_manager(|mgr| {
@@ -551,7 +551,7 @@ pub fn ExInsStage6Func9(enemy: &mut Enemy, _cur_instr: *mut ecl_manager::EclRawI
 }
 
 /// `void ExInsStage6Func11(Enemy *, EclRawInstr *)`.
-pub fn ExInsStage6Func11(enemy: &mut Enemy, _cur_instr: *mut ecl_manager::EclRawInstr) {
+pub fn ExInsStage6Func11(enemy: &mut Enemy, _cur_instr: usize) {
     let enemy_pos = enemy.position;
     effect_manager(|mgr| {
         let _ = mgr.SpawnParticles(PARTICLE_FLASH, &enemy_pos, 1, COLOR_WHITE);
@@ -585,7 +585,7 @@ pub fn ExInsStage6Func11(enemy: &mut Enemy, _cur_instr: *mut ecl_manager::EclRaw
 /// `void ExInsBatTransformation(Enemy *, EclRawInstr *)`.
 pub fn ExInsBatTransformation(
     enemy: &mut Enemy,
-    cur_instr: *mut ecl_manager::EclRawInstr,
+    cur_instr: usize,
 ) {
     if enemy.life <= 0 {
         return;
@@ -625,7 +625,7 @@ fn active_laser(laser: *mut super::bullet::Laser) -> Option<&'static super::bull
     }
 }
 
-pub fn ExInsStage4Func12(enemy: &mut Enemy, _cur_instr: *mut ecl_manager::EclRawInstr) {
+pub fn ExInsStage4Func12(enemy: &mut Enemy, _cur_instr: usize) {
     for i in 0..8 {
         let Some(laser) = active_laser(enemy.lasers[i]) else {
             continue;
@@ -640,9 +640,9 @@ pub fn ExInsStage4Func12(enemy: &mut Enemy, _cur_instr: *mut ecl_manager::EclRaw
 }
 
 /// `void ExInsStageXFunc13(Enemy *, EclRawInstr *)`.
-pub fn ExInsStageXFunc13(enemy: &mut Enemy, cur_instr: *mut ecl_manager::EclRawInstr) {
+pub fn ExInsStageXFunc13(enemy: &mut Enemy, cur_instr: usize) {
     // SAFETY: the instruction has one initialized i32 argument.
-    let num_patterns = unsafe { arg_i32(cur_instr, 1) };
+    let num_patterns = arg_i32(cur_instr, 1);
     let props0 = enemy.bullet_props;
     let mut base_angle = enemy.current_context.float2;
     let int3 = enemy.current_context.int3;
@@ -663,7 +663,7 @@ pub fn ExInsStageXFunc13(enemy: &mut Enemy, cur_instr: *mut ecl_manager::EclRawI
 }
 
 /// `void ExInsStageXFunc14(Enemy *, EclRawInstr *)`.
-pub fn ExInsStageXFunc14(enemy: &mut Enemy, _cur_instr: *mut ecl_manager::EclRawInstr) {
+pub fn ExInsStageXFunc14(enemy: &mut Enemy, _cur_instr: usize) {
     enemy.current_context.int3 = 0;
     for i in 0..8 {
         let Some(laser) = active_laser(enemy.lasers[i]) else {
@@ -687,7 +687,7 @@ pub fn ExInsStageXFunc14(enemy: &mut Enemy, _cur_instr: *mut ecl_manager::EclRaw
 }
 
 /// `void ExInsStageXFunc15(Enemy *, EclRawInstr *)`.
-pub fn ExInsStageXFunc15(enemy: &mut Enemy, cur_instr: *mut ecl_manager::EclRawInstr) {
+pub fn ExInsStageXFunc15(enemy: &mut Enemy, cur_instr: usize) {
     let mut total_iterations = 0i32;
     let enemy_pos = enemy.position;
     bullet_manager(|mgr| {
@@ -744,14 +744,14 @@ const RAGE_TIME_THRESHOLD: i32 = 7200;
 /// `void ExInsFlandreFinalContextUpdate(Enemy *, EclRawInstr *)`.
 pub fn ExInsFlandreFinalContextUpdate(
     enemy: &mut Enemy,
-    cur_instr: *mut ecl_manager::EclRawInstr,
+    cur_instr: usize,
 ) {
     let mut remaining_life = enemy.life;
     if enemy.phase_timer.current >= RAGE_TIME_THRESHOLD {
         remaining_life = 0;
     }
     // SAFETY: the instruction has one initialized i32 arg.
-    let arg = unsafe { arg_i32(cur_instr, 1) };
+    let arg = arg_i32(cur_instr, 1);
     let ctx = &mut enemy.current_context;
     if arg == 0 {
         ctx.float3 = ramp_down_range(2.0, 1.0, remaining_life as f32, 6000.0);

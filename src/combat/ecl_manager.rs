@@ -542,55 +542,288 @@ const _: () = assert!(size_of::<EclRawHeader>() == 0x10);
 // Raw argument readers (mirror the GET_*_ARG macros)
 // ---------------------------------------------------------------------------
 
-#[must_use]
-pub unsafe fn arg_i32(instr: *const EclRawInstr, n: usize) -> i32 {
-    let ptr = (instr as *const u8).add(EclRawInstr::HEADER_SIZE + n * 4) as *const i32;
-    // SAFETY: the script buffer has at least (offset + 4) initialized bytes.
-    ptr.read_unaligned()
+fn le_i16(b: &[u8], off: usize) -> Option<i16> {
+    b.get(off..off + 2)
+        .and_then(|s| s.try_into().ok())
+        .map(i16::from_le_bytes)
 }
 
-#[must_use]
-pub unsafe fn arg_f32(instr: *const EclRawInstr, n: usize) -> f32 {
-    let ptr = (instr as *const u8).add(EclRawInstr::HEADER_SIZE + n * 4) as *const f32;
-    // SAFETY: see `arg_i32`.
-    ptr.read_unaligned()
+fn le_u16(b: &[u8], off: usize) -> Option<u16> {
+    b.get(off..off + 2)
+        .and_then(|s| s.try_into().ok())
+        .map(u16::from_le_bytes)
 }
 
-#[must_use]
-pub unsafe fn arg_i16(instr: *const EclRawInstr, n: usize) -> i16 {
-    let ptr = (instr as *const u8).add(EclRawInstr::HEADER_SIZE + n * 2) as *const i16;
-    // SAFETY: the script buffer has at least (offset + 2) initialized bytes.
-    ptr.read_unaligned()
+fn le_i32(b: &[u8], off: usize) -> Option<i32> {
+    b.get(off..off + 4)
+        .and_then(|s| s.try_into().ok())
+        .map(i32::from_le_bytes)
 }
 
-#[must_use]
-pub unsafe fn arg_struct<T: Copy>(instr: *const EclRawInstr, n: usize) -> T {
-    let ptr = (instr as *const u8).add(EclRawInstr::HEADER_SIZE + n * size_of::<T>()) as *const T;
-    // SAFETY: `T` is a POD argument structure and the script has the bytes.
-    ptr.read_unaligned()
+fn le_u32(b: &[u8], off: usize) -> Option<u32> {
+    b.get(off..off + 4)
+        .and_then(|s| s.try_into().ok())
+        .map(u32::from_le_bytes)
 }
 
-#[must_use]
-fn instr_header(instr: *const EclRawInstr) -> Option<&'static EclRawInstr> {
-    if instr.is_null() {
-        None
-    } else {
-        // SAFETY: `instr` points to an initialized instruction header in a live ECL script.
-        Some(unsafe { &*instr })
+fn le_f32(b: &[u8], off: usize) -> Option<f32> {
+    b.get(off..off + 4)
+        .and_then(|s| s.try_into().ok())
+        .map(f32::from_le_bytes)
+}
+
+fn le_vec3(b: &[u8], off: usize) -> Option<D3DXVECTOR3> {
+    Some(D3DXVECTOR3::new(
+        le_f32(b, off)?,
+        le_f32(b, off + 4)?,
+        le_f32(b, off + 8)?,
+    ))
+}
+
+pub trait EclFromBytes: Sized {
+    const BYTE_SIZE: usize;
+    fn from_ecl_bytes(b: &[u8]) -> Option<Self>;
+}
+
+impl EclFromBytes for D3DXVECTOR3 {
+    const BYTE_SIZE: usize = 12;
+    fn from_ecl_bytes(b: &[u8]) -> Option<Self> {
+        le_vec3(b, 0)
+    }
+}
+
+impl EclFromBytes for crate::core::Float3 {
+    const BYTE_SIZE: usize = 12;
+    fn from_ecl_bytes(b: &[u8]) -> Option<Self> {
+        Some(Self {
+            x: le_f32(b, 0)?,
+            y: le_f32(b, 4)?,
+            z: le_f32(b, 8)?,
+        })
+    }
+}
+
+impl EclFromBytes for EclRawInstrAnmSetDeathArgs {
+    const BYTE_SIZE: usize = 3;
+    fn from_ecl_bytes(b: &[u8]) -> Option<Self> {
+        Some(Self {
+            death_particle: *b.first()? as i8,
+            death_spark_particle: *b.get(1)? as i8,
+            unk_particle: *b.get(2)? as i8,
+        })
+    }
+}
+
+impl EclFromBytes for EclRawInstrBulletArgs {
+    const BYTE_SIZE: usize = 0x20;
+    fn from_ecl_bytes(b: &[u8]) -> Option<Self> {
+        Some(Self {
+            sprite: le_i16(b, 0)?,
+            color: le_i16(b, 2)?,
+            count1: le_i32(b, 4)?,
+            count2: le_i32(b, 8)?,
+            speed1: le_f32(b, 12)?,
+            speed2: le_f32(b, 16)?,
+            angle1: le_f32(b, 20)?,
+            angle2: le_f32(b, 24)?,
+            flags: le_i32(b, 28)?,
+        })
+    }
+}
+
+impl EclFromBytes for EclRawInstrLaserArgs {
+    const BYTE_SIZE: usize = 0x34;
+    fn from_ecl_bytes(b: &[u8]) -> Option<Self> {
+        Some(Self {
+            sprite: le_i16(b, 0)?,
+            color: le_i16(b, 2)?,
+            angle: le_f32(b, 4)?,
+            speed: le_f32(b, 8)?,
+            start_offset: le_f32(b, 12)?,
+            end_offset: le_f32(b, 16)?,
+            max_length: le_f32(b, 20)?,
+            max_width: le_f32(b, 24)?,
+            start_time: le_i32(b, 28)?,
+            duration: le_i32(b, 32)?,
+            despawn_duration: le_i32(b, 36)?,
+            hitbox_start_time: le_i32(b, 40)?,
+            hitbox_end_delay: le_i32(b, 44)?,
+            flags: le_i32(b, 48)?,
+        })
+    }
+}
+
+impl EclFromBytes for EclRawInstrSpellcardEffectArgs {
+    const BYTE_SIZE: usize = 0x14;
+    fn from_ecl_bytes(b: &[u8]) -> Option<Self> {
+        Some(Self {
+            color_id: le_i32(b, 0)?,
+            direction: le_vec3(b, 4)?,
+            radius: le_f32(b, 16)?,
+        })
+    }
+}
+
+impl EclFromBytes for EclRawInstrLaserOffsetArgs {
+    const BYTE_SIZE: usize = 0x10;
+    fn from_ecl_bytes(b: &[u8]) -> Option<Self> {
+        Some(Self {
+            laser_id: le_i32(b, 0)?,
+            offset: le_vec3(b, 4)?,
+        })
+    }
+}
+
+impl EclFromBytes for EclRawInstrSpellcardStartArgs {
+    const BYTE_SIZE: usize = 0x26;
+    fn from_ecl_bytes(b: &[u8]) -> Option<Self> {
+        let mut spellcard_name = [0u8; 34];
+        spellcard_name.copy_from_slice(b.get(4..38)?);
+        Some(Self {
+            spellcard_sprite: le_i16(b, 0)?,
+            spellcard_id: le_i16(b, 2)?,
+            spellcard_name,
+        })
+    }
+}
+
+impl EclFromBytes for EclRawInstrEnemyCreateArgs {
+    const BYTE_SIZE: usize = 0x18;
+    fn from_ecl_bytes(b: &[u8]) -> Option<Self> {
+        Some(Self {
+            sub_id: le_i32(b, 0)?,
+            pos: le_vec3(b, 4)?,
+            life: le_i16(b, 16)?,
+            item_drop: le_i16(b, 18)?,
+            score: le_i32(b, 20)?,
+        })
     }
 }
 
 #[must_use]
-unsafe fn instr_next(instr: *const EclRawInstr) -> *mut EclRawInstr {
-    // SAFETY: the header is initialized and `offset_to_next` is a byte offset
-    // within the same ECL script buffer.
-    (instr as *mut u8).add((*instr).offset_to_next as usize) as *mut EclRawInstr
+pub fn arg_i32(instr: usize, n: usize) -> i32 {
+    if instr == 0 {
+        return 0;
+    }
+    with_ecl_bytes(|bytes| le_i32(bytes, instr + EclRawInstr::HEADER_SIZE + n * 4).unwrap_or(0))
 }
 
 #[must_use]
-unsafe fn instr_add(instr: *const EclRawInstr, offset: i32) -> *mut EclRawInstr {
-    // SAFETY: ECL jump offsets are byte offsets into the script buffer.
-    (instr as *mut u8).add(offset as usize) as *mut EclRawInstr
+pub fn arg_f32(instr: usize, n: usize) -> f32 {
+    if instr == 0 {
+        return 0.0;
+    }
+    with_ecl_bytes(|bytes| le_f32(bytes, instr + EclRawInstr::HEADER_SIZE + n * 4).unwrap_or(0.0))
+}
+
+#[must_use]
+pub fn arg_i16(instr: usize, n: usize) -> i16 {
+    if instr == 0 {
+        return 0;
+    }
+    with_ecl_bytes(|bytes| le_i16(bytes, instr + EclRawInstr::HEADER_SIZE + n * 2).unwrap_or(0))
+}
+
+#[must_use]
+pub fn arg_struct<T: EclFromBytes>(instr: usize, n: usize) -> T {
+    with_ecl_bytes(|bytes| {
+        let start = instr + EclRawInstr::HEADER_SIZE + n * T::BYTE_SIZE;
+        T::from_ecl_bytes(bytes.get(start..).unwrap_or(&[]))
+            .expect("ECL instruction argument out of bounds")
+    })
+}
+
+#[must_use]
+fn instr_header(instr: usize) -> Option<EclRawInstr> {
+    if instr == 0 {
+        return None;
+    }
+    with_ecl_bytes(|bytes| {
+        Some(EclRawInstr {
+            time: le_i32(bytes, instr)?,
+            op_code: le_i16(bytes, instr + 4)?,
+            offset_to_next: le_i16(bytes, instr + 6)?,
+            unreferenced0: [*bytes.get(instr + 8)?],
+            skip_for_difficulty: *bytes.get(instr + 9)?,
+            unreferenced1: [*bytes.get(instr + 10)?, *bytes.get(instr + 11)?],
+            args: [],
+        })
+    })
+}
+
+#[must_use]
+fn instr_next(instr: usize) -> usize {
+    if instr == 0 {
+        return 0;
+    }
+    instr_header(instr)
+        .map(|hdr| instr.wrapping_add(hdr.offset_to_next as usize))
+        .unwrap_or(0)
+}
+
+#[must_use]
+fn instr_add(instr: usize, offset: i32) -> usize {
+    if instr == 0 {
+        return 0;
+    }
+    instr.wrapping_add(offset as isize as usize)
+}
+
+#[must_use]
+pub fn timeline_offset() -> usize {
+    ECL_STORAGE.with(|s| s.borrow().timeline_offset)
+}
+
+#[must_use]
+pub fn timeline_header(offset: usize) -> Option<TimelineInstr> {
+    if offset == 0 {
+        return None;
+    }
+    with_ecl_bytes(|bytes| {
+        Some(TimelineInstr {
+            time: le_i16(bytes, offset)?,
+            arg0: le_i16(bytes, offset + 2)?,
+            op_code: le_i16(bytes, offset + 4)?,
+            size: le_i16(bytes, offset + 6)?,
+            args: [],
+        })
+    })
+}
+
+#[must_use]
+pub fn timeline_enemy_create_args(offset: usize) -> TimelineEnemyCreateArgs {
+    with_ecl_bytes(|bytes| {
+        let base = offset + size_of::<TimelineInstr>();
+        TimelineEnemyCreateArgs {
+            pos: le_vec3(bytes, base).unwrap_or(D3DXVECTOR3::new(0.0, 0.0, 0.0)),
+            sub_life: le_u16(bytes, base + 12).unwrap_or(0),
+            item_drop: le_u16(bytes, base + 14).unwrap_or(0),
+            score: le_u32(bytes, base + 16).unwrap_or(0),
+        }
+    })
+}
+
+#[must_use]
+pub fn timeline_pos(offset: usize) -> D3DXVECTOR3 {
+    with_ecl_bytes(|bytes| {
+        le_vec3(bytes, offset + size_of::<TimelineInstr>())
+            .unwrap_or(D3DXVECTOR3::new(0.0, 0.0, 0.0))
+    })
+}
+
+#[must_use]
+pub fn timeline_u32(offset: usize, n: usize) -> u32 {
+    with_ecl_bytes(|bytes| {
+        le_u32(bytes, offset + size_of::<TimelineInstr>() + n * 4).unwrap_or(0)
+    })
+}
+
+#[must_use]
+pub fn timeline_advance(offset: usize, size: i16) -> usize {
+    if offset == 0 || size <= 0 {
+        return 0;
+    }
+    offset.wrapping_add(size as usize)
 }
 
 // ---------------------------------------------------------------------------
@@ -909,14 +1142,28 @@ impl Default for EclManager {
     }
 }
 
+#[derive(Default)]
+struct LoadedEcl {
+    bytes: Vec<u8>,
+    sub_offsets: Vec<usize>,
+    timeline_offset: usize,
+}
+
 thread_local! {
     static ECL_MANAGER: std::cell::UnsafeCell<EclManager> =
         std::cell::UnsafeCell::new(EclManager::default());
-    /// Owns the bytes that `EclManager::ecl_file` points into.
-    static ECL_FILE_STORAGE: RefCell<Option<Box<[u8]>>> = const { RefCell::new(None) };
-    /// Owns the relocated 64-bit sub-routine pointer table (`EclManager::sub_table`).
-    static ECL_SUB_TABLE_STORAGE: RefCell<Option<Box<[*mut EclRawInstr]>>> =
-        const { RefCell::new(None) };
+    /// Owns the loaded ECL script bytes and relocated sub/timeline byte offsets.
+    static ECL_STORAGE: RefCell<LoadedEcl> = const {
+        RefCell::new(LoadedEcl {
+            bytes: Vec::new(),
+            sub_offsets: Vec::new(),
+            timeline_offset: 0,
+        })
+    };
+}
+
+fn with_ecl_bytes<R>(f: impl FnOnce(&[u8]) -> R) -> R {
+    ECL_STORAGE.with(|s| f(&s.borrow().bytes))
 }
 
 pub fn ecl_manager<R>(f: impl FnOnce(&mut EclManager) -> R) -> R {
@@ -935,7 +1182,8 @@ pub const SPELLCARD_SCORE: [i32; 64] = [
 ];
 
 /// `ExInsn g_EclExInsn[]`.
-pub type ExInsn = Option<fn(&mut Enemy, *mut EclRawInstr)>;
+/// The second argument is the byte offset of the instruction in `ECL_STORAGE` (or `0`).
+pub type ExInsn = Option<fn(&mut Enemy, usize)>;
 pub static ECL_EX_INSN: [ExInsn; 17] = [
     Some(enemy_ecl_instr::ExInsCirnoRainbowBallJank),
     Some(enemy_ecl_instr::ExInsShootAtRandomArea),
@@ -959,7 +1207,7 @@ pub static ECL_EX_INSN: [ExInsn; 17] = [
 impl EclManager {
     /// `ZunResult EclManager::Load(const char *ecl)`.
     pub fn Load(&mut self, ecl_path: &str) -> ZunResult {
-        let mut bytes = match file_system::open_path(ecl_path, FALSE) {
+        let bytes = match file_system::open_path(ecl_path, FALSE) {
             Some(bytes) => bytes.into_boxed_slice(),
             None => {
                 crate::core::GAME_ERROR_CONTEXT
@@ -983,40 +1231,32 @@ impl EclManager {
         }
         let timeline_off = u32::from_le_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]) as usize;
         let len = bytes.len();
-        // SAFETY: moving a `Box<[u8]>` into `ECL_FILE_STORAGE` preserves the
-        // heap allocation address `base` until `Unload` clears that cell.
-        let (base, sub_table, timeline) = unsafe {
-            let base = bytes.as_mut_ptr();
-            let mut subs = Vec::with_capacity(sub_count);
-            for i in 0..sub_count {
-                let pos = 0x10 + i * 4;
-                let off = u32::from_le_bytes([
-                    bytes[pos],
-                    bytes[pos + 1],
-                    bytes[pos + 2],
-                    bytes[pos + 3],
-                ]) as usize;
-                let ptr = if off == 0 || off >= len {
-                    null_mut()
-                } else {
-                    base.add(off) as *mut EclRawInstr
-                };
-                subs.push(ptr);
-            }
-            let mut subs_box = subs.into_boxed_slice();
-            let sub_table = subs_box.as_mut_ptr();
-            let timeline = if timeline_off == 0 || timeline_off >= len {
-                null_mut()
-            } else {
-                base.add(timeline_off) as *mut TimelineInstr
-            };
-            ECL_FILE_STORAGE.with(|storage| *storage.borrow_mut() = Some(bytes));
-            ECL_SUB_TABLE_STORAGE.with(|storage| *storage.borrow_mut() = Some(subs_box));
-            (base, sub_table, timeline)
+        let mut sub_offsets = Vec::with_capacity(sub_count);
+        for i in 0..sub_count {
+            let pos = 0x10 + i * 4;
+            let off = u32::from_le_bytes([
+                bytes[pos],
+                bytes[pos + 1],
+                bytes[pos + 2],
+                bytes[pos + 3],
+            ]) as usize;
+            sub_offsets.push(if off == 0 || off >= len { 0 } else { off });
+        }
+        let timeline_offset = if timeline_off == 0 || timeline_off >= len {
+            0
+        } else {
+            timeline_off
         };
-        self.ecl_file = base as *mut EclRawHeader;
-        self.sub_table = sub_table;
-        self.timeline = timeline;
+        ECL_STORAGE.with(|storage| {
+            *storage.borrow_mut() = LoadedEcl {
+                bytes: bytes.into_vec(),
+                sub_offsets,
+                timeline_offset,
+            };
+        });
+        self.ecl_file = null_mut();
+        self.sub_table = null_mut();
+        self.timeline = null_mut();
         ZunResult::ZunSuccess
     }
 
@@ -1025,17 +1265,22 @@ impl EclManager {
         self.ecl_file = null_mut();
         self.sub_table = null_mut();
         self.timeline = null_mut();
-        ECL_FILE_STORAGE.with(|storage| *storage.borrow_mut() = None);
-        ECL_SUB_TABLE_STORAGE.with(|storage| *storage.borrow_mut() = None);
+        ECL_STORAGE.with(|storage| *storage.borrow_mut() = LoadedEcl::default());
     }
 
     /// `ZunResult EclManager::SetContextSub(EclContext *, i16)`.
     pub fn SetContextSub(&self, ctx: &mut super::enemy::EclContext, sub_id: i16) {
-        if self.sub_table.is_null() || sub_id < 0 {
-            ctx.current_instr = null_mut();
+        if sub_id < 0 {
+            ctx.current_instr = 0;
         } else {
-            // SAFETY: `subTable[subId]` is an entry in the loaded ECL script.
-            ctx.current_instr = unsafe { *self.sub_table.add(sub_id as usize) };
+            ctx.current_instr = ECL_STORAGE.with(|storage| {
+                storage
+                    .borrow()
+                    .sub_offsets
+                    .get(sub_id as usize)
+                    .copied()
+                    .unwrap_or(0)
+            });
         }
         ctx.time.set_current(0);
         ctx.sub_id = sub_id as u16;
@@ -1059,58 +1304,49 @@ pub fn set_context_sub(enemy: &mut Enemy, sub_id: i16) {
 // Small opcode helpers
 // ---------------------------------------------------------------------------
 
-fn ecl_move_dir_time(enemy: &mut Enemy, instr: *mut EclRawInstr) {
-    // SAFETY: instruction args are initialized in the ECL script.
-    unsafe {
-        let angle = EclGetVarFloat(enemy, arg_f32(instr, 1), None).as_f32();
-        let duration = arg_i32(instr, 0) as f32;
-        let amount = arg_f32(instr, 2);
-        enemy.move_interp_offset.x = angle.cos() * amount * duration / 2.0;
-        enemy.move_interp_offset.y = angle.sin() * amount * duration / 2.0;
-        enemy.move_interp_offset.z = 0.0;
-        enemy.move_interp_initial_pos = enemy.position;
-        enemy.move_interp_duration = arg_i32(instr, 0);
-        enemy
-            .move_interp_time
-            .set_current(enemy.move_interp_duration);
-        enemy.flags.set_movement_mode(EnemyMoveMode::Interp);
-    }
+fn ecl_move_dir_time(enemy: &mut Enemy, instr: usize) {
+    let angle = EclGetVarFloat(enemy, arg_f32(instr, 1), None).as_f32();
+    let duration = arg_i32(instr, 0) as f32;
+    let amount = arg_f32(instr, 2);
+    enemy.move_interp_offset.x = angle.cos() * amount * duration / 2.0;
+    enemy.move_interp_offset.y = angle.sin() * amount * duration / 2.0;
+    enemy.move_interp_offset.z = 0.0;
+    enemy.move_interp_initial_pos = enemy.position;
+    enemy.move_interp_duration = arg_i32(instr, 0);
+    enemy
+        .move_interp_time
+        .set_current(enemy.move_interp_duration);
+    enemy.flags.set_movement_mode(EnemyMoveMode::Interp);
 }
 
-fn ecl_move_pos_time(enemy: &mut Enemy, instr: *mut EclRawInstr) {
-    // SAFETY: instruction args are initialized in the ECL script.
-    unsafe {
-        let new_pos = D3DXVECTOR3::new(
-            EclGetVarFloat(enemy, arg_f32(instr, 1), None).as_f32(),
-            EclGetVarFloat(enemy, arg_f32(instr, 2), None).as_f32(),
-            EclGetVarFloat(enemy, arg_f32(instr, 3), None).as_f32(),
-        );
-        enemy.move_interp_offset = new_pos - enemy.position;
-        enemy.move_interp_initial_pos = enemy.position;
-        enemy.move_interp_duration = arg_i32(instr, 0);
-        enemy
-            .move_interp_time
-            .set_current(enemy.move_interp_duration);
-        enemy.flags.set_movement_mode(EnemyMoveMode::Interp);
-        enemy.axis_speed = D3DXVECTOR3::new(0.0, 0.0, 0.0);
-    }
+fn ecl_move_pos_time(enemy: &mut Enemy, instr: usize) {
+    let new_pos = D3DXVECTOR3::new(
+        EclGetVarFloat(enemy, arg_f32(instr, 1), None).as_f32(),
+        EclGetVarFloat(enemy, arg_f32(instr, 2), None).as_f32(),
+        EclGetVarFloat(enemy, arg_f32(instr, 3), None).as_f32(),
+    );
+    enemy.move_interp_offset = new_pos - enemy.position;
+    enemy.move_interp_initial_pos = enemy.position;
+    enemy.move_interp_duration = arg_i32(instr, 0);
+    enemy
+        .move_interp_time
+        .set_current(enemy.move_interp_duration);
+    enemy.flags.set_movement_mode(EnemyMoveMode::Interp);
+    enemy.axis_speed = D3DXVECTOR3::new(0.0, 0.0, 0.0);
 }
 
-fn ecl_move_time(enemy: &mut Enemy, instr: *mut EclRawInstr) {
-    // SAFETY: instruction args are initialized in the ECL script.
-    unsafe {
-        let angle = EclGetVarFloat(enemy, enemy.angle, None).as_f32();
-        let duration = arg_i32(instr, 0) as f32;
-        enemy.move_interp_offset.x = angle.cos() * enemy.speed * duration / 2.0;
-        enemy.move_interp_offset.y = angle.sin() * enemy.speed * duration / 2.0;
-        enemy.move_interp_offset.z = 0.0;
-        enemy.move_interp_initial_pos = enemy.position;
-        enemy.move_interp_duration = arg_i32(instr, 0);
-        enemy
-            .move_interp_time
-            .set_current(enemy.move_interp_duration);
-        enemy.flags.set_movement_mode(EnemyMoveMode::Interp);
-    }
+fn ecl_move_time(enemy: &mut Enemy, instr: usize) {
+    let angle = EclGetVarFloat(enemy, enemy.angle, None).as_f32();
+    let duration = arg_i32(instr, 0) as f32;
+    enemy.move_interp_offset.x = angle.cos() * enemy.speed * duration / 2.0;
+    enemy.move_interp_offset.y = angle.sin() * enemy.speed * duration / 2.0;
+    enemy.move_interp_offset.z = 0.0;
+    enemy.move_interp_initial_pos = enemy.position;
+    enemy.move_interp_duration = arg_i32(instr, 0);
+    enemy
+        .move_interp_time
+        .set_current(enemy.move_interp_duration);
+    enemy.flags.set_movement_mode(EnemyMoveMode::Interp);
 }
 
 fn report_ecl_error(_message: &str) {
@@ -1125,7 +1361,7 @@ fn report_ecl_error(_message: &str) {
 pub fn run_ecl(enemy: &mut Enemy) -> ZunResult {
     'restart_sub_changed: loop {
         let mut cur = enemy.current_context.current_instr;
-        if cur.is_null() {
+        if cur == 0 {
             return ZunResult::ZunError;
         }
         if enemy.pending_interrupt >= 0 {
@@ -1143,9 +1379,7 @@ pub fn run_ecl(enemy: &mut Enemy) -> ZunResult {
             let skip = hdr.skip_for_difficulty;
             let difficulty = game_manager(|g| g.difficulty);
             if skip & (1 << difficulty) == 0 {
-                // SAFETY: raw ECL pointers and thread-local globals stay live for
-                // the duration of this call; see the module-level notes above.
-                cur = unsafe { instr_next(cur) };
+                cur = instr_next(cur);
                 enemy.current_context.current_instr = cur;
                 continue;
             }
@@ -1158,10 +1392,7 @@ pub fn run_ecl(enemy: &mut Enemy) -> ZunResult {
             let mut do_interrupt = false;
             let mut delete_enemy = false;
 
-            // SAFETY: all `arg_*` calls below read initialized argument bytes
-            // trailing `cur` in the ECL script buffer.
-            unsafe {
-                match opcode {
+            match opcode {
                     Some(EclOpcode::EnemyDelete) => delete_enemy = true,
                     Some(EclOpcode::Loop) => {
                         let var = EclGetVar(enemy, arg_i32(cur, 2), None);
@@ -1654,8 +1885,9 @@ pub fn run_ecl(enemy: &mut Enemy) -> ZunResult {
                         let id = arg_i32(cur, 0) as usize;
                         if let Some(laser) = enemy.lasers.get(id).copied() {
                             if !laser.is_null() {
-                                (*laser).angle +=
-                                    EclGetVarFloat(enemy, arg_f32(cur, 1), None).as_f32();
+                                let delta = EclGetVarFloat(enemy, arg_f32(cur, 1), None).as_f32();
+                                // SAFETY: `laser` is a live `Laser` slot owned by `BulletManager`.
+                                unsafe { (*laser).angle += delta };
                             }
                         }
                     }
@@ -1663,8 +1895,12 @@ pub fn run_ecl(enemy: &mut Enemy) -> ZunResult {
                         let id = arg_i32(cur, 0) as usize;
                         if let Some(laser) = enemy.lasers.get(id).copied() {
                             if !laser.is_null() {
-                                (*laser).angle = player(|p| p.AngleToPlayer(&(*laser).pos))
+                                // SAFETY: `laser` is a live `Laser` slot owned by `BulletManager`.
+                                let pos = unsafe { (*laser).pos };
+                                let angle = player(|p| p.AngleToPlayer(&pos))
                                     + EclGetVarFloat(enemy, arg_f32(cur, 1), None).as_f32();
+                                // SAFETY: `laser` is a live `Laser` slot owned by `BulletManager`.
+                                unsafe { (*laser).angle = angle };
                             }
                         }
                     }
@@ -1673,28 +1909,32 @@ pub fn run_ecl(enemy: &mut Enemy) -> ZunResult {
                         let id = args.laser_id as usize;
                         if let Some(laser) = enemy.lasers.get(id).copied() {
                             if !laser.is_null() {
-                                (*laser).pos = enemy.position + args.offset;
+                                // SAFETY: `laser` is a live `Laser` slot owned by `BulletManager`.
+                                unsafe { (*laser).pos = enemy.position + args.offset };
                             }
                         }
                     }
                     Some(EclOpcode::LaserTest) => {
                         let id = arg_i32(cur, 0) as usize;
                         let active = enemy.lasers.get(id).copied().is_some_and(|p| {
-                            // SAFETY: raw ECL pointers and thread-local globals stay live for
-                            // the duration of this call; see the module-level notes above.
-                            !p.is_null() && (*p).in_use != FALSE
+                            // SAFETY: `p` is a live `Laser` slot owned by `BulletManager`.
+                            !p.is_null() && unsafe { (*p).in_use } != FALSE
                         });
                         enemy.current_context.compare_register = if active { 0 } else { 1 };
                     }
                     Some(EclOpcode::LaserCancel) => {
                         let id = arg_i32(cur, 0) as usize;
                         if let Some(laser) = enemy.lasers.get(id).copied() {
-                            if !laser.is_null()
-                                && (*laser).in_use != FALSE
-                                && (*laser).state < crate::combat::bullet::LaserState::Despawning
-                            {
-                                (*laser).state = crate::combat::bullet::LaserState::Despawning;
-                                (*laser).timer.set_current(0);
+                            if !laser.is_null() {
+                                // SAFETY: `laser` is a live `Laser` slot owned by `BulletManager`.
+                                unsafe {
+                                    if (*laser).in_use != FALSE
+                                        && (*laser).state < crate::combat::bullet::LaserState::Despawning
+                                    {
+                                        (*laser).state = crate::combat::bullet::LaserState::Despawning;
+                                        (*laser).timer.set_current(0);
+                                    }
+                                }
                             }
                         }
                     }
@@ -1734,7 +1974,8 @@ pub fn run_ecl(enemy: &mut Enemy) -> ZunResult {
                             && enemy.spell_effect_count >= 0
                             && (enemy.spell_effect_count as usize) < MAX_ENEMY_SPELL_EFFECTS
                         {
-                            (*effect).direction = args.direction;
+                            // SAFETY: `effect` was just spawned by `EffectManager`.
+                            unsafe { (*effect).direction = args.direction };
                             enemy.spell_effects[enemy.spell_effect_count as usize] = effect;
                         }
                         enemy.spell_effect_radius = args.radius;
@@ -2009,7 +2250,6 @@ pub fn run_ecl(enemy: &mut Enemy) -> ZunResult {
                         enemy.flags.set_is_timeout_spell(arg_i32(cur, 0) != 0)
                     }
                     Some(EclOpcode::Nop) | Some(EclOpcode::DebugWatch) | None => {}
-                }
             }
 
             if delete_enemy {
@@ -2017,15 +2257,11 @@ pub fn run_ecl(enemy: &mut Enemy) -> ZunResult {
             }
             if do_jump {
                 // `handle_jump`: time = arg0, cur += arg1.
-                // SAFETY: raw ECL pointers and thread-local globals stay live for
-                // the duration of this call; see the module-level notes above.
                 enemy
                     .current_context
                     .time
-                    .set_current(unsafe { arg_i32(cur, 0) });
-                // SAFETY: raw ECL pointers and thread-local globals stay live for
-                // the duration of this call; see the module-level notes above.
-                cur = unsafe { instr_add(cur, arg_i32(cur, 1)) };
+                    .set_current(arg_i32(cur, 0));
+                cur = instr_add(cur, arg_i32(cur, 1));
                 enemy.current_context.current_instr = cur;
                 continue;
             }
@@ -2040,11 +2276,9 @@ pub fn run_ecl(enemy: &mut Enemy) -> ZunResult {
             if do_ret {
                 continue 'restart_sub_changed;
             }
-            // SAFETY: raw ECL pointers and thread-local globals stay live for
-            // the duration of this call; see the module-level notes above.
-            cur = unsafe { instr_next(cur) };
+            cur = instr_next(cur);
             enemy.current_context.current_instr = cur;
-            if cur.is_null() {
+            if cur == 0 {
                 break;
             }
         }
@@ -2100,7 +2334,7 @@ pub fn run_ecl(enemy: &mut Enemy) -> ZunResult {
             }
             update_pose(enemy);
             if let Some(func) = enemy.current_context.func_set_func {
-                func(enemy, null_mut());
+                func(enemy, 0);
             }
         }
 
@@ -2121,46 +2355,40 @@ fn compare<T: PartialOrd + PartialEq>(lhs: T, rhs: T) -> i32 {
 }
 
 /// `handle_call` label from `RunEcl`.
-fn handle_call(enemy: &mut Enemy, cur: *mut EclRawInstr, sub_id: i32) {
-    // SAFETY: `cur` is a live instruction in the loaded script.
-    unsafe {
-        let next = instr_next(cur);
-        enemy.current_context.current_instr = next;
-        if !enemy.flags.disable_call_stack() && enemy.stack_depth >= 0 {
-            let idx = enemy.stack_depth as usize;
-            if idx < enemy.saved_context_stack.len() {
-                enemy.saved_context_stack[idx] = enemy.current_context;
-            }
+fn handle_call(enemy: &mut Enemy, cur: usize, sub_id: i32) {
+    let next = instr_next(cur);
+    enemy.current_context.current_instr = next;
+    if !enemy.flags.disable_call_stack() && enemy.stack_depth >= 0 {
+        let idx = enemy.stack_depth as usize;
+        if idx < enemy.saved_context_stack.len() {
+            enemy.saved_context_stack[idx] = enemy.current_context;
         }
-        set_context_sub(enemy, sub_id as i16);
-        if !enemy.flags.disable_call_stack() && (enemy.stack_depth as usize) < MAX_ECL_STACK_DEPTH {
-            enemy.stack_depth += 1;
-        }
-        enemy.current_context.int0 = arg_i32(cur, 1);
-        enemy.current_context.float0 = arg_f32(cur, 2);
     }
+    set_context_sub(enemy, sub_id as i16);
+    if !enemy.flags.disable_call_stack() && (enemy.stack_depth as usize) < MAX_ECL_STACK_DEPTH {
+        enemy.stack_depth += 1;
+    }
+    enemy.current_context.int0 = arg_i32(cur, 1);
+    enemy.current_context.float0 = arg_f32(cur, 2);
 }
 
 /// `run_interrupt` label from `RunEcl`.
-fn handle_interrupt(enemy: &mut Enemy, cur: &mut *mut EclRawInstr) {
-    // SAFETY: `cur` is a live instruction in the loaded script.
-    unsafe {
-        *cur = instr_next(*cur);
-        enemy.current_context.current_instr = *cur;
-        if !enemy.flags.disable_call_stack() {
-            let idx = enemy.stack_depth as usize;
-            if idx < enemy.saved_context_stack.len() {
-                enemy.saved_context_stack[idx] = enemy.current_context;
-            }
+fn handle_interrupt(enemy: &mut Enemy, cur: &mut usize) {
+    *cur = instr_next(*cur);
+    enemy.current_context.current_instr = *cur;
+    if !enemy.flags.disable_call_stack() {
+        let idx = enemy.stack_depth as usize;
+        if idx < enemy.saved_context_stack.len() {
+            enemy.saved_context_stack[idx] = enemy.current_context;
         }
-        let slot = enemy.pending_interrupt as usize;
-        let sub = enemy.interrupts.get(slot).copied().unwrap_or(NO_SUB);
-        set_context_sub(enemy, sub as i16);
-        if (enemy.stack_depth as usize) < MAX_ECL_STACK_DEPTH {
-            enemy.stack_depth += 1;
-        }
-        enemy.pending_interrupt = -1;
     }
+    let slot = enemy.pending_interrupt as usize;
+    let sub = enemy.interrupts.get(slot).copied().unwrap_or(NO_SUB);
+    set_context_sub(enemy, sub as i16);
+    if (enemy.stack_depth as usize) < MAX_ECL_STACK_DEPTH {
+        enemy.stack_depth += 1;
+    }
+    enemy.pending_interrupt = -1;
 }
 
 fn update_pose(enemy: &mut Enemy) {
