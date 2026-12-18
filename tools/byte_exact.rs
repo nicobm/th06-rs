@@ -3,7 +3,6 @@
 
 use th06::audio::{parse_pcm_wave_format, WAVE_FORMAT_PCM};
 use th06::compat::PBG3_MAGIC;
-use th06::game::ReplayData;
 use th06::replay::{
     replay_checksum, replay_obfuscate, validate_replay_data, ReplayFileHeader, OFF_CHECKSUM,
     OFF_KEY, OFF_RNG_VALUE_3, REPLAY_HEADER_SIZE,
@@ -64,7 +63,7 @@ fn obfuscated_replay_with_golden_checksum_validates() {
     let key = image[OFF_KEY];
     replay_obfuscate(&mut image, key, false);
 
-    let result = validate_replay_data(image.as_mut_ptr() as *mut ReplayData, image.len() as i32);
+    let result = validate_replay_data(&mut image);
     assert_eq!(result, th06::core::ZunResult::ZunSuccess);
 }
 

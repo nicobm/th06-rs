@@ -113,16 +113,7 @@ fn new_manager() -> *mut ReplayManager {
 }
 
 fn alloc_replay_data() -> *mut ReplayData {
-    // SAFETY: `ReplayData` is a plain-old-data struct; zeroed bytes are valid.
-    unsafe {
-        let layout = std::alloc::Layout::new::<ReplayData>();
-        let ptr = std::alloc::alloc_zeroed(layout) as *mut ReplayData;
-        if ptr.is_null() {
-            return std::ptr::null_mut();
-        }
-        std::ptr::write(ptr, ReplayData::default());
-        ptr
-    }
+    Box::into_raw(Box::new(ReplayData::default()))
 }
 
 fn alloc_stage_buffer() -> *mut ReplayStageData {
@@ -165,31 +156,27 @@ fn free_stage_buffer(ptr: *mut u8) {
 ///
 /// Operates on the fixed 0x50-byte on-disk layout, so validation is identical
 /// on 32-bit and 64-bit hosts.
-pub fn validate_replay_data(data: *mut ReplayData, file_size: i32) -> ZunResult {
-    if data.is_null() || file_size < REPLAY_HEADER_SIZE as i32 {
+pub fn validate_replay_data(bytes: &mut [u8]) -> ZunResult {
+    if bytes.len() < REPLAY_HEADER_SIZE {
         return ZunResult::ZunError;
     }
-    // SAFETY: caller owns `file_size` bytes at `data`.
-    unsafe {
-        let bytes = std::slice::from_raw_parts_mut(data as *mut u8, file_size as usize);
-        if &bytes[0..4] != REPLAY_MAGIC {
-            return ZunResult::ZunError;
-        }
+    if &bytes[0..4] != REPLAY_MAGIC {
+        return ZunResult::ZunError;
+    }
 
-        let key = bytes[OFF_KEY];
-        replay_obfuscate(bytes, key, true);
+    let key = bytes[OFF_KEY];
+    replay_obfuscate(bytes, key, true);
 
-        let expected = replay_checksum(bytes) as i32;
-        let stored = i32::from_le_bytes([
-            bytes[OFF_CHECKSUM],
-            bytes[OFF_CHECKSUM + 1],
-            bytes[OFF_CHECKSUM + 2],
-            bytes[OFF_CHECKSUM + 3],
-        ]);
-        let version = u16::from_le_bytes([bytes[4], bytes[5]]);
-        if expected != stored || version != crate::core::GAME_VERSION as u16 {
-            return ZunResult::ZunError;
-        }
+    let expected = replay_checksum(bytes) as i32;
+    let stored = i32::from_le_bytes([
+        bytes[OFF_CHECKSUM],
+        bytes[OFF_CHECKSUM + 1],
+        bytes[OFF_CHECKSUM + 2],
+        bytes[OFF_CHECKSUM + 3],
+    ]);
+    let version = u16::from_le_bytes([bytes[4], bytes[5]]);
+    if expected != stored || version != crate::core::GAME_VERSION as u16 {
+        return ZunResult::ZunError;
     }
     ZunResult::ZunSuccess
 }
@@ -378,9 +365,8 @@ extern "C" fn added_callback_playback(arg: *mut c_void) -> ZunResult {
             }
             std::ptr::copy_nonoverlapping(bytes.as_ptr(), image, file_size);
             crate::core::set_read_file_size(file_size as i32);
-            if validate_replay_data(image as *mut ReplayData, file_size as i32)
-                != ZunResult::ZunSuccess
-            {
+            let file_mut = std::slice::from_raw_parts_mut(image, file_size);
+            if validate_replay_data(file_mut) != ZunResult::ZunSuccess {
                 std::alloc::dealloc(image, image_layout);
                 return ZunResult::ZunError;
             }
@@ -472,10 +458,7 @@ extern "C" fn deleted_callback(arg: *mut c_void) -> ZunResult {
         let old = replay_manager();
         if !old.is_null() {
             if !(*old).replay_data.is_null() {
-                std::alloc::dealloc(
-                    (*old).replay_data as *mut u8,
-                    std::alloc::Layout::new::<ReplayData>(),
-                );
+                drop(Box::from_raw((*old).replay_data));
                 (*old).replay_data = std::ptr::null_mut();
             }
             if !(*old).replay_file_image.is_null() {
@@ -718,21 +701,13 @@ mod tests {
     #[test]
     fn generated_replay_image_validates() {
         let mut image = make_valid_image();
-        let file_size = image.len() as i32;
-        assert_eq!(
-            validate_replay_data(image.as_mut_ptr() as *mut ReplayData, file_size),
-            ZunResult::ZunSuccess
-        );
+        assert_eq!(validate_replay_data(&mut image), ZunResult::ZunSuccess);
     }
 
     #[test]
     fn tampered_replay_image_is_rejected() {
         let mut image = make_valid_image();
         image[REPLAY_HEADER_SIZE + 2] ^= 0xff;
-        let file_size = image.len() as i32;
-        assert_eq!(
-            validate_replay_data(image.as_mut_ptr() as *mut ReplayData, file_size),
-            ZunResult::ZunError
-        );
+        assert_eq!(validate_replay_data(&mut image), ZunResult::ZunError);
     }
 }

@@ -608,7 +608,12 @@ impl ReplayFileBuffer {
     /// Validates the buffer with the ported replay checker.
     #[must_use]
     pub fn validate(&mut self) -> ZunResult {
-        validate_replay_data(self.as_mut_replay_ptr(), read_file_size())
+        let len = (read_file_size().max(0) as usize).min(self.len);
+        // SAFETY: `self.words` holds at least `self.len` initialized bytes.
+        let bytes = unsafe {
+            std::slice::from_raw_parts_mut(self.words.as_mut_ptr().cast::<u8>(), len)
+        };
+        validate_replay_data(bytes)
     }
 }
 
