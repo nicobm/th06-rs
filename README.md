@@ -1,5 +1,7 @@
 # th06-rs
 
+**Game is 100% playable!**
+
 A **100% pure-Rust translation** of [GensokyoClub/th06](https://github.com/GensokyoClub/th06)'s **100% byte-matching C++ decompilation** of **Touhou 06 (`東方紅魔郷 ～ the Embodiment of Scarlet Devil`, version 1.02h)** for 64-bit Linux. It runs natively on Wayland with Vulkan (and automatic OpenGL / Mesa Zink fallback) and a 100% pure-Rust `oxisound-pulse` audio mixer (native PulseAudio/PipeWire socket protocol), with no SDL, no X11, no C/C++ game code, no network, and no `-devel` build packages required.
 
 `th06-rs` is **100% safe Rust** across the entire crate — enforced at compile time via `#![forbid(unsafe_code)]` and `#![deny(clippy::unwrap_used, clippy::panic)]` (plus `[lints]` in `Cargo.toml`), verified warning-free under `cargo clippy --all-targets -- -D warnings` and audited with `cargo audit` (0 security vulnerabilities) — covering graphics, window decorations, audio, compression, image decoding, font rendering, plug-and-play gamepads, and all engine subsystems using pure-Rust libraries while preserving exact C++ gameplay behavior and byte-exact 2002 on-disk formats.
@@ -26,7 +28,7 @@ th06
 2. [Technologies Used](#2-technologies-used)
 3. [Project Layout](#3-project-layout)
 4. [Required Game Assets (v1.02h Japanese)](#4-required-game-assets-v102h-japanese)
-5. [System Dependencies](#5-system-dependencies)
+5. [Requirements & Dependencies](#5-requirements--dependencies)
 6. [Usage & Controls](#6-usage--controls)
 7. [Testing & Verification](#7-testing--verification)
 8. [Troubleshooting](#8-troubleshooting)
@@ -43,7 +45,7 @@ It preserves:
 
 - **Byte-exact 2002 on-disk binary formats**: PBG3 + LZSS archives, `.ANM` / `.STD` / `.ECL` / `.MSG` parsers, the fixed `0x50`-byte 32-bit-field `.rpy` replay header + obfuscation + checksums (keeping original `.rpy` replays 100% compatible), `score.dat` records, `.cfg` settings, and RIFF/WAVE headers (verified by [`tools/byte_exact.rs`](tools/byte_exact.rs)).
 - **Exact 1.02h gameplay logic**: deterministic PRNG, physics, frame timings, and ZUN quirks matching the byte-matching C++ decompilation.
-- **Clean Linux-native architecture**: Wayland input/windowing, Vulkan + OpenGL/Mesa Zink rendering in an `800×600` window scaling the logical `640×480` canvas (with automatic 4:3 pillarboxed/letterboxed fullscreen), Shift-JIS (CP932) text decoding with system font fallback, pure-Rust `oxisound-pulse` (PipeWire/PulseAudio) stereo BGM/SFX mixing, and ergonomic **WASD + JKL** keyboard bindings alongside classic controls.
+- **Clean Linux-native architecture**: Wayland input/windowing, Vulkan + OpenGL/Mesa Zink rendering in an `800×600` window scaling the logical `640×480` canvas (with automatic 4:3 pillarboxed/letterboxed fullscreen), Shift-JIS (CP932) text decoding with system font fallback, pure-Rust `oxisound-pulse` (PipeWire/PulseAudio) stereo BGM/SFX mixing, and ergonomic **WASD + JKLI** keyboard bindings alongside classic controls.
 
 ---
 
@@ -111,17 +113,62 @@ Both Kanji (`紅魔郷IN.DAT`) and clean ASCII (`IN.DAT`) names are accepted aut
 
 ---
 
-## 5. System Dependencies
+## 5. Requirements & Dependencies
 
-Cargo manages all Rust crates automatically, and **`th06-rs` requires zero C/C++ `-devel` packages (`alsa-lib-devel`, `libasound2-dev`, `pkg-config`, SDL, X11 headers)** to compile. Audio runs over pure-Rust `oxisound-pulse` (zero C audio libraries), while Wayland (`libwayland-client.so.0`), keyboard (`libxkbcommon.so.0`), and Vulkan/OpenGL drivers (`libvulkan.so.1` / `libEGL.so.1`) are loaded dynamically at runtime via `dlopen`.
+### Minimum System Requirements
 
-| Distribution | Build-time Packages | Runtime & Optional Japanese Fonts |
+- **OS:** Any 64-bit (`x86_64`) Linux distribution (Fedora, Debian, Ubuntu, Arch, Void, Alpine, openSUSE, NixOS, SteamOS, etc.).
+- **Display & Graphics:** A Wayland desktop session with a Vulkan-capable GPU driver (or OpenGL / Mesa Zink fallback via `TH06_BACKEND=gl`).
+- **Audio:** PipeWire or PulseAudio (standard on modern Linux desktops; optional via `TH06_NO_AUDIO=1`).
+- **Game Data:** Your own legal copy of *Touhou 06 v1.02h* (see [Section 4](#4-required-game-assets-v102h-japanese)).
+
+### What Each Package Does (in plain language)
+
+Cargo manages all Rust libraries automatically, and **`th06-rs` requires zero C/C++ `-devel` packages (`alsa-lib-devel`, `libasound2-dev`, `pkg-config`, SDL, X11 headers)** to compile.
+
+| Package | Needed For | What It Does |
 | :--- | :--- | :--- |
-| **Fedora / Workstation / Silverblue `toolbox`** | `cargo` `gcc` | `wayland-libs` `libxkbcommon` `mesa-vulkan-drivers` `google-droid-sans-fonts` |
+| **`cargo` / `rust`** | Build & install | The Rust compiler and package manager — downloads the pure-Rust crates and compiles `th06`. |
+| **`gcc`** *(+ `musl-dev` on Alpine)* | Build & install | Provides the standard system linker (`cc`/`ld`) that Cargo uses to produce the final Linux binary. No C/C++ game code is compiled. |
+| **`wayland-libs`** (`libwayland-client0` / `wayland`) | Running the game | Lets `th06` open and display a native Wayland window (loaded dynamically at runtime). |
+| **`libxkbcommon`** (`libxkbcommon0`) | Running the game | Translates keyboard layouts and key presses on Wayland. |
+| **`mesa-vulkan-drivers`** (`vulkan-icd-loader` / `vulkan-loader`) | Running the game | GPU driver library used to render graphics with Vulkan (falls back to OpenGL / Mesa Zink automatically). |
+| **Japanese fonts** *(optional)* | Running the game | Renders Japanese dialogue, spellcard names, and Kanji window titles cleanly (`DroidSansFallback` / `Noto Sans CJK`). |
+
+### Packages by Distribution
+
+| Distribution | Build & Install Packages | Runtime & Optional Japanese Fonts |
+| :--- | :--- | :--- |
+| **Fedora / Workstation / Silverblue** | `cargo` `gcc` | `wayland-libs` `libxkbcommon` `mesa-vulkan-drivers` `google-droid-sans-fonts` |
 | **Debian / Ubuntu** | `cargo` `gcc` | `libwayland-client0` `libxkbcommon0` `mesa-vulkan-drivers` `fonts-droid-fallback` |
 | **Arch Linux** | `rust` `gcc` | `wayland` `libxkbcommon` `vulkan-icd-loader` `noto-fonts-cjk` |
 | **Void Linux** | `rust` `gcc` | `wayland` `libxkbcommon` |
 | **Alpine Linux (`musl`)** | `rust` `cargo` `gcc` `musl-dev` | `libxkbcommon` `wayland-libs-client` `vulkan-loader` `mesa-vulkan-dri3` |
+
+### Building Cleanly with Distrobox or Fedora `toolbox` (Optional)
+
+You do **not** need to install `cargo` or `gcc` directly onto your host system (especially useful on immutable/atomic distros like Fedora Silverblue, Bazzite, or SteamOS). You can install the build tools inside a container, build and install `th06` into your shared `~/.local` home directory, and then run `th06` natively on the host:
+
+- **Using [Distrobox](https://distrobox.it/) (any Linux distro):**
+  ```bash
+  distrobox create -n th06-build --image fedora:latest
+  distrobox enter th06-build
+  sudo dnf install -y cargo gcc
+  cargo run --release -- install "/path/to/Touhou 6 - The Embodiment of Scarlet Devil.zip"
+  exit
+  # Now run natively on your host:
+  th06
+  ```
+- **Using Fedora `toolbox` (Fedora Workstation / Silverblue / Kinoite):**
+  ```bash
+  toolbox create
+  toolbox enter
+  sudo dnf install -y cargo gcc
+  cargo run --release -- install "/path/to/Touhou 6 - The Embodiment of Scarlet Devil.zip"
+  exit
+  # Now run natively on your host:
+  th06
+  ```
 
 > **Missing Japanese fonts?** Building **never fails** and the game **never crashes** if Japanese TrueType fonts (`DroidSansFallbackFull.ttf` / Noto CJK) are absent on a minimal system — `th06-rs` gracefully falls back to its built-in 5×7 ASCII bitmap font.
 
@@ -158,9 +205,9 @@ Runtime environment flags:
 
 ### Controls
 
-Both ergonomic **WASD + JKL** and classic Touhou bindings are active simultaneously:
+Both ergonomic **WASD + JKLI** (Vim-style cluster) and classic Touhou bindings are active simultaneously:
 
-| Action | Primary (WASD + JKL) | Classic Alternatives |
+| Action | Primary (WASD + JKLI) | Classic Alternatives |
 | :--- | :--- | :--- |
 | Move | `W` / `A` / `S` / `D` | Arrow keys |
 | Shoot / Confirm | `J` | `Z`, `Space` |
@@ -168,7 +215,7 @@ Both ergonomic **WASD + JKL** and classic Touhou bindings are active simultaneou
 | Focus (slow movement) | `L` | `Left Shift` / `Right Shift` |
 | Pause (in-game) | `Enter` | — |
 | Back / Cancel (menus) | `Esc` | `K`, `X` |
-| Fast-forward dialogue | `U` | `Left Ctrl` / `Right Ctrl` |
+| Fast-forward dialogue (Skip) | `I` | `Left Ctrl` / `Right Ctrl` |
 | Toggle Fullscreen | `F11` / `Alt+Enter` | — |
 | Instant Quit (when paused) | `Q` | — |
 
