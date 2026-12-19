@@ -767,6 +767,9 @@ impl Supervisor {
                         if is_config_corrupt(&self.cfg, data.len() as i32) {
                             self.cfg.set_defaults(fallback_music);
                             log(shims::ERR_CONFIG_CORRUPTED);
+                        } else {
+                            self.cfg.controller_mapping =
+                                super::controller::sanitize_mapping(self.cfg.controller_mapping);
                         }
                     }
                 }

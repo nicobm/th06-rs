@@ -8,9 +8,12 @@
 //!   `-32767..=32767`) and falls back to `/dev/input/event*` (`evdev`) when a
 //!   gamepad has no `js*` sibling (e.g., distros/containers without `joydev`).
 //! - Reads `/sys/class/input/<node>/device/capabilities/{abs,key}` and
-//!   `properties` to filter out accelerometers/touchpads (e.g. DualSense /
-//!   DualShock 4 motion sensors) and identify exact `ABS_*` / `BTN_*` codes so
+//!   `properties` to filter out accelerometers, motion sensors, touchpads,
+//!   tablets, and mice, and to identify exact `ABS_*` / `BTN_*` codes so
 //!   resting analog triggers (`-32767`) never cause phantom directional input.
+//! - Ignores stale kernel `JS_EVENT_INIT` axis/button values (which often
+//!   report `-32767` on untouched `0..255` USB HID sticks) so connecting a
+//!   controller never leaves `UP` or any button stuck pressed.
 //! - Connecting or disconnecting a controller while the game is already running
 //!   takes effect automatically within ~250 ms; disconnecting immediately
 //!   clears that device's inputs so no button or direction can ever stick.
@@ -23,7 +26,7 @@ use std::sync::{Mutex, OnceLock};
 use std::thread;
 use std::time::Duration;
 
-use crate::core::{button, ControllerMapping};
+use crate::core::{button, ControllerMapping, INVALID_BUTTON};
 
 // Linux input event constants (ABI-stable across all Linux kernels).
 const JS_EVENT_BUTTON: u8 = 0x01;
@@ -41,6 +44,7 @@ const ABS_HAT0X: u16 = 0x10;
 const ABS_HAT0Y: u16 = 0x11;
 
 const BTN_MISC: u16 = 0x100;
+const BTN_LEFT: u16 = 0x110;
 const BTN_JOYSTICK: u16 = 0x120;
 const BTN_SOUTH: u16 = 0x130; // Xbox A / PS Cross / Switch B
 const BTN_EAST: u16 = 0x131; // Xbox B / PS Circle / Switch A
@@ -51,6 +55,8 @@ const BTN_TR: u16 = 0x137; // RB / R1
 const BTN_SELECT: u16 = 0x13a; // Back / Share / Minus
 const BTN_START: u16 = 0x13b; // Start / Options / Plus
 const BTN_THUMBR: u16 = 0x13e;
+const BTN_TOOL_PEN: u16 = 0x140;
+const BTN_TOUCH: u16 = 0x14a;
 const BTN_DPAD_UP: u16 = 0x220;
 const BTN_DPAD_DOWN: u16 = 0x221;
 const BTN_DPAD_LEFT: u16 = 0x222;
@@ -59,9 +65,14 @@ const BTN_TRIGGER_HAPPY1: u16 = 0x2c0;
 const BTN_TRIGGER_HAPPY40: u16 = 0x2e7;
 const KEY_MAX: u16 = 0x2ff;
 
-/// Analog stick threshold (out of 32767) for default `pad_x_axis = 600`.
-const DEFAULT_STICK_DEADZONE: i32 = 12_000;
+/// Analog stick threshold (out of 32767) when `pad_x_axis`/`pad_y_axis` is 0.
+const DEFAULT_STICK_DEADZONE: i32 = 17_873;
 const HAT_THRESHOLD: i32 = 16_384;
+
+fn debug_enabled() -> bool {
+    static DEBUG: OnceLock<bool> = OnceLock::new();
+    *DEBUG.get_or_init(|| std::env::var_os("TH06_DEBUG_GAMEPAD").is_some())
+}
 
 /// Decoded 8-byte Linux `struct js_event`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -169,19 +180,152 @@ pub fn joydev_button_map_from_key_bits(key_bits: &[u16]) -> Vec<u16> {
     out
 }
 
-/// Returns `true` if `key_bits` advertises standard joystick or gamepad buttons.
+/// Returns `true` if `key_bits` advertises a real joystick or gamepad and is
+/// not a mouse, tablet, stylus, or zero-button motion sensor.
 #[must_use]
-pub fn has_gamepad_buttons(key_bits: &[u16]) -> bool {
-    key_bits.iter().any(|&code| {
+pub fn is_gamepad_key_caps(key_bits: &[u16]) -> bool {
+    let has_pad_btn = key_bits.iter().any(|&code| {
         (BTN_JOYSTICK..=BTN_THUMBR).contains(&code)
             || (BTN_TRIGGER_HAPPY1..=BTN_TRIGGER_HAPPY40).contains(&code)
-    })
+    });
+    if !has_pad_btn {
+        return false;
+    }
+    let has_pointer_btn = key_bits
+        .iter()
+        .any(|&code| matches!(code, BTN_LEFT | BTN_TOUCH | BTN_TOOL_PEN));
+    if has_pointer_btn && !key_bits.contains(&BTN_SOUTH) {
+        return false;
+    }
+    true
+}
+
+/// Returns `true` if the `ControllerMapping` matches the buggy legacy
+/// placeholder `{0, 1, 2, 3, 4, 5, 6, 7, 8}` saved by older builds.
+#[must_use]
+pub const fn is_legacy_placeholder_mapping(m: ControllerMapping) -> bool {
+    m.shoot_button == 0
+        && m.bomb_button == 1
+        && m.focus_button == 2
+        && m.menu_button == 3
+        && m.up_button == 4
+        && m.down_button == 5
+        && m.left_button == 6
+        && m.right_button == 7
+        && m.skip_button == 8
+}
+
+/// Sanitizes the legacy `{0..8}` placeholder into EoSD's real default mapping
+/// (`shoot=0, bomb=1, focus=2`, directions/menu/skip=`INVALID_BUTTON`).
+#[must_use]
+pub const fn sanitize_mapping(m: ControllerMapping) -> ControllerMapping {
+    if is_legacy_placeholder_mapping(m) {
+        ControllerMapping {
+            shoot_button: 0,
+            bomb_button: 1,
+            focus_button: 2,
+            menu_button: INVALID_BUTTON,
+            up_button: INVALID_BUTTON,
+            down_button: INVALID_BUTTON,
+            left_button: INVALID_BUTTON,
+            right_button: INVALID_BUTTON,
+            skip_button: INVALID_BUTTON,
+        }
+    } else {
+        m
+    }
+}
+
+/// Range inference mode for `evdev` fallback (`ABS_X`/`ABS_Y`) when `joydev`
+/// is unavailable and `EVIOCGABS` is not called.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+enum EvdevAxisMode {
+    /// Default signed 16-bit (`-32768..=32767`, centered at `0`).
+    #[default]
+    Signed16,
+    /// Unsigned 8-bit (`0..=255`, centered at `128`), e.g. DualShock/DualSense
+    /// or generic USB HID pads. Immediately switches to `Signed16` or
+    /// `Unsigned16` if any value `< 0` or `> 255` arrives.
+    Unsigned8,
+    /// Unsigned 16-bit (`0..=65535`, centered at `32768`).
+    Unsigned16,
+}
+
+/// Safe auto-calibrating tracker for `evdev` analog stick axes (`0..255`,
+/// `-32768..32767`, or `0..65535`).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct EvdevAxisTracker {
+    seen: bool,
+    mode: EvdevAxisMode,
+    /// Previous raw value, used to detect sudden jumps from `~128` straight to
+    /// `0` on signed sticks that briefly drifted through `120..=136`.
+    last_raw: i32,
+}
+
+impl EvdevAxisTracker {
+    /// Normalizes a raw `evdev` axis value into `-32767..=32767`.
+    ///
+    /// Never turns a resting `Signed16` stick drifting through `96..=160` -> `0`
+    /// into `-32767` (stuck UP/LEFT).
+    pub fn normalize(&mut self, value: i32) -> i32 {
+        if !self.seen {
+            self.seen = true;
+            self.last_raw = value;
+            self.mode = if (120..=136).contains(&value) {
+                EvdevAxisMode::Unsigned8
+            } else if (28_672..=36_864).contains(&value) {
+                EvdevAxisMode::Unsigned16
+            } else {
+                EvdevAxisMode::Signed16
+            };
+            // Treat the first sample as resting center so an untouched stick
+            // can never trigger directional input on open.
+            return 0;
+        }
+
+        // Any negative or >255 value disproves Unsigned8 immediately.
+        if value < 0 {
+            self.mode = EvdevAxisMode::Signed16;
+        } else if value > 255 && self.mode == EvdevAxisMode::Unsigned8 {
+            self.mode = if value > 32_767 {
+                EvdevAxisMode::Unsigned16
+            } else {
+                EvdevAxisMode::Signed16
+            };
+        } else if self.mode == EvdevAxisMode::Unsigned8
+            && value == 0
+            && (120..=136).contains(&self.last_raw)
+        {
+            // A real 0..255 thumbstick rarely teleports from 128 directly to 0
+            // without intermediate samples, whereas a Signed16 stick drifting
+            // at ~125 frequently settles directly to 0.
+            self.mode = EvdevAxisMode::Signed16;
+        }
+
+        self.last_raw = value;
+
+        match self.mode {
+            EvdevAxisMode::Signed16 => value.clamp(-32_767, 32_767),
+            EvdevAxisMode::Unsigned8 => {
+                let scaled = ((i64::from(value) - 128) * 32_767) / 127;
+                scaled.clamp(-32_767, 32_767) as i32
+            }
+            EvdevAxisMode::Unsigned16 => {
+                let scaled = ((i64::from(value) - 32_768) * 32_767) / 32_767;
+                scaled.clamp(-32_767, 32_767) as i32
+            }
+        }
+    }
 }
 
 /// Live state tracked for one connected controller.
 #[derive(Clone, Debug, Default)]
 pub struct DeviceState {
     pub num_buttons: u16,
+    /// Whether sysfs verified this device has gamepad buttons. When `false`
+    /// (sysfs unreadable), the device stays muted until `JS_EVENT_INIT` proves
+    /// it has at least 2 buttons so zero-button sensors cannot inject input.
+    pub verified_gamepad: bool,
     /// Raw 32-button state (`0x80` when pressed, matching DirectInput `rgbButtons`).
     pub raw_buttons: [u8; 32],
     /// Semantic Linux `BTN_*` codes currently held down.
@@ -206,59 +350,6 @@ pub struct DeviceState {
     pub evdev_y_range: EvdevAxisTracker,
 }
 
-/// Simple auto-calibrating tracker for `evdev` analog stick axes (`0..255`,
-/// `-32768..32767`, or `0..65535`).
-#[derive(Clone, Copy, Debug)]
-pub struct EvdevAxisTracker {
-    seen: bool,
-    min: i32,
-    max: i32,
-}
-
-impl Default for EvdevAxisTracker {
-    fn default() -> Self {
-        Self {
-            seen: false,
-            min: 0,
-            max: 0,
-        }
-    }
-}
-
-impl EvdevAxisTracker {
-    /// Normalizes a raw `evdev` axis value into `-32767..=32767`.
-    pub fn normalize(&mut self, value: i32) -> i32 {
-        if !self.seen {
-            self.seen = true;
-            // Guess standard kernel range from the initial value.
-            if (0..=255).contains(&value) && (96..=160).contains(&value) {
-                self.min = 0;
-                self.max = 255;
-            } else if (0..=65535).contains(&value) && (24576..=40960).contains(&value) {
-                self.min = 0;
-                self.max = 65535;
-            } else {
-                self.min = -32768;
-                self.max = 32767;
-            }
-        }
-        if value < self.min {
-            self.min = value;
-        }
-        if value > self.max {
-            self.max = value;
-        }
-        let span = i64::from(self.max) - i64::from(self.min);
-        if span <= 0 {
-            return 0;
-        }
-        let center = (i64::from(self.min) + i64::from(self.max)) / 2;
-        let half = (span / 2).max(1);
-        let scaled = ((i64::from(value) - center) * 32767) / half;
-        scaled.clamp(-32767, 32767) as i32
-    }
-}
-
 impl DeviceState {
     pub fn apply_js_event(&mut self, ev: JsEvent) {
         let idx = ev.number as usize;
@@ -266,6 +357,14 @@ impl DeviceState {
             JS_EVENT_BUTTON => {
                 if (ev.number as u16) + 1 > self.num_buttons {
                     self.num_buttons = (ev.number as u16) + 1;
+                }
+                if self.num_buttons >= 2 {
+                    self.verified_gamepad = true;
+                }
+                // Ignore synthetic JS_EVENT_INIT button snapshots so stale or
+                // mode-switch bits reported on open never stick pressed.
+                if ev.is_init() {
+                    return;
                 }
                 let pressed = ev.value != 0;
                 if idx < self.raw_buttons.len() {
@@ -281,8 +380,15 @@ impl DeviceState {
             }
             JS_EVENT_AXIS => {
                 let val = i32::from(ev.value);
-                if ev.is_init() && val.abs() < 8_000 {
-                    self.init_centered_axes.insert(ev.number);
+                // Ignore synthetic JS_EVENT_INIT axis snapshots for live stick
+                // and hat state: Linux joydev frequently reports `-32767` for
+                // untouched `0..255` USB HID sticks before their first HID
+                // report, which would otherwise stick UP/LEFT on open.
+                if ev.is_init() {
+                    if val.abs() < 8_000 {
+                        self.init_centered_axes.insert(ev.number);
+                    }
+                    return;
                 }
                 if let Some(&abs_code) = self.axis_map.get(idx) {
                     match abs_code {
@@ -350,17 +456,21 @@ impl DeviceState {
     /// `g_ControllerMapping` bindings.
     #[must_use]
     pub fn to_input_bits(&self, mapping: ControllerMapping, pad_x: i16, pad_y: i16) -> u16 {
+        if !self.verified_gamepad {
+            return 0;
+        }
+        let mapping = sanitize_mapping(mapping);
         let mut bits = 0u16;
 
-        // Analog stick with deadzone derived from `cfg.pad_x_axis`/`pad_y_axis`
-        // (default 600 -> ~12000 out of 32767, crisp and drift-free).
+        // Analog stick deadzone matching EoSD's `pad_x_axis` / `pad_y_axis`
+        // (default 600 -> ~17873 out of 32767, ~55%, drift-free yet crisp).
         let deadzone_x = if pad_x > 0 {
-            (i32::from(pad_x).clamp(150, 950) * 32_767) / 1600
+            (i32::from(pad_x).clamp(200, 950) * 32_767) / 1100
         } else {
             DEFAULT_STICK_DEADZONE
         };
         let deadzone_y = if pad_y > 0 {
-            (i32::from(pad_y).clamp(150, 950) * 32_767) / 1600
+            (i32::from(pad_y).clamp(200, 950) * 32_767) / 1100
         } else {
             DEFAULT_STICK_DEADZONE
         };
@@ -482,9 +592,15 @@ fn is_ignored_sensor_device(sys_dev: &Path) -> bool {
     }
     if let Ok(name) = fs::read_to_string(sys_dev.join("name")) {
         let lower = name.to_ascii_lowercase();
-        if lower.contains("motion sensor")
+        if lower.contains("motion")
             || lower.contains("accelerometer")
+            || lower.contains("imu")
+            || lower.contains("gyro")
             || lower.contains("touchpad")
+            || lower.contains("touchscreen")
+            || lower.contains("tablet")
+            || lower.contains("mouse")
+            || lower.contains("keyboard")
         {
             return true;
         }
@@ -512,17 +628,36 @@ fn try_spawn_joydev_reader(dev_path: PathBuf, node_name: &str) {
     let axis_map = fs::read_to_string(sys_dev.join("capabilities/abs"))
         .map(|s| parse_linux_bitmask(&s))
         .unwrap_or_default();
-    let key_bits = fs::read_to_string(sys_dev.join("capabilities/key"))
-        .map(|s| parse_linux_bitmask(&s))
-        .unwrap_or_default();
-    if !key_bits.is_empty() && !has_gamepad_buttons(&key_bits) {
-        return;
-    }
-    let button_map = joydev_button_map_from_key_bits(&key_bits);
+    let (button_map, verified_gamepad) = match fs::read_to_string(sys_dev.join("capabilities/key"))
+    {
+        Ok(key_txt) => {
+            let key_bits = parse_linux_bitmask(&key_txt);
+            // If sysfs is readable and reports zero or non-gamepad buttons
+            // (e.g. accelerometers/gyros/tablets), ALWAYS reject this device!
+            if !is_gamepad_key_caps(&key_bits) {
+                return;
+            }
+            (joydev_button_map_from_key_bits(&key_bits), true)
+        }
+        Err(_) => (Vec::new(), false),
+    };
 
     let Ok(mut file) = File::open(&dev_path) else {
         return;
     };
+
+    if debug_enabled() {
+        let name = fs::read_to_string(sys_dev.join("name"))
+            .unwrap_or_else(|_| node_name.to_owned())
+            .trim()
+            .to_owned();
+        eprintln!(
+            "[th06-gamepad] opened {} ({name}), abs={:?}, buttons={}",
+            dev_path.display(),
+            axis_map,
+            button_map.len()
+        );
+    }
 
     let parent_canon = fs::canonicalize(&sys_dev).ok();
     {
@@ -532,32 +667,43 @@ fn try_spawn_joydev_reader(dev_path: PathBuf, node_name: &str) {
         if guard.devices.contains_key(&dev_path) {
             return;
         }
-        let mut state = DeviceState {
-            num_buttons: button_map.len().min(32) as u16,
+        let num_buttons = button_map.len().min(32) as u16;
+        let state = DeviceState {
+            num_buttons,
+            verified_gamepad,
             axis_map,
             button_map,
             ..DeviceState::default()
         };
-        if state.num_buttons == 0 {
-            state.num_buttons = 16;
-        }
         guard.devices.insert(dev_path.clone(), state);
         if let Some(parent) = parent_canon.clone() {
             guard.claimed_sysfs_parents.insert(dev_path.clone(), parent);
         }
     }
 
+    let node_label = node_name.to_owned();
     let _ = thread::Builder::new()
-        .name(format!("th06-pad-{node_name}"))
+        .name(format!("th06-pad-{node_label}"))
         .spawn(move || {
             let mut buf = [0u8; 8];
             while file.read_exact(&mut buf).is_ok() {
                 let ev = JsEvent::from_le_bytes(buf);
+                if debug_enabled() && !ev.is_init() {
+                    eprintln!(
+                        "[th06-gamepad] {node_label}: type={} num={} val={}",
+                        ev.kind(),
+                        ev.number,
+                        ev.value
+                    );
+                }
                 if let Ok(mut guard) = hub().lock() {
                     if let Some(dev) = guard.devices.get_mut(&dev_path) {
                         dev.apply_js_event(ev);
                     }
                 }
+            }
+            if debug_enabled() {
+                eprintln!("[th06-gamepad] disconnected {}", dev_path.display());
             }
             if let Ok(mut guard) = hub().lock() {
                 guard.devices.remove(&dev_path);
@@ -576,7 +722,7 @@ fn try_spawn_evdev_reader(dev_path: PathBuf, node_name: &str) {
         return;
     };
     let key_bits = parse_linux_bitmask(&key_txt);
-    if !has_gamepad_buttons(&key_bits) {
+    if !is_gamepad_key_caps(&key_bits) {
         return;
     }
 
@@ -599,6 +745,17 @@ fn try_spawn_evdev_reader(dev_path: PathBuf, node_name: &str) {
         return;
     };
 
+    if debug_enabled() {
+        let name = fs::read_to_string(sys_dev.join("name"))
+            .unwrap_or_else(|_| node_name.to_owned())
+            .trim()
+            .to_owned();
+        eprintln!(
+            "[th06-gamepad] opened evdev {} ({name})",
+            dev_path.display()
+        );
+    }
+
     let button_codes = joydev_button_map_from_key_bits(&key_bits);
     let mut evdev_button_indices = HashMap::new();
     for (idx, code) in button_codes.iter().copied().enumerate().take(32) {
@@ -614,6 +771,7 @@ fn try_spawn_evdev_reader(dev_path: PathBuf, node_name: &str) {
         }
         let state = DeviceState {
             num_buttons: button_codes.len().min(32) as u16,
+            verified_gamepad: true,
             evdev_button_indices,
             ..DeviceState::default()
         };
@@ -623,18 +781,28 @@ fn try_spawn_evdev_reader(dev_path: PathBuf, node_name: &str) {
         }
     }
 
+    let node_label = node_name.to_owned();
     let _ = thread::Builder::new()
-        .name(format!("th06-ev-{node_name}"))
+        .name(format!("th06-ev-{node_label}"))
         .spawn(move || {
             let mut buf = [0u8; EvdevEvent::BYTE_SIZE];
             while file.read_exact(&mut buf).is_ok() {
                 if let Some(ev) = EvdevEvent::from_le_bytes(&buf) {
+                    if debug_enabled() && (ev.event_type == EV_KEY || ev.event_type == EV_ABS) {
+                        eprintln!(
+                            "[th06-gamepad] evdev {node_label}: type={} code={:#x} val={}",
+                            ev.event_type, ev.code, ev.value
+                        );
+                    }
                     if let Ok(mut guard) = hub().lock() {
                         if let Some(dev) = guard.devices.get_mut(&dev_path) {
                             dev.apply_evdev_event(ev);
                         }
                     }
                 }
+            }
+            if debug_enabled() {
+                eprintln!("[th06-gamepad] disconnected evdev {}", dev_path.display());
             }
             if let Ok(mut guard) = hub().lock() {
                 guard.devices.remove(&dev_path);
@@ -728,6 +896,9 @@ pub fn poll_raw_button_state() -> [u8; 32] {
         return out;
     };
     for dev in guard.devices.values() {
+        if !dev.verified_gamepad {
+            continue;
+        }
         for (dst, &src) in out.iter_mut().zip(dev.raw_buttons.iter()) {
             *dst |= src;
         }
@@ -746,6 +917,7 @@ pub fn joystick_caps() -> u16 {
     guard
         .devices
         .values()
+        .filter(|d| d.verified_gamepad)
         .map(|d| d.num_buttons)
         .max()
         .unwrap_or(0)
@@ -754,7 +926,6 @@ pub fn joystick_caps() -> u16 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::core::INVALID_BUTTON;
 
     fn default_eosd_mapping() -> ControllerMapping {
         ControllerMapping {
@@ -772,37 +943,52 @@ mod tests {
 
     #[test]
     fn parses_linux_sysfs_bitmask_words_msb_to_lsb() {
-        // Xbox-style abs mask: bits 0 (ABS_X), 1 (ABS_Y), 2 (ABS_Z),
-        // 3 (ABS_RX), 4 (ABS_RY), 5 (ABS_RZ), 16 (ABS_HAT0X), 17 (ABS_HAT0Y).
         let bits = parse_linux_bitmask("3003f");
         assert_eq!(bits, vec![0, 1, 2, 3, 4, 5, 16, 17]);
 
-        // Multi-word bitmask: word 0 (LSB) has bit 0, word 1 has bit 0.
         let multi = parse_linux_bitmask("1 1");
         assert_eq!(multi, vec![0, usize::BITS as u16]);
     }
 
     #[test]
-    fn resting_triggers_do_not_produce_directional_input() {
+    fn rejects_zero_button_motion_sensors_and_tablets() {
+        // Motion sensors / accelerometers report capabilities/key = "0".
+        assert!(!is_gamepad_key_caps(&parse_linux_bitmask("0")));
+        // Spice tablet / mouse reports BTN_LEFT..BTN_EXTRA (0x110..0x114).
+        assert!(!is_gamepad_key_caps(&parse_linux_bitmask("1f0000 0 0 0 0")));
+        // Real gamepad reports BTN_SOUTH (0x130) etc.
+        assert!(is_gamepad_key_caps(&[BTN_SOUTH, BTN_EAST, BTN_START]));
+    }
+
+    #[test]
+    fn js_event_init_does_not_stick_up_or_buttons() {
         let mut dev = DeviceState {
-            axis_map: vec![0, 1, 2, 3, 4, 5, 16, 17],
+            verified_gamepad: true,
+            axis_map: vec![ABS_X, ABS_Y, 2, 3, 4, 5, ABS_HAT0X, ABS_HAT0Y],
             button_map: vec![
                 BTN_SOUTH, BTN_EAST, BTN_WEST, BTN_NORTH, BTN_TL, BTN_TR, BTN_SELECT, BTN_START,
             ],
             ..DeviceState::default()
         };
-        // Analog triggers (axes 2 and 5) report -32767 at rest in JS_EVENT_INIT.
+        // Linux joydev frequently emits -32767 for untouched 0..255 HID sticks
+        // and resting analog triggers during JS_EVENT_INIT.
         dev.apply_js_event(JsEvent {
             time: 0,
             value: -32767,
             event_type: JS_EVENT_AXIS | JS_EVENT_INIT,
-            number: 2,
+            number: 1,
         });
         dev.apply_js_event(JsEvent {
             time: 0,
             value: -32767,
             event_type: JS_EVENT_AXIS | JS_EVENT_INIT,
-            number: 5,
+            number: 7,
+        });
+        dev.apply_js_event(JsEvent {
+            time: 0,
+            value: 1,
+            event_type: JS_EVENT_BUTTON | JS_EVENT_INIT,
+            number: 0,
         });
         assert_eq!(dev.to_input_bits(default_eosd_mapping(), 600, 600), 0);
     }
@@ -810,6 +996,7 @@ mod tests {
     #[test]
     fn standard_gamepad_buttons_and_dpad_work_out_of_the_box() {
         let mut dev = DeviceState {
+            verified_gamepad: true,
             axis_map: vec![ABS_X, ABS_Y, ABS_HAT0X, ABS_HAT0Y],
             button_map: vec![
                 BTN_SOUTH, BTN_EAST, BTN_WEST, BTN_NORTH, BTN_TL, BTN_TR, BTN_SELECT, BTN_START,
@@ -818,7 +1005,6 @@ mod tests {
         };
         let map = default_eosd_mapping();
 
-        // Press A (Shoot), LB (Focus), Start (Pause/Enter), and D-Pad Left.
         dev.apply_js_event(JsEvent {
             time: 10,
             value: 1,
@@ -850,13 +1036,71 @@ mod tests {
         assert_ne!(bits & button::TH_BUTTON_ENTER, 0);
         assert_ne!(bits & button::TH_BUTTON_LEFT, 0);
         assert_eq!(bits & button::TH_BUTTON_BOMB, 0);
+        assert_eq!(bits & button::TH_BUTTON_UP, 0);
         assert_eq!(dev.raw_buttons[0], 0x80);
         assert_eq!(dev.raw_buttons[4], 0x80);
     }
 
     #[test]
+    fn legacy_placeholder_mapping_is_sanitized() {
+        let legacy = ControllerMapping {
+            shoot_button: 0,
+            bomb_button: 1,
+            focus_button: 2,
+            menu_button: 3,
+            up_button: 4,
+            down_button: 5,
+            left_button: 6,
+            right_button: 7,
+            skip_button: 8,
+        };
+        let mut dev = DeviceState {
+            verified_gamepad: true,
+            button_map: vec![
+                BTN_SOUTH, BTN_EAST, BTN_WEST, BTN_NORTH, BTN_TL, BTN_TR, BTN_SELECT, BTN_START,
+            ],
+            ..DeviceState::default()
+        };
+        // Pressing LB (index 4) must trigger FOCUS, not UP from legacy cfg.cfg.
+        dev.apply_js_event(JsEvent {
+            time: 20,
+            value: 1,
+            event_type: JS_EVENT_BUTTON,
+            number: 4,
+        });
+        let bits = dev.to_input_bits(legacy, 600, 600);
+        assert_ne!(bits & button::TH_BUTTON_FOCUS, 0);
+        assert_eq!(bits & button::TH_BUTTON_UP, 0);
+    }
+
+    #[test]
+    fn evdev_signed_stick_drifting_near_128_to_zero_does_not_stick_up() {
+        let mut dev = DeviceState {
+            verified_gamepad: true,
+            ..DeviceState::default()
+        };
+        let map = default_eosd_mapping();
+
+        // Signed16 stick emits tiny noise +125, then settles to 0: must stay centered!
+        dev.apply_evdev_event(EvdevEvent {
+            event_type: EV_ABS,
+            code: ABS_Y,
+            value: 125,
+        });
+        dev.apply_evdev_event(EvdevEvent {
+            event_type: EV_ABS,
+            code: ABS_Y,
+            value: 0,
+        });
+        assert_eq!(dev.to_input_bits(map, 600, 600) & button::TH_BUTTON_UP, 0);
+    }
+
+    #[test]
     fn evdev_fallback_normalizes_dualsense_and_xbox_axes() {
-        let mut dev = DeviceState::default();
+        let mut dev = DeviceState {
+            verified_gamepad: true,
+            ..DeviceState::default()
+        };
         let map = default_eosd_mapping();
 
         // DualSense-style 0..255 centered at 128.
