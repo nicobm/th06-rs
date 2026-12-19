@@ -10,8 +10,6 @@
 //! but no rendering, audio or asset loading happens until those systems are
 //! ported. Every such item is marked `TODO(port)`.
 
-use std::cell::RefCell;
-
 use crate::compat::{BOOL, D3DCOLOR, D3DVIEWPORT8, D3DXVECTOR3, FALSE, HRESULT};
 use crate::core::{Float2, ZunResult};
 
@@ -443,27 +441,9 @@ impl AsciiManagerShim {
     }
 }
 
-thread_local! {
-    pub static ANM_MANAGER_SHIM: RefCell<AnmManager> =
-        const { RefCell::new(AnmManager { unused: 0 }) };
-    pub static SUPERVISOR_SHIM: RefCell<SupervisorShim> = RefCell::new(SupervisorShim::default());
-    pub static GAME_MANAGER_SHIM: RefCell<GameManagerShim> =
-        RefCell::new(GameManagerShim::default());
-    pub static PLAYER_SHIM: RefCell<PlayerShim> = RefCell::new(PlayerShim {
-        position: D3DXVECTOR3 { x: 0.0, y: 0.0, z: 0.0 },
-        bomb: BombShim { is_active: FALSE },
-    });
-    pub static BULLET_MANAGER_SHIM: RefCell<BulletManagerShim> =
-        const { RefCell::new(BulletManagerShim { unused: 0 }) };
-    pub static SOUND_PLAYER_SHIM: RefCell<SoundPlayerShim> =
-        const { RefCell::new(SoundPlayerShim { last_sound_id: 0 }) };
-    pub static GUI_SHIM: RefCell<GuiShim> = RefCell::new(GuiShim::default());
-    pub static ASCII_MANAGER_SHIM: RefCell<AsciiManagerShim> =
-        const { RefCell::new(AsciiManagerShim { last_color: 0 }) };
-}
-
 pub fn anm_manager<R>(f: impl FnOnce(&mut AnmManager) -> R) -> R {
-    ANM_MANAGER_SHIM.with(|cell| f(&mut cell.borrow_mut()))
+    let mut shim = AnmManager { unused: 0 };
+    f(&mut shim)
 }
 
 pub fn supervisor<R>(f: impl FnOnce(&mut SupervisorShim) -> R) -> R {
@@ -477,86 +457,80 @@ pub fn supervisor<R>(f: impl FnOnce(&mut SupervisorShim) -> R) -> R {
                 real.is_depth_test_disabled(),
             )
         });
-    let (res, new_viewport, new_cur_state) = SUPERVISOR_SHIM.with(|cell| {
-        let mut s = cell.borrow_mut();
-        s.viewport = viewport;
-        s.game_speed = game_speed;
-        s.cur_state = cur_state;
-        s.color_compositing_disabled = color_disabled;
-        s.depth_test_disabled = depth_disabled;
-        let res = f(&mut s);
-        (res, s.viewport, s.cur_state)
-    });
+    let mut s = SupervisorShim {
+        viewport,
+        game_speed,
+        cur_state,
+        color_compositing_disabled: color_disabled,
+        depth_test_disabled: depth_disabled,
+        ..SupervisorShim::default()
+    };
+    let res = f(&mut s);
     crate::system::supervisor::with_supervisor(|real| {
-        real.viewport = new_viewport;
-        real.cur_state = new_cur_state;
+        real.viewport = s.viewport;
+        real.cur_state = s.cur_state;
     });
     res
 }
 
 pub fn game_manager<R>(f: impl FnOnce(&mut GameManagerShim) -> R) -> R {
-    GAME_MANAGER_SHIM.with(|cell| {
-        let mut g = cell.borrow_mut();
-        crate::system::game_manager::with_game_manager(|real| {
-            g.game_region_position = real.game_region_position;
-            g.game_region_size = real.game_region_size;
-            g.is_time_stopped = real.is_time_stopped as BOOL;
-            g.current_stage = real.current_stage;
-            g.difficulty = real.difficulty;
-            g.current_power = i32::from(real.current_power);
-            g.full_power_score_idx = i32::from(real.full_power_score_idx);
-            g.bombs_remaining = i32::from(real.bombs_remaining);
-            g.lives_remaining = i32::from(real.lives_remaining);
-            g.point_items_collected_in_stage = i32::from(real.point_items_collected_in_stage);
-            g.point_items_collected = i32::from(real.point_items_collected);
-            g.graze_in_stage = real.graze_in_stage;
-        });
-        let res = f(&mut g);
-        crate::system::game_manager::with_game_manager(|real| {
-            real.current_power = g.current_power.clamp(0, i32::from(u16::MAX)) as u16;
-            real.full_power_score_idx = g.full_power_score_idx.clamp(-128, 127) as i8;
-            real.bombs_remaining = g.bombs_remaining.clamp(-128, 127) as i8;
-            real.lives_remaining = g.lives_remaining.clamp(-128, 127) as i8;
-            real.point_items_collected_in_stage = g
-                .point_items_collected_in_stage
-                .clamp(0, i32::from(u16::MAX)) as u16;
-            real.point_items_collected =
-                g.point_items_collected.clamp(0, i32::from(u16::MAX)) as u16;
-            real.graze_in_stage = g.graze_in_stage;
-        });
-        res
-    })
+    let mut g = GameManagerShim::default();
+    crate::system::game_manager::with_game_manager(|real| {
+        g.game_region_position = real.game_region_position;
+        g.game_region_size = real.game_region_size;
+        g.is_time_stopped = real.is_time_stopped as BOOL;
+        g.current_stage = real.current_stage;
+        g.difficulty = real.difficulty;
+        g.current_power = i32::from(real.current_power);
+        g.full_power_score_idx = i32::from(real.full_power_score_idx);
+        g.bombs_remaining = i32::from(real.bombs_remaining);
+        g.lives_remaining = i32::from(real.lives_remaining);
+        g.point_items_collected_in_stage = i32::from(real.point_items_collected_in_stage);
+        g.point_items_collected = i32::from(real.point_items_collected);
+        g.graze_in_stage = real.graze_in_stage;
+    });
+    let res = f(&mut g);
+    crate::system::game_manager::with_game_manager(|real| {
+        real.current_power = g.current_power.clamp(0, i32::from(u16::MAX)) as u16;
+        real.full_power_score_idx = g.full_power_score_idx.clamp(-128, 127) as i8;
+        real.bombs_remaining = g.bombs_remaining.clamp(-128, 127) as i8;
+        real.lives_remaining = g.lives_remaining.clamp(-128, 127) as i8;
+        real.point_items_collected_in_stage = g
+            .point_items_collected_in_stage
+            .clamp(0, i32::from(u16::MAX)) as u16;
+        real.point_items_collected =
+            g.point_items_collected.clamp(0, i32::from(u16::MAX)) as u16;
+        real.graze_in_stage = g.graze_in_stage;
+    });
+    res
 }
 
 pub fn player<R>(f: impl FnOnce(&mut PlayerShim) -> R) -> R {
     let (position, bomb_active) =
         crate::player::player::with_player(|real| (real.position, real.bomb.is_active));
-    PLAYER_SHIM.with(|cell| {
-        let mut p = cell.borrow_mut();
-        p.position = position;
-        p.bomb.is_active = bomb_active;
-        f(&mut p)
-    })
+    let mut p = PlayerShim {
+        position,
+        bomb: BombShim {
+            is_active: bomb_active,
+        },
+    };
+    f(&mut p)
 }
 
 pub fn bullet_manager<R>(f: impl FnOnce(&mut BulletManagerShim) -> R) -> R {
-    BULLET_MANAGER_SHIM.with(|cell| f(&mut cell.borrow_mut()))
+    let mut shim = BulletManagerShim { unused: 0 };
+    f(&mut shim)
 }
 
 pub fn sound_player<R>(f: impl FnOnce(&mut SoundPlayerShim) -> R) -> R {
-    SOUND_PLAYER_SHIM.with(|cell| f(&mut cell.borrow_mut()))
+    let mut shim = SoundPlayerShim { last_sound_id: 0 };
+    f(&mut shim)
 }
 
 pub fn gui<R>(f: impl FnOnce(&mut GuiShim) -> R) -> R {
-    let (res, redraw) = GUI_SHIM.with(|cell| {
-        let mut g = cell.borrow_mut();
-        g.redraw_frames.power_gauge = 0;
-        g.redraw_frames.point_item_counter = 0;
-        g.redraw_frames.bomb_icons = 0;
-        g.redraw_frames.life_icons = 0;
-        let res = f(&mut g);
-        (res, g.redraw_frames)
-    });
+    let mut g = GuiShim::default();
+    let res = f(&mut g);
+    let redraw = g.redraw_frames;
     if redraw.power_gauge != 0
         || redraw.point_item_counter != 0
         || redraw.bomb_icons != 0
@@ -583,7 +557,8 @@ pub fn gui<R>(f: impl FnOnce(&mut GuiShim) -> R) -> R {
 }
 
 pub fn ascii_manager<R>(f: impl FnOnce(&mut AsciiManagerShim) -> R) -> R {
-    ASCII_MANAGER_SHIM.with(|cell| f(&mut cell.borrow_mut()))
+    let mut shim = AsciiManagerShim { last_color: 0 };
+    f(&mut shim)
 }
 
 // ---------------------------------------------------------------------------

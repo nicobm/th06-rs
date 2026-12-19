@@ -9,8 +9,6 @@
 
 #![allow(non_snake_case)]
 
-use std::cell::RefCell;
-
 use crate::compat::{BOOL, D3DCOLOR, D3DXVECTOR3, FALSE, TRUE};
 use crate::core::{Float2, ZunResult, ZunTimer};
 use crate::game::AnmVm;
@@ -479,17 +477,6 @@ pub struct ScreenEffectShim {
 // ---------------------------------------------------------------------------
 
 thread_local! {
-    pub static GAME_MANAGER: RefCell<GameManager> = RefCell::new(GameManager::default());
-    pub static GUI: RefCell<Gui> = const { RefCell::new(Gui { boss_health_bar_value: 0.0 }) };
-    pub static ANM_MANAGER: RefCell<AnmManager> = const { RefCell::new(AnmManager { unused: 0 }) };
-    pub static EFFECT_MANAGER: RefCell<EffectManager> = RefCell::new(EffectManager::default());
-    pub static SOUND_PLAYER: RefCell<SoundPlayer> =
-        const { RefCell::new(SoundPlayer { last_sound_id: 0 }) };
-    pub static STAGE: RefCell<Stage> =
-        const { RefCell::new(Stage { spellcard_state: 0, spellcard_ticks: 0, unpause_flag: 0 }) };
-    pub static SUPERVISOR: RefCell<SupervisorShim> = RefCell::new(SupervisorShim::default());
-    pub static ASCII_MANAGER: RefCell<AsciiManager> =
-        const { RefCell::new(AsciiManager { last_color: 0 }) };
     pub static EFFECTS_COLOR_TABLE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
@@ -531,110 +518,107 @@ pub fn player<R>(f: impl FnOnce(&mut Player) -> R) -> R {
     crate::player::player::with_player(f)
 }
 pub fn game_manager<R>(f: impl FnOnce(&mut GameManager) -> R) -> R {
-    GAME_MANAGER.with(|cell| {
-        let mut g = cell.borrow_mut();
-        crate::system::game_manager::with_game_manager(|real| {
-            g.score = real.score;
-            g.difficulty = real.difficulty;
-            g.graze_in_stage = real.graze_in_stage;
-            g.graze_in_total = real.graze_in_total;
-            g.is_in_replay = real.is_in_replay;
-            g.deaths = real.deaths;
-            g.bombs_used = real.bombs_used;
-            g.spellcards_captured = real.spellcards_captured;
-            g.is_time_stopped = real.is_time_stopped as BOOL;
-            for (dst, src) in g.catk.iter_mut().zip(real.catk.iter()) {
-                copy_catk_to_shim(src, dst);
-            }
-            g.current_power = i32::from(real.current_power);
-            g.point_items_collected_in_stage = i32::from(real.point_items_collected_in_stage);
-            g.point_items_collected = i32::from(real.point_items_collected);
-            g.lives_remaining = i32::from(real.lives_remaining);
-            g.bombs_remaining = i32::from(real.bombs_remaining);
-            g.character = i32::from(real.character);
-            g.shot_type = i32::from(real.shot_type);
-            g.gameplay_ticks = real.gameplay_ticks;
-            g.current_stage = real.current_stage;
-            g.game_region_position = real.game_region_position;
-            g.game_region_size = real.game_region_size;
-            g.player_movement_area_size = real.player_movement_area_size;
-            g.rank = real.rank;
-            g.sub_rank = real.sub_rank;
-        });
+    let mut g = GameManager::default();
+    crate::system::game_manager::with_game_manager(|real| {
+        g.score = real.score;
+        g.difficulty = real.difficulty;
+        g.graze_in_stage = real.graze_in_stage;
+        g.graze_in_total = real.graze_in_total;
+        g.is_in_replay = real.is_in_replay;
+        g.deaths = real.deaths;
+        g.bombs_used = real.bombs_used;
+        g.spellcards_captured = real.spellcards_captured;
+        g.is_time_stopped = real.is_time_stopped as BOOL;
+        for (dst, src) in g.catk.iter_mut().zip(real.catk.iter()) {
+            copy_catk_to_shim(src, dst);
+        }
+        g.current_power = i32::from(real.current_power);
+        g.point_items_collected_in_stage = i32::from(real.point_items_collected_in_stage);
+        g.point_items_collected = i32::from(real.point_items_collected);
+        g.lives_remaining = i32::from(real.lives_remaining);
+        g.bombs_remaining = i32::from(real.bombs_remaining);
+        g.character = i32::from(real.character);
+        g.shot_type = i32::from(real.shot_type);
+        g.gameplay_ticks = real.gameplay_ticks;
+        g.current_stage = real.current_stage;
+        g.game_region_position = real.game_region_position;
+        g.game_region_size = real.game_region_size;
+        g.player_movement_area_size = real.player_movement_area_size;
+        g.rank = real.rank;
+        g.sub_rank = real.sub_rank;
+    });
 
-        let res = f(&mut g);
+    let res = f(&mut g);
 
-        crate::system::game_manager::with_game_manager(|real| {
-            real.score = g.score;
-            real.difficulty = g.difficulty;
-            real.graze_in_stage = g.graze_in_stage;
-            real.graze_in_total = g.graze_in_total;
-            real.deaths = g.deaths;
-            real.bombs_used = g.bombs_used;
-            real.spellcards_captured = g.spellcards_captured;
-            real.is_time_stopped = (g.is_time_stopped != FALSE) as i8;
-            for (src, dst) in g.catk.iter().zip(real.catk.iter_mut()) {
-                copy_catk_from_shim(src, dst);
-            }
-            real.current_power = g.current_power.clamp(0, i32::from(u16::MAX)) as u16;
-            real.point_items_collected_in_stage = g
-                .point_items_collected_in_stage
-                .clamp(0, i32::from(u16::MAX)) as u16;
-            real.point_items_collected =
-                g.point_items_collected.clamp(0, i32::from(u16::MAX)) as u16;
-            real.lives_remaining = g.lives_remaining.clamp(-128, 127) as i8;
-            real.bombs_remaining = g.bombs_remaining.clamp(-128, 127) as i8;
-            real.gameplay_ticks = g.gameplay_ticks;
-            real.rank = g.rank;
-            real.sub_rank = g.sub_rank;
-        });
-        res
-    })
+    crate::system::game_manager::with_game_manager(|real| {
+        real.score = g.score;
+        real.difficulty = g.difficulty;
+        real.graze_in_stage = g.graze_in_stage;
+        real.graze_in_total = g.graze_in_total;
+        real.deaths = g.deaths;
+        real.bombs_used = g.bombs_used;
+        real.spellcards_captured = g.spellcards_captured;
+        real.is_time_stopped = (g.is_time_stopped != FALSE) as i8;
+        for (src, dst) in g.catk.iter().zip(real.catk.iter_mut()) {
+            copy_catk_from_shim(src, dst);
+        }
+        real.current_power = g.current_power.clamp(0, i32::from(u16::MAX)) as u16;
+        real.point_items_collected_in_stage = g
+            .point_items_collected_in_stage
+            .clamp(0, i32::from(u16::MAX)) as u16;
+        real.point_items_collected =
+            g.point_items_collected.clamp(0, i32::from(u16::MAX)) as u16;
+        real.lives_remaining = g.lives_remaining.clamp(-128, 127) as i8;
+        real.bombs_remaining = g.bombs_remaining.clamp(-128, 127) as i8;
+        real.gameplay_ticks = g.gameplay_ticks;
+        real.rank = g.rank;
+        real.sub_rank = g.sub_rank;
+    });
+    res
 }
 pub fn gui<R>(f: impl FnOnce(&mut Gui) -> R) -> R {
     let initial_bar = crate::ui::gui::with_gui(|real| real.boss_health_bar_value);
-    let (res, new_bar) = GUI.with(|cell| {
-        let mut g = cell.borrow_mut();
-        g.boss_health_bar_value = initial_bar;
-        let res = f(&mut g);
-        (res, g.boss_health_bar_value)
-    });
-    if new_bar.to_bits() != initial_bar.to_bits() {
+    let mut g = Gui {
+        boss_health_bar_value: initial_bar,
+    };
+    let res = f(&mut g);
+    if g.boss_health_bar_value.to_bits() != initial_bar.to_bits() {
         crate::ui::gui::with_gui(|real| {
-            real.boss_health_bar_value = new_bar;
+            real.boss_health_bar_value = g.boss_health_bar_value;
         });
     }
     res
 }
 pub fn anm_manager<R>(f: impl FnOnce(&mut AnmManager) -> R) -> R {
-    ANM_MANAGER.with(|cell| f(&mut cell.borrow_mut()))
+    let mut shim = AnmManager { unused: 0 };
+    f(&mut shim)
 }
 pub fn item_manager<R>(f: impl FnOnce(&mut ItemManager) -> R) -> R {
     let mut shim = ItemManager::default();
     f(&mut shim)
 }
 pub fn effect_manager<R>(f: impl FnOnce(&mut EffectManager) -> R) -> R {
-    EFFECT_MANAGER.with(|cell| f(&mut cell.borrow_mut()))
+    let mut shim = EffectManager::default();
+    f(&mut shim)
 }
 pub fn sound_player<R>(f: impl FnOnce(&mut SoundPlayer) -> R) -> R {
-    SOUND_PLAYER.with(|cell| f(&mut cell.borrow_mut()))
+    let mut shim = SoundPlayer { last_sound_id: 0 };
+    f(&mut shim)
 }
 pub fn stage<R>(f: impl FnOnce(&mut Stage) -> R) -> R {
     let (spellcard_state, spellcard_ticks, unpause_flag) = crate::player::stage::with_stage(|real| {
         (real.spellcard_state, real.spellcard_ticks, real.unpause_flag as i32)
     });
-    let (res, new_state, new_ticks, new_unpause) = STAGE.with(|cell| {
-        let mut s = cell.borrow_mut();
-        s.spellcard_state = spellcard_state;
-        s.spellcard_ticks = spellcard_ticks;
-        s.unpause_flag = unpause_flag;
-        let res = f(&mut s);
-        (res, s.spellcard_state, s.spellcard_ticks, s.unpause_flag as u8)
-    });
+    let mut s = Stage {
+        spellcard_state,
+        spellcard_ticks,
+        unpause_flag,
+    };
+    let res = f(&mut s);
     crate::player::stage::with_stage(|real| {
-        real.spellcard_state = new_state;
-        real.spellcard_ticks = new_ticks;
-        real.unpause_flag = new_unpause;
+        real.spellcard_state = s.spellcard_state;
+        real.spellcard_ticks = s.spellcard_ticks;
+        real.unpause_flag = s.unpause_flag as u8;
     });
     res
 }
@@ -649,15 +633,16 @@ pub fn supervisor<R>(f: impl FnOnce(&mut SupervisorShim) -> R) -> R {
             real.has_d3d_hardware_vertex_processing as BOOL,
         )
     });
-    SUPERVISOR.with(|cell| {
-        let mut s = cell.borrow_mut();
-        s.game_speed = game_speed;
-        s.has_d3d_hardware_vertex_processing = hw_vp;
-        f(&mut s)
-    })
+    let mut s = SupervisorShim {
+        game_speed,
+        has_d3d_hardware_vertex_processing: hw_vp,
+        ..SupervisorShim::default()
+    };
+    f(&mut s)
 }
 pub fn ascii_manager<R>(f: impl FnOnce(&mut AsciiManager) -> R) -> R {
-    ASCII_MANAGER.with(|cell| f(&mut cell.borrow_mut()))
+    let mut shim = AsciiManager { last_color: 0 };
+    f(&mut shim)
 }
 
 // ---------------------------------------------------------------------------

@@ -2082,13 +2082,14 @@ pub fn run_ecl(enemy: &mut Enemy) -> ZunResult {
                                     if !in_replay {
                                         let id = id.min(CATK_COUNT - 1);
                                         game_manager(|g| {
+                                            let shottype = (g.character * 2 + g.shot_type) as u8;
                                             let catk = &mut g.catk[id];
                                             catk.captures = catk.captures.wrapping_add(1);
                                             for j in (1..catk.recent_shot_types.len()).rev() {
                                                 catk.recent_shot_types[j] =
                                                     catk.recent_shot_types[j - 1];
                                             }
-                                            catk.recent_shot_types[0] = current_shottype() as u8;
+                                            catk.recent_shot_types[0] = shottype;
                                         });
                                     }
                                 }
@@ -2473,5 +2474,67 @@ mod tests {
         assert!((resolved.as_f32() - 2.75).abs() < 1e-6);
         let literal = EclGetVarFloat(&mut enemy, 3.25, None);
         assert!((literal.as_f32() - 3.25).abs() < 1e-6);
+    }
+
+    #[test]
+    fn spellcard_end_capture_does_not_reenter_game_manager() {
+        // Minimal ECL binary with one sub containing:
+        // - time 0: SpellcardEnd (opcode 94)
+        // - time 1: EnemyDelete (opcode 1)
+        let mut bytes = vec![0u8; 0x10 + 4 + 24];
+        bytes[0..2].copy_from_slice(&1u16.to_le_bytes()); // sub_count = 1
+        let sub_off: u32 = 0x10 + 4;
+        bytes[0x10..0x14].copy_from_slice(&sub_off.to_le_bytes());
+        // Instr 0: time=0, op=SpellcardEnd (94), size=12, diff=0xff, mask=0xff
+        let i0 = sub_off as usize;
+        bytes[i0..i0 + 4].copy_from_slice(&0i32.to_le_bytes());
+        bytes[i0 + 4..i0 + 6].copy_from_slice(&(EclOpcode::SpellcardEnd as i16).to_le_bytes());
+        bytes[i0 + 6..i0 + 8].copy_from_slice(&12i16.to_le_bytes());
+        bytes[i0 + 8] = 0xff;
+        bytes[i0 + 9] = 0xff;
+        // Instr 1: time=1, op=EnemyDelete (1), size=12
+        let i1 = i0 + 12;
+        bytes[i1..i1 + 4].copy_from_slice(&1i32.to_le_bytes());
+        bytes[i1 + 4..i1 + 6].copy_from_slice(&(EclOpcode::EnemyDelete as i16).to_le_bytes());
+        bytes[i1 + 6..i1 + 8].copy_from_slice(&12i16.to_le_bytes());
+        bytes[i1 + 8] = 0xff;
+        bytes[i1 + 9] = 0xff;
+
+        ECL_STORAGE.with(|s| {
+            *s.borrow_mut() = LoadedEcl {
+                bytes,
+                sub_offsets: vec![sub_off as usize],
+                timeline_offset: 0,
+            };
+        });
+        crate::system::game_manager::with_game_manager(|gm| {
+            gm.is_in_replay = FALSE;
+            gm.character = 1; // Marisa
+            gm.shot_type = 0; // MarisaA (shottype = 2)
+            gm.difficulty = 1;
+            gm.catk[0].captures = 0;
+            gm.spellcards_captured = 0;
+        });
+        enemy_manager(|mgr| {
+            mgr.spellcard.ticks_active = 1;
+            mgr.spellcard.is_capturing = TRUE;
+            mgr.spellcard.id = 0;
+            mgr.spellcard.capture_score = 200_000;
+        });
+
+        let mut enemy = Enemy::default();
+        enemy.current_context.current_instr = sub_off as usize;
+        enemy.current_context.time.set_current(0);
+
+        // Previously panicked at src/combat/shims.rs:535 (`RefCell already borrowed`)
+        // because SpellcardEnd called `current_shottype()` inside `game_manager(|g| ...)`.
+        let res = run_ecl(&mut enemy);
+        assert_eq!(res, ZunResult::ZunSuccess);
+
+        crate::system::game_manager::with_game_manager(|gm| {
+            assert_eq!(gm.spellcards_captured, 1);
+            assert_eq!(gm.catk[0].captures, 1);
+            assert_eq!(gm.catk[0].recent_shot_types[0], 2);
+        });
     }
 }
