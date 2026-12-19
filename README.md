@@ -2,7 +2,7 @@
 
 A **100% pure-Rust translation** of [GensokyoClub/th06](https://github.com/GensokyoClub/th06)'s **100% byte-matching C++ decompilation** of **Touhou 06 (`東方紅魔郷 ～ the Embodiment of Scarlet Devil`, version 1.02h)** for 64-bit Linux. It runs natively on Wayland with Vulkan (and automatic OpenGL / Mesa Zink fallback) and a 100% pure-Rust `oxisound-pulse` audio mixer (native PulseAudio/PipeWire socket protocol), with no SDL, no X11, no C/C++ game code, no network, and no `-devel` build packages required.
 
-`th06-rs` is **100% safe Rust** (`#![forbid(unsafe_code)]`) across the entire crate — graphics, window decorations, audio, compression, image decoding, font rendering, and all engine subsystems — using pure-Rust libraries and memory-safe abstractions while preserving exact C++ gameplay behavior and byte-exact 2002 on-disk formats.
+`th06-rs` is **100% safe Rust** across the entire crate — enforced at compile time via `#![forbid(unsafe_code)]` and `#![deny(clippy::unwrap_used, clippy::panic)]` (plus `[lints]` in `Cargo.toml`), verified warning-free under `cargo clippy --all-targets -- -D warnings` and audited with `cargo audit` (0 security vulnerabilities) — covering graphics, window decorations, audio, compression, image decoding, font rendering, plug-and-play gamepads, and all engine subsystems using pure-Rust libraries while preserving exact C++ gameplay behavior and byte-exact 2002 on-disk formats.
 
 > **Important:** This repository contains **no game data or copyrighted assets**. You must legally own a copy of *Touhou Koumakyou ~ the Embodiment of Scarlet Devil* (v1.02h, original Japanese edition) by Team Shanghai Alice and supply your own game files.
 
@@ -178,9 +178,19 @@ Both ergonomic **WASD + JKL** and classic Touhou bindings are active simultaneou
 
 ## 7. Testing & Verification
 
+Safety and code-quality guarantees enforced across the crate (`Cargo.toml`, `src/lib.rs`, and `src/bin/th06.rs`):
+
+- `#![forbid(unsafe_code)]` — zero `unsafe` blocks anywhere in the crate or tools.
+- `#![deny(clippy::unwrap_used, clippy::panic)]` — zero `.unwrap()` or `panic!()` calls.
+- Warning-free Clippy builds (`-D warnings`) across all targets and feature sets.
+- Dependency vulnerability auditing via `cargo audit` (0 security advisories).
+
 ```bash
 cargo fmt --check
-cargo test                 # 200+ unit tests + 6 byte-exact tests
+cargo clippy --all-targets -- -D warnings
+cargo clippy --no-default-features --all-targets -- -D warnings
+cargo audit
+cargo test                 # 233 unit tests + 6 byte-exact tests
 cargo build --examples     # helper utilities in tools/
 ```
 
