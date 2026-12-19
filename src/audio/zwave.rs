@@ -225,11 +225,13 @@ impl CSoundManager {
             return CO_E_NOTINITIALIZED;
         };
 
-        let mut dsbd = DSBUFFERDESC::default();
-        dsbd.dwSize = std::mem::size_of::<DSBUFFERDESC>() as DWORD;
-        dsbd.dwFlags = DSBCAPS_PRIMARYBUFFER;
-        dsbd.dwBufferBytes = 0;
-        dsbd.lpwfxFormat = null_mut();
+        let dsbd = DSBUFFERDESC {
+            dwSize: std::mem::size_of::<DSBUFFERDESC>() as DWORD,
+            dwFlags: DSBCAPS_PRIMARYBUFFER,
+            dwBufferBytes: 0,
+            lpwfxFormat: null_mut(),
+            ..Default::default()
+        };
 
         let hr = ds.create_sound_buffer_box(&dsbd, &mut pDSBPrimary);
         if failed(hr) {
@@ -277,15 +279,17 @@ impl CSoundManager {
         let dwDSBufferSize = pWaveFile.GetSize();
 
         let mut wfx = pWaveFile.m_wfx.unwrap_or_default();
-        let mut dsbd = DSBUFFERDESC::default();
-        dsbd.dwSize = std::mem::size_of::<DSBUFFERDESC>() as DWORD;
-        dsbd.dwFlags = dwCreationFlags;
-        dsbd.dwBufferBytes = dwDSBufferSize;
-        dsbd.guid3DAlgorithm = guid3DAlgorithm;
-        dsbd.lpwfxFormat = if pWaveFile.m_wfx.is_some() {
-            &mut wfx
-        } else {
-            null_mut()
+        let dsbd = DSBUFFERDESC {
+            dwSize: std::mem::size_of::<DSBUFFERDESC>() as DWORD,
+            dwFlags: dwCreationFlags,
+            dwBufferBytes: dwDSBufferSize,
+            guid3DAlgorithm,
+            lpwfxFormat: if pWaveFile.m_wfx.is_some() {
+                &mut wfx
+            } else {
+                null_mut()
+            },
+            ..Default::default()
         };
 
         ds.create_sound_buffer_box(&dsbd, &mut apDSBuffer[0]);
@@ -305,6 +309,7 @@ impl CSoundManager {
         S_OK
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn CreateFromMemory(
         &mut self,
         ppSound: &mut Option<Box<CSound>>,
@@ -328,15 +333,17 @@ impl CSoundManager {
         pWaveFile.OpenFromMemory(pbData, ulDataSize, pwfx, WAVEFILE_READ);
 
         let mut wfx = pwfx.unwrap_or_default();
-        let mut dsbd = DSBUFFERDESC::default();
-        dsbd.dwSize = std::mem::size_of::<DSBUFFERDESC>() as DWORD;
-        dsbd.dwFlags = dwCreationFlags;
-        dsbd.dwBufferBytes = ulDataSize;
-        dsbd.guid3DAlgorithm = guid3DAlgorithm;
-        dsbd.lpwfxFormat = if pwfx.is_some() {
-            &mut wfx
-        } else {
-            null_mut()
+        let dsbd = DSBUFFERDESC {
+            dwSize: std::mem::size_of::<DSBUFFERDESC>() as DWORD,
+            dwFlags: dwCreationFlags,
+            dwBufferBytes: ulDataSize,
+            guid3DAlgorithm,
+            lpwfxFormat: if pwfx.is_some() {
+                &mut wfx
+            } else {
+                null_mut()
+            },
+            ..Default::default()
         };
 
         ds.create_sound_buffer_box(&dsbd, &mut apDSBuffer[0]);
@@ -356,6 +363,7 @@ impl CSoundManager {
         S_OK
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn CreateStreaming(
         &mut self,
         ppStreamingSound: &mut Option<Box<CStreamingSound>>,
@@ -374,27 +382,29 @@ impl CSoundManager {
         let mut pWaveFile = Box::new(CWaveFile::new());
         let count = dwNotifyCount as usize;
         let mut aPosNotify: Vec<DSBPOSITIONNOTIFY> = Vec::new();
-        let hr;
+        
 
         pWaveFile.Open(strWaveFileName, None, WAVEFILE_READ);
 
         let dwDSBufferSize = dwNotifySize * dwNotifyCount;
 
         let mut wfx = pWaveFile.m_wfx.unwrap_or_default();
-        let mut dsbd = DSBUFFERDESC::default();
-        dsbd.dwSize = std::mem::size_of::<DSBUFFERDESC>() as DWORD;
-        dsbd.dwFlags = dwCreationFlags
-            | DSBCAPS_CTRLPOSITIONNOTIFY
-            | DSBCAPS_GLOBALFOCUS
-            | DSBCAPS_GETCURRENTPOSITION2
-            | DSBCAPS_CTRLVOLUME
-            | DSBCAPS_LOCSOFTWARE;
-        dsbd.dwBufferBytes = dwDSBufferSize;
-        dsbd.guid3DAlgorithm = guid3DAlgorithm;
-        dsbd.lpwfxFormat = if pWaveFile.m_wfx.is_some() {
-            &mut wfx
-        } else {
-            null_mut()
+        let dsbd = DSBUFFERDESC {
+            dwSize: std::mem::size_of::<DSBUFFERDESC>() as DWORD,
+            dwFlags: dwCreationFlags
+                | DSBCAPS_CTRLPOSITIONNOTIFY
+                | DSBCAPS_GLOBALFOCUS
+                | DSBCAPS_GETCURRENTPOSITION2
+                | DSBCAPS_CTRLVOLUME
+                | DSBCAPS_LOCSOFTWARE,
+            dwBufferBytes: dwDSBufferSize,
+            guid3DAlgorithm,
+            lpwfxFormat: if pWaveFile.m_wfx.is_some() {
+                &mut wfx
+            } else {
+                null_mut()
+            },
+            ..Default::default()
         };
 
         let create_hr = ds.create_sound_buffer_box(&dsbd, &mut pDSBuffer);
@@ -417,7 +427,7 @@ impl CSoundManager {
             });
         }
 
-        hr = ds_notify.SetNotificationPositions(&aPosNotify);
+        let hr = ds_notify.SetNotificationPositions(&aPosNotify);
         if failed(hr) {
             aPosNotify.clear();
             return E_FAIL;
@@ -797,7 +807,7 @@ impl CStreamingSound {
     /// dwDSLockedBufferSize, dwCurrentPlayPos)
     pub fn HandleWaveStreamNotification(&mut self, bLoopedPlay: BOOL) -> HRESULT {
         let mut dwCurrentPlayPos: DWORD = 0;
-        let dwPlayDelta: DWORD;
+        
         let mut dwBytesWrittenToBuffer: DWORD = 0;
 
         if self.base.m_apDSBuffer.is_empty() || self.base.m_pWaveFile.is_none() {
@@ -900,11 +910,11 @@ impl CStreamingSound {
             return dxtrace_err("GetCurrentPosition", hr);
         }
 
-        if dwCurrentPlayPos < self.m_dwLastPlayPos {
-            dwPlayDelta = (self.base.m_dwDSBufferSize - self.m_dwLastPlayPos) + dwCurrentPlayPos;
+        let dwPlayDelta: DWORD = if dwCurrentPlayPos < self.m_dwLastPlayPos {
+            (self.base.m_dwDSBufferSize - self.m_dwLastPlayPos) + dwCurrentPlayPos
         } else {
-            dwPlayDelta = dwCurrentPlayPos - self.m_dwLastPlayPos;
-        }
+            dwCurrentPlayPos - self.m_dwLastPlayPos
+        };
 
         self.m_dwPlayProgress = self.m_dwPlayProgress.wrapping_add(dwPlayDelta);
         self.m_dwLastPlayPos = dwCurrentPlayPos;
@@ -1109,7 +1119,7 @@ impl CWaveFile {
     /// valid before calling. `protected` in C++.
     pub fn ReadMMIO(&mut self) -> HRESULT {
         let mut ckIn = MMCKINFO::default();
-        let pcmWaveFormat: PCMWAVEFORMAT;
+        
 
         self.m_wfx = None;
         self.m_wfx_extra.clear();
@@ -1144,7 +1154,7 @@ impl CWaveFile {
             return dxtrace_err("mmioRead", E_FAIL);
         }
         // SAFETY: `raw` is exactly sizeof(PCMWAVEFORMAT) bytes.
-        pcmWaveFormat = match parse_pcm_wave_format(&raw) {
+        let pcmWaveFormat: PCMWAVEFORMAT = match parse_pcm_wave_format(&raw) {
             Some(pcm) => pcm,
             None => return E_FAIL,
         };

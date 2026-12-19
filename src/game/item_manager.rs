@@ -454,8 +454,7 @@ impl ItemManager {
 
     /// `void ItemManager::OnDraw()`
     pub fn on_draw(&mut self) {
-        for i in 0..MAX_ITEMS {
-            let cur = &mut self.items[i];
+        for cur in &mut self.items {
             if cur.is_in_use == 0 {
                 continue;
             }

@@ -103,7 +103,7 @@ pub trait IPbg3ReaderOps {
         let mut intLen: u32 = match varintHdr {
             0 => 0x80,
             1 => 0x8000,
-            2 => 0x8000_00,
+            2 => 0x0080_0000,
             3 => 0x8000_0000,
             _ => 0,
         };

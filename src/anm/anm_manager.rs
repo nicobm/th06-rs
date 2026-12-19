@@ -367,7 +367,7 @@ fn decode_image_rgba(data: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
             (png::ColorType::Rgba, png::BitDepth::Eight) => buf,
             (png::ColorType::Rgb, png::BitDepth::Eight) => {
                 let mut out = Vec::with_capacity(width as usize * height as usize * 4);
-                for pixel in buf.chunks_exact(3) {
+                for pixel in buf.as_chunks::<3>().0 {
                     out.extend_from_slice(pixel);
                     out.push(0xff);
                 }
@@ -382,7 +382,7 @@ fn decode_image_rgba(data: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
             }
             (png::ColorType::GrayscaleAlpha, png::BitDepth::Eight) => {
                 let mut out = Vec::with_capacity(width as usize * height as usize * 4);
-                for ga in buf.chunks_exact(2) {
+                for ga in buf.as_chunks::<2>().0 {
                     out.extend_from_slice(&[ga[0], ga[0], ga[0], ga[1]]);
                 }
                 out
@@ -401,7 +401,7 @@ fn decode_image_rgba(data: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
         let rgba = match info.pixel_format {
             jpeg_decoder::PixelFormat::RGB24 => {
                 let mut out = Vec::with_capacity(width as usize * height as usize * 4);
-                for px in pixels.chunks_exact(3) {
+                for px in pixels.as_chunks::<3>().0 {
                     out.extend_from_slice(px);
                     out.push(0xff);
                 }
@@ -416,7 +416,7 @@ fn decode_image_rgba(data: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
             }
             jpeg_decoder::PixelFormat::CMYK32 => {
                 let mut out = Vec::with_capacity(width as usize * height as usize * 4);
-                for px in pixels.chunks_exact(4) {
+                for px in pixels.as_chunks::<4>().0 {
                     let c = f32::from(px[0]) / 255.0;
                     let m = f32::from(px[1]) / 255.0;
                     let y = f32::from(px[2]) / 255.0;
@@ -684,11 +684,7 @@ fn move_position_interp_common(mgr: &AnmManager, vm: &mut AnmVm, cur: usize) {
 fn scan_interrupt(mgr: &AnmManager, vm: &mut AnmVm) -> bool {
     let mut next_instr: usize = 0;
     let mut cur = vm.script;
-    loop {
-        let opcode = match mgr.raw_opcode(cur) {
-            Some(op) => op,
-            None => break,
-        };
+    while let Some(opcode) = mgr.raw_opcode(cur) {
         let arg0 = mgr.arg_i32(cur, 0);
         let is_label = opcode == AnmOpcode::AnmOpcodeInterruptLabel as u8;
         let is_end = opcode == AnmOpcode::AnmOpcodeAnmDelete as u8
@@ -778,15 +774,9 @@ impl AnmManager {
     /// `AnmManager::~AnmManager()`.
     pub fn release(&mut self) {
         self.release_current_surfaces();
-        for surface in &mut self.surfaces {
-            *surface = None;
-        }
-        for texture in &mut self.textures {
-            *texture = None;
-        }
-        for file in &mut self.texture_files {
-            *file = None;
-        }
+        self.surfaces.fill(None);
+        self.textures.fill(None);
+        self.texture_files.fill(None);
         self.vertex_buffer = None;
         for slot in 0..MAX_ANM_FILES {
             self.unload_anm(slot as i32);
@@ -797,9 +787,7 @@ impl AnmManager {
 
     /// `Clear out surfaces used on the current frame.`
     pub fn release_current_surfaces(&mut self) {
-        for surface in &mut self.current_surfaces {
-            *surface = None;
-        }
+        self.current_surfaces.fill(None);
     }
 
     pub fn back_buffer_effects(&mut self) {
@@ -1045,7 +1033,7 @@ impl AnmManager {
             let kr = ((color_key >> 16) & 0xff) as u8;
             let kg = ((color_key >> 8) & 0xff) as u8;
             let kb = (color_key & 0xff) as u8;
-            for px in pixels.chunks_exact_mut(4) {
+            for px in pixels.as_chunks_mut::<4>().0 {
                 if px[0] == kr && px[1] == kg && px[2] == kb {
                     px[0] = 0;
                     px[1] = 0;
@@ -1193,16 +1181,18 @@ impl AnmManager {
                 Some(s) => s,
                 None => break,
             };
-            let mut loaded = AnmLoadedSprite::default();
-            loaded.texture_id = header.texture_id as i32;
-            loaded.bounds = FloatRect {
-                left: sprite.position.x,
-                top: sprite.position.y,
-                right: sprite.position.x + sprite.size.x,
-                bottom: sprite.position.y + sprite.size.y,
+            let loaded = AnmLoadedSprite {
+                texture_id: header.texture_id as i32,
+                bounds: FloatRect {
+                    left: sprite.position.x,
+                    top: sprite.position.y,
+                    right: sprite.position.x + sprite.size.x,
+                    bottom: sprite.position.y + sprite.size.y,
+                },
+                texture_width: header.width as f32,
+                texture_height: header.height as f32,
+                ..Default::default()
             };
-            loaded.texture_width = header.width as f32;
-            loaded.texture_height = header.height as f32;
             self.load_sprite(sprite.id.wrapping_add(id_offset as u32), &loaded);
         }
 
@@ -1773,6 +1763,7 @@ impl AnmManager {
     }
 
     #[cfg(feature = "vulkan")]
+    #[allow(clippy::too_many_arguments)]
     fn emit_surface_quad(
         &self,
         surface_idx: i32,
@@ -1863,6 +1854,7 @@ impl AnmManager {
         self.draw_sprite(vm, RENDER_VERTICES_ROUND_INPUTS)
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn translate_rotation(
         &self,
         coord: &mut D3DXVECTOR3,
@@ -2114,11 +2106,10 @@ impl AnmManager {
         if vm.current_instruction == 0 {
             return SCRIPT_STOPPED;
         }
-        if vm.pending_interrupt != 0 {
-            if !scan_interrupt(self, vm) {
+        if vm.pending_interrupt != 0
+            && !scan_interrupt(self, vm) {
                 return self.finish_anm(vm);
             }
-        }
 
         loop {
             let cur = vm.current_instruction;
@@ -2352,8 +2343,8 @@ impl AnmManager {
                 vm.scale_y *= -1.0;
             }
         } else {
-            vm.scale_y = game_speed * vm.scale_interp_final_y + vm.scale_y;
-            vm.scale_x = game_speed * vm.scale_interp_final_x + vm.scale_x;
+            vm.scale_y += game_speed * vm.scale_interp_final_y;
+            vm.scale_x += game_speed * vm.scale_interp_final_x;
         }
 
         if vm.color_interp_duration > 0 {
@@ -2423,6 +2414,7 @@ impl AnmManager {
 
     // ---- Textures, surfaces and text --------------------------------------
 
+    #[allow(clippy::too_many_arguments)]
     fn draw_text_to_texture(
         &mut self,
         texture_id: i32,
@@ -2683,6 +2675,7 @@ impl AnmManager {
     }
 
     /// The seven-argument overload from the header.
+    #[allow(clippy::too_many_arguments)]
     pub fn copy_surface_to_back_buffer_sized(
         &mut self,
         surface_idx: i32,
@@ -2979,7 +2972,7 @@ mod tests {
         assert_eq!(mgr.arg_f32(instr, 1), 2.5);
         // Two f32 args occupy u16 indices 2 and 3; the u16 follows them.
         assert_eq!(mgr.arg_u16(instr, 4), 9);
-        let (_, next_off) = decode_instr_ref(mgr.next_instruction(instr)).unwrap();
+        let (_, next_off) = decode_instr_ref(mgr.next_instruction(instr)).expect("decode instr");
         assert_eq!(next_off, AnmRawInstr::HEADER_SIZE + 10);
     }
 

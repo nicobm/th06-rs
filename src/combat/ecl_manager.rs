@@ -1352,10 +1352,7 @@ pub fn run_ecl(enemy: &mut Enemy) -> ZunResult {
             continue 'restart_sub_changed;
         }
 
-        loop {
-            let Some(hdr) = instr_header(cur) else {
-                break;
-            };
+        while let Some(hdr) = instr_header(cur) {
             if enemy.current_context.time.current != hdr.time {
                 break;
             }
@@ -1950,9 +1947,8 @@ pub fn run_ecl(enemy: &mut Enemy) -> ZunResult {
                         let args = arg_struct::<EclRawInstrSpellcardEffectArgs>(cur, 0);
                         let tint = effects_color(args.color_id as usize);
                         let effect = effect_manager(|mgr| {
-                            let effect =
-                                mgr.SpawnParticles(PARTICLE_SPELL_ORBIT, &enemy.position, 1, tint);
-                            effect
+                            
+                            mgr.SpawnParticles(PARTICLE_SPELL_ORBIT, &enemy.position, 1, tint)
                         });
                         if effect != 0
                             && enemy.spell_effect_count >= 0

@@ -255,8 +255,11 @@ pub fn BombReimuBCalc(player: &mut Player) {
         player.bomb.duration = 140;
         player.state_timer.set_current(200);
         anm_manager(|anm| {
-            for i in 0..REIMU_B_BOMB_PROJECTILES {
-                anm.SetNewScript(&mut player.bomb.vms[i], 0x489 + i as i32);
+            for (i, vm) in player.bomb.vms[..REIMU_B_BOMB_PROJECTILES]
+                .iter_mut()
+                .enumerate()
+            {
+                anm.SetNewScript(vm, 0x489 + i as i32);
             }
         });
         sound_player(|s| s.PlaySoundId(SOUND_CHARGE_2));
@@ -451,8 +454,8 @@ pub fn BombMarisaBCalc(player: &mut Player) {
             player.damage_region_damage[0] = 12;
         }
         anm_manager(|anm| {
-            for i in 0..4 {
-                let _ = anm.RunAnm(&mut player.bomb.vms[i]);
+            for vm in &mut player.bomb.vms[..4] {
+                let _ = anm.RunAnm(vm);
             }
         });
     }

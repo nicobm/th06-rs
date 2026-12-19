@@ -106,20 +106,20 @@ pub trait IPbg3WriterOps {
     }
 
     fn WriteVarInt(&mut self, value: u32) -> BOOL {
-        let mask: u32;
-        if value < 0x100 {
+        
+        let mask: u32 = if value < 0x100 {
             self.WriteBits(0, 2);
-            mask = 0x80;
+            0x80
         } else if value < 0x1_0000 {
             self.WriteBits(1, 2);
-            mask = 0x8000;
+            0x8000
         } else if value < 0x100_0000 {
             self.WriteBits(2, 2);
-            mask = 0x80_0000;
+            0x80_0000
         } else {
             self.WriteBits(3, 2);
-            mask = 0x8000_0000;
-        }
+            0x8000_0000
+        };
         let mut mask = mask;
         loop {
             // The C++ passes `value & mask` (a u32) where BOOL is expected.

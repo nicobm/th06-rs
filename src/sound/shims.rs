@@ -49,6 +49,7 @@ pub struct TIMECAPS {
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
+#[derive(Default)]
 pub struct MIDIOUTCAPS {
     pub wMid: u16,
     pub wPid: u16,
@@ -61,21 +62,6 @@ pub struct MIDIOUTCAPS {
     pub dwSupport: DWORD,
 }
 
-impl Default for MIDIOUTCAPS {
-    fn default() -> Self {
-        Self {
-            wMid: 0,
-            wPid: 0,
-            vDriverVersion: 0,
-            szPname: [0; 32],
-            wTechnology: 0,
-            wVoices: 0,
-            wNotes: 0,
-            wChannelMask: 0,
-            dwSupport: 0,
-        }
-    }
-}
 
 /// Win32 `MIDIHDR`. th06 only uses `lpData`, `dwBufferLength` and `dwFlags`,
 /// but the whole structure is kept so sysex data stays FFI-shaped.
@@ -256,7 +242,7 @@ pub fn create_event(
     _name: LPCTSTR,
 ) -> *mut c_void {
     // A non-null sentinel keeps the original "event created" branches live.
-    1usize as *mut c_void
+    std::ptr::dangling_mut::<c_void>()
 }
 pub const QS_ALLEVENTS: DWORD = 0x07ff;
 pub const WM_QUIT: UINT = 0x0012;

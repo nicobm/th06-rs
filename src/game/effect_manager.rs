@@ -629,17 +629,21 @@ mod tests {
 
     #[test]
     fn spell_orbit_fade_stops_after_16_ticks() {
-        let mut effect = Effect::default();
-        effect.is_fading_out = 1;
-        effect.fade_out_timer = 15;
+        let mut effect = Effect {
+            is_fading_out: 1,
+            fade_out_timer: 15,
+            ..Default::default()
+        };
         assert_eq!(
             effect_spell_orbit(&mut effect),
             EffectCallbackResult::EffectCallbackResultStop
         );
 
-        let mut effect = Effect::default();
-        effect.fade_out_timer = 0;
-        effect.is_fading_out = 1;
+        let mut effect = Effect {
+            fade_out_timer: 0,
+            is_fading_out: 1,
+            ..Default::default()
+        };
         assert_eq!(
             effect_spell_orbit(&mut effect),
             EffectCallbackResult::EffectCallbackResultDone

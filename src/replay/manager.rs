@@ -269,7 +269,7 @@ extern "C" fn on_update_playback(_arg: *mut c_void) -> ChainCallbackResult {
             }
         }
         let captured =
-            crate::core::cur_frame_input() & (0xffff & !button::TH_BUTTON_REPLAY_CAPTURE);
+            crate::core::cur_frame_input() & !button::TH_BUTTON_REPLAY_CAPTURE;
         let replayed = if stage_off != 0 {
             read_input_at(&state.playback_image, stage_off, state.current_input_idx)
                 .map_or(0, |inp| inp.input_key)
@@ -282,7 +282,7 @@ extern "C" fn on_update_playback(_arg: *mut c_void) -> ChainCallbackResult {
         let mut eighth = 0u16;
         if current == previous {
             if held >= 30 {
-                if held % 8 == 0 {
+                if held.is_multiple_of(8) {
                     eighth = 1;
                 }
                 if held >= 38 {
@@ -337,16 +337,15 @@ extern "C" fn added_callback_record(_arg: *mut c_void) -> ZunResult {
         if state.stage_records[stage].is_some() {
             crate::debug_print!("error : replay.cpp");
         }
-        let header = with_game_manager(|mgr_state| {
-            let mut header = ReplayStageData::default();
-            header.bombs_remaining = mgr_state.bombs_remaining;
-            header.lives_remaining = mgr_state.lives_remaining;
-            header.power = mgr_state.current_power as u8;
-            header.rank = mgr_state.rank as u8;
-            header.point_items_collected = mgr_state.point_items_collected as i16;
-            header.random_seed = mgr_state.random_seed as i16;
-            header.full_power_score_idx = mgr_state.full_power_score_idx;
-            header
+        let header = with_game_manager(|mgr_state| ReplayStageData {
+            bombs_remaining: mgr_state.bombs_remaining,
+            lives_remaining: mgr_state.lives_remaining,
+            power: mgr_state.current_power as u8,
+            rank: mgr_state.rank as u8,
+            point_items_collected: mgr_state.point_items_collected as i16,
+            random_seed: mgr_state.random_seed as i16,
+            full_power_score_idx: mgr_state.full_power_score_idx,
+            ..Default::default()
         });
         state.stage_records[stage] = Some(StageRecord {
             header,
@@ -631,9 +630,11 @@ mod tests {
     }
 
     fn make_valid_image() -> Vec<u8> {
-        let mut header = ReplayFileHeader::default();
-        header.key = 90;
-        header.rng_value_3 = 3;
+        let mut header = ReplayFileHeader {
+            key: 90,
+            rng_value_3: 3,
+            ..Default::default()
+        };
         header.stage_replay_data[0] = REPLAY_HEADER_SIZE as u32;
         let mut image = header.to_bytes().to_vec();
         image.extend_from_slice(&[1, 2, 3, 4, 5, 6, 7, 8]);

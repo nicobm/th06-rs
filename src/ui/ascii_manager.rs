@@ -198,8 +198,9 @@ impl StageMenu {
                 for (i, vm) in self.vms.iter_mut().enumerate() {
                     anm.set_script(vm, i as i32 + 2);
                 }
-                for i in GAME_MENU_SPRITES_START_PAUSE..GAME_MENU_SPRITES_END_PAUSE {
-                    self.vms[i].pending_interrupt = 1;
+                for vm in &mut self.vms[GAME_MENU_SPRITES_START_PAUSE..GAME_MENU_SPRITES_END_PAUSE]
+                {
+                    vm.pending_interrupt = 1;
                 }
                 self.cur_state += 1;
                 self.state_timer = 0;
@@ -239,8 +240,8 @@ impl StageMenu {
             state if state == UpdateGameMenuState::QuitCursorNo as i32 => {
                 self.update_quit_cursor_no();
             }
-            state if state == UpdateGameMenuState::QuitSelectedYes as i32 => {
-                if self.state_timer >= 20 {
+            state if state == UpdateGameMenuState::QuitSelectedYes as i32
+                && self.state_timer >= 20 => {
                     self.cur_state = UpdateGameMenuState::PauseOpening as u32;
                     with_game_manager(|gm| gm.is_in_game_menu = 0);
                     with_supervisor(|s| s.cur_state = SupervisorState::MainMenu as i32);
@@ -248,7 +249,6 @@ impl StageMenu {
                         vm.set_invisible();
                     }
                 }
-            }
             _ => {}
         }
         let anm = anm_manager();
@@ -276,8 +276,9 @@ impl StageMenu {
                 self.cur_state = UpdateGameMenuState::PauseCursorQuit as u32;
             }
             if was_pressed(button::TH_BUTTON_SHOOT) {
-                for i in GAME_MENU_SPRITES_START_PAUSE..GAME_MENU_SPRITES_END_PAUSE {
-                    self.vms[i].pending_interrupt = 2;
+                for vm in &mut self.vms[GAME_MENU_SPRITES_START_PAUSE..GAME_MENU_SPRITES_END_PAUSE]
+                {
+                    vm.pending_interrupt = 2;
                 }
                 self.cur_state = UpdateGameMenuState::PauseSelectedUnpause as u32;
                 self.state_timer = 0;
@@ -300,11 +301,12 @@ impl StageMenu {
                 self.cur_state = UpdateGameMenuState::PauseCursorUnpause as u32;
             }
             if was_pressed(button::TH_BUTTON_SHOOT) {
-                for i in GAME_MENU_SPRITES_START_PAUSE..GAME_MENU_SPRITES_END_PAUSE {
-                    self.vms[i].pending_interrupt = 2;
+                for vm in &mut self.vms[GAME_MENU_SPRITES_START_PAUSE..GAME_MENU_SPRITES_END_PAUSE]
+                {
+                    vm.pending_interrupt = 2;
                 }
-                for i in GAME_MENU_SPRITES_START_QUIT..GAME_MENU_SPRITES_END_QUIT {
-                    self.vms[i].pending_interrupt = 1;
+                for vm in &mut self.vms[GAME_MENU_SPRITES_START_QUIT..GAME_MENU_SPRITES_END_QUIT] {
+                    vm.pending_interrupt = 1;
                 }
                 self.cur_state = UpdateGameMenuState::QuitCursorNo as u32;
                 self.state_timer = 0;
@@ -326,8 +328,8 @@ impl StageMenu {
                 self.cur_state = UpdateGameMenuState::QuitCursorNo as u32;
             }
             if was_pressed(button::TH_BUTTON_SHOOT) {
-                for i in GAME_MENU_SPRITES_START_QUIT..GAME_MENU_SPRITES_END_QUIT {
-                    self.vms[i].pending_interrupt = 2;
+                for vm in &mut self.vms[GAME_MENU_SPRITES_START_QUIT..GAME_MENU_SPRITES_END_QUIT] {
+                    vm.pending_interrupt = 2;
                 }
                 self.cur_state = UpdateGameMenuState::QuitSelectedYes as u32;
                 self.state_timer = 0;
@@ -349,11 +351,12 @@ impl StageMenu {
                 self.cur_state = UpdateGameMenuState::QuitCursorYes as u32;
             }
             if was_pressed(button::TH_BUTTON_SHOOT) {
-                for i in GAME_MENU_SPRITES_START_PAUSE..GAME_MENU_SPRITES_END_PAUSE {
-                    self.vms[i].pending_interrupt = 1;
+                for vm in &mut self.vms[GAME_MENU_SPRITES_START_PAUSE..GAME_MENU_SPRITES_END_PAUSE]
+                {
+                    vm.pending_interrupt = 1;
                 }
-                for i in GAME_MENU_SPRITES_START_QUIT..GAME_MENU_SPRITES_END_QUIT {
-                    self.vms[i].pending_interrupt = 2;
+                for vm in &mut self.vms[GAME_MENU_SPRITES_START_QUIT..GAME_MENU_SPRITES_END_QUIT] {
+                    vm.pending_interrupt = 2;
                 }
                 self.cur_state = UpdateGameMenuState::PauseCursorQuit as u32;
                 self.state_timer = 0;
@@ -371,7 +374,7 @@ impl StageMenu {
         if lockable && self.cur_state != UpdateGameMenuState::PauseOpening as u32 {
             let mut background = self.background;
             background.base.flags.set_z_write_disable(true);
-            anm.draw_2d(&mut background);
+            anm.draw_2d(&background);
         } else if self.cur_state != UpdateGameMenuState::PauseOpening as u32 {
             let rect = crate::core::FloatRect {
                 left: shims::GAME_REGION_POS_X,
@@ -418,13 +421,17 @@ impl StageMenu {
             state if state == RetryGameMenuState::Opening as i32 => {
                 let anm = anm_manager();
                 if self.state_timer == 0 {
-                    for i in RETRY_MENU_SPRITES_START..RETRY_MENU_SPRITES_END {
+                    for (offset, vm) in self.vms[RETRY_MENU_SPRITES_START..RETRY_MENU_SPRITES_END]
+                        .iter_mut()
+                        .enumerate()
+                    {
+                        let i = RETRY_MENU_SPRITES_START + offset;
                         if i < 2 {
-                            anm.set_script(&mut self.vms[i], i as i32 + 8);
+                            anm.set_script(vm, i as i32 + 8);
                         } else {
-                            anm.set_script(&mut self.vms[i], i as i32 + 4);
+                            anm.set_script(vm, i as i32 + 4);
                         }
-                        self.vms[i].pending_interrupt = 1;
+                        vm.pending_interrupt = 1;
                     }
                     if with_supervisor(|s| i32::from(s.lockable_backbuffer) != FALSE) {
                         anm.request_back_buffer_copy(
@@ -463,18 +470,18 @@ impl StageMenu {
                         gm.gui_score = gm.score;
                     });
                     with_supervisor(|s| s.cur_state = SupervisorState::ResultScreenFromGame as i32);
-                    for i in RETRY_MENU_SPRITES_START..RETRY_MENU_SPRITES_END {
-                        self.vms[i].set_invisible();
+                    for vm in &mut self.vms[RETRY_MENU_SPRITES_START..RETRY_MENU_SPRITES_END] {
+                        vm.set_invisible();
                     }
                     return 0;
                 }
             }
-            state if state == RetryGameMenuState::SelectedYes as i32 => {
-                if self.state_timer >= 30 {
+            state if state == RetryGameMenuState::SelectedYes as i32
+                && self.state_timer >= 30 => {
                     self.cur_state = RetryGameMenuState::Opening as u32;
                     self.state_timer = 0;
-                    for i in RETRY_MENU_SPRITES_START..RETRY_MENU_SPRITES_END {
-                        self.vms[i].set_invisible();
+                    for vm in &mut self.vms[RETRY_MENU_SPRITES_START..RETRY_MENU_SPRITES_END] {
+                        vm.set_invisible();
                     }
                     let (lives, bombs) =
                         with_supervisor(|s| (s.cfg.life_count as i8, s.cfg.bomb_count as i8));
@@ -494,12 +501,11 @@ impl StageMenu {
                     with_gui(|g| g.redraw_frames.initialize());
                     return 0;
                 }
-            }
             _ => {}
         }
         let anm = anm_manager();
-        for i in RETRY_MENU_SPRITES_START..RETRY_MENU_SPRITES_END {
-            anm.run_anm(&mut self.vms[i]);
+        for vm in &mut self.vms[RETRY_MENU_SPRITES_START..RETRY_MENU_SPRITES_END] {
+            anm.run_anm(vm);
         }
         if with_supervisor(|s| i32::from(s.lockable_backbuffer) != FALSE) {
             anm.run_anm(&mut self.background);
@@ -522,8 +528,8 @@ impl StageMenu {
                 self.cur_state = RetryGameMenuState::CursorNo as u32;
             }
             if was_pressed(button::TH_BUTTON_SHOOT) {
-                for i in RETRY_MENU_SPRITES_START..RETRY_MENU_SPRITES_END {
-                    self.vms[i].pending_interrupt = 2;
+                for vm in &mut self.vms[RETRY_MENU_SPRITES_START..RETRY_MENU_SPRITES_END] {
+                    vm.pending_interrupt = 2;
                 }
                 self.cur_state = RetryGameMenuState::SelectedYes as u32;
                 self.background.pending_interrupt = 1;
@@ -546,8 +552,8 @@ impl StageMenu {
                 self.cur_state = RetryGameMenuState::CursorYes as u32;
             }
             if was_pressed(button::TH_BUTTON_SHOOT) {
-                for i in RETRY_MENU_SPRITES_START..RETRY_MENU_SPRITES_END {
-                    self.vms[i].pending_interrupt = 2;
+                for vm in &mut self.vms[RETRY_MENU_SPRITES_START..RETRY_MENU_SPRITES_END] {
+                    vm.pending_interrupt = 2;
                 }
                 self.cur_state = RetryGameMenuState::SelectedNo as u32;
                 self.state_timer = 0;
@@ -564,7 +570,7 @@ impl StageMenu {
         let anm = anm_manager();
         if lockable && (self.cur_state != RetryGameMenuState::Opening as u32 || self.state_timer > 2)
         {
-            anm.draw_2d(&mut self.background);
+            anm.draw_2d(&self.background);
         } else if self.cur_state != RetryGameMenuState::Opening as u32 || self.state_timer > 2 {
             let rect = crate::core::FloatRect {
                 left: shims::GAME_REGION_POS_X,
@@ -585,11 +591,11 @@ impl StageMenu {
                 anm_sprite_ascii_font_sprite(' ' as i32) + '0' as i32 + shims::MAX_CONTINUE_CREDITS
                     - continues;
             self.vms[RETRY_MENU_SPRITE_RETRIES_NUMBER].sprite = anm.get_sprite(sprite);
-            anm.draw_2d(&mut self.vms[RETRY_MENU_SPRITE_RETRIES_NUMBER]);
+            anm.draw_2d(&self.vms[RETRY_MENU_SPRITE_RETRIES_NUMBER]);
         }
-        for i in RETRY_MENU_SPRITES_START..RETRY_MENU_SPRITES_END {
-            if self.vms[i].is_visible() != FALSE {
-                anm.draw_2d(&mut self.vms[i]);
+        for vm in &self.vms[RETRY_MENU_SPRITES_START..RETRY_MENU_SPRITES_END] {
+            if vm.is_visible() != FALSE {
+                anm.draw_2d(vm);
             }
         }
     }
@@ -737,7 +743,7 @@ impl AsciiManager {
                     break;
                 }
                 if byte == b'\n' {
-                    self.font_vm.pos.y = 16.0 * string.scale.y + self.font_vm.pos.y;
+                    self.font_vm.pos.y += 16.0 * string.scale.y;
                     self.font_vm.pos.x = string.position.x;
                 } else if byte == b' ' {
                     self.font_vm.pos.x += char_width;
@@ -751,7 +757,7 @@ impl AsciiManager {
                         self.font_vm.sprite = anm.get_sprite(sprite);
                         self.font_vm.color = COLOR_WHITE;
                     }
-                    anm.draw_2d(&mut self.font_vm);
+                    anm.draw_2d(&self.font_vm);
                     self.font_vm.pos.x += char_width;
                 }
             }
@@ -865,15 +871,15 @@ impl AsciiManager {
                     self.popup_vm.matrix.m[0][0] = 48.0 / 256.0;
                     self.popup_vm.matrix.m[1][1] = 8.0 / 256.0;
                     if hardware_vertex_processing {
-                        anm.draw_3d(&mut self.popup_vm);
+                        anm.draw_3d(&self.popup_vm);
                     } else {
-                        anm.draw_2d(&mut self.popup_vm);
+                        anm.draw_2d(&self.popup_vm);
                     }
                     // Dimensions of normal popup text.
                     self.popup_vm.matrix.m[0][0] = 8.0 / 256.0;
                     self.popup_vm.matrix.m[1][1] = 8.0 / 256.0;
                 } else {
-                    anm.draw_3d(&mut self.popup_vm);
+                    anm.draw_3d(&self.popup_vm);
                 }
                 self.popup_vm.pos.x += 8.0;
             }

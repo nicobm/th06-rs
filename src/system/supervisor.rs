@@ -400,7 +400,7 @@ pub fn update_frame_input(
     let previous = old_current;
     let current = controller_input;
     if previous == current {
-        let eighth = if held_count >= 30 && held_count % 8 == 0 {
+        let eighth = if held_count >= 30 && held_count.is_multiple_of(8) {
             1
         } else {
             0
@@ -923,9 +923,7 @@ impl Supervisor {
                 ZunResult::ZunSuccess
             }
             MusicMode::Wav => {
-                let seconds = if self.game_speed == 0.0 {
-                    fade_out_seconds
-                } else if self.game_speed > 1.0 {
+                let seconds = if self.game_speed == 0.0 || self.game_speed > 1.0 {
                     fade_out_seconds
                 } else {
                     fade_out_seconds / self.game_speed
@@ -946,7 +944,7 @@ impl Default for Supervisor {
 
 thread_local! {
     static G_SUPERVISOR: std::cell::RefCell<Supervisor> =
-        std::cell::RefCell::new(Supervisor::new());
+        const { std::cell::RefCell::new(Supervisor::new()) };
 }
 
 /// Applies `f` to the global `g_Supervisor`.
@@ -1646,7 +1644,7 @@ pub fn supervisor_register_chain() -> ZunResult {
     });
 
     let chain_mgr = func_chain();
-    let sentinel = 1usize as *mut c_void;
+    let sentinel = std::ptr::dangling_mut::<c_void>();
     let calc = chain_mgr.create_elem_with(
         supervisor_on_update as ChainCallback,
         sentinel,

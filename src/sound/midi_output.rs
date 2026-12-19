@@ -232,6 +232,7 @@ impl MidiDevice {
 /// `struct MidiChannel` (0x17 bytes on the original build).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
+#[derive(Default)]
 pub struct MidiChannel {
     pub keysPressed: [u8; 128 / 8],
     pub program: u8,
@@ -243,20 +244,6 @@ pub struct MidiChannel {
     pub mixedVolume: u8,
 }
 
-impl Default for MidiChannel {
-    fn default() -> Self {
-        Self {
-            keysPressed: [0; 16],
-            program: 0,
-            bankMSB: 0,
-            pan: 0,
-            reverbDepth: 0,
-            chorusDepth: 0,
-            rawVolume: 0,
-            mixedVolume: 0,
-        }
-    }
-}
 
 #[cfg(target_pointer_width = "32")]
 const _: () = assert!(std::mem::size_of::<MidiChannel>() == 0x17);
@@ -942,8 +929,10 @@ mod tests {
 
     #[test]
     fn set_fade_out_sets_all_state_fields() {
-        let mut output = MidiOutput::default();
-        output.prevFadeOutVolume = 90;
+        let mut output = MidiOutput {
+            prevFadeOutVolume: 90,
+            ..Default::default()
+        };
         assert_eq!(output.SetFadeOut(1000), 0);
         assert!(output.volumeMultiplier == 0.0);
         assert_eq!(output.fadeOutDuration, 1000);

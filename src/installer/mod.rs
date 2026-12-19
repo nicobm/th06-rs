@@ -130,7 +130,7 @@ impl Sha256 {
 
     fn compress(&mut self, block: &[u8; 64]) {
         let mut w = [0u32; 64];
-        for (i, chunk) in block.chunks_exact(4).enumerate() {
+        for (i, chunk) in block.as_chunks::<4>().0.iter().enumerate() {
             w[i] = u32::from_be_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
         }
         for i in 16..64 {
@@ -185,7 +185,7 @@ impl Sha256 {
         self.compress(&block);
 
         let mut out = [0u8; 32];
-        for (chunk, word) in out.chunks_exact_mut(4).zip(self.state) {
+        for (chunk, word) in out.as_chunks_mut::<4>().0.iter_mut().zip(self.state) {
             chunk.copy_from_slice(&word.to_be_bytes());
         }
         out
@@ -926,8 +926,8 @@ mod tests {
             crc = !crc;
             let (method, payload) = if deflate {
                 let mut enc = DeflateEncoder::new(Vec::new(), Compression::default());
-                enc.write_all(data).unwrap();
-                (8u16, enc.finish().unwrap())
+                enc.write_all(data).expect("deflate write");
+                (8u16, enc.finish().expect("deflate finish"))
             } else {
                 (0u16, data.to_vec())
             };
@@ -999,16 +999,20 @@ mod tests {
             ("nested/TL.DAT".as_bytes(), b"tl-data", false),
             ("nested/sub/bgm/TH06_01.WAV".as_bytes(), b"RIFFdemo", true),
         ]);
-        fs::write(&zip_path, bytes).unwrap();
-        let (assets, mut backend) = SourceBackend::open(&zip_path).unwrap();
+        fs::write(&zip_path, bytes).expect("write test zip");
+        let (assets, mut backend) = SourceBackend::open(&zip_path).expect("open test zip");
         assert!(assets.missing_slots().is_empty());
         assert!(assets.bgm.contains_key("th06_01.wav"));
         assert_eq!(
-            backend.hash_handle(&assets.dats["ST"].handle).unwrap(),
+            backend
+                .hash_handle(&assets.dats["ST"].handle)
+                .expect("hash ST"),
             sha256_hex(b"st-data")
         );
         assert_eq!(
-            backend.hash_handle(&assets.dats["IN"].handle).unwrap(),
+            backend
+                .hash_handle(&assets.dats["IN"].handle)
+                .expect("hash IN"),
             sha256_hex(b"in-data")
         );
         let _ = fs::remove_file(&zip_path);
@@ -1018,17 +1022,20 @@ mod tests {
     fn nested_directory_prefers_clean_over_patched() {
         let root = std::env::temp_dir().join("th06_installer_dir_test");
         let _ = fs::remove_dir_all(&root);
-        fs::create_dir_all(root.join("a/b/c")).unwrap();
-        fs::create_dir_all(root.join("x/bgm")).unwrap();
+        fs::create_dir_all(root.join("a/b/c")).expect("create nested dir");
+        fs::create_dir_all(root.join("x/bgm")).expect("create bgm dir");
         for slot in ARCHIVE_SLOTS {
-            fs::write(root.join(format!("th06e_{slot}.DAT")), b"patched").unwrap();
-            fs::write(root.join(format!("a/b/c/{slot}.DAT")), b"clean").unwrap();
+            fs::write(root.join(format!("th06e_{slot}.DAT")), b"patched")
+                .expect("write patched dat");
+            fs::write(root.join(format!("a/b/c/{slot}.DAT")), b"clean").expect("write clean dat");
         }
-        fs::write(root.join("x/bgm/th06_02.wav"), b"wav").unwrap();
-        let (assets, mut backend) = SourceBackend::open(&root).unwrap();
+        fs::write(root.join("x/bgm/th06_02.wav"), b"wav").expect("write bgm wav");
+        let (assets, mut backend) = SourceBackend::open(&root).expect("open test dir");
         assert!(assets.missing_slots().is_empty());
         assert_eq!(
-            backend.hash_handle(&assets.dats["IN"].handle).unwrap(),
+            backend
+                .hash_handle(&assets.dats["IN"].handle)
+                .expect("hash IN"),
             sha256_hex(b"clean")
         );
         assert!(assets.bgm.contains_key("th06_02.wav"));
@@ -1042,7 +1049,7 @@ mod tests {
         assert!(trimmed.ends_with("</svg>"));
         assert!(trimmed.contains("TH06"));
 
-        let paths = user_install_paths().unwrap();
+        let paths = user_install_paths().expect("resolve user install paths");
         let icon_str = paths.icon_path.to_string_lossy().replace('\\', "/");
         assert!(icon_str.ends_with("icons/hicolor/scalable/apps/th06-rs.svg"));
     }

@@ -370,19 +370,15 @@ pub fn parse_musiccmt(data: &[u8], descriptors: &mut [TrackDescriptor]) -> i32 {
             }
         }
 
-        for line_index in 0..8 {
+        for desc_line in &mut descriptor.description {
             if offset >= data.len() || data[offset] == b'@' {
                 break;
             }
 
-            descriptor.description[line_index] = [0; DESCRIPTION_SLOT_LENGTH];
+            *desc_line = [0; DESCRIPTION_SLOT_LENGTH];
             char_index = 0;
             while offset < data.len() && data[offset] != b'\n' && data[offset] != b'\r' {
-                write_byte(
-                    &mut descriptor.description[line_index],
-                    char_index,
-                    data[offset],
-                );
+                write_byte(desc_line, char_index, data[offset]);
                 offset += 1;
                 char_index += 1;
                 if offset >= data.len() {
@@ -565,7 +561,7 @@ mod tests {
         assert_eq!(DESCRIPTION_SLOT_LENGTH, 66);
         assert_eq!(TEXT_RIGHT_ARROW, 0x7f);
         assert_eq!(c_str_len(&[b'a', b'b', 0, b'c']), 2);
-        assert_eq!(c_str_len(&[b'a', b'b']), 2);
+        assert_eq!(c_str_len(b"ab"), 2);
     }
 
     #[test]

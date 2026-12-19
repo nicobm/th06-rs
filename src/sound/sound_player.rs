@@ -424,19 +424,22 @@ impl SoundPlayer {
         self.manager = Some(manager);
 
         self.backgroundMusicThreadHandle = ptr::null_mut();
-        let mut bufDesc = DSBUFFERDESC::default();
-        bufDesc.dwSize = std::mem::size_of::<DSBUFFERDESC>() as DWORD;
-        bufDesc.dwFlags = DSBCAPS_GLOBALFOCUS | DSBCAPS_LOCSOFTWARE;
-        bufDesc.dwBufferBytes = BACKGROUND_MUSIC_BUFFER_SIZE;
-        let mut wavFormat = WAVEFORMATEX::default();
-        wavFormat.cbSize = 0;
-        wavFormat.wFormatTag = WAVE_FORMAT_PCM;
-        wavFormat.nChannels = BACKGROUND_MUSIC_WAV_NUM_CHANNELS as u16;
-        wavFormat.nSamplesPerSec = 44100;
-        wavFormat.nAvgBytesPerSec = 176400;
-        wavFormat.nBlockAlign = BACKGROUND_MUSIC_WAV_BLOCK_ALIGN as u16;
-        wavFormat.wBitsPerSample = BACKGROUND_MUSIC_WAV_BITS_PER_SAMPLE as u16;
-        bufDesc.lpwfxFormat = &mut wavFormat;
+        let mut wavFormat = WAVEFORMATEX {
+            cbSize: 0,
+            wFormatTag: WAVE_FORMAT_PCM,
+            nChannels: BACKGROUND_MUSIC_WAV_NUM_CHANNELS as u16,
+            nSamplesPerSec: 44100,
+            nAvgBytesPerSec: 176400,
+            nBlockAlign: BACKGROUND_MUSIC_WAV_BLOCK_ALIGN as u16,
+            wBitsPerSample: BACKGROUND_MUSIC_WAV_BITS_PER_SAMPLE as u16,
+        };
+        let bufDesc = DSBUFFERDESC {
+            dwSize: std::mem::size_of::<DSBUFFERDESC>() as DWORD,
+            dwFlags: DSBCAPS_GLOBALFOCUS | DSBCAPS_LOCSOFTWARE,
+            dwBufferBytes: BACKGROUND_MUSIC_BUFFER_SIZE,
+            lpwfxFormat: &mut wavFormat,
+            ..Default::default()
+        };
 
         let Some(ds) = self.dsoundHdl.as_deref() else {
             return ZunResult::ZunError;
@@ -529,11 +532,13 @@ impl SoundPlayer {
             .get(data_offset..data_offset + format_size)
             .unwrap_or(&[]);
 
-        let mut dsBuffer = DSBUFFERDESC::default();
-        dsBuffer.dwSize = std::mem::size_of::<DSBUFFERDESC>() as DWORD;
-        dsBuffer.dwFlags = DSBCAPS_GLOBALFOCUS | DSBCAPS_CTRLVOLUME | DSBCAPS_LOCSOFTWARE;
-        dsBuffer.dwBufferBytes = format_size as DWORD;
-        dsBuffer.lpwfxFormat = &wavData as *const WAVEFORMATEX as *mut WAVEFORMATEX;
+        let dsBuffer = DSBUFFERDESC {
+            dwSize: std::mem::size_of::<DSBUFFERDESC>() as DWORD,
+            dwFlags: DSBCAPS_GLOBALFOCUS | DSBCAPS_CTRLVOLUME | DSBCAPS_LOCSOFTWARE,
+            dwBufferBytes: format_size as DWORD,
+            lpwfxFormat: &wavData as *const WAVEFORMATEX as *mut WAVEFORMATEX,
+            ..Default::default()
+        };
 
         let Some(ds) = self.dsoundHdl.as_deref() else {
             return ZunResult::ZunError;
@@ -700,9 +705,7 @@ impl SoundPlayer {
         } else if self.dsoundHdl.is_none() {
             return ZunResult::ZunSuccess;
         }
-        for slot in &mut self.soundBuffersToPlay {
-            *slot = SoundIdx::NoSound as i32;
-        }
+        self.soundBuffersToPlay.fill(SoundIdx::NoSound as i32);
         for (i, path) in G_SOUND_EFFECT_FILES.iter().enumerate() {
             if self.LoadSound(i, path) != ZunResult::ZunSuccess {
                 dev::log_error(

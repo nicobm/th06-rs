@@ -95,7 +95,7 @@ pub struct GpuVertex {
 const _: () = assert!(std::mem::size_of::<GpuVertex>() == 64);
 
 fn vertices_as_bytes(verts: &[GpuVertex]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(verts.len() * std::mem::size_of::<GpuVertex>());
+    let mut out = Vec::with_capacity(std::mem::size_of_val(verts));
     for v in verts {
         for f in v.clip_pos {
             out.extend_from_slice(&f.to_le_bytes());
@@ -1203,7 +1203,7 @@ fn fs_textured(input: VertexOutput) -> @location(0) vec4f {
             }
         }
         let row_bytes = tex_width as usize * 4;
-        let bytes_per_row = ((row_bytes as u32 + 255) / 256) * 256;
+        let bytes_per_row = (row_bytes as u32).div_ceil(256) * 256;
         let mut padded = vec![0u8; bytes_per_row as usize * tex_height as usize];
         for row in 0..tex_height as usize {
             let src = row * row_bytes;
@@ -1275,7 +1275,7 @@ fn fs_textured(input: VertexOutput) -> @location(0) vec4f {
 
     fn dump_frame(&self, texture: &wgpu::Texture) {
         let Some(path) = &self.dump_path else { return };
-        let bytes_per_row = ((self.width * 4 + 255) / 256) * 256;
+        let bytes_per_row = (self.width * 4).div_ceil(256) * 256;
         let size = bytes_per_row * self.height;
         let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("th06-frame-dump"),
@@ -1333,7 +1333,7 @@ fn fs_textured(input: VertexOutput) -> @location(0) vec4f {
                 tight.extend_from_slice(&mapped[start..start + row_bytes]);
             }
             if self.bgra {
-                for pixel in tight.chunks_exact_mut(4) {
+                for pixel in tight.as_chunks_mut::<4>().0 {
                     pixel.swap(0, 2);
                 }
             }
@@ -1654,7 +1654,7 @@ fn fs_textured(input: VertexOutput) -> @location(0) vec4f {
         if tex_width == 0 || tex_height == 0 || rgba.len() < (tex_width * tex_height * 4) as usize {
             return;
         }
-        let bytes_per_row = ((tex_width * 4 + 255) / 256) * 256;
+        let bytes_per_row = (tex_width * 4).div_ceil(256) * 256;
         let mut padded = vec![0u8; bytes_per_row as usize * tex_height as usize];
         for row in 0..tex_height as usize {
             let src = row * tex_width as usize * 4;

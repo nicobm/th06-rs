@@ -6,6 +6,7 @@
 //! missing.
 
 #![forbid(unsafe_code)]
+#![deny(clippy::unwrap_used, clippy::panic)]
 
 use std::path::{Path, PathBuf};
 

@@ -95,7 +95,7 @@ pub const CATK_MAGIC: u32 = fourcc(b"KTAC");
 
 pub const SPELLS_PER_PAGE: usize = 10;
 pub const TOTAL_SPELL_PAGES: usize = CATK_COUNT / SPELLS_PER_PAGE
-    + if CATK_COUNT % SPELLS_PER_PAGE != 0 {
+    + if !CATK_COUNT.is_multiple_of(SPELLS_PER_PAGE) {
         1
     } else {
         0
@@ -191,7 +191,7 @@ impl Catk {
         let [r3, r4] = lo_hi(next_u16());
         self.recent_shot_types = [r0, r1, r2, r3, r4];
 
-        for chunk in self.name.chunks_exact_mut(2) {
+        for chunk in self.name.as_chunks_mut::<2>().0 {
             let [a, b] = lo_hi(next_u16());
             chunk[0] = a as c_char;
             chunk[1] = b as c_char;
@@ -499,15 +499,13 @@ pub fn open_score(path: &str) -> Box<ScoreDat> {
             let mut buf = bytes.clone();
             let mut xor_value = 0u8;
             let mut checksum = 0u16;
-            let mut shifted = 0usize;
-            for i in 0..file_size.saturating_sub(2) {
+            for (shifted, i) in (0..file_size.saturating_sub(2)).enumerate() {
                 xor_value = xor_value.wrapping_add(buf[i + 1]);
                 xor_value = (xor_value & 0xe0) >> 5 | (xor_value & 0x1f) << 3;
                 buf[i + 2] ^= xor_value;
                 if shifted >= 2 {
                     checksum = checksum.wrapping_add(u16::from(buf[i + 2]));
                 }
-                shifted += 1;
             }
             let stored_checksum = read_u16(&buf, 2);
             dat.xorseed = [buf[0], buf[1]];
@@ -844,9 +842,8 @@ pub fn write_score(result: &ResultScreen) {
     push_th6k(&mut file, &header);
 
     with_storage(|store| {
-        for difficulty in 0..HSCR_NUM_DIFFICULTIES {
-            for shottype in 0..4 {
-                let entries = &store.screen_scores[difficulty][shottype];
+        for (difficulty, diff_scores) in store.screen_scores.iter().enumerate() {
+            for (shottype, entries) in diff_scores.iter().enumerate() {
                 for entry in entries.iter().take(HSCR_NUM_SCORES_SLOTS) {
                     let mut score = *entry.resolve(&result.hscr);
                     if score.base.magic == HSCR_MAGIC {
@@ -880,6 +877,7 @@ pub fn write_score(result: &ResultScreen) {
                 push_catk(&mut file, catk);
             }
         }
+        #[allow(clippy::needless_range_loop)]
         for difficulty in 0..PSCR_NUM_DIFFICULTIES {
             for stage in 0..PSCR_NUM_STAGES {
                 for shottype in 0..4 {
@@ -907,10 +905,10 @@ pub fn write_score(result: &ResultScreen) {
 
     let mut xor_value = file[1];
     let mut original_byte;
-    for i in 2..size {
-        original_byte = file[i];
+    for byte in &mut file[2..size] {
+        original_byte = *byte;
         xor_value = (xor_value & 0xe0) >> 5 | (xor_value & 0x1f) << 3;
-        file[i] ^= xor_value;
+        *byte ^= xor_value;
         xor_value = xor_value.wrapping_add(original_byte);
     }
     shims::write_file("score.dat", &file);
@@ -958,6 +956,12 @@ use crate::screens::shims::NORMAL_REPLAY_COUNT;
 // C++ `ZUN_ASSERT_TYPE(ResultScreen, 0x56b0, 4)`.
 #[cfg(target_pointer_width = "32")]
 const _: () = assert!(size_of::<ResultScreen>() == 0x56b0);
+
+impl Default for ResultScreen {
+    fn default() -> Self {
+        Self::new()
+    }
+}
 
 impl ResultScreen {
     /// `ResultScreen::ResultScreen()` — zeroed, then `cursor = NORMAL`.
@@ -1217,12 +1221,11 @@ impl ResultScreen {
                     self.state = ResultScreenState::StatsToSaveTransition as i32;
                 }
             }
-            s if s == ResultScreenState::StatsToSaveTransition as i32 => {
-                if self.state_timer >= 30 {
+            s if s == ResultScreenState::StatsToSaveTransition as i32
+                && self.state_timer >= 30 => {
                     self.state_timer = 59;
                     self.state = ResultScreenState::SaveReplayQuestion as i32;
                 }
-            }
             _ => {}
         }
         ZunResult::ZunSuccess
@@ -1522,12 +1525,12 @@ impl ResultScreen {
     fn choosing_replay_file_case(&mut self) {
         if self.state_timer == 0 {
             let _ = std::fs::create_dir("replay");
-            for i in 0..NORMAL_REPLAY_COUNT {
+            for (i, replay) in self.replays.iter_mut().enumerate() {
                 let path = format!("./replay/th6_{:02}.rpy", i + 1);
                 if let Some(mut buffer) = shims::ReplayFileBuffer::open(&path) {
                     if buffer.validate() == ZunResult::ZunSuccess {
                         if let Some(data) = buffer.to_replay_data() {
-                            self.replays[i] = data;
+                            *replay = data;
                         }
                     }
                 }
@@ -1748,18 +1751,15 @@ fn on_update(result: &mut ResultScreen) -> ChainCallbackResult {
                 result.spell_page_num = result.cursor;
                 let page_entries: Vec<(usize, Vec<u8>)> = with_game_manager(|gm| {
                     let mut out = Vec::with_capacity(SPELLS_PER_PAGE);
-                    for i in result.spell_page_num as usize * SPELLS_PER_PAGE
-                        ..result.spell_page_num as usize * SPELLS_PER_PAGE + SPELLS_PER_PAGE
-                    {
-                        if i >= CATK_COUNT {
-                            break;
-                        }
-                        let text = if gm.catk[i].attempts == 0 {
+                    let start = result.spell_page_num as usize * SPELLS_PER_PAGE;
+                    let end = (start + SPELLS_PER_PAGE).min(CATK_COUNT);
+                    for (i, catk) in gm.catk[start..end].iter().enumerate() {
+                        let text = if catk.attempts == 0 {
                             TH_UNKNOWN_SPELLCARD.to_vec()
                         } else {
-                            shims::c_char_bytes(&gm.catk[i].name)
+                            shims::c_char_bytes(&catk.name)
                         };
-                        out.push((i % SPELLS_PER_PAGE, text));
+                        out.push(((start + i) % SPELLS_PER_PAGE, text));
                     }
                     out
                 });
@@ -2356,7 +2356,7 @@ fn deleted(result: &mut ResultScreen) -> ZunResult {
     }
     for difficulty in 0..HSCR_NUM_DIFFICULTIES {
         for shottype in 0..4 {
-            result.free_score(difficulty as i32, shottype as i32);
+            result.free_score(difficulty as i32, shottype);
         }
     }
     let anm = anm_manager();

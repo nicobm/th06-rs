@@ -237,6 +237,7 @@ pub const SPAWN_EFFECT_YELLOW: i32 = SpawnEffectColors::Yellow as i32;
 /// `struct BulletBase` (0x560 bytes on the original 32-bit build).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
+#[derive(Default)]
 pub struct BulletBase {
     pub vm: AnmVm,
     pub spawn_effect_fast: AnmVm,
@@ -264,21 +265,6 @@ impl BulletBase {
     };
 }
 
-impl Default for BulletBase {
-    fn default() -> Self {
-        Self {
-            vm: AnmVm::default(),
-            spawn_effect_fast: AnmVm::default(),
-            spawn_effect_normal: AnmVm::default(),
-            spawn_effect_slow: AnmVm::default(),
-            despawn_effect: AnmVm::default(),
-            graze_size: D3DXVECTOR3::default(),
-            unk_55c: 0,
-            height: 0,
-            alignment_padding: [0; 2],
-        }
-    }
-}
 
 /// `struct Bullet : BulletBase` (0x5c4 bytes on the original 32-bit build).
 #[repr(C)]
@@ -1037,8 +1023,7 @@ impl BulletManager {
         self.bullet_count = 0;
         let mut active_count = 0i32;
 
-        for i in 0..MAX_ENEMY_BULLETS {
-            let cur = &mut self.bullets[i];
+        for cur in &mut self.bullets {
             if cur.state == BulletState::Inactive {
                 continue;
             }
@@ -1135,7 +1120,7 @@ impl BulletManager {
                     } else {
                         cur.out_of_bounds_time += 1;
                         if cur.out_of_bounds_time >= 256 {
-                            self.bullets[i] = Bullet::default();
+                            *cur = Bullet::default();
                             continue;
                         }
                     }
@@ -1167,7 +1152,7 @@ impl BulletManager {
             } else if cur.state == BulletState::Despawning {
                 cur.pos += cur.velocity / 2.0 * game_speed();
                 if anm_manager(|mgr| mgr.RunAnm(&mut cur.despawn_effect)) != SCRIPT_RUNNING {
-                    self.bullets[i] = Bullet::default();
+                    *cur = Bullet::default();
                     continue;
                 }
             }
@@ -1196,61 +1181,62 @@ impl BulletManager {
             cur.start_offset = 0.0;
         }
 
-        let mut laser_size = D3DXVECTOR3::default();
-        laser_size.y = cur.max_width / 2.0;
-        laser_size.x = laser_length(cur);
-        let mut laser_center = D3DXVECTOR3::default();
-        laser_center.x = cur.pos.x + (cur.start_offset + laser_length(cur) / 2.0);
-        laser_center.y = cur.pos.y;
+        let mut laser_size = D3DXVECTOR3 {
+            x: laser_length(cur),
+            y: cur.max_width / 2.0,
+            ..Default::default()
+        };
+        let laser_center = D3DXVECTOR3 {
+            x: cur.pos.x + (cur.start_offset + laser_length(cur) / 2.0),
+            y: cur.pos.y,
+            ..Default::default()
+        };
         cur.vm.scale_x = cur.max_width / sprite_width(&cur.vm);
         let mut size = laser_length(cur);
         cur.vm.scale_y = size / sprite_height(&cur.vm);
         cur.vm.rotation.z = ZUN_HALF_PI - cur.angle;
 
-        match cur.state {
-            LaserState::StartDelay => {
-                if cur.flags as u32 & LASER_FLAG_FADE_IN_OUT != 0 {
-                    let mut laser_alpha =
-                        ramp_up(255.0, cur.timer.current as f32, cur.start_time as f32) as i32;
-                    if laser_alpha > 255 {
-                        laser_alpha = 255;
-                    }
-                    // BUG: overwrites the whole colour, not just alpha.
-                    cur.vm.color = (laser_alpha as u32) << crate::core::COLOR_ALPHA_SHIFT;
+        if cur.state == LaserState::StartDelay {
+            if cur.flags as u32 & LASER_FLAG_FADE_IN_OUT != 0 {
+                let mut laser_alpha =
+                    ramp_up(255.0, cur.timer.current as f32, cur.start_time as f32) as i32;
+                if laser_alpha > 255 {
+                    laser_alpha = 255;
+                }
+                // BUG: overwrites the whole colour, not just alpha.
+                cur.vm.color = (laser_alpha as u32) << crate::core::COLOR_ALPHA_SHIFT;
+            } else {
+                let res = cur.start_time.min(30);
+                size = if cur.start_time - res < cur.timer.current {
+                    ramp_up(
+                        cur.max_width,
+                        cur.timer.current as f32,
+                        cur.start_time as f32,
+                    )
                 } else {
-                    let res = cur.start_time.min(30);
-                    size = if cur.start_time - res < cur.timer.current {
-                        ramp_up(
-                            cur.max_width,
-                            cur.timer.current as f32,
-                            cur.start_time as f32,
-                        )
-                    } else {
-                        1.2
-                    };
-                    cur.vm.scale_x = size / 16.0;
-                    laser_size.x = size / 2.0;
-                }
-                if cur.timer.current >= cur.hitbox_start_time {
-                    player(|p| {
-                        let _ = p.CalcLaserHitbox(
-                            &laser_center,
-                            &laser_size,
-                            &cur.pos,
-                            cur.angle,
-                            (cur.timer.current % LASER_GRAZE_RATE == 0) as BOOL,
-                        );
-                    });
-                }
-                if cur.timer.current < cur.start_time {
-                    cur.timer.tick();
-                    anm_manager(|mgr| mgr.RunAnm(&mut cur.vm));
-                    return;
-                }
-                cur.timer = ZunTimer::default();
-                cur.state = LaserState::Active;
+                    1.2
+                };
+                cur.vm.scale_x = size / 16.0;
+                laser_size.x = size / 2.0;
             }
-            _ => {}
+            if cur.timer.current >= cur.hitbox_start_time {
+                player(|p| {
+                    let _ = p.CalcLaserHitbox(
+                        &laser_center,
+                        &laser_size,
+                        &cur.pos,
+                        cur.angle,
+                        (cur.timer.current % LASER_GRAZE_RATE == 0) as BOOL,
+                    );
+                });
+            }
+            if cur.timer.current < cur.start_time {
+                cur.timer.tick();
+                anm_manager(|mgr| mgr.RunAnm(&mut cur.vm));
+                return;
+            }
+            cur.timer = ZunTimer::default();
+            cur.state = LaserState::Active;
         }
 
         if cur.state == LaserState::Active {
@@ -1325,8 +1311,7 @@ impl BulletManager {
     /// `ChainCallbackResult BulletManager_OnDraw(BulletManager *)`.
     pub fn OnDraw(&mut self) -> ChainCallbackResult {
         supervisor(|s| s.d3d_device.SetRenderState(7, 1)); // D3DRS_ZFUNC, D3DCMP_ALWAYS
-        for i in 0..MAX_ENEMY_LASERS {
-            let cur = &mut self.lasers[i];
+        for cur in &mut self.lasers {
             if cur.in_use == FALSE {
                 continue;
             }
@@ -1357,14 +1342,12 @@ impl BulletManager {
         item_manager(|mgr| mgr.OnDraw());
 
         if HasD3dHardwareVertexProcessing() {
-            for i in 0..MAX_ENEMY_BULLETS {
-                let b = &mut self.bullets[i];
+            for b in &mut self.bullets {
                 if b.state != BulletState::Inactive && b.height > BULLET_SIZE_SMALL {
                     DrawBullet(b);
                 }
             }
-            for i in 0..MAX_ENEMY_BULLETS {
-                let b = &mut self.bullets[i];
+            for b in &mut self.bullets {
                 if b.state != BulletState::Inactive
                     && b.height == BULLET_SIZE_SMALL
                     && (b.vm.script_id == 0x201 || b.vm.script_id == 0x203)
@@ -1372,8 +1355,7 @@ impl BulletManager {
                     DrawBullet(b);
                 }
             }
-            for i in 0..MAX_ENEMY_BULLETS {
-                let b = &mut self.bullets[i];
+            for b in &mut self.bullets {
                 if b.state != BulletState::Inactive
                     && b.height == BULLET_SIZE_SMALL
                     && b.vm.script_id != 0x201
@@ -1382,21 +1364,18 @@ impl BulletManager {
                     DrawBullet(b);
                 }
             }
-            for i in 0..MAX_ENEMY_BULLETS {
-                let b = &mut self.bullets[i];
+            for b in &mut self.bullets {
                 if b.state != BulletState::Inactive && b.height == BULLET_SIZE_TINY {
                     DrawBullet(b);
                 }
             }
         } else {
-            for i in 0..MAX_ENEMY_BULLETS {
-                let b = &mut self.bullets[i];
+            for b in &mut self.bullets {
                 if b.state != BulletState::Inactive && b.height > BULLET_SIZE_SMALL {
                     DrawBulletNoHwVertex(b);
                 }
             }
-            for i in 0..MAX_ENEMY_BULLETS {
-                let b = &mut self.bullets[i];
+            for b in &mut self.bullets {
                 if b.state != BulletState::Inactive
                     && b.height == BULLET_SIZE_SMALL
                     && (b.vm.script_id == 0x201 || b.vm.script_id == 0x203)
@@ -1404,8 +1383,7 @@ impl BulletManager {
                     DrawBulletNoHwVertex(b);
                 }
             }
-            for i in 0..MAX_ENEMY_BULLETS {
-                let b = &mut self.bullets[i];
+            for b in &mut self.bullets {
                 if b.state != BulletState::Inactive
                     && b.height == BULLET_SIZE_SMALL
                     && b.vm.script_id != 0x201
@@ -1414,8 +1392,7 @@ impl BulletManager {
                     DrawBulletNoHwVertex(b);
                 }
             }
-            for i in 0..MAX_ENEMY_BULLETS {
-                let b = &mut self.bullets[i];
+            for b in &mut self.bullets {
                 if b.state != BulletState::Inactive && b.height == BULLET_SIZE_TINY {
                     DrawBulletNoHwVertex(b);
                 }
@@ -1825,9 +1802,9 @@ pub fn cut_chain() {
     func_chain().cut(BULLET_DRAW_HANDLE.with(|c| c.replace(std::ptr::null_mut())));
 }
 
-/// A tiny no-op stand-in for the D3D types used by `Laser` drawing.
-/// TODO(port): use `AnmScriptBullet3` / `AnmSpriteBullet` constants once the
-/// generated `AnmIdx` aliases are available here.
+// A tiny no-op stand-in for the D3D types used by `Laser` drawing.
+// TODO(port): use `AnmScriptBullet3` / `AnmSpriteBullet` constants once the
+// generated `AnmIdx` aliases are available here.
 
 /// `ANM_SCRIPT_BULLET_FIREBALL` from `AnmIdx.hpp`.
 pub const ANM_SCRIPT_BULLET_FIREBALL: i32 = 0x207;

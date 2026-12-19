@@ -289,6 +289,12 @@ pub struct Gui {
 #[cfg(target_pointer_width = "32")]
 const _: () = assert!(size_of::<Gui>() == 0x2c);
 
+impl Default for Gui {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl Gui {
     #[must_use]
     pub const fn new() -> Self {
@@ -780,7 +786,7 @@ impl Gui {
             Some(bytes) => bytes,
             None => {
                 crate::core::GAME_ERROR_CONTEXT.with(|ctx| {
-                    let _ = ctx.borrow_mut().log_fmt(
+                    ctx.borrow_mut().log_fmt(
                         &std::ffi::CString::new(shims::TH_ERR_GUI_MSG_FILE_CORRUPTED)
                             .unwrap_or_default(),
                         &[&path],
@@ -1008,7 +1014,7 @@ impl Gui {
         if imp.stage_name_sprite.is_visible() != FALSE {
             let mut stage_text_pos = D3DXVECTOR3::new(168.0, 198.0, 0.0);
             if demo_mode == 0 {
-                anm.draw_3d(&mut imp.stage_name_sprite);
+                anm.draw_3d(&imp.stage_name_sprite);
                 with_ascii_manager(|am| {
                     am.set_color(color_combine_alpha(
                         COLOR_SUNSHINEYELLOW,
@@ -1043,29 +1049,29 @@ impl Gui {
             }
         }
         if imp.song_name_sprite.is_visible() != FALSE && demo_mode == 0 {
-            anm.draw_3d(&mut imp.song_name_sprite);
+            anm.draw_3d(&imp.song_name_sprite);
         }
         if imp.player_spellcard_portrait.is_visible() != FALSE {
-            anm.draw_2d(&mut imp.player_spellcard_portrait);
+            anm.draw_2d(&imp.player_spellcard_portrait);
         }
         if imp.enemy_spellcard_portrait.is_visible() != FALSE {
-            anm.draw_2d(&mut imp.enemy_spellcard_portrait);
+            anm.draw_2d(&imp.enemy_spellcard_portrait);
         }
         if imp.bomb_spellcard_name.is_visible() != FALSE {
             imp.bomb_spellcard_background.pos = imp.bomb_spellcard_name.pos;
             imp.bomb_spellcard_background.pos.x +=
                 self.bomb_name_bar_length * 16.0 / 15.0 / 2.0 - 128.0 - 16.0;
             imp.bomb_spellcard_background.scale_x = self.bomb_name_bar_length / 14.0;
-            anm.draw_2d(&mut imp.bomb_spellcard_background);
-            anm.draw_2d(&mut imp.bomb_spellcard_name);
+            anm.draw_2d(&imp.bomb_spellcard_background);
+            anm.draw_2d(&imp.bomb_spellcard_name);
         }
         if imp.enemy_spellcard_name.is_visible() != FALSE {
             imp.enemy_spellcard_background.pos = imp.enemy_spellcard_name.pos;
             imp.enemy_spellcard_background.pos.x +=
                 128.0 - self.spellcard_name_bar_length * 16.0 / 15.0 / 2.0;
             imp.enemy_spellcard_background.scale_x = self.spellcard_name_bar_length / 14.0;
-            anm.draw_2d(&mut imp.enemy_spellcard_background);
-            anm.draw_2d(&mut imp.enemy_spellcard_name);
+            anm.draw_2d(&imp.enemy_spellcard_background);
+            anm.draw_2d(&imp.enemy_spellcard_name);
         }
         if is_valid_sprite_id(imp.stage_result_screen.sprite_id as i32) {
             let vp = with_supervisor(|sup| {
@@ -1076,7 +1082,7 @@ impl Gui {
                 sup.viewport
             });
             with_d3d_device(|d| d.set_viewport(&vp));
-            anm.draw_2d(&mut imp.stage_result_screen);
+            anm.draw_2d(&imp.stage_result_screen);
         }
     }
 
@@ -1099,7 +1105,7 @@ impl Gui {
         if !is_valid_script_id(imp.msg.current_msg_id)
             && (self.boss_present as i32 + imp.boss_health_bar_state as i32) > 0
         {
-            anm.draw_2d(&mut imp.vms[19]);
+            anm.draw_2d(&imp.vms[19]);
             {
                 let vm = &mut imp.vms[21];
                 vm.base.flags.set_anchor(AnmVmAnchor::AnmVmAnchorTopLeft);
@@ -1193,14 +1199,14 @@ impl Gui {
                 anm.draw_2d(vm8);
                 x_pos += 32.0;
             }
-            anm.draw_2d_rotated(&mut imp.vms[5]);
-            anm.draw_2d_rotated(&mut imp.vms[0]);
-            anm.draw_2d_rotated(&mut imp.vms[1]);
-            anm.draw_2d_rotated(&mut imp.vms[3]);
-            anm.draw_2d_rotated(&mut imp.vms[4]);
-            anm.draw_2d_rotated(&mut imp.vms[2]);
-            for index in 9..=15 {
-                anm.draw_2d(&mut imp.vms[index]);
+            anm.draw_2d_rotated(&imp.vms[5]);
+            anm.draw_2d_rotated(&imp.vms[0]);
+            anm.draw_2d_rotated(&imp.vms[1]);
+            anm.draw_2d_rotated(&imp.vms[3]);
+            anm.draw_2d_rotated(&imp.vms[4]);
+            anm.draw_2d_rotated(&imp.vms[2]);
+            for vm in &imp.vms[9..=15] {
+                anm.draw_2d(vm);
             }
             self.redraw_frames.initialize();
         }
@@ -1359,6 +1365,7 @@ const COLOR4: D3DCOLOR = 0xff4040;
 /// can be exercised without a live game. Integer wrapping matches the C++
 /// arithmetic on overflow.
 #[must_use]
+#[allow(clippy::too_many_arguments)]
 pub fn calculate_stage_score(
     stage: i32,
     graze: i32,
@@ -1806,8 +1813,8 @@ impl GuiImpl {
             vertex.position_w = 1.0;
         }
         let anm = shims::anm_manager();
-        anm.draw_2d(&mut self.msg.portraits[0]);
-        anm.draw_2d(&mut self.msg.portraits[1]);
+        anm.draw_2d(&self.msg.portraits[0]);
+        anm.draw_2d(&self.msg.portraits[1]);
         let (color_comp_disabled, depth_test_disabled) = with_supervisor(|sup| {
             (
                 sup.is_color_compositing_disabled(),
@@ -1840,10 +1847,10 @@ impl GuiImpl {
             d3d.set_texture_stage_state(0, D3DTSS_ALPHAARG1, D3DTA_TEXTURE);
             d3d.set_texture_stage_state(0, D3DTSS_COLORARG1, D3DTA_TEXTURE);
         });
-        anm.draw_2d(&mut self.msg.dialogue_lines[0]);
-        anm.draw_2d(&mut self.msg.dialogue_lines[1]);
-        anm.draw_2d(&mut self.msg.intro_lines[0]);
-        anm.draw_2d(&mut self.msg.intro_lines[1]);
+        anm.draw_2d(&self.msg.dialogue_lines[0]);
+        anm.draw_2d(&self.msg.dialogue_lines[1]);
+        anm.draw_2d(&self.msg.intro_lines[0]);
+        anm.draw_2d(&self.msg.intro_lines[1]);
         ZunResult::ZunSuccess
     }
 }
@@ -2054,7 +2061,7 @@ pub extern "C" fn Gui_DeletedCallback(_arg: *mut c_void) -> ZunResult {
 }
 
 thread_local! {
-    static G_GUI: RefCell<Gui> = RefCell::new(Gui::new());
+    static G_GUI: RefCell<Gui> = const { RefCell::new(Gui::new()) };
 }
 
 /// Applies `f` to the global `g_Gui`.
@@ -2203,6 +2210,6 @@ mod tests {
         let gui = Gui::new();
         assert!(gui.r#impl.is_none());
         assert_eq!(gui.redraw_frames.bits, 0);
-        assert_eq!(gui.boss_present, false);
+        assert!(!gui.boss_present);
     }
 }

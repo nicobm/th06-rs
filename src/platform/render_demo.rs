@@ -46,7 +46,7 @@ fn prepare() -> Option<Demo> {
             if vm.color == crate::core::COLOR_NONE {
                 vm.color = crate::core::COLOR_WHITE;
             }
-            if manager.draw_2d(&mut vm).is_success() {
+            if manager.draw_2d(&vm).is_success() {
                 break;
             }
         }
@@ -59,7 +59,7 @@ fn prepare() -> Option<Demo> {
         let corners: [[f32; 2]; 4] = [[-1.0, -1.0], [1.0, -1.0], [-1.0, 1.0], [1.0, 1.0]];
         let uvs: [[f32; 2]; 4] = [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0], [1.0, 1.0]];
         for (vertex, (corner, uv)) in vertices
-            .chunks_exact_mut(24)
+            .as_chunks_mut::<24>().0.iter_mut()
             .zip(corners.into_iter().zip(uvs))
         {
             vertex[0..4].copy_from_slice(&corner[0].to_le_bytes());

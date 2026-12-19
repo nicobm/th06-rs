@@ -213,6 +213,7 @@ impl AnmManagerShim {
     ) {
         with_real_anm(|m| m.copy_surface_to_back_buffer(file, src_x, src_y, dst_x, dst_y))
     }
+    #[allow(clippy::too_many_arguments)]
     pub fn copy_surface_to_back_buffer_rect(
         &self,
         file: i32,
@@ -596,22 +597,24 @@ impl ReplayFileBuffer {
     #[must_use]
     pub fn to_replay_data(&self) -> Option<ReplayData> {
         let header = ReplayFileHeader::from_bytes(self.bytes())?;
-        let mut data = ReplayData::default();
-        data.magic = header.magic.map(|b| b as c_char);
-        data.version = header.version;
-        data.shottype_id = header.shottype_id;
-        data.difficulty = header.difficulty;
-        data.checksum = header.checksum;
-        data.rng_value_1 = header.rng_value_1;
-        data.rng_value_2 = header.rng_value_2;
-        data.key = header.key as i8;
-        data.rng_value_3 = header.rng_value_3 as i8;
-        data.date = header.date.map(|b| b as c_char);
-        data.name = header.name.map(|b| b as c_char);
-        data.score = header.score;
-        data.slowdown_rate_2 = header.slowdown_rate_2;
-        data.slowdown_rate = header.slowdown_rate;
-        data.slowdown_rate_3 = header.slowdown_rate_3;
+        let mut data = ReplayData {
+            magic: header.magic.map(|b| b as c_char),
+            version: header.version,
+            shottype_id: header.shottype_id,
+            difficulty: header.difficulty,
+            checksum: header.checksum,
+            rng_value_1: header.rng_value_1,
+            rng_value_2: header.rng_value_2,
+            key: header.key as i8,
+            rng_value_3: header.rng_value_3 as i8,
+            date: header.date.map(|b| b as c_char),
+            name: header.name.map(|b| b as c_char),
+            score: header.score,
+            slowdown_rate_2: header.slowdown_rate_2,
+            slowdown_rate: header.slowdown_rate,
+            slowdown_rate_3: header.slowdown_rate_3,
+            ..Default::default()
+        };
         for (slot, offset) in header.stage_replay_data.iter().enumerate() {
             data.stage_replay_data[slot] = if *offset == 0 {
                 ptr::null_mut()
@@ -754,6 +757,20 @@ pub const RESULT_FONT_SIZE: u8 = DEFAULT_ANM_FONT_SIZE as u8;
 /// Anchor used by result-screen text VMs.
 pub const RESULT_TEXT_ANCHOR: AnmVmAnchor = AnmVmAnchor::AnmVmAnchorTopLeft;
 
+/// TODO(port): from `Ending.cpp` / `MainMenu.cpp`; defined here so the shims
+/// module does not need to import the screen modules for these two constants.
+pub const RESULT_KEYBOARD_COLUMNS: usize = 16;
+/// TODO(port): from `ResultScreen.hpp`.
+pub const RESULT_KEYBOARD_ROWS: usize = 6;
+/// TODO(port): from `ResultScreen.hpp`.
+pub const RESULT_KEYBOARD_CHARACTERS: usize = RESULT_KEYBOARD_COLUMNS * RESULT_KEYBOARD_ROWS;
+/// TODO(port): from `ResultScreen.hpp`.
+pub const RESULT_KEYBOARD_SPACE: usize = 94;
+/// TODO(port): from `ResultScreen.hpp`.
+pub const RESULT_KEYBOARD_END: usize = 95;
+/// TODO(port): from `ResultScreen.hpp`.
+pub const RESULT_KEYBOARD: &[u8; 96] = TH_KEYBOARD;
+
 #[cfg(test)]
 mod tests {
     use std::mem::offset_of;
@@ -836,17 +853,3 @@ mod tests {
         assert_eq!(gm.replay_path[19], 0);
     }
 }
-
-/// TODO(port): from `Ending.cpp` / `MainMenu.cpp`; defined here so the shims
-/// module does not need to import the screen modules for these two constants.
-pub const RESULT_KEYBOARD_COLUMNS: usize = 16;
-/// TODO(port): from `ResultScreen.hpp`.
-pub const RESULT_KEYBOARD_ROWS: usize = 6;
-/// TODO(port): from `ResultScreen.hpp`.
-pub const RESULT_KEYBOARD_CHARACTERS: usize = RESULT_KEYBOARD_COLUMNS * RESULT_KEYBOARD_ROWS;
-/// TODO(port): from `ResultScreen.hpp`.
-pub const RESULT_KEYBOARD_SPACE: usize = 94;
-/// TODO(port): from `ResultScreen.hpp`.
-pub const RESULT_KEYBOARD_END: usize = 95;
-/// TODO(port): from `ResultScreen.hpp`.
-pub const RESULT_KEYBOARD: &[u8; 96] = TH_KEYBOARD;

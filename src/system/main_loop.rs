@@ -91,7 +91,7 @@ impl Default for GameWindow {
 
 thread_local! {
     static G_GAME_WINDOW: std::cell::RefCell<GameWindow> =
-        std::cell::RefCell::new(GameWindow::new());
+        const { std::cell::RefCell::new(GameWindow::new()) };
 }
 
 /// Applies `f` to the global `g_GameWindow`.
@@ -352,8 +352,8 @@ pub fn game_window_render() -> RenderResult {
             )
         });
         let cur_ticks = with_game_window(|w| w.cur_frame_ticks);
-        if wayland_live || is_windowed != FALSE || run_at_60 != FALSE {
-            if cur_ticks != 0 {
+        if (wayland_live || is_windowed != FALSE || run_at_60 != FALSE)
+            && cur_ticks != 0 {
                 with_supervisor(|s| s.framerate_multiplier = 1.0);
                 shims::time_begin_period(1);
                 let cur_time = shims::time_get_time() as f64;
@@ -377,7 +377,6 @@ pub fn game_window_render() -> RenderResult {
                     std::thread::sleep(std::time::Duration::from_millis(1));
                 }
             }
-        }
         match action {
             FrameAction::SkipFrame => continue 'frame,
             FrameAction::EndFrameSkip => {

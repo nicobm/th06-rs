@@ -39,7 +39,7 @@ fn main() {
         if vm.color == th06::core::COLOR_NONE {
             vm.color = th06::core::COLOR_WHITE;
         }
-        let draw = manager.draw_2d(&mut vm);
+        let draw = manager.draw_2d(&vm);
         println!(
             "script {script_id:#x}: draw {draw:?}, sprite {}",
             vm.sprite == 0
@@ -54,14 +54,14 @@ fn main() {
     // The script's sprite uses UV 0,0; override to sample the whole texture so
     // this preview exercises the sampler path with real ANM pixels.
     let uvs: [[f32; 2]; 4] = [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0], [1.0, 1.0]];
-    for (vertex, uv) in vertices.chunks_exact_mut(24).zip(uvs) {
+    for (vertex, uv) in vertices.as_chunks_mut::<24>().0.iter_mut().zip(uvs) {
         vertex[16..20].copy_from_slice(&uv[0].to_le_bytes());
         vertex[20..24].copy_from_slice(&uv[1].to_le_bytes());
     }
     // ANM vertices are screen-space; map them to a full-screen clip quad so
     // the whole decoded texture is visible in this preview.
     let corners: [[f32; 2]; 4] = [[-1.0, -1.0], [1.0, -1.0], [-1.0, 1.0], [1.0, 1.0]];
-    for (vertex, corner) in vertices.chunks_exact_mut(24).zip(corners) {
+    for (vertex, corner) in vertices.as_chunks_mut::<24>().0.iter_mut().zip(corners) {
         vertex[0..4].copy_from_slice(&corner[0].to_le_bytes());
         vertex[4..8].copy_from_slice(&corner[1].to_le_bytes());
     }
@@ -79,9 +79,11 @@ fn main() {
                 if let Ok(path) = std::env::var("TH06_DUMP_TEXTURE") {
                     let _ = std::fs::write(path, pixels);
                 }
-                let opaque = pixels.chunks_exact(4).filter(|p| p[3] != 0).count();
+                let opaque = pixels.as_chunks::<4>().0.iter().filter(|p| p[3] != 0).count();
                 let max_rgb = pixels
-                    .chunks_exact(4)
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
                     .map(|p| p[0].max(p[1]).max(p[2]))
                     .max()
                     .unwrap_or(0);

@@ -439,8 +439,8 @@ fn start_gameplay(menu: &mut MainMenu) -> ChainCallbackResult {
 
     let mut average = 0.0f32;
     if menu.time_related_arr_size >= 2 {
-        for i in 0..menu.time_related_arr_size as usize {
-            average += menu.time_related_arr[i];
+        for &sample in &menu.time_related_arr[..menu.time_related_arr_size as usize] {
+            average += sample;
         }
         average /= menu.time_related_arr_size as f32;
     } else {
@@ -1104,7 +1104,7 @@ impl MainMenu {
                 Some(OptionsCursor::Lifecount) => {
                     sound_player().play_sound_id(SOUND_MOVE_CURSOR);
                     with_supervisor(|sup| {
-                        if sup.cfg.life_count <= 0 {
+                        if sup.cfg.life_count == 0 {
                             sup.cfg.life_count = 5;
                         }
                         sup.cfg.life_count -= 1;
@@ -1113,7 +1113,7 @@ impl MainMenu {
                 Some(OptionsCursor::Bombcount) => {
                     sound_player().play_sound_id(SOUND_MOVE_CURSOR);
                     with_supervisor(|sup| {
-                        if sup.cfg.bomb_count <= 0 {
+                        if sup.cfg.bomb_count == 0 {
                             sup.cfg.bomb_count = 4;
                         }
                         sup.cfg.bomb_count -= 1;
@@ -1122,7 +1122,7 @@ impl MainMenu {
                 Some(OptionsCursor::Colormode) => {
                     sound_player().play_sound_id(SOUND_MOVE_CURSOR);
                     with_supervisor(|sup| {
-                        if sup.cfg.color_mode_16bit <= 0 {
+                        if sup.cfg.color_mode_16bit == 0 {
                             sup.cfg.color_mode_16bit = 2;
                         }
                         sup.cfg.color_mode_16bit -= 1;
@@ -1143,7 +1143,7 @@ impl MainMenu {
                 Some(OptionsCursor::Playsounds) => {
                     sound_player().play_sound_id(SOUND_MOVE_CURSOR);
                     with_supervisor(|sup| {
-                        if sup.cfg.play_sounds <= 0 {
+                        if sup.cfg.play_sounds == 0 {
                             sup.cfg.play_sounds = 2;
                         }
                         sup.cfg.play_sounds -= 1;
@@ -1151,7 +1151,7 @@ impl MainMenu {
                 }
                 Some(OptionsCursor::Screenmode) => {
                     sound_player().play_sound_id(SOUND_MOVE_CURSOR);
-                    if self.windowed <= 0 {
+                    if self.windowed == 0 {
                         self.windowed = 2;
                     }
                     self.windowed -= 1;
@@ -1200,7 +1200,7 @@ impl MainMenu {
                     crate::system::supervisor::stop_audio();
                     with_supervisor(|sup| {
                         sup.cfg.music_mode += 1;
-                        if sup.cfg.music_mode as i32 >= MUSIC_MODE_MIDI + 1 {
+                        if sup.cfg.music_mode as i32 > MUSIC_MODE_MIDI {
                             sup.cfg.music_mode = MUSIC_MODE_OFF as u8;
                         }
                     });
@@ -1492,8 +1492,8 @@ fn keyconfig_case(menu: &mut MainMenu) {
             m.right_button,
             m.skip_button,
         ];
-        for i in 0..KEY_CONFIG_BUTTON_COUNT {
-            if is_invalid_button(buttons[i]) {
+        for (i, &button) in buttons.iter().enumerate() {
+            if is_invalid_button(button) {
                 menu.vms[vm_index].base.flags.set_is_visible_override(false);
                 vm_index += 1;
                 continue;
@@ -1655,7 +1655,7 @@ fn difficulty_select_case(menu: &mut MainMenu) {
         move_cursor(menu, 4);
         for i in 0..4 {
             let vm = &mut menu.vms[vm_index];
-            if i as i32 != menu.cursor {
+            if i != menu.cursor {
                 vm.color = if !hw_blend_disabled {
                     0x6000_0000
                 } else {
@@ -1735,7 +1735,7 @@ fn difficulty_select_case(menu: &mut MainMenu) {
         with_supervisor(|s| s.cfg.default_difficulty = difficulty as u8);
         let mut vm_index = MENU_VMS_CHARACTER_SELECT;
         for i in 0..2 {
-            if i as i32 != menu.cursor {
+            if i != menu.cursor {
                 menu.vms[vm_index].pending_interrupt = 0;
                 menu.vms[vm_index + 1].pending_interrupt = 0;
             }
@@ -1769,7 +1769,7 @@ fn character_select_case(menu: &mut MainMenu) {
             sound_player().play_sound_id(SOUND_MOVE_CURSOR);
             let mut vm_index = MENU_VMS_CHARACTER_SELECT;
             for i in 0..2 {
-                let interrupt = if i as i32 == menu.cursor { 9 } else { 12 };
+                let interrupt = if i == menu.cursor { 9 } else { 12 };
                 menu.vms[vm_index].pending_interrupt = interrupt;
                 menu.vms[vm_index + 1].pending_interrupt = interrupt;
                 vm_index += 2;
@@ -1795,7 +1795,7 @@ fn character_select_case(menu: &mut MainMenu) {
             sound_player().play_sound_id(SOUND_MOVE_CURSOR);
             let mut vm_index = MENU_VMS_CHARACTER_SELECT;
             for i in 0..2 {
-                let interrupt = if i as i32 == menu.cursor { 10 } else { 11 };
+                let interrupt = if i == menu.cursor { 10 } else { 11 };
                 menu.vms[vm_index].pending_interrupt = interrupt;
                 menu.vms[vm_index + 1].pending_interrupt = interrupt;
                 vm_index += 2;
@@ -1823,7 +1823,7 @@ fn character_select_case(menu: &mut MainMenu) {
         menu.vms[MENU_VMS_DIFFICULTY_SELECT + difficulty as usize].pending_interrupt = 0;
         let mut vm_index = MENU_VMS_CHARACTER_SELECT;
         for i in 0..2 {
-            if i as i32 != menu.cursor {
+            if i != menu.cursor {
                 menu.vms[vm_index].pending_interrupt = 0;
                 menu.vms[vm_index + 1].pending_interrupt = 0;
             }
@@ -1831,7 +1831,7 @@ fn character_select_case(menu: &mut MainMenu) {
         }
         let mut vm_index = MENU_VMS_SHOTTYPE_SELECT;
         for i in 0..2 {
-            if i as i32 != menu.cursor {
+            if i != menu.cursor {
                 menu.vms[vm_index].pending_interrupt = 0;
                 menu.vms[vm_index + 1].pending_interrupt = 0;
             }
@@ -1874,7 +1874,7 @@ fn shot_select_case(menu: &mut MainMenu) -> ChainCallbackResult {
         let vm = &mut menu.vms[vm_index];
         vm.base.flags.set_color_op_bit(true);
         vm.base.flags.set_is_visible(true);
-        if i as i32 != menu.cursor {
+        if i != menu.cursor {
             vm.color = if !hw_blend_disabled {
                 0xa000_0000
             } else {
@@ -1904,7 +1904,7 @@ fn shot_select_case(menu: &mut MainMenu) -> ChainCallbackResult {
         });
         let mut vm_index = MENU_VMS_SHOTTYPE_SELECT;
         for i in 0..2 {
-            if i as i32 != character {
+            if i != character {
                 menu.vms[vm_index].pending_interrupt = 0;
                 menu.vms[vm_index + 1].pending_interrupt = 0;
             }
@@ -1915,7 +1915,7 @@ fn shot_select_case(menu: &mut MainMenu) -> ChainCallbackResult {
         menu.cursor = character;
         let mut vm_index = MENU_VMS_CHARACTER_SELECT;
         for i in 0..2 {
-            if i as i32 != menu.cursor {
+            if i != menu.cursor {
                 menu.vms[vm_index].pending_interrupt = 0;
                 menu.vms[vm_index + 1].pending_interrupt = 0;
             }
@@ -1958,7 +1958,7 @@ fn shot_select_case(menu: &mut MainMenu) -> ChainCallbackResult {
         menu.vms[MENU_VMS_DIFFICULTY_SELECT + difficulty].pending_interrupt = 0;
         let mut vm_index = MENU_VMS_CHARACTER_SELECT;
         for i in 0..2 {
-            if i as i32 != character {
+            if i != character {
                 menu.vms[vm_index].pending_interrupt = 0;
                 menu.vms[vm_index + 1].pending_interrupt = 0;
             }
@@ -1966,7 +1966,7 @@ fn shot_select_case(menu: &mut MainMenu) -> ChainCallbackResult {
         }
         let mut vm_index = MENU_VMS_SHOTTYPE_SELECT;
         for i in 0..2 {
-            if i as i32 != character {
+            if i != character {
                 menu.vms[vm_index].pending_interrupt = 0;
                 menu.vms[vm_index + 1].pending_interrupt = 0;
             }
@@ -2002,7 +2002,7 @@ fn practice_level_case(menu: &mut MainMenu) -> ChainCallbackResult {
         menu.vms[MENU_VMS_DIFFICULTY_SELECT + difficulty].pending_interrupt = 0;
         let mut vm_index = MENU_VMS_CHARACTER_SELECT;
         for i in 0..2 {
-            if i as i32 != character {
+            if i != character {
                 menu.vms[vm_index].pending_interrupt = 0;
                 menu.vms[vm_index + 1].pending_interrupt = 0;
             }
@@ -2010,7 +2010,7 @@ fn practice_level_case(menu: &mut MainMenu) -> ChainCallbackResult {
         }
         let mut vm_index = MENU_VMS_SHOTTYPE_SELECT;
         for i in 0..2 {
-            if i as i32 != character {
+            if i != character {
                 menu.vms[vm_index].pending_interrupt = 0;
                 menu.vms[vm_index + 1].pending_interrupt = 0;
             }
@@ -2127,13 +2127,11 @@ fn on_update(menu: &mut MainMenu) -> ChainCallbackResult {
                 return ChainCallbackResult::ContinueAndRemoveJob;
             }
         }
-        Some(MenuState::MusicRoom) => {
-            if menu.state_timer >= 60 {
-                with_supervisor(|s| s.cur_state = SUPERVISOR_STATE_MUSICROOM);
-                return ChainCallbackResult::ContinueAndRemoveJob;
-            }
+        Some(MenuState::MusicRoom) if menu.state_timer >= 60 => {
+            with_supervisor(|s| s.cur_state = SUPERVISOR_STATE_MUSICROOM);
+            return ChainCallbackResult::ContinueAndRemoveJob;
         }
-        None => {}
+        _ => {}
     }
     finish_update(menu)
 }
@@ -2267,11 +2265,11 @@ pub fn load_title_anm(menu: &mut MainMenu) -> bool {
     {
         return false;
     }
-    for i in 0..MENU_VMS_TITLE_COUNT {
-        set_new_script(&mut menu.vms[i], ANM_SCRIPT_TITLE01_START + i as i32);
-        menu.vms[i].base.flags.set_is_visible(false);
-        menu.vms[i].base_sprite_id = menu.vms[i].sprite_id;
-        menu.vms[i].base.flags.set_z_write_disable(true);
+    for (i, vm) in menu.vms[..MENU_VMS_TITLE_COUNT].iter_mut().enumerate() {
+        set_new_script(vm, ANM_SCRIPT_TITLE01_START + i as i32);
+        vm.base.flags.set_is_visible(false);
+        vm.base_sprite_id = vm.sprite_id;
+        vm.base.flags.set_z_write_disable(true);
     }
     anm.load_surface(0, "data/title/title00.jpg") == ZunResult::ZunSuccess
 }
@@ -2337,10 +2335,10 @@ pub fn load_diff_char_select(menu: &mut MainMenu) -> bool {
             return false;
         }
     }
-    let mut vm_index = MENU_VMS_TITLE_COUNT;
-    for script in ANM_SCRIPT_SELECT01_START..=ANM_SCRIPT_SELECT01_END {
+    for (vm_index, script) in
+        (MENU_VMS_TITLE_COUNT..).zip(ANM_SCRIPT_SELECT01_START..=ANM_SCRIPT_SELECT01_END)
+    {
         initialize_menu_vm(&mut menu.vms[vm_index], script);
-        vm_index += 1;
     }
     true
 }
@@ -2362,10 +2360,10 @@ pub fn load_replay_menu(menu: &mut MainMenu) -> bool {
     {
         return false;
     }
-    let mut vm_index = MENU_VMS_REPLAY;
-    for script in ANM_SCRIPT_REPLAY_START..=ANM_SCRIPT_REPLAY_END {
+    for (vm_index, script) in
+        (MENU_VMS_REPLAY..).zip(ANM_SCRIPT_REPLAY_START..=ANM_SCRIPT_REPLAY_END)
+    {
         initialize_menu_vm(&mut menu.vms[vm_index], script);
-        vm_index += 1;
     }
     true
 }
@@ -2408,12 +2406,12 @@ fn on_draw(menu: &mut MainMenu) -> ChainCallbackResult {
             color_set_alpha(menu.menu_text_color, alpha),
         );
     }
-    for i in 0..MENU_VMS_REPLAY + 2 {
-        if anm.should_draw(&menu.vms[i]) != FALSE {
-            let backup = menu.vms[i].pos;
-            menu.vms[i].pos += menu.vms[i].offset;
-            anm.draw_2d_rotated(&mut menu.vms[i]);
-            menu.vms[i].pos = backup;
+    for vm in &mut menu.vms[..MENU_VMS_REPLAY + 2] {
+        if anm.should_draw(vm) != FALSE {
+            let backup = vm.pos;
+            vm.pos += vm.offset;
+            anm.draw_2d_rotated(vm);
+            vm.pos = backup;
         }
     }
     match MenuState::try_from_i32(menu.game_state) {

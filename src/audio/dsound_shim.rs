@@ -260,7 +260,7 @@ pub fn mmio_seek(file: &mut MmioFile, offset: LONG, origin: i32) -> LONG {
         SEEK_END => file.data.len() as i64,
         _ => return -1,
     };
-    let target = base + offset as i64;
+    let target = base + offset;
     if target < 0 || target as usize > file.data.len() {
         file.error = MMIOERR_CANNOTSEEK;
         return -1;
@@ -280,7 +280,7 @@ pub fn mmio_descend(
     let limit = match parent {
         None => file.data.len(),
         Some(p) => {
-            (p.dwDataOffset as i64 + p.cksize as i64).clamp(0, file.data.len() as i64) as usize
+            (p.dwDataOffset + p.cksize as i64).clamp(0, file.data.len() as i64) as usize
         }
     };
     let find = (flags & MMIO_FINDCHUNK) != 0;
@@ -329,7 +329,7 @@ pub fn mmio_descend(
 }
 
 pub fn mmio_ascend(file: &mut MmioFile, ckinfo: &mut MMCKINFO, _flags: UINT) -> MMRESULT {
-    let end = ckinfo.dwDataOffset as i64 + ckinfo.cksize as i64;
+    let end = ckinfo.dwDataOffset + ckinfo.cksize as i64;
     if end < 0 || end as usize > file.data.len() {
         return MMIOERR_CANNOTSEEK;
     }

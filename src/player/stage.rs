@@ -356,13 +356,13 @@ fn parse_std_header(bytes: &[u8]) -> Option<StdRawHeader> {
         song_paths: [[0; 128]; 4],
     };
     header.stage_name.copy_from_slice(&bytes[0x10..0x90]);
-    for i in 0..4 {
+    for (i, song_name) in header.song_names.iter_mut().enumerate() {
         let off = 0x90 + i * 128;
-        header.song_names[i].copy_from_slice(&bytes[off..off + 128]);
+        song_name.copy_from_slice(&bytes[off..off + 128]);
     }
-    for i in 0..4 {
+    for (i, song_path) in header.song_paths.iter_mut().enumerate() {
         let off = 0x290 + i * 128;
-        header.song_paths[i].copy_from_slice(&bytes[off..off + 128]);
+        song_path.copy_from_slice(&bytes[off..off + 128]);
     }
     Some(header)
 }
@@ -743,8 +743,7 @@ impl Stage {
                                             &view_matrix,
                                             &world_matrix,
                                         );
-                                        world_matrix.m[3][0] =
-                                            quad_width * vm.scale_x + world_matrix.m[3][0];
+                                        world_matrix.m[3][0] += quad_width * vm.scale_x;
                                         let quad_scaled_pos = d3dx_vec3_project(
                                             &project_src,
                                             &viewport,
@@ -938,13 +937,12 @@ pub fn Stage_OnUpdate(stage: &mut Stage) -> ChainCallbackResult {
                     continue;
                 }
             }
-            x if x == StdOpcode::STD_OPCODE_STD_PAUSE as i32 => {
-                if stage.unpause_flag != 0 {
+            x if x == StdOpcode::STD_OPCODE_STD_PAUSE as i32
+                && stage.unpause_flag != 0 => {
                     stage.instruction_index += 1;
                     stage.unpause_flag = 0;
                     continue;
                 }
-            }
             _ => {}
         }
 
@@ -1077,7 +1075,7 @@ pub fn Stage_OnDrawLowPrio(stage: &mut Stage) -> ChainCallbackResult {
                 )
             });
         }
-        anm_manager(|m| m.draw_2d_rotated(&mut stage.spellcard_background));
+        anm_manager(|m| m.draw_2d_rotated(&stage.spellcard_background));
     }
     supervisor(|sup| {
         sup.viewport.minZ = 0.0;

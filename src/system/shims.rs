@@ -120,7 +120,7 @@ pub const D3DSWAPEFFECT_FLIP: u32 = 1;
 pub const D3DSWAPEFFECT_COPY: u32 = 3;
 pub const D3DSWAPEFFECT_COPY_VSYNC: u32 = 4;
 pub const D3DPRESENT_INTERVAL_ONE: DWORD = 1;
-pub const D3DPRESENT_INTERVAL_IMMEDIATE: DWORD = 0;
+pub const D3DPRESENT_INTERVAL_IMMEDIATE: DWORD = 0x8000_0000;
 pub const D3DPRESENTFLAG_LOCKABLE_BACKBUFFER: DWORD = 0x0000_0001;
 pub const D3DRTYPE_TEXTURE: u32 = 3;
 pub const D3DTEXOPCAPS_ADD: DWORD = 0x0000_0040;
@@ -439,7 +439,6 @@ impl D3dDeviceShim {
     /// `IDirect3DDevice8::SetTransform`.
     pub fn set_transform(&mut self, _state: u32, _matrix: &crate::compat::D3DXMATRIX) {}
     /// `IDirect3DDevice8::Clear`.
-    #[expect(clippy::too_many_arguments, reason = "mirrors the D3D8 call")]
     pub fn clear(
         &mut self,
         _count: DWORD,
@@ -556,7 +555,6 @@ impl D3dInterfaceShim {
         *out_format = self.display_format;
     }
     /// TODO(port): `IDirect3D8::CreateDevice`.
-    #[expect(clippy::too_many_arguments, reason = "mirrors the D3D8 call")]
     pub fn create_device(
         &self,
         _adapter: UINT,
@@ -877,6 +875,7 @@ pub fn register_class(_class: *const c_void) -> u16 {
 }
 /// TODO(port): `CreateWindow`; returns a stable dummy handle.
 #[must_use]
+#[allow(clippy::too_many_arguments)]
 pub fn create_window(
     _class: *const c_char,
     _title: *const c_char,
@@ -1390,8 +1389,8 @@ mod tests {
         #[cfg(target_pointer_width = "64")]
         assert_eq!(std::mem::size_of::<D3dPresentParameters>(), 0x40);
         assert_eq!(std::mem::size_of::<DidevCaps>(), 0x3c);
-        assert!(D3D_OK == 0);
-        assert!(D3DERR_DEVICENOTRESET < 0);
+        const _: () = assert!(D3D_OK == 0);
+        const _: () = assert!(D3DERR_DEVICENOTRESET < 0);
     }
 
     #[test]

@@ -30,6 +30,12 @@ impl Drop for TextFont {
     }
 }
 
+impl Default for TextFont {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl TextFont {
     /// `TextFont::TextFont()`
     #[must_use]
@@ -300,13 +306,15 @@ impl TextHelper {
             return false;
         }
         let imageWidthInBytes = ((((width * formatInfo.bitCount) / 8) + 3) / 4) * 4;
-        let mut bitmapInfo = dev::BITMAPV4HEADER::default();
-        bitmapInfo.bV4Size = std::mem::size_of::<dev::BITMAPV4HEADER>() as u32;
-        bitmapInfo.bV4Width = width;
-        bitmapInfo.bV4Height = -(height + 1);
-        bitmapInfo.bV4Planes = 1;
-        bitmapInfo.bV4BitCount = formatInfo.bitCount as u16;
-        bitmapInfo.bV4SizeImage = (height * imageWidthInBytes) as u32;
+        let mut bitmapInfo = dev::BITMAPV4HEADER {
+            bV4Size: std::mem::size_of::<dev::BITMAPV4HEADER>() as u32,
+            bV4Width: width,
+            bV4Height: -(height + 1),
+            bV4Planes: 1,
+            bV4BitCount: formatInfo.bitCount as u16,
+            bV4SizeImage: (height * imageWidthInBytes) as u32,
+            ..Default::default()
+        };
         if format != dev::D3DFormat::X1R5G5B5 && format != dev::D3DFormat::X8R8G8B8 {
             bitmapInfo.bV4V4Compression = dev::BI_BITFIELDS;
             bitmapInfo.bV4RedMask = formatInfo.redMask;
@@ -443,7 +451,7 @@ impl TextHelper {
                         let out = (blue as u16 & 0x1f)
                             | ((green as u16 & 0x1f) << 5)
                             | ((red as u16 & 0x1f) << 10)
-                            | ((alpha as u16 ^ 1) << 15);
+                            | ((alpha ^ 1) << 15);
                         let bytes = out.to_le_bytes();
                         region[i] = bytes[0];
                         region[i + 1] = bytes[1];
@@ -763,7 +771,7 @@ mod tests {
         assert_eq!(bytes[0], 0);
         assert_eq!(
             TextHelper::GetFormatInfo(dev::D3DFormat::R5G6B5)
-                .unwrap()
+                .expect("R5G6B5 format info")
                 .alphaMask,
             0
         );

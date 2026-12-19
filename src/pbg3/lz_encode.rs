@@ -135,8 +135,10 @@ impl LzEncode {
             return FALSE;
         };
 
-        let mut entry = Pbg3Entry::default();
-        entry.dataOffset = writer.fileAbstraction.Tell();
+        let mut entry = Pbg3Entry {
+            dataOffset: writer.fileAbstraction.Tell(),
+            ..Default::default()
+        };
         if input_reader.SeekToOffset(0) == FALSE {
             return FALSE;
         }
@@ -166,7 +168,7 @@ impl LzEncode {
                 matchLength = available;
             }
             let consumed: i32;
-            if matchLength <= LZSS_BREAKEVEN - 1 {
+            if matchLength < LZSS_BREAKEVEN {
                 consumed = 1;
                 writer.WriteBit(TRUE);
                 writer.WriteBits(self.tree.window[head as usize] as u32, 8);
@@ -230,10 +232,14 @@ mod tests {
     #[test]
     fn queue_is_fifo() {
         let mut queue = LzEncodeQueue::new();
-        let mut a = Pbg3Entry::default();
-        a.checksum = 1;
-        let mut b = Pbg3Entry::default();
-        b.checksum = 2;
+        let a = Pbg3Entry {
+            checksum: 1,
+            ..Default::default()
+        };
+        let b = Pbg3Entry {
+            checksum: 2,
+            ..Default::default()
+        };
         queue.Push(&a);
         queue.Push(&b);
         let mut out = Pbg3Entry::default();

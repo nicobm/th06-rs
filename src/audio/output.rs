@@ -93,7 +93,7 @@ pub fn parse_pcm_wav(bytes: &[u8]) -> Option<(u32, u16, Vec<i16>)> {
     let bytes = &bytes[range];
     let samples: Vec<i16> = match bits {
         16 => bytes
-            .chunks_exact(2)
+            .as_chunks::<2>().0.iter()
             .map(|pair| i16::from_le_bytes([pair[0], pair[1]]))
             .collect(),
         8 => bytes
@@ -294,7 +294,7 @@ fn start_audio_thread(mixer: Arc<Mutex<MixerState>>) {
             let mut buf = [0.0f32; CHUNK_FRAMES * 2];
             loop {
                 if let Ok(mut guard) = mixer.lock() {
-                    for frame in buf.chunks_exact_mut(2) {
+                    for frame in buf.as_chunks_mut::<2>().0 {
                         let (l, r) = guard.mix_stereo_frame();
                         frame[0] = l;
                         frame[1] = r;
@@ -490,7 +490,7 @@ mod tests {
     #[test]
     fn parses_pcm16_wav_and_mixes_stereo() {
         let wav = synthetic_pcm16_wav(&[16_384, -16_384, 8_192, -8_192], 44_100, 2);
-        let clip = StereoClip::from_wav_bytes(&wav).unwrap();
+        let clip = StereoClip::from_wav_bytes(&wav).expect("parse synthetic wav");
         assert_eq!(clip.sample_rate, 44_100);
         assert_eq!(clip.frames, 2);
 

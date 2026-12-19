@@ -183,29 +183,33 @@ mod tests {
 
     #[test]
     fn header_round_trip_is_byte_identical() {
-        let mut header = ReplayFileHeader::default();
-        header.shottype_id = 3;
-        header.difficulty = 2;
-        header.key = 0x51;
-        header.rng_value_3 = 0xa7;
+        let mut header = ReplayFileHeader {
+            shottype_id: 3,
+            difficulty: 2,
+            key: 0x51,
+            rng_value_3: 0xa7,
+            score: 123_456,
+            slowdown_rate: 99.5,
+            ..Default::default()
+        };
         header.name[0..4].copy_from_slice(b"TARO");
-        header.score = 123_456;
-        header.slowdown_rate = 99.5;
         header.stage_replay_data[0] = 0x50;
         header.stage_replay_data[6] = 0x1234;
 
         let bytes = header.to_bytes();
-        let parsed = ReplayFileHeader::from_bytes(&bytes).unwrap();
+        let parsed = ReplayFileHeader::from_bytes(&bytes).expect("parse replay header");
         assert_eq!(parsed, header);
         assert_eq!(parsed.to_bytes(), bytes);
     }
 
     #[test]
     fn checksum_and_obfuscation_round_trip() {
-        let mut header = ReplayFileHeader::default();
-        header.key = 100;
-        header.rng_value_3 = 7;
-        header.score = 0x1122_3344;
+        let mut header = ReplayFileHeader {
+            key: 100,
+            rng_value_3: 7,
+            score: 0x1122_3344,
+            ..Default::default()
+        };
         header.stage_replay_data[0] = 0x50;
         let mut image = header.to_bytes().to_vec();
         image.extend_from_slice(&[1, 2, 3, 4, 5, 6, 7, 8]); // stage record bytes

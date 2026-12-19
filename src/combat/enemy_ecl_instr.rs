@@ -204,8 +204,7 @@ pub fn ExInsShootStarPattern(
                 let mut props = enemy.bullet_props;
                 props.position = base_position + offset;
                 let backup = props.speed1;
-                props.speed1 =
-                    with_rng(|rng| rng.get_random_f32_in_range(props.speed2)) + props.speed1;
+                props.speed1 += with_rng(|rng| rng.get_random_f32_in_range(props.speed2));
                 props.angle1 -= (ZUN_PI / 6.0) * pattern_position;
                 spawn_at.push(props);
                 let _ = backup;
@@ -335,16 +334,18 @@ pub fn ExInsStage5Func5(enemy: &mut Enemy, _cur_instr: usize) {
     sin_out = angle.sin();
     let mut bullet_angle = -ZUN_PI / 4.0;
 
-    let mut props = EnemyShooter::default();
-    props.sprite = BulletType::Dagger as i16;
-    props.aim_mode = BulletAimMode::FanAimed as u16;
-    props.count1 = if normal { 1 } else { 3 };
-    props.count2 = 1;
-    props.angle2 = ZUN_PI / 6.0;
-    props.flags = 0;
-    props.color = BulletColor8::Blue8 as i16;
-    props.speed1 = 2.0;
-    props.angle1 = 0.0;
+    let mut props = EnemyShooter {
+        sprite: BulletType::Dagger as i16,
+        aim_mode: BulletAimMode::FanAimed as u16,
+        count1: if normal { 1 } else { 3 },
+        count2: 1,
+        angle2: ZUN_PI / 6.0,
+        flags: 0,
+        color: BulletColor8::Blue8 as i16,
+        speed1: 2.0,
+        angle1: 0.0,
+        ..Default::default()
+    };
 
     for _ in 0..9 {
         matrix_out = matrix_in;
@@ -442,10 +443,12 @@ pub fn ExInsStage6Func7(enemy: &mut Enemy, cur_instr: usize) {
 
         for inner in 0..3 {
             let length_multiplier = if inner < 2 { 112.0 } else { 480.0 };
-            for i in 0..8 {
-                let mut props = EnemyShooter::default();
-                props.position = positions[i];
-                props.sprite = LaserSprite::Beam as i16;
+            for pos in &mut positions {
+                let mut props = EnemyShooter {
+                    position: *pos,
+                    sprite: LaserSprite::Beam as i16,
+                    ..Default::default()
+                };
                 if attack_type == 0 {
                     props.color = if normal {
                         BulletColor16::Red as i16
@@ -473,8 +476,8 @@ pub fn ExInsStage6Func7(enemy: &mut Enemy, cur_instr: usize) {
                     enemy.bullet_props.position = props.position;
                     bullet_manager(|mgr| mgr.SpawnBulletPattern(&enemy.bullet_props));
                 }
-                positions[i].x += laser_angle.cos() * length_multiplier;
-                positions[i].y += laser_angle.sin() * length_multiplier;
+                pos.x += laser_angle.cos() * length_multiplier;
+                pos.y += laser_angle.sin() * length_multiplier;
                 laser_angle += ZUN_PI / 4.0;
             }
             laser_angle += angle_diff - ZUN_2PI;
@@ -494,16 +497,18 @@ pub fn ExInsStage6Func8(enemy: &mut Enemy, _cur_instr: usize) {
             if bullet.vm.sprite == 0 || bullet::sprite_height(&bullet.vm) < MEDIUM {
                 continue;
             }
-            let mut props = EnemyShooter::default();
-            props.position = bullet.pos;
-            props.sprite = BulletType::Ball as i16;
-            props.color = BulletColor16::DarkRed as i16;
-            props.angle1 = with_rng(|rng| rng.get_random_f32_in_range(ZUN_2PI)) - ZUN_PI;
-            props.speed1 = 0.0;
-            props.count1 = 1;
-            props.count2 = 1;
-            props.flags = bullet::EX_SPAWN_EFFECT_LONG;
-            props.aim_mode = BulletAimMode::Fan as u16;
+            let props = EnemyShooter {
+                position: bullet.pos,
+                sprite: BulletType::Ball as i16,
+                color: BulletColor16::DarkRed as i16,
+                angle1: with_rng(|rng| rng.get_random_f32_in_range(ZUN_2PI)) - ZUN_PI,
+                speed1: 0.0,
+                count1: 1,
+                count2: 1,
+                flags: bullet::EX_SPAWN_EFFECT_LONG,
+                aim_mode: BulletAimMode::Fan as u16,
+                ..Default::default()
+            };
             mgr.SpawnBulletPattern(&props);
             changed_bullets += 1;
         }
@@ -626,7 +631,7 @@ pub fn ExInsStage4Func12(enemy: &mut Enemy, _cur_instr: usize) {
         };
         let mut pos = D3DXVECTOR3::new(64.0, 0.0, 0.0);
         let source = pos;
-        let _ = rotate_point(&mut pos, &source, angle);
+        rotate_point(&mut pos, &source, angle);
         pos += enemy.position;
         enemy.bullet_props.position = pos;
         bullet_manager(|mgr| mgr.SpawnBulletPattern(&enemy.bullet_props));

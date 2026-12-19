@@ -176,7 +176,7 @@ impl AssetIndex {
 
         let key = Self::archive_key(path);
         for (_, archive) in &mut self.archives {
-            let idx = archive.FindEntry(&key);
+            let idx = archive.FindEntry(key);
             if idx < 0 {
                 continue;
             }
@@ -184,7 +184,7 @@ impl AssetIndex {
             if size == 0 {
                 continue;
             }
-            if let Some(bytes) = archive.ReadDecompressEntry(idx as u32, &key) {
+            if let Some(bytes) = archive.ReadDecompressEntry(idx as u32, key) {
                 return Some(bytes);
             }
         }
@@ -314,23 +314,35 @@ mod tests {
     fn dat_ranking_prefers_kanji_then_ascii_then_patched() {
         let dir = std::env::temp_dir().join("th06_assets_rank_test");
         let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::create_dir_all(&dir).expect("create temp test dir");
         for slot in ARCHIVE_SLOTS {
-            std::fs::write(dir.join(format!("th06e_{slot}.dat")), b"patched").unwrap();
+            std::fs::write(dir.join(format!("th06e_{slot}.dat")), b"patched")
+                .expect("write patched dat");
             std::fs::write(
                 dir.join(format!("{}.dat", slot.to_ascii_lowercase())),
                 b"ascii",
             )
-            .unwrap();
+            .expect("write ascii dat");
         }
         assert!(dir_has_required_dats(&dir));
-        let in_ascii = find_dat_in_dir(&dir, "IN").unwrap();
-        assert_eq!(in_ascii.file_name().unwrap().to_str().unwrap(), "in.dat");
-
-        std::fs::write(dir.join("紅魔郷IN.DAT"), b"kanji").unwrap();
-        let in_kanji = find_dat_in_dir(&dir, "IN").unwrap();
+        let in_ascii = find_dat_in_dir(&dir, "IN").expect("find ascii IN dat");
         assert_eq!(
-            in_kanji.file_name().unwrap().to_str().unwrap(),
+            in_ascii
+                .file_name()
+                .expect("ascii file name")
+                .to_str()
+                .expect("utf-8 file name"),
+            "in.dat"
+        );
+
+        std::fs::write(dir.join("紅魔郷IN.DAT"), b"kanji").expect("write kanji dat");
+        let in_kanji = find_dat_in_dir(&dir, "IN").expect("find kanji IN dat");
+        assert_eq!(
+            in_kanji
+                .file_name()
+                .expect("kanji file name")
+                .to_str()
+                .expect("utf-8 file name"),
             "紅魔郷IN.DAT"
         );
         let _ = std::fs::remove_dir_all(&dir);

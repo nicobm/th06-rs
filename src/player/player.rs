@@ -728,7 +728,7 @@ impl Player {
         // and then for the laser's own corners, exactly as in the C++.
         let mut laser_bottom_right = D3DXVECTOR3::default();
         let mut laser_top_left = self.position - *laser_position;
-        let _ = crate::core::rotate_point(&mut laser_bottom_right, &laser_top_left, angle);
+        crate::core::rotate_point(&mut laser_bottom_right, &laser_top_left, angle);
         laser_bottom_right.z = 0.0;
         laser_top_left = laser_bottom_right + *laser_position;
         let player_relative_top_left = laser_top_left - self.hitbox_size;
@@ -784,7 +784,7 @@ impl Player {
     ) -> i32 {
         let mut enemy_top_left = D3DXVECTOR3::default();
         let mut enemy_bottom_right = D3DXVECTOR3::default();
-        let _ = set_vec_corners(
+        set_vec_corners(
             &mut enemy_top_left,
             &mut enemy_bottom_right,
             enemy_position,
@@ -805,7 +805,7 @@ impl Player {
 
             let mut bullet_top_left = D3DXVECTOR3::default();
             let mut bullet_bottom_right = D3DXVECTOR3::default();
-            let _ = set_vec_corners(
+            set_vec_corners(
                 &mut bullet_top_left,
                 &mut bullet_bottom_right,
                 &bullet.position,
@@ -884,7 +884,7 @@ impl Player {
                 bullet.velocity.y /= 8.0;
             } else {
                 self.particle_timer = self.particle_timer.wrapping_add(1);
-                if self.particle_timer % 8 == 0 {
+                if self.particle_timer.is_multiple_of(8) {
                     let mut spark_pos = *enemy_position;
                     spark_pos.x = bullet.position.x;
                     effect_manager(|m| {
@@ -915,7 +915,7 @@ impl Player {
             damage += self.damage_region_damage[i];
             self.damage_region_damage_dealt[i] += self.damage_region_damage[i];
             self.particle_timer = self.particle_timer.wrapping_add(1);
-            if self.particle_timer % 4 == 0 {
+            if self.particle_timer.is_multiple_of(4) {
                 effect_manager(|m| {
                     m.spawn_particles(
                         PARTICLE_BOMB_FLASH,
@@ -1452,22 +1452,20 @@ pub fn UpdatePlayerBullets(player: &mut Player) {
 
 /// `static void DrawBullets(Player *player)` (Player.cpp:291).
 pub fn DrawBullets(player: &mut Player) {
-    for i in 0..MAX_PLAYER_BULLETS {
-        let bullet = &mut player.bullets[i];
+    for bullet in &mut player.bullets {
         if bullet.bullet_state != PlayerBulletState::PLAYER_BULLET_STATE_FIRED as i16 {
             continue;
         }
         if bullet.vm.auto_rotate != AnmAutoRotate::AnmAutoRotateOff as i16 {
             bullet.vm.rotation.z = radians(90.0) - reduce_angle_add(bullet.angle, radians(180.0));
         }
-        anm_manager(|m| m.draw_3d(&mut bullet.vm));
+        anm_manager(|m| m.draw_3d(&bullet.vm));
     }
 }
 
 /// `static void DrawBulletExplosions(Player *player)` (Player.cpp:310).
 pub fn DrawBulletExplosions(player: &mut Player) {
-    for i in 0..MAX_PLAYER_BULLETS {
-        let bullet = &mut player.bullets[i];
+    for bullet in &mut player.bullets {
         if bullet.bullet_state != PlayerBulletState::PLAYER_BULLET_STATE_COLLIDED as i16 {
             continue;
         }
@@ -1475,7 +1473,7 @@ pub fn DrawBulletExplosions(player: &mut Player) {
             bullet.vm.rotation.z = radians(90.0) - reduce_angle_add(bullet.angle, radians(180.0));
         }
         bullet.vm.pos.z = 0.4;
-        anm_manager(|m| m.draw_3d(&mut bullet.vm));
+        anm_manager(|m| m.draw_3d(&bullet.vm));
     }
 }
 
@@ -1703,7 +1701,7 @@ pub fn Player_OnDraw(player: &mut Player) -> ChainCallbackResult {
     player.vm.pos.y = region_pos.y + player.position.y;
     player.vm.pos.z = 0.49;
     if game_manager(|g| g.is_in_retry_menu) == 0 {
-        anm_manager(|m| m.draw_2d(&mut player.vm));
+        anm_manager(|m| m.draw_2d(&player.vm));
         if player.orb_state != OptionState::OPTION_HIDDEN as i8
             && (player.player_state == PlayerState::PLAYER_STATE_ALIVE as i8
                 || player.player_state == PlayerState::PLAYER_STATE_INVULNERABLE as i8)
@@ -1717,8 +1715,8 @@ pub fn Player_OnDraw(player: &mut Player) -> ChainCallbackResult {
             player.option_vms[0].pos.z = 0.491;
             player.option_vms[1].pos.z = 0.491;
             anm_manager(|m| {
-                m.draw_2d_rotated(&mut player.option_vms[0]);
-                m.draw_2d_rotated(&mut player.option_vms[1]);
+                m.draw_2d_rotated(&player.option_vms[0]);
+                m.draw_2d_rotated(&player.option_vms[1]);
             });
         }
     }
@@ -2062,7 +2060,7 @@ mod tests {
             s.cur_state = crate::system::supervisor::SupervisorState::NextStage as i32;
             prev
         });
-        let res = with_player(|player| Player_AddedCallback(player));
+        let res = with_player(Player_AddedCallback);
         supervisor(|s| s.cur_state = prev_state);
         assert_eq!(res, ZunResult::ZunSuccess);
         with_player(|player| {

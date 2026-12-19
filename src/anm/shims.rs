@@ -455,6 +455,7 @@ fn colorref_rgb(color: D3DCOLOR) -> [u8; 3] {
     ]
 }
 
+#[allow(clippy::too_many_arguments)]
 fn draw_string_with_ab_glyph(
     fonts: &[FontRef<'_>],
     buf: &mut [u8],
@@ -508,6 +509,7 @@ fn draw_string_with_ab_glyph(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn draw_string_fallback(
     buf: &mut [u8],
     tex_w: usize,
@@ -547,6 +549,7 @@ fn draw_string_fallback(
 
 /// `TextHelper_RenderTextToTexture`: clears the target band and rasterizes
 /// shadowed text into the RGBA8 buffer of `texture`.
+#[allow(clippy::too_many_arguments)]
 pub fn text_helper_render_text_to_texture(
     x_pos: i32,
     y_pos: i32,

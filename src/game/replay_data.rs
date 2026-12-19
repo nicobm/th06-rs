@@ -21,6 +21,7 @@ pub struct ReplayInputData {
 /// header in the replay buffer and are reached through [`Self::replay_inputs`].
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
+#[derive(Default)]
 pub struct ReplayStageData {
     pub score: i32,
     pub random_seed: i16,
@@ -47,22 +48,6 @@ impl ReplayStageData {
     }
 }
 
-impl Default for ReplayStageData {
-    fn default() -> Self {
-        Self {
-            score: 0,
-            random_seed: 0,
-            point_items_collected: 0,
-            power: 0,
-            lives_remaining: 0,
-            bombs_remaining: 0,
-            rank: 0,
-            full_power_score_idx: 0,
-            alignment_padding: [0; 3],
-            replay_inputs: [],
-        }
-    }
-}
 
 /// `struct ReplayData` (0x50 bytes on the original 32-bit build).
 #[repr(C)]

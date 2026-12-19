@@ -6,6 +6,7 @@
 //! types that the game relies on live in [`compat`].
 
 #![forbid(unsafe_code)]
+#![deny(clippy::unwrap_used, clippy::panic)]
 
 pub mod anm;
 pub mod assets;

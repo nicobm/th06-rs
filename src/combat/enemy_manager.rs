@@ -593,11 +593,10 @@ fn update_enemy_slot(i: usize, cur: &mut Enemy) {
     cur.primary_vm.color = cur.color;
     anm_manager(|anm| anm.RunAnm(&mut cur.primary_vm));
     cur.color = cur.primary_vm.color;
-    for j in 0..enemy::ENEMY_ANM_SLOTS {
-        if enemy::valid_script(cur.vms[j].script_id)
-            && anm_manager(|anm| anm.RunAnm(&mut cur.vms[j])) != SCRIPT_RUNNING
+    for vm in &mut cur.vms {
+        if enemy::valid_script(vm.script_id) && anm_manager(|anm| anm.RunAnm(vm)) != SCRIPT_RUNNING
         {
-            cur.vms[j].script_id = crate::game::NO_SCRIPT as i16;
+            vm.script_id = crate::game::NO_SCRIPT as i16;
         }
     }
     let mut hit_by_bomb = FALSE;

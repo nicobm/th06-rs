@@ -417,18 +417,13 @@ pub fn is_in_bounds(region_w: f32, region_h: f32, x: f32, y: f32, width: f32, he
 /// Pure form of the GUI score interpolation step in `GameManager_OnUpdate`.
 #[must_use]
 pub fn gui_score_increment(delta: u32) -> u32 {
-    let mut increment = delta >> 5;
-    if increment >= GUI_SCORE_STEP {
-        increment = GUI_SCORE_STEP;
-    } else if increment < 10 {
-        increment = 10;
-    }
+    let increment = (delta >> 5).clamp(10, GUI_SCORE_STEP);
     increment - increment % 10
 }
 
 thread_local! {
     static G_GAME_MANAGER: std::cell::RefCell<GameManager> =
-        std::cell::RefCell::new(GameManager::new());
+        const { std::cell::RefCell::new(GameManager::new()) };
 }
 
 /// Applies `f` to the global `g_GameManager`.
@@ -533,7 +528,7 @@ pub extern "C" fn game_manager_on_update(arg: *mut c_void) -> ChainCallbackResul
     let (play_extend, redraw_lives) = with_game_manager(|mgr| {
         let mut play_extend = false;
         let mut redraw_lives = false;
-        if mgr.score as i32 >= MAX_SCORE + 1 {
+        if mgr.score as i32 > MAX_SCORE {
             mgr.score = (MAX_SCORE - 9) as u32;
         }
         if mgr.gui_score != mgr.score {
@@ -907,7 +902,7 @@ thread_local! {
 /// `GameManager_RegisterChain`.
 pub fn register_chain() -> ZunResult {
     with_game_manager(|mgr| mgr.game_frames = 0);
-    let sentinel = 1usize as *mut c_void;
+    let sentinel = std::ptr::dangling_mut::<c_void>();
 
     let chain_mgr = func_chain();
     let calc = chain_mgr.create_elem_with(

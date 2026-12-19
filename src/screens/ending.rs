@@ -236,9 +236,8 @@ fn clear_all_scripts(ending: &mut Ending) {
 /// `hasSeenEnding` lookup shared by the `F` opcode and the added callback.
 fn all_cleared() -> BOOL {
     with_game_manager(|gm| {
-        for shottype in 0..4 {
+        for clrd in &gm.clrd[..4] {
             for difficulty in 0..4 {
-                let clrd = &gm.clrd[shottype];
                 if clrd.stages_cleared_without_continues[difficulty] == ALL_CLEARED as u8
                     || clrd.stages_cleared[difficulty] == ALL_CLEARED as u8
                 {

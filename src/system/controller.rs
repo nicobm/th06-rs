@@ -192,10 +192,7 @@ pub fn is_gamepad_key_caps(key_bits: &[u16]) -> bool {
     let has_pointer_btn = key_bits
         .iter()
         .any(|&code| matches!(code, BTN_LEFT | BTN_TOUCH | BTN_TOOL_PEN));
-    if has_pointer_btn && !key_bits.contains(&BTN_A) {
-        return false;
-    }
-    true
+    !(has_pointer_btn && !key_bits.contains(&BTN_A))
 }
 
 /// Default Xbox-style `ControllerMapping`:

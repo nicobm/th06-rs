@@ -48,7 +48,9 @@ fn decode_png_rgb(path: &Path) -> Result<(u32, u32, Vec<u8>), String> {
     let rgb = match info.color_type {
         png::ColorType::Rgb => data.to_vec(),
         png::ColorType::Rgba => data
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .flat_map(|px| [px[0], px[1], px[2]])
             .collect(),
         other => {
@@ -72,7 +74,7 @@ fn image_stats(rgb: &[u8]) -> ImageStats {
     let mut non_black = 0usize;
     let mut luma_sum = 0u64;
     let mut colors = HashSet::new();
-    for px in rgb.chunks_exact(3) {
+    for px in rgb.as_chunks::<3>().0 {
         let (r, g, b) = (px[0], px[1], px[2]);
         if r > 8 || g > 8 || b > 8 {
             non_black += 1;
@@ -94,7 +96,7 @@ fn diff_pct(rgb_a: &[u8], rgb_b: &[u8]) -> f64 {
     assert_eq!(rgb_a.len(), rgb_b.len());
     let n_pixels = rgb_a.len() / 3;
     let mut changed = 0usize;
-    for (a, b) in rgb_a.chunks_exact(3).zip(rgb_b.chunks_exact(3)) {
+    for (a, b) in rgb_a.as_chunks::<3>().0.iter().zip(rgb_b.as_chunks::<3>().0) {
         let delta =
             a[0].abs_diff(b[0]) as u16 + a[1].abs_diff(b[1]) as u16 + a[2].abs_diff(b[2]) as u16;
         if delta > 15 {
@@ -104,6 +106,7 @@ fn diff_pct(rgb_a: &[u8], rgb_b: &[u8]) -> f64 {
     100.0 * changed as f64 / n_pixels.max(1) as f64
 }
 
+#[allow(clippy::too_many_arguments)]
 fn run_case(
     binary: &Path,
     name: &str,

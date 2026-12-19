@@ -5,6 +5,7 @@
 //! `Stage.cpp` (the STD stage-data interpreter). Managers that are not
 //! ported yet live in [`shims`], with every placeholder marked `TODO(port)`.
 
+#[allow(clippy::module_inception)]
 pub mod player;
 pub mod shims;
 pub mod stage;
