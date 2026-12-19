@@ -13,7 +13,7 @@
 //! state computed around them is untouched.
 
 use std::any::Any;
-use std::cell::{RefCell, UnsafeCell};
+use std::cell::RefCell;
 use std::ffi::c_char;
 
 use crate::compat::{
@@ -108,14 +108,6 @@ pub const TH_ERR_STAGE_DATA_CORRUPTED: &str = "TH_ERR_STAGE_DATA_CORRUPTED";
 // A neutral sprite for VMs whose script was "loaded" by the shim manager.
 // The real manager hands out `AnmLoadedSprite` objects from its ANM archive.
 // ---------------------------------------------------------------------------
-
-thread_local! {
-    static DUMMY_SPRITE: UnsafeCell<AnmLoadedSprite> = UnsafeCell::new(AnmLoadedSprite {
-        width: 1.0,
-        height: 1.0,
-        ..AnmLoadedSprite::default()
-    });
-}
 
 /// TODO(port): return the real sprite that `AnmManager::SetScript` installs.
 #[must_use]

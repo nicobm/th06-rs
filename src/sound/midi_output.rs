@@ -861,6 +861,15 @@ pub fn with_midi_output<R>(f: impl FnOnce(&mut MidiOutput) -> R) -> Option<R> {
     G_MIDI_OUTPUT.with(|cell| cell.borrow_mut().as_mut().map(f))
 }
 
+/// Applies `f` to the global `MidiOutput`, lazily constructing it on first use.
+pub fn with_midi_output_or_init<R>(f: impl FnOnce(&mut MidiOutput) -> R) -> R {
+    G_MIDI_OUTPUT.with(|cell| {
+        let mut slot = cell.borrow_mut();
+        let midi = slot.get_or_insert_with(MidiOutput::default);
+        f(midi)
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

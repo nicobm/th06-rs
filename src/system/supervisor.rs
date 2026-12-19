@@ -952,18 +952,24 @@ pub fn with_supervisor<R>(f: impl FnOnce(&mut Supervisor) -> R) -> R {
 }
 
 /// Safe global wrapper for `Supervisor::PlayAudio` that drops `G_SUPERVISOR`
-/// before calling into `SoundPlayer` (which reads supervisor config).
+/// before calling into `MidiOutput` / `SoundPlayer` (both read supervisor config).
 pub fn play_audio(path: &str) -> ZunResult {
     let (wav_path, pos_path) = shims::audio_paths(path);
-    let mode = with_supervisor(|s| {
+    let (mode, mut midi) = with_supervisor(|s| {
         let mode = MusicMode::from_raw(s.cfg.music_mode);
-        if mode == MusicMode::Midi {
-            if let Some(midi) = s.midi_output.as_deref_mut() {
-                midi.load_and_play(path);
-            }
-        }
-        mode
+        let midi = if mode == MusicMode::Midi {
+            s.midi_output.take()
+        } else {
+            None
+        };
+        (mode, midi)
     });
+    if let Some(m) = midi.as_deref_mut() {
+        m.load_and_play(path);
+    }
+    if midi.is_some() {
+        with_supervisor(|s| s.midi_output = midi);
+    }
     match mode {
         MusicMode::Midi => {
             if crate::assets::resolve_path(&wav_path).is_some() {
@@ -995,17 +1001,26 @@ pub fn play_audio(path: &str) -> ZunResult {
 
 /// Safe global wrapper for `Supervisor::StopAudio`.
 pub fn stop_audio() -> ZunResult {
-    let mode = with_supervisor(|s| {
+    let (mode, mut midi) = with_supervisor(|s| {
         let mode = MusicMode::from_raw(s.cfg.music_mode);
-        if mode == MusicMode::Midi {
-            if let Some(midi) = s.midi_output.as_deref_mut() {
-                midi.stop_playback();
-            }
-        }
-        mode
+        let midi = if mode == MusicMode::Midi {
+            s.midi_output.take()
+        } else {
+            None
+        };
+        (mode, midi)
     });
+    if let Some(m) = midi.as_deref_mut() {
+        m.stop_playback();
+    }
+    if midi.is_some() {
+        with_supervisor(|s| s.midi_output = midi);
+    }
     match mode {
-        MusicMode::Midi => ZunResult::ZunSuccess,
+        MusicMode::Midi => {
+            shims::sound_player(|player| player.stop_bgm());
+            ZunResult::ZunSuccess
+        }
         MusicMode::Wav => {
             shims::sound_player(|player| player.stop_bgm());
             ZunResult::ZunSuccess
@@ -1016,17 +1031,31 @@ pub fn stop_audio() -> ZunResult {
 
 /// Safe global wrapper for `Supervisor::FadeOutMusic`.
 pub fn fade_out_music(fade_out_seconds: f32) -> ZunResult {
-    let (mode, game_speed) = with_supervisor(|s| {
+    let (mode, game_speed, mut midi) = with_supervisor(|s| {
         let mode = MusicMode::from_raw(s.cfg.music_mode);
-        if mode == MusicMode::Midi {
-            if let Some(midi) = s.midi_output.as_deref_mut() {
-                midi.set_fade_out(1000.0 * fade_out_seconds);
-            }
-        }
-        (mode, s.game_speed)
+        let midi = if mode == MusicMode::Midi {
+            s.midi_output.take()
+        } else {
+            None
+        };
+        (mode, s.game_speed, midi)
     });
+    if let Some(m) = midi.as_deref_mut() {
+        m.set_fade_out(1000.0 * fade_out_seconds);
+    }
+    if midi.is_some() {
+        with_supervisor(|s| s.midi_output = midi);
+    }
     match mode {
-        MusicMode::Midi => ZunResult::ZunSuccess,
+        MusicMode::Midi => {
+            let seconds = if game_speed == 0.0 || game_speed > 1.0 {
+                fade_out_seconds
+            } else {
+                fade_out_seconds / game_speed
+            };
+            shims::sound_player(|player| player.fade_out(seconds));
+            ZunResult::ZunSuccess
+        }
         MusicMode::Wav => {
             let seconds = if game_speed == 0.0 || game_speed > 1.0 {
                 fade_out_seconds
@@ -1040,14 +1069,47 @@ pub fn fade_out_music(fade_out_seconds: f32) -> ZunResult {
     }
 }
 
-/// Safe global wrapper for `Supervisor::PlayMidiFile`.
+/// Safe global wrapper for `Supervisor::PlayMidiFile` (drops `G_SUPERVISOR`
+/// around `MidiOutput` calls).
 pub fn play_midi_file(midi_file_idx: i32) -> BOOL {
-    with_supervisor(|s| s.play_midi_file(midi_file_idx))
+    let (is_midi, mut midi) = with_supervisor(|s| {
+        let is_midi = MusicMode::from_raw(s.cfg.music_mode) == MusicMode::Midi;
+        let midi = if is_midi { s.midi_output.take() } else { None };
+        (is_midi, midi)
+    });
+    if is_midi {
+        if let Some(m) = midi.as_deref_mut() {
+            m.play_file(midi_file_idx);
+        }
+        if midi.is_some() {
+            with_supervisor(|s| s.midi_output = midi);
+        }
+        if crate::assets::resolve_path("bgm/th06_01.wav").is_some() {
+            return TRUE;
+        }
+        return FALSE;
+    }
+    TRUE
 }
 
-/// Safe global wrapper for `Supervisor::ReadMidiFile`.
+/// Safe global wrapper for `Supervisor::ReadMidiFile` (drops `G_SUPERVISOR`
+/// around `MidiOutput` calls).
 pub fn read_midi_file(midi_file_idx: u32, path: &str) -> BOOL {
-    with_supervisor(|s| s.read_midi_file(midi_file_idx, path))
+    let (is_midi, mut midi) = with_supervisor(|s| {
+        let is_midi = MusicMode::from_raw(s.cfg.music_mode) == MusicMode::Midi;
+        let midi = if is_midi { s.midi_output.take() } else { None };
+        (is_midi, midi)
+    });
+    if is_midi {
+        if let Some(m) = midi.as_deref_mut() {
+            m.read_file_data(midi_file_idx, path);
+        }
+        if midi.is_some() {
+            with_supervisor(|s| s.midi_output = midi);
+        }
+        return FALSE;
+    }
+    TRUE
 }
 
 /// Safe global wrapper for `Supervisor::SetupMidiPlayback`.
@@ -1558,11 +1620,10 @@ pub extern "C" fn supervisor_deleted_callback(_arg: *mut c_void) -> ZunResult {
     shims::anm_manager(|anm| anm.unload_anm(0));
     shims::ascii_manager_cut_chain();
     shims::sound_player(|player| player.stop_bgm());
-    with_supervisor(|s| {
-        if let Some(mut midi) = s.midi_output.take() {
-            midi.stop_playback();
-        }
-    });
+    let midi = with_supervisor(|s| s.midi_output.take());
+    if let Some(mut midi) = midi {
+        midi.stop_playback();
+    }
     shims::save_replay("", "");
     shims::text_helper_release_text_buffer();
     with_supervisor(|s| {

@@ -72,7 +72,7 @@ pub fn sincosmul(out_vel: &mut D3DXVECTOR3, input: f32, multiplier: f32) {
 /// `rintf`: round to nearest, ties to even (the x87 `frndint` default mode).
 #[must_use]
 pub fn rintf(value: f32) -> f32 {
-    value.round()
+    value.round_ties_even()
 }
 
 #[must_use]
@@ -197,5 +197,15 @@ mod tests {
         assert!((out.x - 1.0).abs() < 1e-6);
         assert!(out.y.abs() < 1e-6);
         assert!((out.z - 2.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn rintf_rounds_ties_to_even() {
+        assert_eq!(rintf(2.5), 2.0);
+        assert_eq!(rintf(3.5), 4.0);
+        assert_eq!(rintf(-2.5), -2.0);
+        assert_eq!(rintf(-3.5), -4.0);
+        assert_eq!(rintf(2.4), 2.0);
+        assert_eq!(rintf(2.6), 3.0);
     }
 }

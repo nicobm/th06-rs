@@ -922,32 +922,47 @@ pub fn set_d3d_interface(iface: Option<D3dInterfaceShim>) {
     D3D_IFACE.with(|c| c.set(iface));
 }
 
-/// Reads live Wayland keyboard bits (or the test override when set).
+/// Reads live Wayland keyboard bits OR'd with plug-and-play Linux gamepad
+/// bits (or the test override when set via [`set_controller_input`]).
 #[must_use]
 pub fn controller_get_input() -> u16 {
     let overridden = CONTROLLER_INPUT.with(|c| c.get());
-    #[cfg(feature = "vulkan")]
-    if overridden == 0 && crate::platform::is_initialized() {
-        return crate::platform::raw_input_bits();
+    if overridden != 0 {
+        return overridden;
     }
-    overridden
+    let mut bits = 0u16;
+    #[cfg(feature = "vulkan")]
+    if crate::platform::is_initialized() {
+        bits |= crate::platform::raw_input_bits();
+    }
+    let (pad_x, pad_y) = super::supervisor::with_supervisor(|s| (s.cfg.pad_x_axis, s.cfg.pad_y_axis));
+    bits |= super::controller::poll_input_bits(controller_mapping(), pad_x, pad_y);
+    bits
 }
 /// Sets the fake button mask returned by [`controller_get_input`].
 pub fn set_controller_input(value: u16) {
     CONTROLLER_INPUT.with(|c| c.set(value));
 }
-/// TODO(port): `Controller::GetJoystickCaps`.
-pub fn controller_get_joystick_caps() -> u16 {
-    0
+/// Returns the live 32-button state array (`0x80` when pressed) from connected
+/// Linux gamepads, matching `Controller::GetControllerState`.
+#[must_use]
+pub fn controller_get_state() -> [u8; 32] {
+    super::controller::poll_raw_button_state()
 }
-/// TODO(port): `Controller::ResetKeyboard`.
+/// Returns the button count of the connected Linux gamepad (`0` if none),
+/// matching `Controller::GetJoystickCaps`.
+#[must_use]
+pub fn controller_get_joystick_caps() -> u16 {
+    super::controller::joystick_caps()
+}
+/// `Controller::ResetKeyboard`.
 pub fn controller_reset_keyboard() {}
 
 // ---------------------------------------------------------------------------
 // Game objects whose modules are not reachable from `src/lib.rs` yet.
 // ---------------------------------------------------------------------------
 
-/// TODO(port): `MidiOutput` from `MidiOutput.hpp`.
+/// Bridge to the real `MidiOutput` in `crate::sound::midi_output`.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
 pub struct MidiOutputShim {
@@ -956,18 +971,38 @@ pub struct MidiOutputShim {
 }
 
 impl MidiOutputShim {
-    pub fn read_file_data(&mut self, idx: u32, _path: &str) {
+    pub fn read_file_data(&mut self, idx: u32, path: &str) {
         self.last_file_idx = idx;
+        let _ = crate::sound::midi_output::with_midi_output_or_init(|m| {
+            m.ReadFileData(idx as usize, path)
+        });
     }
     pub fn play_file(&mut self, idx: i32) {
         self.last_file_idx = idx as u32;
+        if idx >= 0 {
+            let _ = crate::sound::midi_output::with_midi_output_or_init(|m| {
+                m.PlayFile(idx as usize)
+            });
+        }
     }
-    pub fn load_and_play(&mut self, _path: &str) {}
-    pub fn stop_playback(&mut self) {}
+    pub fn load_and_play(&mut self, path: &str) {
+        let _ = crate::sound::midi_output::with_midi_output_or_init(|m| m.LoadAndPlay(path));
+    }
+    pub fn stop_playback(&mut self) {
+        let _ = crate::sound::midi_output::with_midi_output_or_init(|m| m.StopPlayback());
+    }
     pub fn set_fade_out(&mut self, ms: f32) {
         self.fade_out_ms = ms;
+        let _ = crate::sound::midi_output::with_midi_output_or_init(|m| {
+            m.SetFadeOut(ms.max(0.0) as u32)
+        });
     }
-    pub fn unprepare_header(&mut self, _header: LPARAM) {}
+    pub fn unprepare_header(&mut self, header: LPARAM) {
+        if let Ok(slot) = usize::try_from(header) {
+            let _ =
+                crate::sound::midi_output::with_midi_output_or_init(|m| m.UnprepareHeader(slot));
+        }
+    }
 }
 
 /// TODO(port): `SoundPlayer` from `SoundPlayer.hpp`.
@@ -1237,10 +1272,14 @@ pub fn enemy_manager_register_chain(anm1: Option<&str>, anm2: Option<&str>) -> Z
 pub fn enemy_manager_cut_chain() {
     crate::combat::enemy_manager::cut_chain();
 }
-/// TODO(port): `TextHelper_CreateTextBuffer`.
-pub fn text_helper_create_text_buffer() {}
-/// TODO(port): `TextHelper_ReleaseTextBuffer`.
-pub fn text_helper_release_text_buffer() {}
+/// Delegates to `TextHelper_CreateTextBuffer` in `src/sound/text_helper.rs`.
+pub fn text_helper_create_text_buffer() {
+    crate::sound::text_helper::TextHelper_CreateTextBuffer();
+}
+/// Delegates to `TextHelper_ReleaseTextBuffer` in `src/sound/text_helper.rs`.
+pub fn text_helper_release_text_buffer() {
+    crate::sound::text_helper::TextHelper_ReleaseTextBuffer();
+}
 
 pub fn ascii_manager_register_chain() -> ZunResult {
     crate::ui::ascii_manager::ascii_manager_register_chain()
@@ -1332,12 +1371,12 @@ thread_local! {
                 shoot_button: 0,
                 bomb_button: 1,
                 focus_button: 2,
-                menu_button: 3,
-                up_button: 4,
-                down_button: 5,
-                left_button: 6,
-                right_button: 7,
-                skip_button: 8,
+                menu_button: crate::core::INVALID_BUTTON,
+                up_button: crate::core::INVALID_BUTTON,
+                down_button: crate::core::INVALID_BUTTON,
+                left_button: crate::core::INVALID_BUTTON,
+                right_button: crate::core::INVALID_BUTTON,
+                skip_button: crate::core::INVALID_BUTTON,
             })
         };
 }

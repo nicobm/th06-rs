@@ -7,6 +7,7 @@
 //! TODO(port): add `pub mod system;` to `src/lib.rs` when the surrounding
 //! modules are ready; this file deliberately does not touch `lib.rs`.
 
+pub mod controller;
 pub mod game_manager;
 pub mod main_loop;
 pub mod shims;

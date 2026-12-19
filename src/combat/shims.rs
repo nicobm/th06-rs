@@ -337,7 +337,7 @@ impl ItemManager {
         crate::game::item_manager::item_manager(|m| m.spawn_item(position, item_type, state));
     }
     pub fn OnUpdate(&mut self) {
-        crate::game::item_manager::item_manager(|m| m.on_update());
+        crate::game::item_manager::on_update_global();
     }
     pub fn OnDraw(&mut self) {
         crate::game::item_manager::item_manager(|m| m.on_draw());
@@ -482,8 +482,6 @@ thread_local! {
     pub static GAME_MANAGER: RefCell<GameManager> = RefCell::new(GameManager::default());
     pub static GUI: RefCell<Gui> = const { RefCell::new(Gui { boss_health_bar_value: 0.0 }) };
     pub static ANM_MANAGER: RefCell<AnmManager> = const { RefCell::new(AnmManager { unused: 0 }) };
-    pub static ITEM_MANAGER: RefCell<ItemManager> =
-        const { RefCell::new(ItemManager { next_index: 0, item_count: 0 }) };
     pub static EFFECT_MANAGER: RefCell<EffectManager> = RefCell::new(EffectManager::default());
     pub static SOUND_PLAYER: RefCell<SoundPlayer> =
         const { RefCell::new(SoundPlayer { last_sound_id: 0 }) };
@@ -612,7 +610,8 @@ pub fn anm_manager<R>(f: impl FnOnce(&mut AnmManager) -> R) -> R {
     ANM_MANAGER.with(|cell| f(&mut cell.borrow_mut()))
 }
 pub fn item_manager<R>(f: impl FnOnce(&mut ItemManager) -> R) -> R {
-    ITEM_MANAGER.with(|cell| f(&mut cell.borrow_mut()))
+    let mut shim = ItemManager::default();
+    f(&mut shim)
 }
 pub fn effect_manager<R>(f: impl FnOnce(&mut EffectManager) -> R) -> R {
     EFFECT_MANAGER.with(|cell| f(&mut cell.borrow_mut()))

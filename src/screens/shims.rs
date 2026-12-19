@@ -464,43 +464,43 @@ impl AsciiManagerHandle {
 
 thread_local! {
     static CONTROLLER_STATE: Cell<[u8; 32]> = const { Cell::new([0; 32]) };
-    /// TODO(port): real `g_ControllerMapping`.
-    static CONTROLLER_MAPPING: Cell<ControllerMapping> =
-        Cell::new(ControllerMapping::default());
-    /// TODO(port): the static key-config joystick latch (initialised to DOWN).
+    /// The static key-config joystick latch (initialised to DOWN).
     static LAST_JOYSTICK_INPUT: Cell<ControllerButton> =
         const { Cell::new(button::TH_BUTTON_DOWN as ControllerButton) };
 }
 
-/// TODO(port): real `Controller::GetControllerState`.
+/// Returns live 32-button joystick state (`0x80` bit set when pressed), or the
+/// test override when set via [`set_controller_state`].
 pub fn controller_get_state() -> [u8; 32] {
-    CONTROLLER_STATE.with(Cell::get)
+    let override_state = CONTROLLER_STATE.with(Cell::get);
+    if override_state.iter().any(|&b| b != 0) {
+        return override_state;
+    }
+    crate::system::shims::controller_get_state()
 }
 
-/// TODO(port): test hook for `Controller::GetControllerState`.
+/// Test hook for `Controller::GetControllerState`.
 pub fn set_controller_state(state: [u8; 32]) {
     CONTROLLER_STATE.with(|c| c.set(state));
 }
 
-/// TODO(port): real `g_ControllerMapping`.
+/// Reads the canonical `g_ControllerMapping` in `crate::system::shims`.
 #[must_use]
 pub fn controller_mapping() -> ControllerMapping {
-    CONTROLLER_MAPPING.with(Cell::get)
+    crate::system::shims::controller_mapping()
 }
 
-/// TODO(port): real `g_ControllerMapping`, mutable updater.
+/// Mutates the canonical `g_ControllerMapping` in `crate::system::shims`.
 pub fn with_controller_mapping<R>(f: impl FnOnce(&mut ControllerMapping) -> R) -> R {
-    CONTROLLER_MAPPING.with(|c| {
-        let mut mapping = c.get();
-        let res = f(&mut mapping);
-        c.set(mapping);
-        res
-    })
+    let mut mapping = crate::system::shims::controller_mapping();
+    let res = f(&mut mapping);
+    crate::system::shims::set_controller_mapping(mapping);
+    res
 }
 
-/// TODO(port): real `g_ControllerMapping` setter.
+/// Sets the canonical `g_ControllerMapping` in `crate::system::shims`.
 pub fn set_controller_mapping(mapping: ControllerMapping) {
-    CONTROLLER_MAPPING.with(|c| c.set(mapping));
+    crate::system::shims::set_controller_mapping(mapping);
 }
 
 /// TODO(port): key-config joystick latch.

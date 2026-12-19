@@ -157,11 +157,28 @@ impl ItemManager {
 
     /// `void ItemManager::OnUpdate()`
     pub fn on_update(&mut self) {
-        let game_speed = supervisor(|s| s.game_speed);
+        let mut start = 0usize;
         let mut item_acquired: BOOL = FALSE;
+        while let Some(resume_at) = self.on_update_range(start, &mut item_acquired) {
+            bullet_manager(|m| m.cancel_all_bullets());
+            start = resume_at;
+        }
+        if item_acquired != 0 {
+            sound_player(|m| m.play_sound_id(SOUND_ITEM_COLLECT));
+        }
+    }
 
-        self.item_count = 0;
-        for i in 0..MAX_ITEMS {
+    /// Processes active items from `start_idx..MAX_ITEMS`. Returns `Some(i + 1)`
+    /// when item `i` triggered Full Power so the caller can drop any `RefCell`
+    /// borrow on `G_ITEM_MANAGER` before invoking `BulletManager::CancelAllBullets`
+    /// (which spawns `Star` cancel items back into `G_ITEM_MANAGER`).
+    fn on_update_range(&mut self, start_idx: usize, item_acquired: &mut BOOL) -> Option<usize> {
+        let game_speed = supervisor(|s| s.game_speed);
+
+        if start_idx == 0 {
+            self.item_count = 0;
+        }
+        for i in start_idx..MAX_ITEMS {
             if self.items[i].is_in_use == 0 {
                 continue;
             }
@@ -216,6 +233,7 @@ impl ItemManager {
 
             // yolo:
             if player(|p| p.calc_item_box_collision(&cur.position, &ITEM_HIT_SIZE)) != 0 {
+                let mut cancel_bullets = false;
                 game_manager(|gm| {
                     match cur.item_type {
                         t if t == ItemType::PowerSmall as i8 => {
@@ -248,7 +266,7 @@ impl ItemManager {
                                 gm.current_power += 1;
                                 if gm.current_power >= MAX_POWER {
                                     gm.current_power = MAX_POWER;
-                                    bullet_manager(|m| m.cancel_all_bullets());
+                                    cancel_bullets = true;
                                     gui(|g| g.show_full_power_mode(0));
                                 }
                                 gm.add_score(10);
@@ -345,7 +363,7 @@ impl ItemManager {
                                 gm.current_power += POWER_PER_LEVEL / 2;
                                 if gm.current_power >= MAX_POWER {
                                     gm.current_power = MAX_POWER;
-                                    bullet_manager(|m| m.cancel_all_bullets());
+                                    cancel_bullets = true;
                                     gui(|g| g.show_full_power_mode(0));
                                 }
                                 gui(|g| g.redraw_frames.power_gauge = 2);
@@ -382,7 +400,7 @@ impl ItemManager {
                         }
                         t if t == ItemType::FullPower as i8 => {
                             if gm.current_power < MAX_POWER {
-                                bullet_manager(|m| m.cancel_all_bullets());
+                                cancel_bullets = true;
                                 gui(|g| g.show_full_power_mode(0));
                                 sound_player(|m| m.play_sound_id(SOUND_POWERUP));
                                 ascii_manager(|m| {
@@ -410,7 +428,10 @@ impl ItemManager {
                     }
                 });
                 cur.is_in_use = 0;
-                item_acquired = TRUE;
+                *item_acquired = TRUE;
+                if cancel_bullets {
+                    return Some(i + 1);
+                }
                 continue;
             }
 
@@ -418,9 +439,7 @@ impl ItemManager {
             anm_manager(|m| m.run_anm(&mut cur.vm));
         }
 
-        if item_acquired != 0 {
-            sound_player(|m| m.play_sound_id(SOUND_ITEM_COLLECT));
-        }
+        None
     }
 
     /// `void ItemManager::MagnetAllItems()`
@@ -481,6 +500,21 @@ thread_local! {
 /// Applies `f` to the global `ItemManager`.
 pub fn item_manager<R>(f: impl FnOnce(&mut ItemManager) -> R) -> R {
     G_ITEM_MANAGER.with(|x| f(&mut x.borrow_mut()))
+}
+
+/// Runs `ItemManager::OnUpdate` on the global `G_ITEM_MANAGER`, releasing its
+/// `RefCell` borrow around `BulletManager::CancelAllBullets` so star cancel
+/// items spawned by reaching Full Power never re-enter `G_ITEM_MANAGER`.
+pub fn on_update_global() {
+    let mut start = 0usize;
+    let mut item_acquired: BOOL = FALSE;
+    while let Some(resume_at) = item_manager(|m| m.on_update_range(start, &mut item_acquired)) {
+        bullet_manager(|m| m.cancel_all_bullets());
+        start = resume_at;
+    }
+    if item_acquired != 0 {
+        sound_player(|m| m.play_sound_id(SOUND_ITEM_COLLECT));
+    }
 }
 
 // `i32 g_PowerItemScore[]`
@@ -583,6 +617,54 @@ mod tests {
 
         mgr.on_update();
         assert_eq!(mgr.item_count, 1);
+    }
+
+    #[test]
+    fn full_power_bullet_cancel_does_not_reenter_item_manager() {
+        let player_pos = D3DXVECTOR3::new(192.0, 300.0, 0.0);
+        crate::player::player::with_player(|p| {
+            p.position = player_pos;
+            p.grab_item_size = D3DXVECTOR3::new(24.0, 24.0, 5.0);
+            p.grab_item_top_left = D3DXVECTOR3::new(player_pos.x - 12.0, player_pos.y - 12.0, 0.0);
+            p.grab_item_bottom_right =
+                D3DXVECTOR3::new(player_pos.x + 12.0, player_pos.y + 12.0, 0.0);
+            p.player_state = crate::player::player::PlayerState::PLAYER_STATE_ALIVE as i8;
+        });
+        crate::system::game_manager::with_game_manager(|gm| {
+            gm.current_power = (MAX_POWER - 1) as u16;
+            gm.game_region_size = crate::core::Float2 { x: 384.0, y: 448.0 };
+        });
+        crate::combat::bullet::bullet_manager(|bm| {
+            bm.bullets[0].state = crate::combat::bullet::BulletState::Fired;
+            bm.bullets[0].pos = D3DXVECTOR3::new(100.0, 100.0, 0.0);
+        });
+        item_manager(|mgr| {
+            for it in &mut mgr.items {
+                *it = Item::default();
+            }
+            mgr.next_index = 0;
+            mgr.item_count = 0;
+            mgr.spawn_item(
+                &player_pos,
+                ItemType::PowerSmall as i32,
+                ItemState::Falling as i32,
+            );
+        });
+
+        // Previously panicked with RefCell BorrowMutError when CancelAllBullets
+        // spawned Star items back into G_ITEM_MANAGER.
+        on_update_global();
+
+        assert_eq!(
+            crate::system::game_manager::with_game_manager(|gm| gm.current_power),
+            MAX_POWER as u16
+        );
+        let star_spawned = item_manager(|mgr| {
+            mgr.items
+                .iter()
+                .any(|it| it.is_in_use != 0 && it.item_type == ItemType::Star as i8)
+        });
+        assert!(star_spawned, "expected cancelled bullet to spawn a Star item");
     }
 
     #[cfg(target_pointer_width = "32")]

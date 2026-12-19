@@ -250,6 +250,20 @@ pub struct BulletBase {
     pub alignment_padding: [u8; 2],
 }
 
+impl BulletBase {
+    pub const ZERO: Self = Self {
+        vm: AnmVm::ZERO,
+        spawn_effect_fast: AnmVm::ZERO,
+        spawn_effect_normal: AnmVm::ZERO,
+        spawn_effect_slow: AnmVm::ZERO,
+        despawn_effect: AnmVm::ZERO,
+        graze_size: D3DXVECTOR3::new(0.0, 0.0, 0.0),
+        unk_55c: 0,
+        height: 0,
+        alignment_padding: [0; 2],
+    };
+}
+
 impl Default for BulletBase {
     fn default() -> Self {
         Self {
@@ -292,6 +306,37 @@ pub struct Bullet {
     pub out_of_bounds_time: u16,
     pub unk_5c2: u8,
     pub is_grazed: u8,
+}
+
+impl Bullet {
+    pub const ZERO: Self = Self {
+        base: BulletBase::ZERO,
+        pos: D3DXVECTOR3::new(0.0, 0.0, 0.0),
+        velocity: D3DXVECTOR3::new(0.0, 0.0, 0.0),
+        ex_acceleration: D3DXVECTOR3::new(0.0, 0.0, 0.0),
+        speed: 0.0,
+        ex_velocity: 0.0,
+        ex_speed: 0.0,
+        angle: 0.0,
+        ex_angular_velocity: 0.0,
+        ex_angle: 0.0,
+        timer: ZunTimer {
+            previous: 0,
+            sub_frame: 0.0,
+            current: 0,
+        },
+        ex_duration: 0,
+        ex_interval: 0,
+        ex_count: 0,
+        ex_count_max: 0,
+        ex_flags: 0,
+        color: 0,
+        unreferenced: [0; 2],
+        state: BulletState::Inactive,
+        out_of_bounds_time: 0,
+        unk_5c2: 0,
+        is_grazed: 0,
+    };
 }
 
 impl Default for Bullet {
@@ -361,6 +406,35 @@ pub struct Laser {
     pub alignment_padding: [u8; 3],
 }
 
+impl Laser {
+    pub const ZERO: Self = Self {
+        vm: AnmVm::ZERO,
+        base_glow_vm: AnmVm::ZERO,
+        pos: D3DXVECTOR3::new(0.0, 0.0, 0.0),
+        angle: 0.0,
+        start_offset: 0.0,
+        end_offset: 0.0,
+        max_length: 0.0,
+        max_width: 0.0,
+        speed: 0.0,
+        start_time: 0,
+        hitbox_start_time: 0,
+        duration: 0,
+        despawn_duration: 0,
+        hitbox_end_delay: 0,
+        in_use: FALSE,
+        timer: ZunTimer {
+            previous: 0,
+            sub_frame: 0.0,
+            current: 0,
+        },
+        flags: 0,
+        color: 0,
+        state: LaserState::StartDelay,
+        alignment_padding: [0; 3],
+    };
+}
+
 impl Default for Laser {
     fn default() -> Self {
         Self {
@@ -409,6 +483,39 @@ const _: () = assert!(std::mem::size_of::<Bullet>() == 0x5c4);
 const _: () = assert!(std::mem::size_of::<Laser>() == 0x270);
 #[cfg(target_pointer_width = "32")]
 const _: () = assert!(std::mem::size_of::<BulletManager>() == 0xf5c18);
+
+impl BulletManager {
+    pub const ZERO: Self = Self {
+        bullet_templates: [BulletBase::ZERO; MAX_ENEMY_BULLET_TYPES],
+        bullets: [Bullet::ZERO; MAX_ENEMY_BULLETS],
+        lasers: [Laser::ZERO; MAX_ENEMY_LASERS],
+        next_bullet_index: 0,
+        bullet_count: 0,
+        time: ZunTimer {
+            previous: 0,
+            sub_frame: 0.0,
+            current: 0,
+        },
+        bullet_anm_path: std::ptr::null(),
+    };
+
+    /// Allocates `BulletManager` directly on the heap without staging a
+    /// ~1 MiB temporary on the caller's stack.
+    #[must_use]
+    pub fn new_boxed() -> Box<Self> {
+        let mut this = Box::new(Self::ZERO);
+        for t in &mut this.bullet_templates {
+            *t = BulletBase::default();
+        }
+        for b in &mut this.bullets {
+            *b = Bullet::default();
+        }
+        for l in &mut this.lasers {
+            *l = Laser::default();
+        }
+        this
+    }
+}
 
 impl Default for BulletManager {
     fn default() -> Self {
@@ -556,7 +663,7 @@ pub const BULLET_SPAWN_EFFECTS_8_COLORS: [i32; 8] = [
 thread_local! {
     /// `g_BulletManager`. Boxed because the original object is ~1 MiB.
     pub static BULLET_MANAGER: std::cell::RefCell<Box<BulletManager>> =
-        std::cell::RefCell::new(Box::new(BulletManager::default()));
+        std::cell::RefCell::new(BulletManager::new_boxed());
     /// `g_BulletManagerCalcChainElem`.
     static CALC_CHAIN_ELEM: std::cell::RefCell<ChainElem> =
         std::cell::RefCell::new(ChainElem::new());
@@ -1588,7 +1695,7 @@ extern "C" fn on_update(_arg: *mut c_void) -> ChainCallbackResult {
     if game_manager(|g| g.is_time_stopped) != FALSE {
         return ChainCallbackResult::Continue;
     }
-    item_manager(|mgr| mgr.OnUpdate());
+    crate::game::item_manager::on_update_global();
     bullet_manager(|mgr| mgr.OnUpdate())
 }
 
