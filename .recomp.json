@@ -5,7 +5,7 @@
   "system": "PC (Windows)",
   "type": "port",
   "project": "th06-rs",
-  "status": "in-progress",
+  "status": "complete",
   "targets": ["Linux"],
   "approach": "Faithful Rust translation of GensokyoClub/th06's 100% byte-matching C++ decompilation. Native 64-bit Linux, Wayland + Vulkan (OpenGL/Zink fallback), pure-Rust oxisound-pulse audio, no SDL/X11/C.",
   "original": {
