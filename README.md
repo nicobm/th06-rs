@@ -172,7 +172,7 @@ Both ergonomic **WASD + JKL** and classic Touhou bindings are active simultaneou
 | Toggle Fullscreen | `F11` / `Alt+Enter` | — |
 | Instant Quit (when paused) | `Q` | — |
 
-**Plug-and-play Linux Gamepad / Joystick support:** Connect any USB or Bluetooth gamepad (Xbox, PlayStation DualShock/DualSense, Switch Pro, 8BitDo, or generic HID joystick) at any time — before launch or mid-game — and it works immediately with zero configuration: Left Stick / D-Pad moves, `A`/`Cross` shoots & confirms, `B`/`Circle` bombs & cancels, `X`/`Square` or `LB`/`L1` focuses, `Y`/`Triangle` or `RB`/`R1` fast-forwards dialogue, `Start`/`Options` pauses, and `Select`/`Share` goes back. Custom button remapping is also supported in `Options -> Keyconfig` (`TH06_NO_GAMEPAD=1` disables polling if needed).
+**Plug-and-play Linux Gamepad / Joystick support (Xbox layout):** Connect any USB or Bluetooth gamepad (Xbox, PlayStation DualShock/DualSense, Switch Pro, 8BitDo, or generic HID joystick) at any time — before launch or mid-game — and it works immediately with zero configuration: Left Stick / D-Pad moves, `A`/`Cross` shoots & confirms, `B`/`Circle` bombs & cancels, `RB`/`R1` focuses (slow movement), `X`/`Square` fast-forwards dialogue, `Start`/`Menu (≡)` pauses, and `Select`/`View` goes back (`TH06_NO_GAMEPAD=1` disables polling if needed).
 
 ---
 

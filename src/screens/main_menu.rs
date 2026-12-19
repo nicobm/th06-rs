@@ -1630,17 +1630,7 @@ fn keyconfig_case(menu: &mut MainMenu) {
                     sound_player().play_sound_id(SOUND_MENU_SELECT);
                     #[cfg(feature = "vulkan")]
                     crate::platform::reset_default_keys();
-                    menu.control_mapping = ControllerMapping {
-                        shoot_button: 0,
-                        bomb_button: 1,
-                        focus_button: 0,
-                        menu_button: crate::core::INVALID_BUTTON,
-                        up_button: crate::core::INVALID_BUTTON,
-                        down_button: crate::core::INVALID_BUTTON,
-                        left_button: crate::core::INVALID_BUTTON,
-                        right_button: crate::core::INVALID_BUTTON,
-                        skip_button: crate::core::INVALID_BUTTON,
-                    };
+                    menu.control_mapping = crate::system::controller::default_xbox_mapping();
                 }
                 c if c == KEY_CONFIG_BUTTON_COUNT as i32 + 1 => {
                     menu.game_state = MenuState::Options as i32;

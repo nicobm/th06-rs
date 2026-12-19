@@ -46,14 +46,12 @@ const ABS_HAT0Y: u16 = 0x11;
 const BTN_MISC: u16 = 0x100;
 const BTN_LEFT: u16 = 0x110;
 const BTN_JOYSTICK: u16 = 0x120;
-const BTN_SOUTH: u16 = 0x130; // Xbox A / PS Cross / Switch B
-const BTN_EAST: u16 = 0x131; // Xbox B / PS Circle / Switch A
-const BTN_NORTH: u16 = 0x133; // Xbox Y / PS Triangle / Switch X
-const BTN_WEST: u16 = 0x134; // Xbox X / PS Square / Switch Y
-const BTN_TL: u16 = 0x136; // LB / L1
-const BTN_TR: u16 = 0x137; // RB / R1
-const BTN_SELECT: u16 = 0x13a; // Back / Share / Minus
-const BTN_START: u16 = 0x13b; // Start / Options / Plus
+const BTN_A: u16 = 0x130; // BTN_SOUTH — Xbox A / PS Cross
+const BTN_B: u16 = 0x131; // BTN_EAST — Xbox B / PS Circle
+const BTN_X: u16 = 0x133; // BTN_NORTH — Xbox X / PS Square (Linux xpad sends 0x133 for X)
+const BTN_TR: u16 = 0x137; // Xbox RB / PS R1
+const BTN_SELECT: u16 = 0x13a; // Xbox View / Back
+const BTN_START: u16 = 0x13b; // Xbox Menu (≡) / Start
 const BTN_THUMBR: u16 = 0x13e;
 const BTN_TOOL_PEN: u16 = 0x140;
 const BTN_TOUCH: u16 = 0x14a;
@@ -194,17 +192,39 @@ pub fn is_gamepad_key_caps(key_bits: &[u16]) -> bool {
     let has_pointer_btn = key_bits
         .iter()
         .any(|&code| matches!(code, BTN_LEFT | BTN_TOUCH | BTN_TOOL_PEN));
-    if has_pointer_btn && !key_bits.contains(&BTN_SOUTH) {
+    if has_pointer_btn && !key_bits.contains(&BTN_A) {
         return false;
     }
     true
 }
 
-/// Returns `true` if the `ControllerMapping` matches the buggy legacy
-/// placeholder `{0, 1, 2, 3, 4, 5, 6, 7, 8}` saved by older builds.
+/// Default Xbox-style `ControllerMapping`:
+/// - `A` (0) = Shoot / Confirm
+/// - `B` (1) = Bomb / Cancel
+/// - `RB` (5) = Focus (slow movement)
+/// - `X` (2) = Skip dialogue
+/// - Directions / menu = `INVALID_BUTTON` (handled by stick/D-pad & Start)
+#[must_use]
+pub const fn default_xbox_mapping() -> ControllerMapping {
+    ControllerMapping {
+        shoot_button: 0,
+        bomb_button: 1,
+        focus_button: 5,
+        menu_button: INVALID_BUTTON,
+        up_button: INVALID_BUTTON,
+        down_button: INVALID_BUTTON,
+        left_button: INVALID_BUTTON,
+        right_button: INVALID_BUTTON,
+        skip_button: 2,
+    }
+}
+
+/// Returns `true` if `m` is an older/legacy default mapping that would cause
+/// Shoot (`A`) to overlap with Focus (`focus_button == 0`) or LB/Start to
+/// trigger directions (`0..8`).
 #[must_use]
 pub const fn is_legacy_placeholder_mapping(m: ControllerMapping) -> bool {
-    m.shoot_button == 0
+    let is_0_to_8 = m.shoot_button == 0
         && m.bomb_button == 1
         && m.focus_button == 2
         && m.menu_button == 3
@@ -212,25 +232,24 @@ pub const fn is_legacy_placeholder_mapping(m: ControllerMapping) -> bool {
         && m.down_button == 5
         && m.left_button == 6
         && m.right_button == 7
-        && m.skip_button == 8
+        && m.skip_button == 8;
+    let is_shoot_focus_overlap = m.shoot_button == 0
+        && m.bomb_button == 1
+        && (m.focus_button == 0 || m.focus_button == 2)
+        && m.menu_button == INVALID_BUTTON
+        && m.up_button == INVALID_BUTTON
+        && m.down_button == INVALID_BUTTON
+        && m.left_button == INVALID_BUTTON
+        && m.right_button == INVALID_BUTTON
+        && m.skip_button == INVALID_BUTTON;
+    is_0_to_8 || is_shoot_focus_overlap
 }
 
-/// Sanitizes the legacy `{0..8}` placeholder into EoSD's real default mapping
-/// (`shoot=0, bomb=1, focus=2`, directions/menu/skip=`INVALID_BUTTON`).
+/// Sanitizes legacy default mappings into [`default_xbox_mapping`].
 #[must_use]
 pub const fn sanitize_mapping(m: ControllerMapping) -> ControllerMapping {
     if is_legacy_placeholder_mapping(m) {
-        ControllerMapping {
-            shoot_button: 0,
-            bomb_button: 1,
-            focus_button: 2,
-            menu_button: INVALID_BUTTON,
-            up_button: INVALID_BUTTON,
-            down_button: INVALID_BUTTON,
-            left_button: INVALID_BUTTON,
-            right_button: INVALID_BUTTON,
-            skip_button: INVALID_BUTTON,
-        }
+        default_xbox_mapping()
     } else {
         m
     }
@@ -488,71 +507,70 @@ impl DeviceState {
             bits |= button::TH_BUTTON_DOWN;
         }
 
-        // Semantic Linux gamepad button bindings (plug-and-play out of the box
-        // for Xbox, PlayStation, Switch Pro, 8BitDo, and standard HID pads).
-        for &code in &self.pressed_btn_codes {
-            match code {
-                BTN_SOUTH => bits |= button::TH_BUTTON_SHOOT,
-                BTN_EAST => bits |= button::TH_BUTTON_BOMB,
-                BTN_WEST | BTN_TL => bits |= button::TH_BUTTON_FOCUS,
-                BTN_NORTH | BTN_TR => bits |= button::TH_BUTTON_SKIP,
-                BTN_START => bits |= button::TH_BUTTON_ENTER,
-                BTN_SELECT => bits |= button::TH_BUTTON_MENU,
-                BTN_DPAD_UP => bits |= button::TH_BUTTON_UP,
-                BTN_DPAD_DOWN => bits |= button::TH_BUTTON_DOWN,
-                BTN_DPAD_LEFT => bits |= button::TH_BUTTON_LEFT,
-                BTN_DPAD_RIGHT => bits |= button::TH_BUTTON_RIGHT,
-                _ => {}
-            }
-        }
+        let has_semantic_gamepad =
+            self.button_map.contains(&BTN_A) || self.evdev_button_indices.contains_key(&BTN_A);
 
-        // Apply `g_ControllerMapping` raw button indices (supports both
-        // Keyconfig rebinding and generic USB joysticks without BTN_GAMEPAD).
-        let is_raw_pressed = |btn: i16| -> bool {
-            if btn < 0 {
-                return false;
+        if has_semantic_gamepad {
+            // Exact Xbox layout (matching the modern Touhou 06 Steam remaster):
+            // - A (`BTN_A`) = Shoot / Confirm
+            // - B (`BTN_B`) = Bomb / Cancel
+            // - RB (`BTN_TR`) = Focus (slow movement)
+            // - X (`BTN_X`) = Skip dialogue
+            // - Start / Menu ≡ (`BTN_START`) = Pause
+            // - Select / View (`BTN_SELECT`) = Back / Menu
+            // - Y (`BTN_Y`) & LB (`BTN_TL`) = unassigned (no overlap!)
+            for &code in &self.pressed_btn_codes {
+                match code {
+                    BTN_A => bits |= button::TH_BUTTON_SHOOT,
+                    BTN_B => bits |= button::TH_BUTTON_BOMB,
+                    BTN_TR => bits |= button::TH_BUTTON_FOCUS,
+                    BTN_X => bits |= button::TH_BUTTON_SKIP,
+                    BTN_START => bits |= button::TH_BUTTON_ENTER,
+                    BTN_SELECT => bits |= button::TH_BUTTON_MENU,
+                    BTN_DPAD_UP => bits |= button::TH_BUTTON_UP,
+                    BTN_DPAD_DOWN => bits |= button::TH_BUTTON_DOWN,
+                    BTN_DPAD_LEFT => bits |= button::TH_BUTTON_LEFT,
+                    BTN_DPAD_RIGHT => bits |= button::TH_BUTTON_RIGHT,
+                    _ => {}
+                }
             }
-            self.raw_buttons
-                .get(btn as usize)
-                .is_some_and(|&v| v & 0x80 != 0)
-        };
-        if is_raw_pressed(mapping.shoot_button) {
-            bits |= button::TH_BUTTON_SHOOT;
-        }
-        if is_raw_pressed(mapping.bomb_button) {
-            bits |= button::TH_BUTTON_BOMB;
-        }
-        if is_raw_pressed(mapping.focus_button) {
-            bits |= button::TH_BUTTON_FOCUS;
-        }
-        if is_raw_pressed(mapping.menu_button) {
-            bits |= button::TH_BUTTON_MENU;
-        }
-        if is_raw_pressed(mapping.up_button) {
-            bits |= button::TH_BUTTON_UP;
-        }
-        if is_raw_pressed(mapping.down_button) {
-            bits |= button::TH_BUTTON_DOWN;
-        }
-        if is_raw_pressed(mapping.left_button) {
-            bits |= button::TH_BUTTON_LEFT;
-        }
-        if is_raw_pressed(mapping.right_button) {
-            bits |= button::TH_BUTTON_RIGHT;
-        }
-        if is_raw_pressed(mapping.skip_button) {
-            bits |= button::TH_BUTTON_SKIP;
-        }
-
-        // If the device has no semantic `BTN_*` map (e.g. sysfs unavailable or
-        // legacy joystick), also map common Start/Pause indices cleanly when
-        // not overridden by `mapping`.
-        if self.button_map.is_empty() && self.evdev_button_indices.is_empty() {
-            if is_raw_pressed(3) {
-                bits |= button::TH_BUTTON_SKIP;
+        } else {
+            // Generic USB joystick without standard Linux `BTN_A`/`BTN_GAMEPAD`
+            // metadata: fall back to `g_ControllerMapping` raw button indices.
+            let is_raw_pressed = |btn: i16| -> bool {
+                if btn < 0 {
+                    return false;
+                }
+                self.raw_buttons
+                    .get(btn as usize)
+                    .is_some_and(|&v| v & 0x80 != 0)
+            };
+            if is_raw_pressed(mapping.shoot_button) {
+                bits |= button::TH_BUTTON_SHOOT;
             }
-            if is_raw_pressed(4) {
+            if is_raw_pressed(mapping.bomb_button) {
+                bits |= button::TH_BUTTON_BOMB;
+            }
+            if is_raw_pressed(mapping.focus_button) {
                 bits |= button::TH_BUTTON_FOCUS;
+            }
+            if is_raw_pressed(mapping.menu_button) {
+                bits |= button::TH_BUTTON_MENU;
+            }
+            if is_raw_pressed(mapping.up_button) {
+                bits |= button::TH_BUTTON_UP;
+            }
+            if is_raw_pressed(mapping.down_button) {
+                bits |= button::TH_BUTTON_DOWN;
+            }
+            if is_raw_pressed(mapping.left_button) {
+                bits |= button::TH_BUTTON_LEFT;
+            }
+            if is_raw_pressed(mapping.right_button) {
+                bits |= button::TH_BUTTON_RIGHT;
+            }
+            if is_raw_pressed(mapping.skip_button) {
+                bits |= button::TH_BUTTON_SKIP;
             }
             if is_raw_pressed(6) {
                 bits |= button::TH_BUTTON_MENU;
@@ -927,18 +945,12 @@ pub fn joystick_caps() -> u16 {
 mod tests {
     use super::*;
 
-    fn default_eosd_mapping() -> ControllerMapping {
-        ControllerMapping {
-            shoot_button: 0,
-            bomb_button: 1,
-            focus_button: 2,
-            menu_button: INVALID_BUTTON,
-            up_button: INVALID_BUTTON,
-            down_button: INVALID_BUTTON,
-            left_button: INVALID_BUTTON,
-            right_button: INVALID_BUTTON,
-            skip_button: INVALID_BUTTON,
-        }
+    const BTN_Y: u16 = 0x134;
+    const BTN_TL: u16 = 0x136;
+
+    fn xbox_button_map() -> Vec<u16> {
+        // Exact Linux xpad order: 0=A, 1=B, 2=X, 3=Y, 4=LB, 5=RB, 6=Select, 7=Start
+        vec![BTN_A, BTN_B, BTN_X, BTN_Y, BTN_TL, BTN_TR, BTN_SELECT, BTN_START]
     }
 
     #[test]
@@ -952,12 +964,9 @@ mod tests {
 
     #[test]
     fn rejects_zero_button_motion_sensors_and_tablets() {
-        // Motion sensors / accelerometers report capabilities/key = "0".
         assert!(!is_gamepad_key_caps(&parse_linux_bitmask("0")));
-        // Spice tablet / mouse reports BTN_LEFT..BTN_EXTRA (0x110..0x114).
         assert!(!is_gamepad_key_caps(&parse_linux_bitmask("1f0000 0 0 0 0")));
-        // Real gamepad reports BTN_SOUTH (0x130) etc.
-        assert!(is_gamepad_key_caps(&[BTN_SOUTH, BTN_EAST, BTN_START]));
+        assert!(is_gamepad_key_caps(&[BTN_A, BTN_B, BTN_START]));
     }
 
     #[test]
@@ -965,13 +974,9 @@ mod tests {
         let mut dev = DeviceState {
             verified_gamepad: true,
             axis_map: vec![ABS_X, ABS_Y, 2, 3, 4, 5, ABS_HAT0X, ABS_HAT0Y],
-            button_map: vec![
-                BTN_SOUTH, BTN_EAST, BTN_WEST, BTN_NORTH, BTN_TL, BTN_TR, BTN_SELECT, BTN_START,
-            ],
+            button_map: xbox_button_map(),
             ..DeviceState::default()
         };
-        // Linux joydev frequently emits -32767 for untouched 0..255 HID sticks
-        // and resting analog triggers during JS_EVENT_INIT.
         dev.apply_js_event(JsEvent {
             time: 0,
             value: -32767,
@@ -990,55 +995,113 @@ mod tests {
             event_type: JS_EVENT_BUTTON | JS_EVENT_INIT,
             number: 0,
         });
-        assert_eq!(dev.to_input_bits(default_eosd_mapping(), 600, 600), 0);
+        assert_eq!(dev.to_input_bits(default_xbox_mapping(), 600, 600), 0);
     }
 
     #[test]
-    fn standard_gamepad_buttons_and_dpad_work_out_of_the_box() {
+    fn xbox_remaster_layout_has_no_shoot_focus_overlap() {
         let mut dev = DeviceState {
             verified_gamepad: true,
             axis_map: vec![ABS_X, ABS_Y, ABS_HAT0X, ABS_HAT0Y],
-            button_map: vec![
-                BTN_SOUTH, BTN_EAST, BTN_WEST, BTN_NORTH, BTN_TL, BTN_TR, BTN_SELECT, BTN_START,
-            ],
+            button_map: xbox_button_map(),
             ..DeviceState::default()
         };
-        let map = default_eosd_mapping();
+        // Even if an old cfg.cfg had focus_button == 0, A must ONLY shoot!
+        let old_cfg = ControllerMapping {
+            shoot_button: 0,
+            bomb_button: 1,
+            focus_button: 0,
+            menu_button: INVALID_BUTTON,
+            up_button: INVALID_BUTTON,
+            down_button: INVALID_BUTTON,
+            left_button: INVALID_BUTTON,
+            right_button: INVALID_BUTTON,
+            skip_button: INVALID_BUTTON,
+        };
 
+        // A (0) -> Shoot ONLY (not Focus!)
         dev.apply_js_event(JsEvent {
             time: 10,
             value: 1,
             event_type: JS_EVENT_BUTTON,
             number: 0,
         });
+        assert_eq!(dev.to_input_bits(old_cfg, 600, 600), button::TH_BUTTON_SHOOT);
         dev.apply_js_event(JsEvent {
-            time: 10,
+            time: 11,
+            value: 0,
+            event_type: JS_EVENT_BUTTON,
+            number: 0,
+        });
+
+        // B (1) -> Bomb ONLY
+        dev.apply_js_event(JsEvent {
+            time: 12,
             value: 1,
             event_type: JS_EVENT_BUTTON,
-            number: 4,
+            number: 1,
         });
+        assert_eq!(dev.to_input_bits(old_cfg, 600, 600), button::TH_BUTTON_BOMB);
         dev.apply_js_event(JsEvent {
-            time: 10,
+            time: 13,
+            value: 0,
+            event_type: JS_EVENT_BUTTON,
+            number: 1,
+        });
+
+        // X (2) -> Skip ONLY
+        dev.apply_js_event(JsEvent {
+            time: 14,
+            value: 1,
+            event_type: JS_EVENT_BUTTON,
+            number: 2,
+        });
+        assert_eq!(dev.to_input_bits(old_cfg, 600, 600), button::TH_BUTTON_SKIP);
+        dev.apply_js_event(JsEvent {
+            time: 15,
+            value: 0,
+            event_type: JS_EVENT_BUTTON,
+            number: 2,
+        });
+
+        // Y (3) -> Unassigned (0)
+        dev.apply_js_event(JsEvent {
+            time: 16,
+            value: 1,
+            event_type: JS_EVENT_BUTTON,
+            number: 3,
+        });
+        assert_eq!(dev.to_input_bits(old_cfg, 600, 600), 0);
+        dev.apply_js_event(JsEvent {
+            time: 17,
+            value: 0,
+            event_type: JS_EVENT_BUTTON,
+            number: 3,
+        });
+
+        // RB (5) -> Focus ONLY
+        dev.apply_js_event(JsEvent {
+            time: 18,
+            value: 1,
+            event_type: JS_EVENT_BUTTON,
+            number: 5,
+        });
+        assert_eq!(dev.to_input_bits(old_cfg, 600, 600), button::TH_BUTTON_FOCUS);
+        dev.apply_js_event(JsEvent {
+            time: 19,
+            value: 0,
+            event_type: JS_EVENT_BUTTON,
+            number: 5,
+        });
+
+        // Start (7) -> Pause/Enter ONLY
+        dev.apply_js_event(JsEvent {
+            time: 20,
             value: 1,
             event_type: JS_EVENT_BUTTON,
             number: 7,
         });
-        dev.apply_js_event(JsEvent {
-            time: 10,
-            value: -32767,
-            event_type: JS_EVENT_AXIS,
-            number: 2,
-        });
-
-        let bits = dev.to_input_bits(map, 600, 600);
-        assert_ne!(bits & button::TH_BUTTON_SHOOT, 0);
-        assert_ne!(bits & button::TH_BUTTON_FOCUS, 0);
-        assert_ne!(bits & button::TH_BUTTON_ENTER, 0);
-        assert_ne!(bits & button::TH_BUTTON_LEFT, 0);
-        assert_eq!(bits & button::TH_BUTTON_BOMB, 0);
-        assert_eq!(bits & button::TH_BUTTON_UP, 0);
-        assert_eq!(dev.raw_buttons[0], 0x80);
-        assert_eq!(dev.raw_buttons[4], 0x80);
+        assert_eq!(dev.to_input_bits(old_cfg, 600, 600), button::TH_BUTTON_ENTER);
     }
 
     #[test]
@@ -1054,23 +1117,9 @@ mod tests {
             right_button: 7,
             skip_button: 8,
         };
-        let mut dev = DeviceState {
-            verified_gamepad: true,
-            button_map: vec![
-                BTN_SOUTH, BTN_EAST, BTN_WEST, BTN_NORTH, BTN_TL, BTN_TR, BTN_SELECT, BTN_START,
-            ],
-            ..DeviceState::default()
-        };
-        // Pressing LB (index 4) must trigger FOCUS, not UP from legacy cfg.cfg.
-        dev.apply_js_event(JsEvent {
-            time: 20,
-            value: 1,
-            event_type: JS_EVENT_BUTTON,
-            number: 4,
-        });
-        let bits = dev.to_input_bits(legacy, 600, 600);
-        assert_ne!(bits & button::TH_BUTTON_FOCUS, 0);
-        assert_eq!(bits & button::TH_BUTTON_UP, 0);
+        assert_eq!(sanitize_mapping(legacy).focus_button, 5);
+        assert_eq!(sanitize_mapping(legacy).skip_button, 2);
+        assert_eq!(sanitize_mapping(legacy).up_button, INVALID_BUTTON);
     }
 
     #[test]
@@ -1079,9 +1128,8 @@ mod tests {
             verified_gamepad: true,
             ..DeviceState::default()
         };
-        let map = default_eosd_mapping();
+        let map = default_xbox_mapping();
 
-        // Signed16 stick emits tiny noise +125, then settles to 0: must stay centered!
         dev.apply_evdev_event(EvdevEvent {
             event_type: EV_ABS,
             code: ABS_Y,
@@ -1099,11 +1147,11 @@ mod tests {
     fn evdev_fallback_normalizes_dualsense_and_xbox_axes() {
         let mut dev = DeviceState {
             verified_gamepad: true,
+            evdev_button_indices: HashMap::from([(BTN_A, 0), (BTN_B, 1), (BTN_TR, 5)]),
             ..DeviceState::default()
         };
-        let map = default_eosd_mapping();
+        let map = default_xbox_mapping();
 
-        // DualSense-style 0..255 centered at 128.
         dev.apply_evdev_event(EvdevEvent {
             event_type: EV_ABS,
             code: ABS_X,
@@ -1120,7 +1168,7 @@ mod tests {
 
         dev.apply_evdev_event(EvdevEvent {
             event_type: EV_KEY,
-            code: BTN_EAST,
+            code: BTN_B,
             value: 1,
         });
         assert_ne!(dev.to_input_bits(map, 600, 600) & button::TH_BUTTON_BOMB, 0);

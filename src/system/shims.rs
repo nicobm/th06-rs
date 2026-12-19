@@ -1366,19 +1366,7 @@ pub fn audio_paths(path: &str) -> (String, String) {
 
 thread_local! {
     static G_CONTROLLER_MAPPING: Cell<crate::core::ControllerMapping> =
-        const {
-            Cell::new(crate::core::ControllerMapping {
-                shoot_button: 0,
-                bomb_button: 1,
-                focus_button: 2,
-                menu_button: crate::core::INVALID_BUTTON,
-                up_button: crate::core::INVALID_BUTTON,
-                down_button: crate::core::INVALID_BUTTON,
-                left_button: crate::core::INVALID_BUTTON,
-                right_button: crate::core::INVALID_BUTTON,
-                skip_button: crate::core::INVALID_BUTTON,
-            })
-        };
+        const { Cell::new(super::controller::default_xbox_mapping()) };
 }
 
 #[must_use]
