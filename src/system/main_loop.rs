@@ -158,7 +158,7 @@ pub fn effective_game_speed(delta_ms: f64, frameskip_config: u8) -> f32 {
 /// `CheckForRunningGameInstance`.
 pub fn check_for_running_game_instance() -> crate::core::ZunResult {
     // TODO(port): mutex is a no-op shim; a null handle simulates failure.
-    let name = shims::to_c_string("Touhou Koumakyou App").unwrap_or_default();
+    let name = shims::to_c_string("東方紅魔郷 ～ the Embodiment of Scarlet Devil").unwrap_or_default();
     let mutex = shims::create_mutex(std::ptr::null(), TRUE, name.as_ptr());
     if mutex.is_null() {
         return crate::core::ZunResult::ZunError;

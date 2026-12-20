@@ -2,11 +2,11 @@
 
 **Game is 100% playable!**
 
-A **100% pure-Rust translation** of [GensokyoClub/th06](https://github.com/GensokyoClub/th06)'s **100% byte-matching C++ decompilation** of **Touhou 06 (`東方紅魔郷 ～ the Embodiment of Scarlet Devil`, version 1.02h)** for 64-bit Linux. It runs natively on Wayland with Vulkan (and automatic OpenGL / Mesa Zink fallback) and a 100% pure-Rust `oxisound-pulse` audio mixer (native PulseAudio/PipeWire socket protocol), with no SDL, no X11, no C/C++ game code, no network, and no `-devel` build packages required.
+A **100% pure-Rust translation** of [GensokyoClub/th06](https://github.com/GensokyoClub/th06)'s **100% byte-matching C++ decompilation** of **東方紅魔郷 ～ the Embodiment of Scarlet Devil** (version 1.02h) for 64-bit Linux. It runs natively on Wayland with Vulkan (and automatic OpenGL / Mesa Zink fallback) and a 100% pure-Rust `oxisound-pulse` audio mixer (native PulseAudio/PipeWire socket protocol), with no SDL, no X11, no C/C++ game code, no network, and no `-devel` build packages required.
 
 `th06-rs` is **100% safe Rust** across the entire crate — enforced at compile time via `#![forbid(unsafe_code)]` and `#![deny(clippy::unwrap_used, clippy::panic)]` (plus `[lints]` in `Cargo.toml`), verified warning-free under `cargo clippy --all-targets -- -D warnings` and audited with `cargo audit` (0 security vulnerabilities) — covering graphics, window decorations, audio, compression, image decoding, font rendering, plug-and-play gamepads, and all engine subsystems using pure-Rust libraries while preserving exact C++ gameplay behavior and byte-exact 2002 on-disk formats.
 
-> **Important:** This repository contains **no game data or copyrighted assets**. You must legally own a copy of *Touhou Koumakyou ~ the Embodiment of Scarlet Devil* (v1.02h, original Japanese edition) by Team Shanghai Alice and supply your own game files.
+> **Important:** This repository contains **no game data or copyrighted assets**. You must legally own a copy of *東方紅魔郷 ～ the Embodiment of Scarlet Devil* (v1.02h, original Japanese edition) by Team Shanghai Alice and supply your own game files.
 
 ## How to build
 
@@ -271,4 +271,4 @@ Released under the **MIT License** ([`LICENSE.md`](LICENSE.md)), based on [Genso
 ## 10. Credits and Acknowledgments
 
 - **[GensokyoClub/th06](https://github.com/GensokyoClub/th06)** for the 100% byte-matching C++ decompilation of Touhou 06.
-- **Team Shanghai Alice (ZUN)** for *Touhou Koumakyou ~ the Embodiment of Scarlet Devil*.
+- **Team Shanghai Alice (ZUN)** for *東方紅魔郷 ～ the Embodiment of Scarlet Devil*.

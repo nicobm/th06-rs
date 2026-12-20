@@ -1,5 +1,5 @@
-//! Rust translation of the th06 decompilation (Touhou Koumakyou ~ the
-//! Embodiment of Scarlet Devil, version 1.02h).
+//! Rust translation of the th06 decompilation (東方紅魔郷 ～ the Embodiment of
+//! Scarlet Devil, version 1.02h).
 //!
 //! The source language is C++ (MSVC 7, DirectX 8). This crate keeps the
 //! original data layout, function names and control flow; Windows/DirectX

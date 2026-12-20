@@ -39,7 +39,7 @@ pub const fn empty_chain_elem() -> ChainElem {
 // ---------------------------------------------------------------------------
 
 pub const CONFIG_FILE: &str = "東方紅魔郷.cfg";
-pub const WINDOW_TITLE: &str = "東方紅魔郷　〜 the Embodiment of Scarlet Devil";
+pub const WINDOW_TITLE: &str = "東方紅魔郷 ～ the Embodiment of Scarlet Devil";
 /// Default Wayland window size for the Rust port (the original D3D backbuffer
 /// is 640x480 and is scaled to fill this window).
 pub const WAYLAND_WINDOW_WIDTH: u32 = 1024;
