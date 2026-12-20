@@ -8,7 +8,7 @@
 
 use crate::compat::{D3DXVECTOR3, FALSE};
 use crate::core::{
-    fsincos_wrapper, radians, ramp_down_range, ramp_up_range, rotate_point, sincosmul, with_rng,
+    fsincos_wrapper, radians, ramp_down_range, rotate_point_in_place, sincosmul, with_rng,
     zun_square, COLOR_DEEPBLUE, COLOR_WHITE, ZUN_2PI, ZUN_HALF_PI, ZUN_PI,
 };
 use crate::game::{is_valid_script_id, NO_SCRIPT};
@@ -636,8 +636,7 @@ pub fn ExInsStage4Func12(enemy: &mut Enemy, _cur_instr: usize) {
             continue;
         };
         let mut pos = D3DXVECTOR3::new(64.0, 0.0, 0.0);
-        let source = pos;
-        rotate_point(&mut pos, &source, angle);
+        rotate_point_in_place(&mut pos, angle);
         pos += enemy.position;
         enemy.bullet_props.position = pos;
         bullet_manager(|mgr| mgr.SpawnBulletPattern(&enemy.bullet_props));
@@ -762,7 +761,9 @@ pub fn ExInsFlandreFinalContextUpdate(
     let ctx = &mut enemy.current_context;
     if arg == 0 {
         ctx.float3 = ramp_down_range(2.0, 1.0, remaining_life as f32, 6000.0);
-        ctx.counter1 = ramp_up_range(40.0, 240.0, remaining_life as f32, 6000.0) as i32;
+        // C++ expands `RAMP_UP_RANGE(40, 240, remainingLife, 6000)` with
+        // integer arithmetic before assigning to the i32 counter.
+        ctx.counter1 = 40 + remaining_life * 240 / 6000;
     } else {
         let mut range_modifier = ramp_down_range(320.0, 160.0, remaining_life as f32, 6000.0);
         ctx.float2 = with_rng(|rng| rng.get_random_f32_in_range(range_modifier))

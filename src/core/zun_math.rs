@@ -148,6 +148,14 @@ pub fn rotate_point(out: &mut D3DXVECTOR3, point: &D3DXVECTOR3, angle: f32) {
     out.y = c * point.y - s * point.x;
 }
 
+/// `RotatePoint(&point, &point, angle)`: the second statement observes the
+/// already-updated `x`, matching the in-place alias call in `ExInsStage4Func12`.
+pub fn rotate_point_in_place(point: &mut D3DXVECTOR3, angle: f32) {
+    let (s, c) = angle.sin_cos();
+    point.x = c * point.x + s * point.y;
+    point.y = c * point.y - s * point.x;
+}
+
 pub fn rotate_matrix(out: &mut D3DXMATRIX, angle: f32) {
     *out = crate::compat::d3dx_matrix_rotation_z(angle);
 }
@@ -197,6 +205,20 @@ mod tests {
         assert!((out.x - 1.0).abs() < 1e-6);
         assert!(out.y.abs() < 1e-6);
         assert_eq!(out.z, 7.0);
+
+        // Aliased C++ call: y uses the x written by the first assignment.
+        let mut in_place = D3DXVECTOR3::new(64.0, 0.0, 0.0);
+        rotate_point_in_place(&mut in_place, ZUN_HALF_PI);
+        assert!(in_place.x.abs() < 1e-4);
+        assert!(in_place.y.abs() < 1e-4);
+
+        let mut in_place = D3DXVECTOR3::new(64.0, 0.0, 0.0);
+        rotate_point_in_place(&mut in_place, ZUN_PI / 4.0);
+        let c = (ZUN_PI / 4.0).cos();
+        let s = (ZUN_PI / 4.0).sin();
+        let new_x = 64.0 * c;
+        assert!((in_place.x - new_x).abs() < 1e-4);
+        assert!((in_place.y + s * new_x).abs() < 1e-4);
     }
 
     #[test]
