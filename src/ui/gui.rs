@@ -1793,7 +1793,8 @@ impl GuiImpl {
             return ZunResult::ZunSuccess;
         }
         let dialogue_box_height = if self.msg.script_timer.current < 60 {
-            self.msg.script_timer.current as f32 * 48.0 / 60.0
+            // C++ casts the whole ZunTimer (`current + subFrame`).
+            self.msg.script_timer.value_f32() * 48.0 / 60.0
         } else {
             48.0
         };

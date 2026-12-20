@@ -281,15 +281,16 @@ extern "C" fn on_update_playback(_arg: *mut c_void) -> ChainCallbackResult {
         let held = crate::core::count_frames_inputs_were_held();
         let mut eighth = 0u16;
         if current == previous {
+            let mut base = held;
             if held >= 30 {
                 if held.is_multiple_of(8) {
                     eighth = 1;
                 }
                 if held >= 38 {
-                    set_count_frames_inputs_were_held(30);
+                    base = 30;
                 }
             }
-            set_count_frames_inputs_were_held(held.wrapping_add(1));
+            set_count_frames_inputs_were_held(base.wrapping_add(1));
         } else {
             set_count_frames_inputs_were_held(0);
         }
@@ -577,9 +578,12 @@ pub fn save_replay(replay_path: &str, replay_name: &str) {
                 header.slowdown_rate_2 = header.slowdown_rate + 1.12;
                 header.slowdown_rate_3 = header.slowdown_rate + 2.34;
 
-                for (dst, src) in header.name.iter_mut().zip(replay_name.as_bytes().iter()) {
-                    *dst = *src;
-                }
+                // C++ `strcpy(replayCopy.name, replayName)`: replace the field
+                // with the NUL-terminated name (max 8 characters + NUL).
+                header.name = [0u8; 9];
+                let name_bytes = replay_name.as_bytes();
+                let copy_len = name_bytes.len().min(header.name.len() - 1);
+                header.name[..copy_len].copy_from_slice(&name_bytes[..copy_len]);
                 crate::core::with_rng(|rng| {
                     header.key = (rng.get_random_u16_in_range(128) as i8).wrapping_add(64) as u8;
                     header.rng_value_3 = rng.get_random_u16_in_range(256) as u8;
