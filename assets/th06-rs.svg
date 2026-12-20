@@ -1,38 +1,113 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-label="TH06">
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256" role="img" aria-label="TH06 — Touhou 06: the Embodiment of Scarlet Devil">
+  <title>TH06 — 東方紅魔郷 ～ the Embodiment of Scarlet Devil</title>
   <defs>
-    <radialGradient id="bg-yellow" cx="38%" cy="30%" r="78%">
-      <stop offset="0%" stop-color="#FFF56B"/>
-      <stop offset="55%" stop-color="#FFD426"/>
-      <stop offset="100%" stop-color="#F2AA00"/>
-    </radialGradient>
-    <linearGradient id="scarlet-fill" x1="0%" y1="0%" x2="0%" y2="100%">
-      <stop offset="0%" stop-color="#F02430"/>
-      <stop offset="55%" stop-color="#D61420"/>
-      <stop offset="100%" stop-color="#9E0B15"/>
+    <linearGradient id="night" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#120a26"/>
+      <stop offset="0.52" stop-color="#260a20"/>
+      <stop offset="1" stop-color="#430b22"/>
     </linearGradient>
-    <filter id="soft-shadow" x="-15%" y="-15%" width="130%" height="140%">
-      <feDropShadow dx="0" dy="5" stdDeviation="3" flood-color="#7A3A00" flood-opacity="0.45"/>
-    </filter>
+    <radialGradient id="horizon" cx="50%" cy="84%" r="58%">
+      <stop offset="0" stop-color="#ff4b5e" stop-opacity="0.34"/>
+      <stop offset="0.6" stop-color="#c41f40" stop-opacity="0.12"/>
+      <stop offset="1" stop-color="#c41f40" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="moonGlow" cx="50%" cy="50%" r="50%">
+      <stop offset="0" stop-color="#ff5464" stop-opacity="0.55"/>
+      <stop offset="0.52" stop-color="#d51c3c" stop-opacity="0.22"/>
+      <stop offset="1" stop-color="#d51c3c" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="scarletMoon" cx="37%" cy="31%" r="72%">
+      <stop offset="0" stop-color="#ffe0d0"/>
+      <stop offset="0.24" stop-color="#ff8f80"/>
+      <stop offset="0.56" stop-color="#e3273f"/>
+      <stop offset="0.84" stop-color="#9e102e"/>
+      <stop offset="1" stop-color="#5c0920"/>
+    </radialGradient>
+    <linearGradient id="castle" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2d0c21"/>
+      <stop offset="1" stop-color="#0e040c"/>
+    </linearGradient>
+    <linearGradient id="roof" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#4a1230"/>
+      <stop offset="1" stop-color="#1d0716"/>
+    </linearGradient>
+    <linearGradient id="mist" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ff9aa0" stop-opacity="0"/>
+      <stop offset="0.6" stop-color="#ec5266" stop-opacity="0.32"/>
+      <stop offset="1" stop-color="#ffc0b4" stop-opacity="0.58"/>
+    </linearGradient>
+    <clipPath id="frame">
+      <rect x="8" y="8" width="240" height="240" rx="44"/>
+    </clipPath>
   </defs>
 
-  <!-- Warm yellow rounded-square backdrop inspired by the EoSD jewel-case cover -->
-  <rect x="8" y="8" width="240" height="240" rx="44" fill="url(#bg-yellow)" stroke="#C87A00" stroke-width="5"/>
-  <!-- Crimson accent framing lines matching the EoSD cover motif -->
-  <rect x="19" y="19" width="218" height="218" rx="34" fill="none" stroke="#C61420" stroke-width="4" stroke-opacity="0.65"/>
-  <rect x="26" y="26" width="204" height="204" rx="28" fill="none" stroke="#FFFFFF" stroke-width="2" stroke-opacity="0.55"/>
+  <rect x="8" y="8" width="240" height="240" rx="44" fill="url(#night)"/>
 
-  <!-- Playful chunky Comic-Sans-inspired "TH06" lettering: red with bold white outline -->
-  <g filter="url(#soft-shadow)" paint-order="stroke fill" stroke="#FFFFFF" stroke-width="14" stroke-linejoin="round" stroke-linecap="round" fill="url(#scarlet-fill)">
-    <!-- T (slightly bouncy crossbar & thick stem) -->
-    <path d="M 33 95 C 45 90 64 89 81 91 C 85 91 87 95 86 99 C 85 103 81 104 77 104 C 72 103 67 103 63 104 C 63 124 65 145 67 162 C 67 167 64 171 59 171 C 54 171 51 167 50 162 C 49 145 48 124 48 105 C 43 106 38 108 33 109 C 28 110 25 107 25 102 C 25 98 28 96 33 95 Z"/>
+  <g clip-path="url(#frame)">
+    <rect x="8" y="8" width="240" height="240" fill="url(#horizon)"/>
 
-    <!-- H (chunky uprights & playful curved crossbar) -->
-    <path d="M 88 91 C 88 86 92 84 96 84 C 101 84 103 88 103 92 C 102 102 102 112 102 122 C 108 121 115 120 122 121 C 122 110 122 100 123 90 C 124 86 127 83 132 84 C 136 84 139 88 138 92 C 137 117 137 142 139 162 C 139 167 136 170 131 170 C 127 170 124 167 123 162 C 122 152 122 142 122 134 C 115 133 108 134 102 136 C 102 145 102 155 103 163 C 103 167 100 170 95 170 C 90 170 88 167 87 162 C 86 138 86 113 88 91 Z"/>
+    <!-- Scarlet moon -->
+    <circle cx="128" cy="106" r="94" fill="url(#moonGlow)"/>
+    <circle cx="128" cy="106" r="68" fill="url(#scarletMoon)"/>
+    <circle cx="128" cy="106" r="68" fill="none" stroke="#ffc4b8" stroke-width="1.5" opacity="0.4"/>
+    <path d="M73 81 A60 60 0 0 1 132 48" fill="none" stroke="#fff0e6" stroke-width="2" stroke-linecap="round" opacity="0.32"/>
 
-    <!-- 0 (open, balanced rounded oval, nicely spaced before 6) -->
-    <path fill-rule="evenodd" d="M 164 87 C 180 87 187 105 186 129 C 184 154 173 171 158 171 C 143 171 136 153 138 129 C 140 104 150 87 164 87 Z M 163 102 C 156 102 152 114 152 129 C 151 144 154 156 160 156 C 167 156 171 144 172 129 C 173 114 169 102 163 102 Z"/>
+    <!-- Night sky accents -->
+    <g fill="#ffefe4">
+    <path d="M48 47 L49.82 52.18 L55 54 L49.82 55.82 L48 61 L46.18 55.82 L41 54 L46.18 52.18 Z" opacity="0.85"/>
+    <path d="M208 43 L209.3 46.7 L213 48 L209.3 49.3 L208 53 L206.7 49.3 L203 48 L206.7 46.7 Z" opacity="0.75"/>
+    <path d="M214 146 L215.04 148.96 L218 150 L215.04 151.04 L214 154 L212.96 151.04 L210 150 L212.96 148.96 Z" opacity="0.55"/>
+    <path d="M42 142 L43.04 144.96 L46 146 L43.04 147.04 L42 150 L40.96 147.04 L38 146 L40.96 144.96 Z" opacity="0.5"/>
+    <circle cx="74" cy="38" r="1.8" opacity="0.7"/>
+    <circle cx="150" cy="34" r="1.5" opacity="0.55"/>
+    <circle cx="196" cy="92" r="1.7" opacity="0.5"/>
+    <circle cx="62" cy="112" r="1.5" opacity="0.45"/>
+    <circle cx="182" cy="182" r="1.6" opacity="0.4"/>
+    <circle cx="36" cy="92" r="1.4" opacity="0.4"/>
+    </g>
+    <g fill="#260919">
+    <path d="M0 1 C-3 -3 -7 -5 -12 -3 C-9 -2 -8 0 -8 2 C-5 1 -2 2 0 4 C2 2 5 1 8 2 C8 0 9 -2 12 -3 C7 -5 3 -3 0 1 Z" transform="translate(84 86) rotate(-12) scale(0.9)" opacity="0.8"/>
+    <path d="M0 1 C-3 -3 -7 -5 -12 -3 C-9 -2 -8 0 -8 2 C-5 1 -2 2 0 4 C2 2 5 1 8 2 C8 0 9 -2 12 -3 C7 -5 3 -3 0 1 Z" transform="translate(174 72) rotate(10) scale(0.7)" opacity="0.75"/>
+    <path d="M0 1 C-3 -3 -7 -5 -12 -3 C-9 -2 -8 0 -8 2 C-5 1 -2 2 0 4 C2 2 5 1 8 2 C8 0 9 -2 12 -3 C7 -5 3 -3 0 1 Z" transform="translate(188 126) rotate(-8) scale(0.52)" opacity="0.65"/>
+    </g>
 
-    <!-- 6 (separated cleanly from 0, curvy playful loop) -->
-    <path fill-rule="evenodd" d="M 218 89 C 222 89 224 93 223 97 C 221 101 217 102 213 103 C 206 104 201 112 200 122 C 204 117 209 115 215 115 C 226 115 233 126 232 143 C 230 160 220 171 206 171 C 192 171 185 157 186 137 C 187 112 197 92 213 89 C 215 89 217 89 218 89 Z M 211 129 C 205 129 200 135 199 143 C 199 151 203 157 208 157 C 214 157 219 150 219 143 C 220 135 217 129 211 129 Z"/>
+    <!-- Crimson mist behind the mansion -->
+    <path d="M6 196 C50 182 86 208 128 196 C170 184 204 208 250 192 L250 250 L6 250 Z" fill="url(#mist)" opacity="0.7"/>
+
+    <!-- Scarlet Devil Mansion silhouette -->
+    <g fill="url(#roof)">
+      <path d="M128 60 Q122 100 100 128 H156 Q134 100 128 60 Z"/>
+      <path d="M80 106 L61 149 H99 Z"/>
+      <path d="M176 106 L157 149 H195 Z"/>
+    </g>
+    <g fill="url(#castle)">
+      <rect x="112" y="126" width="32" height="96" rx="1"/>
+      <rect x="68" y="147" width="24" height="75" rx="1"/>
+      <rect x="164" y="147" width="24" height="75" rx="1"/>
+      <rect x="88" y="176" width="28" height="46" rx="1"/>
+      <rect x="140" y="176" width="28" height="46" rx="1"/>
+      <rect x="50" y="196" width="156" height="26" rx="2"/>
+      <circle cx="128" cy="58" r="3.2"/>
+      <circle cx="80" cy="104" r="2.5"/>
+      <circle cx="176" cy="104" r="2.5"/>
+    </g>
+
+    <!-- Lit windows and clock tower face -->
+    <g fill="#ffd07a">
+    <rect x="76" y="164" width="6" height="11" rx="3"/>
+    <rect x="78" y="184" width="6" height="10" rx="3"/>
+    <rect x="170" y="164" width="6" height="11" rx="3"/>
+    <rect x="168" y="184" width="6" height="10" rx="3"/>
+    <rect x="98" y="186" width="5" height="9" rx="2.5"/>
+    <rect x="149" y="186" width="5" height="9" rx="2.5"/>
+    <rect x="122" y="198" width="12" height="20" rx="6"/>
+    </g>
+    <circle cx="128" cy="140" r="9.5" fill="#ffe8ae" stroke="#7d252b" stroke-width="2"/>
+    <path d="M128 140 V133.5 M128 140 L132.5 142.5" fill="none" stroke="#46101a" stroke-width="1.8" stroke-linecap="round"/>
+
+    <!-- Low mist veil over the mansion base -->
+    <path d="M6 224 C46 213 86 233 128 221 C170 210 206 233 250 218 L250 250 L6 250 Z" fill="#ffd6c8" opacity="0.13"/>
   </g>
+
+  <rect x="8" y="8" width="240" height="240" rx="44" fill="none" stroke="#ff8a94" stroke-width="2" opacity="0.28"/>
 </svg>
