@@ -628,7 +628,7 @@ pub fn TextHelper_RenderTextToTexture(
     spriteWidth: i32,
     spriteHeight: i32,
     fontHeight: i32,
-    fontWidth: i32,
+    _fontWidth: i32,
     textColor: D3DCOLOR,
     shadowColor: D3DCOLOR,
     string: &[u8],
@@ -640,7 +640,9 @@ pub fn TextHelper_RenderTextToTexture(
     };
     let font = dev::create_font(
         fontHeight * 2,
-        fontWidth,
+        // The C++ passes width 0 and ignores the function's `fontWidth`
+        // parameter when creating the font.
+        0,
         0,
         0,
         dev::FW_BOLD,

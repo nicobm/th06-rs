@@ -47,17 +47,21 @@ fn dxtrace_err_no_msgbox(name: &str, hr: HRESULT) -> HRESULT {
     hr
 }
 
+/// One step of the MSVCRT `rand()` generator (default seed 1), used by
+/// `GetFreeBuffer` when every buffer is already playing.
+fn msvcrt_rand_next(state: &mut u32) -> i32 {
+    *state = state.wrapping_mul(214_013).wrapping_add(2_531_011);
+    ((*state >> 16) & 0x7fff) as i32
+}
+
 fn rand() -> i32 {
-    // TODO(port): MSVCRT `rand()`. A tiny LCG keeps GetFreeBuffer's fallback
-    // deterministic without depending on a crt or an external crate.
     use std::sync::atomic::{AtomicU32, Ordering};
     static STATE: AtomicU32 = AtomicU32::new(1);
     let state = STATE.load(Ordering::Relaxed);
-    STATE.store(
-        state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223),
-        Ordering::Relaxed,
-    );
-    ((state >> 16) & 0x7fff) as i32
+    let mut next = state;
+    let value = msvcrt_rand_next(&mut next);
+    STATE.store(next, Ordering::Relaxed);
+    value
 }
 
 // ---------------------------------------------------------------------------
@@ -1347,6 +1351,15 @@ impl Drop for CWaveFile {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn msvcrt_rand_matches_cpp_runtime_sequence() {
+        let mut state = 1u32;
+        let expected = [41, 18467, 6334, 26500, 19169, 15724, 11478, 29358];
+        for (i, want) in expected.into_iter().enumerate() {
+            assert_eq!(msvcrt_rand_next(&mut state), want, "rand() value {i}");
+        }
+    }
 
     fn make_wave(fmt_tag: u16, extra: &[u8]) -> Vec<u8> {
         // 16-byte PCMWAVEFORMAT, then (for non-PCM) cbSize + extra bytes.
