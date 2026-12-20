@@ -450,8 +450,7 @@ pub fn game_window_init_d3d_interface() -> i32 {
     let iface = shims::direct3d_create8(shims::D3D_SDK_VERSION);
     if iface.is_none() {
         GAME_ERROR_CONTEXT.with(|ctx| {
-            ctx.borrow_mut()
-                .fatal("Direct3D object could not be created for some reason\n")
+            ctx.borrow_mut().fatal(shims::ERR_D3D_COULD_NOT_CREATE_OBJ)
         });
         return 1;
     }

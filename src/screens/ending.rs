@@ -564,8 +564,11 @@ impl Ending {
             Some(bytes) => bytes,
             None => {
                 // TODO(port): real `g_GameErrorContext.Log`.
-                crate::core::GAME_ERROR_CONTEXT
-                    .with(|ctx| ctx.borrow_mut().log("TH_ERR_ENDING_END_FILE_CORRUPTED"));
+                crate::core::GAME_ERROR_CONTEXT.with(|ctx| {
+                    ctx.borrow_mut().log(
+                        "error : エンディングファイルが読み込めない、ファイルが破壊されています\n",
+                    )
+                });
                 return ZunResult::ZunError;
             }
         };

@@ -784,46 +784,51 @@ impl Supervisor {
 
         let opts = self.cfg.opts;
         if opts.dont_use_vertex_buf() != FALSE {
-            log("Suppressing the use of the vertex buffer.\n");
+            log(shims::ERR_NO_VERTEX_BUFFER);
         }
         if opts.disable_fog() != FALSE {
-            log("Suppressing the use of fog.\n");
+            log(shims::ERR_NO_FOG);
         }
         if opts.force_16bit_color_mode() != FALSE {
-            log("Enforces the use of 16Bit textures.\n");
+            log(shims::ERR_USE_16BIT_TEXTURES);
         }
         if self.should_force_backbuffer_clear() != FALSE {
-            log("Force clearing of the back buffer.\n");
+            log(shims::ERR_FORCE_BACKBUFFER_CLEAR);
         }
         if opts.display_minimum_graphics() != FALSE {
-            log("Suppress the rendering of items around the game.\n");
+            log(shims::ERR_DONT_RENDER_ITEMS);
         }
         if opts.suppress_gouroud_shading() != FALSE {
-            log("Suppress gouraud shading.\n");
+            log(shims::ERR_NO_GOURAUD_SHADING);
         }
         if opts.disable_depth_test() != FALSE {
-            log("Suppress depth testing.\n");
+            log(shims::ERR_NO_DEPTH_TESTING);
         }
         if opts.force_60fps() != FALSE {
-            log("Force 60FPS mode.\n");
+            log(shims::ERR_FORCE_60FPS_MODE);
             self.vsync_enabled = FALSE;
         }
         if opts.disable_color_compositing() != FALSE {
-            log("Suppress texture color compositing.n");
+            log(shims::ERR_NO_TEXTURE_COLOR_COMPOSITING);
         }
+        // Preserves the original duplicate condition (which tests the same
+        // option twice and logs the windowed-mode message in that case).
         if opts.disable_color_compositing() != FALSE {
-            log("Launch in windowed mode.\n");
+            log(shims::ERR_LAUNCH_WINDOWED);
         }
         if opts.reference_rasterizer_mode() != FALSE {
-            log("Force reference rasterizer.\n");
+            log(shims::ERR_FORCE_REFERENCE_RASTERIZER);
         }
         if opts.dont_use_direct_input() != FALSE {
-            log("Do not use DirectInput for pad and keyboard input.\n");
+            log(shims::ERR_DO_NOT_USE_DIRECTINPUT);
         }
 
         let bytes = self.cfg.to_bytes();
         if file_system::write_data_to_file(path, &bytes) != 0 {
-            fatal(shims::ERR_FILE_CANNOT_BE_EXPORTED);
+            crate::core::GAME_ERROR_CONTEXT.with(|ctx| {
+                ctx.borrow_mut()
+                    .fatal_fmt_str(shims::ERR_FILE_CANNOT_BE_EXPORTED, &[&path])
+            });
             fatal(shims::ERR_FOLDER_HAS_WRITE_PROTECT_OR_DISK_FULL);
             return ZunResult::ZunError;
         }

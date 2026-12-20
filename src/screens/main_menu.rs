@@ -396,6 +396,8 @@ fn log_error(message: &str) {
     GAME_ERROR_CONTEXT.with(|ctx| ctx.borrow_mut().log(message));
 }
 
+const TH_ERR_MAINMENU_LOAD_SELECT_SCREEN_FAILED: &str = "セレクト画面の読み込みに失敗\n";
+
 /// The refresh-rate table used before starting gameplay (`something:` in C++).
 fn refresh_rate_from_average(average: f32) -> f32 {
     if average >= 155.0 {
@@ -689,7 +691,7 @@ impl MainMenu {
                     return FALSE;
                 }
                 if !load_replay_menu(self) {
-                    log_error("TH_ERR_MAINMENU_LOAD_SELECT_SCREEN_FAILED");
+                    log_error(TH_ERR_MAINMENU_LOAD_SELECT_SCREEN_FAILED);
                     with_supervisor(|s| s.cur_state = SUPERVISOR_STATE_EXITSUCCESS);
                     return FALSE;
                 }
@@ -2083,7 +2085,7 @@ fn on_update(menu: &mut MainMenu) -> ChainCallbackResult {
         Some(MenuState::DifficultyLoad) => {
             if menu.state_timer == 60 {
                 if !load_diff_char_select(menu) {
-                    log_error("TH_ERR_MAINMENU_LOAD_SELECT_SCREEN_FAILED");
+                    log_error(TH_ERR_MAINMENU_LOAD_SELECT_SCREEN_FAILED);
                     with_supervisor(|s| s.cur_state = SUPERVISOR_STATE_EXITSUCCESS);
                     return ChainCallbackResult::ContinueAndRemoveJob;
                 }

@@ -300,14 +300,22 @@ pub type Sprite = crate::game::shims::Sprite;
 // Error codes and text rendering.
 // ---------------------------------------------------------------------------
 
-pub const TH_ERR_ANMMANAGER_SPRITE_CORRUPTED: &str = "TH_ERR_ANMMANAGER_SPRITE_CORRUPTED";
-pub const TH_ERR_ANMMANAGER_TEXTURE_CORRUPTED: &str = "TH_ERR_ANMMANAGER_TEXTURE_CORRUPTED";
-pub const TH_ERR_CANNOT_BE_LOADED: &str = "TH_ERR_CANNOT_BE_LOADED";
-pub const TH_ERR_ANMMANAGER_UNK_TEX_FORMAT: &str = "TH_ERR_ANMMANAGER_UNK_TEX_FORMAT";
+pub const TH_ERR_ANMMANAGER_SPRITE_CORRUPTED: &str =
+    "スプライトアニメ %s が読み込めません。データが失われてるか壊れています\n";
+pub const TH_ERR_ANMMANAGER_TEXTURE_CORRUPTED: &str =
+    "テクスチャ %s が読み込めません。データが失われてるか壊れています\n";
+pub const TH_ERR_CANNOT_BE_LOADED: &str = "%sが読み込めないです。\n";
+pub const TH_ERR_ANMMANAGER_UNK_TEX_FORMAT: &str =
+    "error : イメージがαを持っていません\n";
 
 /// `g_GameErrorContext.Fatal(...)`, routed through the ported error logger.
 pub fn fatal(message: &str) {
     crate::core::GAME_ERROR_CONTEXT.with(|ctx| ctx.borrow_mut().fatal(message));
+}
+
+/// Formatted `g_GameErrorContext.Fatal(fmt, ...)`.
+pub fn fatal_fmt(fmt: &str, args: &[&dyn std::fmt::Display]) {
+    crate::core::GAME_ERROR_CONTEXT.with(|ctx| ctx.borrow_mut().fatal_fmt_str(fmt, args));
 }
 
 fn load_system_fonts() -> &'static [Vec<u8>] {

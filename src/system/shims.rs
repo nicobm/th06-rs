@@ -52,6 +52,24 @@ pub const ED_DAT_FILE: &str = "紅魔郷ED.dat";
 pub const TL_DAT_FILE: &str = "紅魔郷TL.dat";
 
 pub const ERR_ALREADY_RUNNING: &str = "二つは起動できません\n";
+pub const ERR_D3D_COULD_NOT_CREATE_OBJ: &str =
+    "Direct3D オブジェクトは何故か作成出来なかった\n";
+pub const ERR_NO_PAD_FOUND: &str = "使えるパッドが存在しないようです、残念\n";
+pub const ERR_NO_VERTEX_BUFFER: &str = "頂点バッファの使用を抑制します\n";
+pub const ERR_NO_FOG: &str = "フォグの使用を抑制します\n";
+pub const ERR_USE_16BIT_TEXTURES: &str = "16Bit のテクスチャの使用を強制します\n";
+pub const ERR_FORCE_BACKBUFFER_CLEAR: &str = "バックバッファの消去を強制します\n";
+pub const ERR_DONT_RENDER_ITEMS: &str = "ゲーム周りのアイテムの描画を抑制します\n";
+pub const ERR_NO_GOURAUD_SHADING: &str = "グーローシェーディングを抑制します\n";
+pub const ERR_NO_DEPTH_TESTING: &str = "デプステストを抑制します\n";
+pub const ERR_FORCE_60FPS_MODE: &str = "６０フレーム強制モードにします\n";
+pub const ERR_NO_TEXTURE_COLOR_COMPOSITING: &str =
+    "テクスチャの色合成を抑制しますn";
+pub const ERR_LAUNCH_WINDOWED: &str = "ウィンドウモードで起動します\n";
+pub const ERR_FORCE_REFERENCE_RASTERIZER: &str =
+    "リファレンスラスタライザを強制します\n";
+pub const ERR_DO_NOT_USE_DIRECTINPUT: &str =
+    "パッド、キーボードの入力に DirectInput を使用しません\n";
 pub const ERR_OPTION_CHANGED_RESTART: &str =
     "再起動を要するオプションが変更されたので再起動します\n";
 pub const ERR_CONFIG_NOT_FOUND: &str = "コンフィグデータが見つからないので初期化しました\n";

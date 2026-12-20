@@ -938,24 +938,28 @@ pub fn release_text_buffer_surface() {
 // Error/log message ids (values live in the generated i18n header)
 // ---------------------------------------------------------------------------
 
-/// TODO(port): from the generated `i18n` header.
+/// `TH_JP_ERR_SOUNDPLAYER_FAILED_TO_INITIALIZE_OBJECT` from `i18n.tpl`.
 pub const TH_ERR_SOUNDPLAYER_FAILED_TO_INITIALIZE_OBJECT: &str =
-    "CSoundManager::Initialize failed.";
-/// TODO(port): from the generated `i18n` header.
-pub const TH_DBG_SOUNDPLAYER_INIT_SUCCESS: &str = "SoundPlayer initialized.";
-/// TODO(port): from the generated `i18n` header.
-pub const TH_ERR_NOT_A_WAV_FILE_A: &str = "Not a WAV file: %s";
-/// TODO(port): from the generated `i18n` header.
-pub const TH_ERR_NOT_A_WAV_FILE_B: &str = "Not a WAV file: %s";
-/// TODO(port): from the generated `i18n` header.
+    "DirectSound オブジェクトの初期化が失敗したよ\n";
+/// `TH_JP_DBG_SOUNDPLAYER_INIT_SUCCESS` from `i18n.tpl`.
+pub const TH_DBG_SOUNDPLAYER_INIT_SUCCESS: &str =
+    "DirectSound は正常に初期化されました\n";
+/// `TH_JP_ERR_NOT_A_WAV_FILE_A` from `i18n.tpl`.
+pub const TH_ERR_NOT_A_WAV_FILE_A: &str = "Wav ファイルじゃない %s\n";
+/// `TH_JP_ERR_NOT_A_WAV_FILE_B` from `i18n.tpl`.
+pub const TH_ERR_NOT_A_WAV_FILE_B: &str = "Wav ファイルじゃない? %s\n";
+/// `TH_JP_ERR_SOUNDPLAYER_FAILED_TO_CREATE_BGM_SOUND_BUFFER` from `i18n.tpl`.
 pub const TH_ERR_SOUNDPLAYER_FAILED_TO_CREATE_BGM_SOUND_BUFFER: &str =
-    "Failed to create the BGM sound buffer.";
-/// TODO(port): from the generated `i18n` header.
-pub const TH_ERR_SOUNDPLAYER_FAILED_TO_LOAD_SOUND_FILE: &str = "Failed to load sound file: %s";
-/// TODO(port): from the generated `i18n` header.
-pub const TH_ERR_MIDI_FAILED_TO_READ_FILE: &str = "Failed to read MIDI file: %s";
-/// TODO(port): from the generated `i18n` header.
-pub const TH_JP_ERR_MIDI_NOT_LOADED: &str = "MIDI file not loaded.";
+    "error : ストリーミング用サウンドバッファを作成出来ませんでした\n";
+/// `TH_JP_ERR_SOUNDPLAYER_FAILED_TO_LOAD_SOUND_FILE` from `i18n.tpl`.
+pub const TH_ERR_SOUNDPLAYER_FAILED_TO_LOAD_SOUND_FILE: &str =
+    "error : Sound ファイルが読み込めない データを確認 %s\n";
+/// `TH_JP_ERR_MIDI_FAILED_TO_READ_FILE` from `i18n.tpl`.
+pub const TH_ERR_MIDI_FAILED_TO_READ_FILE: &str =
+    "error : MIDI File が読み込めない %s \n";
+/// `TH_JP_ERR_MIDI_NOT_LOADED` from `i18n.tpl`.
+pub const TH_JP_ERR_MIDI_NOT_LOADED: &str =
+    "error : まだMIDIが読み込まれていないのに再生しようとしている\n";
 
 /// `ZUN_FREE` on a `Box<[u8]>` returned by `FileSystem::OpenPath`.
 pub fn free_file_data(data: &mut Option<Vec<u8>>) {
@@ -969,11 +973,7 @@ pub fn log_error(message: &str, arg: Option<&str>) {
         match arg {
             Some(value) => {
                 let value: &dyn std::fmt::Display = &value;
-                ctx.log_fmt(
-                    // No unwrap: an invalid message simply logs an empty format.
-                    &std::ffi::CString::new(message).unwrap_or_default(),
-                    &[value],
-                )
+                ctx.log_fmt_str(message, &[value]);
             }
             None => ctx.log(message),
         }

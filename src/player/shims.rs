@@ -102,7 +102,8 @@ pub const LEVEL_1: i32 = POWER_PER_LEVEL / 2;
 pub const LEVEL_UNREACHABLE: i32 = 999;
 
 /// TODO(port): error message from `Global.hpp`.
-pub const TH_ERR_STAGE_DATA_CORRUPTED: &str = "TH_ERR_STAGE_DATA_CORRUPTED";
+pub const TH_ERR_STAGE_DATA_CORRUPTED: &str =
+    "ステージデータが見つかりません。データが壊れています\n";
 
 // ---------------------------------------------------------------------------
 // A neutral sprite for VMs whose script was "loaded" by the shim manager.

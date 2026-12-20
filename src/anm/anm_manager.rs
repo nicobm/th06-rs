@@ -1132,7 +1132,7 @@ impl AnmManager {
         let data = match file_system::open_path(path, FALSE) {
             Some(data) => data,
             None => {
-                fatal(TH_ERR_ANMMANAGER_SPRITE_CORRUPTED);
+                fatal_fmt(TH_ERR_ANMMANAGER_SPRITE_CORRUPTED, &[&path]);
                 return ZunResult::ZunError;
             }
         };
@@ -1140,7 +1140,7 @@ impl AnmManager {
         let mut header = match parse_anm_header(&data) {
             Some(h) => h,
             None => {
-                fatal(TH_ERR_ANMMANAGER_SPRITE_CORRUPTED);
+                fatal_fmt(TH_ERR_ANMMANAGER_SPRITE_CORRUPTED, &[&path]);
                 return ZunResult::ZunError;
             }
         };
@@ -1164,7 +1164,7 @@ impl AnmManager {
             )
             .is_error()
         {
-            fatal(TH_ERR_ANMMANAGER_TEXTURE_CORRUPTED);
+            fatal_fmt(TH_ERR_ANMMANAGER_TEXTURE_CORRUPTED, &[&texture_path]);
             return ZunResult::ZunError;
         }
 
@@ -1180,7 +1180,7 @@ impl AnmManager {
                 )
                 .is_error()
             {
-                fatal(TH_ERR_ANMMANAGER_TEXTURE_CORRUPTED);
+                fatal_fmt(TH_ERR_ANMMANAGER_TEXTURE_CORRUPTED, &[&alpha_path]);
                 return ZunResult::ZunError;
             }
         }
@@ -2576,7 +2576,7 @@ impl AnmManager {
         let data = match file_system::open_path(path, FALSE) {
             Some(data) => data,
             None => {
-                fatal(TH_ERR_CANNOT_BE_LOADED);
+                fatal_fmt(TH_ERR_CANNOT_BE_LOADED, &[&path]);
                 return ZunResult::ZunError;
             }
         };

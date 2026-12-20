@@ -948,7 +948,8 @@ pub const CANCELED_BY_BOMB: i32 = 2;
 pub const PLAYER_STATE_INVULNERABLE: i8 = 3;
 
 /// TODO(port): from `Global.hpp` / `AnmManager.hpp`.
-pub const TH_ERR_ECLMANAGER_ENEMY_DATA_CORRUPT: &str = "eclmanager: enemy data corrupt";
+pub const TH_ERR_ECLMANAGER_ENEMY_DATA_CORRUPT: &str =
+    "敵データの読み込みに失敗しました、データが壊れてるか失われています\n";
 
 #[must_use]
 pub fn IsNotLoadingNextStage() -> bool {

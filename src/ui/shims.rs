@@ -34,10 +34,9 @@ pub const POWER_UP_DIGIT_HACK: u8 = 10;
 /// `TH_SONG_NAME` from the original Japanese build of `i18n.tpl`.
 pub const TH_SONG_NAME: &str = "♪%s";
 
-/// `TH_JP_ERR_GUI_MSG_FILE_CORRUPTED` (without the trailing newline that
-/// `GameErrorContext::log` adds in the Rust translation).
+/// `TH_JP_ERR_GUI_MSG_FILE_CORRUPTED` from `i18n.tpl`.
 pub const TH_ERR_GUI_MSG_FILE_CORRUPTED: &str =
-    "error : メッセージファイル %s が読み込めませんでした";
+    "error : メッセージファイル %s が読み込めませんでした\n";
 
 /// `alignof(Gui)/alignof(AsciiManager)` on the original build.
 pub const UI_ALIGNMENT: usize = 4;

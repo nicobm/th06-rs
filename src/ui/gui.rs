@@ -792,11 +792,8 @@ impl Gui {
             Some(bytes) => bytes,
             None => {
                 crate::core::GAME_ERROR_CONTEXT.with(|ctx| {
-                    ctx.borrow_mut().log_fmt(
-                        &std::ffi::CString::new(shims::TH_ERR_GUI_MSG_FILE_CORRUPTED)
-                            .unwrap_or_default(),
-                        &[&path],
-                    );
+                    ctx.borrow_mut()
+                        .log_fmt_str(shims::TH_ERR_GUI_MSG_FILE_CORRUPTED, &[&path]);
                 });
                 return ZunResult::ZunError;
             }

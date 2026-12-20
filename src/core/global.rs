@@ -171,6 +171,12 @@ thread_local! {
     pub static RNG: std::cell::RefCell<Rng> = const { std::cell::RefCell::new(Rng::new(0)) };
 }
 
+/// `TH_JP_ERR_LOGGER_START` from `i18n.tpl`.
+pub const TH_ERR_LOGGER_START: &str =
+    "東方動作記録 --------------------------------------------- \n";
+/// `sizeof(GameErrorContext::m_Buffer)`.
+pub const GAME_ERROR_BUFFER_SIZE: usize = 0x800;
+
 /// `GameErrorContext` from `Global.hpp`; a 0x800-byte log buffer plus a flag.
 pub struct GameErrorContext {
     pub buffer: Vec<u8>,
@@ -187,10 +193,10 @@ impl GameErrorContext {
     #[must_use]
     pub fn new() -> Self {
         let mut this = Self {
-            buffer: Vec::with_capacity(0x800),
+            buffer: Vec::with_capacity(GAME_ERROR_BUFFER_SIZE),
             show_message_box: FALSE,
         };
-        this.log("TH_ERR_LOGGER_START");
+        this.log(TH_ERR_LOGGER_START);
         this
     }
 
@@ -201,13 +207,31 @@ impl GameErrorContext {
     }
 
     pub fn log(&mut self, message: &str) {
-        self.buffer.extend_from_slice(message.as_bytes());
-        self.buffer.push(b'\n');
+        // `GameErrorContext::Log` appends the formatted string verbatim (the
+        // localized messages already contain their own newline) and only if
+        // it fits strictly before `m_Buffer[sizeof(m_Buffer) - 1]`.
+        let msg = message.as_bytes();
+        if self.buffer.len() + msg.len() < GAME_ERROR_BUFFER_SIZE - 1 {
+            self.buffer.extend_from_slice(msg);
+        }
     }
 
     pub fn fatal(&mut self, message: &str) {
         self.show_message_box = 1;
         self.log(message);
+    }
+
+    /// Formatted `Log` equivalent using the `%s`/`%d` subset from C varargs.
+    pub fn log_fmt_str(&mut self, fmt: &str, args: &[&dyn std::fmt::Display]) {
+        let text = format_log_message(fmt, args);
+        self.log(&text);
+    }
+
+    /// Formatted `Fatal` equivalent.
+    pub fn fatal_fmt_str(&mut self, fmt: &str, args: &[&dyn std::fmt::Display]) {
+        self.show_message_box = 1;
+        let text = format_log_message(fmt, args);
+        self.log(&text);
     }
 
     /// Writes `./log.txt` when anything was logged, like the original `Flush`.
@@ -222,16 +246,21 @@ impl GameErrorContext {
 
     /// C-style varargs convenience: formats a NUL-terminated format string.
     pub fn log_fmt(&mut self, fmt: &CStr, args: &[&dyn std::fmt::Display]) {
-        let mut text = fmt.to_string_lossy().into_owned();
-        for arg in args {
-            if let Some(pos) = text.find("%s") {
-                text.replace_range(pos..pos + 2, &arg.to_string());
-            } else if let Some(pos) = text.find("%d") {
-                text.replace_range(pos..pos + 2, &arg.to_string());
-            }
-        }
+        let text = format_log_message(&fmt.to_string_lossy(), args);
         self.log(&text);
     }
+}
+
+fn format_log_message(fmt: &str, args: &[&dyn std::fmt::Display]) -> String {
+    let mut text = fmt.to_owned();
+    for arg in args {
+        if let Some(pos) = text.find("%s") {
+            text.replace_range(pos..pos + 2, &arg.to_string());
+        } else if let Some(pos) = text.find("%d") {
+            text.replace_range(pos..pos + 2, &arg.to_string());
+        }
+    }
+    text
 }
 
 thread_local! {
@@ -262,5 +291,36 @@ pub mod file_system {
             Ok(()) => 0,
             Err(_) => -1,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn error_context_logs_verbatim_and_honors_buffer_limit() {
+        let mut ctx = GameErrorContext::new();
+        assert_eq!(String::from_utf8_lossy(&ctx.buffer), TH_ERR_LOGGER_START);
+        ctx.log("line\n");
+        assert!(String::from_utf8_lossy(&ctx.buffer).ends_with("line\n"));
+        assert!(!String::from_utf8_lossy(&ctx.buffer).contains("line\n\n"));
+
+        ctx.reset_context();
+        ctx.log_fmt_str("value %s / %d\n", &[&"x", &7]);
+        assert_eq!(ctx.buffer, b"value x / 7\n");
+
+        ctx.reset_context();
+        ctx.log(&"a".repeat(GAME_ERROR_BUFFER_SIZE));
+        assert!(ctx.buffer.is_empty());
+        ctx.log(&"a".repeat(GAME_ERROR_BUFFER_SIZE - 2));
+        assert_eq!(ctx.buffer.len(), GAME_ERROR_BUFFER_SIZE - 2);
+        ctx.log("b");
+        assert_eq!(ctx.buffer.len(), GAME_ERROR_BUFFER_SIZE - 2);
+
+        ctx.reset_context();
+        ctx.fatal_fmt_str("bad %s\n", &[&"file"]);
+        assert_eq!(ctx.show_message_box, 1);
+        assert_eq!(ctx.buffer, b"bad file\n");
     }
 }
