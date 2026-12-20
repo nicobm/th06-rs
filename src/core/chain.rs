@@ -404,8 +404,10 @@ impl ChainFacade {
     }
 
     fn run_list(&self, list: ChainList, restartable: bool) -> i32 {
-        let mut updated_count = 0i32;
         'restart: loop {
+            // C++ `goto restart_from_first_job` lands before the
+            // `i32 updatedCount = 0;` declaration, resetting the counter.
+            let mut updated_count = 0i32;
             let mut current = G_CHAIN_ARENA.with(|arena| arena.borrow().head(list));
             'walk: while let Some(idx) = current {
                 let entry = G_CHAIN_ARENA.with(|arena| {
@@ -497,6 +499,26 @@ mod tests {
         ChainCallbackResult::Continue
     }
 
+    thread_local! {
+        static RESTART_CALLS: Cell<u32> = const { Cell::new(0) };
+        static RESTART_PHASE: Cell<u32> = const { Cell::new(0) };
+    }
+
+    extern "C" fn count_continue(_arg: *mut c_void) -> ChainCallbackResult {
+        RESTART_CALLS.with(|c| c.set(c.get() + 1));
+        ChainCallbackResult::Continue
+    }
+
+    extern "C" fn restart_once(_arg: *mut c_void) -> ChainCallbackResult {
+        RESTART_CALLS.with(|c| c.set(c.get() + 1));
+        if RESTART_PHASE.with(Cell::get) == 0 {
+            RESTART_PHASE.with(|p| p.set(1));
+            ChainCallbackResult::RestartFromFirstJob
+        } else {
+            ChainCallbackResult::ContinueAndRemoveJob
+        }
+    }
+
     extern "C" fn cut_sibling_on_delete(_arg: *mut c_void) -> ZunResult {
         TEST_DELETED_CALLS.with(|c| c.set(c.get() + 1));
         let sibling = TEST_SIBLING.with(Cell::get);
@@ -529,5 +551,26 @@ mod tests {
 
         assert_eq!(TEST_DELETED_CALLS.with(Cell::get), 1);
         TEST_SIBLING.with(|s| s.set(std::ptr::null_mut()));
+    }
+
+    #[test]
+    fn restart_from_first_job_resets_updated_count() {
+        let chain = func_chain();
+        chain.release();
+        RESTART_CALLS.with(|c| c.set(0));
+        RESTART_PHASE.with(|p| p.set(0));
+
+        let a = chain.create_elem(count_continue);
+        let b = chain.create_elem(restart_once);
+        let _ = chain.add_to_calc_chain(a, 1);
+        let _ = chain.add_to_calc_chain(b, 2);
+
+        // First pass: a(1) + b(2) then restart resets the counter.
+        // Second pass: a(3) is counted as 1, b(4) removes itself as 2.
+        let updated = chain.run_calc_chain();
+        assert_eq!(RESTART_CALLS.with(Cell::get), 4);
+        assert_eq!(updated, 2);
+
+        chain.release();
     }
 }

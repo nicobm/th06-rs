@@ -408,6 +408,15 @@ impl AnmVmFlags {
         self.set_bits(5, 1, mode as u32);
     }
 
+    /// `flip : 2` raw bitfield value. The C++ enum only names 0/1/2, but
+    /// toggling X and Y together legitimately yields 3.
+    #[must_use]
+    pub const fn flip_bits(self) -> u32 {
+        self.bits_at(6, 3)
+    }
+    pub fn set_flip_bits(&mut self, value: u32) {
+        self.set_bits(6, 3, value & 3);
+    }
     /// `flip : 2`
     #[must_use]
     pub const fn flip(self) -> AnmVmMirror {
@@ -417,7 +426,7 @@ impl AnmVmFlags {
         }
     }
     pub fn set_flip(&mut self, value: AnmVmMirror) {
-        self.set_bits(6, 3, value as u32);
+        self.set_flip_bits(value as u32);
     }
 
     /// `anchor : 2`
@@ -800,6 +809,12 @@ mod tests {
         );
         // bits 0,5,7,8,9,10,12,13 are set by the accessors above.
         assert_eq!(flags.flags(), 0x37a1);
+        // Toggling both mirror bits yields the unnamed value 3.
+        flags.set_flip(AnmVmMirror::AnmVmMirrorNone);
+        flags.set_flip_bits(flags.flip_bits() ^ (AnmVmMirror::AnmVmMirrorX as u32));
+        flags.set_flip_bits(flags.flip_bits() ^ (AnmVmMirror::AnmVmMirrorY as u32));
+        assert_eq!(flags.flip_bits(), 3);
+        assert_eq!(flags.flip(), AnmVmMirror::AnmVmMirrorNone);
         // The upper half of the union is not clobbered by writing `flags`.
         flags.bits = 0xffff_0000;
         flags.set_flags(0);

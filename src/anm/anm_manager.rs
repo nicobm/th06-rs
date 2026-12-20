@@ -658,12 +658,8 @@ impl AnmManager {
 }
 
 fn set_flip_bits(vm: &mut AnmVm, mask: AnmVmMirror) {
-    let value = (vm.flags.flip() as u32) ^ (mask as u32);
-    let flip = match AnmVmMirror::try_from_raw(value) {
-        Some(v) => v,
-        None => AnmVmMirror::AnmVmMirrorNone,
-    };
-    vm.flags.set_flip(flip);
+    let value = vm.flags.flip_bits() ^ (mask as u32);
+    vm.flags.set_flip_bits(value);
 }
 
 /// `ANM_OPCODE_MOVE_POSITION_INTERP_*` shared tail (the C++ `goto` label).
@@ -2334,10 +2330,10 @@ impl AnmManager {
                 vm.scale_x = zun_lerp(vm.scale_interp_initial_x, vm.scale_interp_final_x, ratio);
                 vm.scale_y = zun_lerp(vm.scale_interp_initial_y, vm.scale_interp_final_y, ratio);
             }
-            if (vm.flags.flip() as u32 & AnmVmMirror::AnmVmMirrorX as u32) != 0 {
+            if (vm.flags.flip_bits() & AnmVmMirror::AnmVmMirrorX as u32) != 0 {
                 vm.scale_x *= -1.0;
             }
-            if (vm.flags.flip() as u32 & AnmVmMirror::AnmVmMirrorY as u32) != 0 {
+            if (vm.flags.flip_bits() & AnmVmMirror::AnmVmMirrorY as u32) != 0 {
                 vm.scale_y *= -1.0;
             }
         } else {
