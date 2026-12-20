@@ -991,6 +991,23 @@ impl AnmManager {
         ZunResult::ZunSuccess
     }
 
+    fn apply_color_key(pixels: &mut [u8], color_key: D3DCOLOR) {
+        if color_key == 0 {
+            return;
+        }
+        let kr = ((color_key >> 16) & 0xff) as u8;
+        let kg = ((color_key >> 8) & 0xff) as u8;
+        let kb = (color_key & 0xff) as u8;
+        for px in pixels.as_chunks_mut::<4>().0 {
+            if px[0] == kr && px[1] == kg && px[2] == kb {
+                px[0] = 0;
+                px[1] = 0;
+                px[2] = 0;
+                px[3] = 0;
+            }
+        }
+    }
+
     pub fn load_texture(
         &mut self,
         texture_id: i32,
@@ -1024,20 +1041,10 @@ impl AnmManager {
         supervisor(|s| {
             s.d3d_device.create_texture_calls += 1;
         });
-        let (pixel_width, pixel_height, mut pixels) = decoded.unwrap_or((0, 0, Vec::new()));
-        if color_key != 0 {
-            let kr = ((color_key >> 16) & 0xff) as u8;
-            let kg = ((color_key >> 8) & 0xff) as u8;
-            let kb = (color_key & 0xff) as u8;
-            for px in pixels.as_chunks_mut::<4>().0 {
-                if px[0] == kr && px[1] == kg && px[2] == kb {
-                    px[0] = 0;
-                    px[1] = 0;
-                    px[2] = 0;
-                    px[3] = 0;
-                }
-            }
-        }
+        let Some((pixel_width, pixel_height, mut pixels)) = decoded else {
+            return ZunResult::ZunError;
+        };
+        Self::apply_color_key(&mut pixels, color_key);
         self.textures[index] = Some(Box::new(D3dTexture8Shim {
             format: texture_format_d3d8_mapping(format),
             width: pixel_width,
@@ -1053,7 +1060,7 @@ impl AnmManager {
         texture_id: i32,
         texture_name: &str,
         _texture_format: i32,
-        _color_key: D3DCOLOR,
+        color_key: D3DCOLOR,
     ) -> ZunResult {
         let data = match file_system::open_path(texture_name, FALSE) {
             Some(data) => data,
@@ -1073,9 +1080,10 @@ impl AnmManager {
             return ZunResult::ZunError;
         }
         supervisor(|s| s.d3d_device.create_texture_calls += 1);
-        let Some((alpha_w, alpha_h, alpha_pixels)) = decode_image_rgba(&data) else {
+        let Some((alpha_w, alpha_h, mut alpha_pixels)) = decode_image_rgba(&data) else {
             return ZunResult::ZunError;
         };
+        Self::apply_color_key(&mut alpha_pixels, color_key);
         let copy_w = (dst.width.min(alpha_w)) as usize;
         let copy_h = (dst.height.min(alpha_h)) as usize;
         for y in 0..copy_h {

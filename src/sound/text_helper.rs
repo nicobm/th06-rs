@@ -701,12 +701,12 @@ pub fn TextHelper_RenderTextToTexture(
         textHelper.InvertAlpha(0, 0, spriteWidth * 2, fontHeight * 2 + 6);
         textHelper.CopyTextToSurface(surface);
         let _ = dev::select_object(hdc, h);
+
+        let destRect = make_rect(0, yPos, spriteWidth, yPos + 16);
+        let srcRect = make_rect(0, 0, spriteWidth * 2 - 2, fontHeight * 2 - 2);
+        surface.copy_rect_to_surface(&mut outTexture.surface, &destRect, &srcRect);
     });
     let _ = dev::delete_object(font);
-
-    let destRect = make_rect(0, yPos, spriteWidth, yPos + 16);
-    let srcRect = make_rect(0, 0, spriteWidth * 2 - 2, fontHeight * 2 - 2);
-    outTexture.surface.copy_rect_from_self(&destRect, &srcRect);
     let _ = spriteHeight;
 }
 

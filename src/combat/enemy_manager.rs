@@ -226,6 +226,29 @@ pub fn current_enemy_slot() -> Option<usize> {
     CURRENT_ENEMY_SLOT.with(|c| c.get())
 }
 
+/// Flushes a locally checked-out enemy back into its manager slot before a
+/// nested operation that may inspect or mutate that slot (for example a child
+/// ECL script executing `ENEMY_KILL_ALL`).
+pub fn sync_checked_out_enemy(enemy: &Enemy) {
+    if let Some(slot) = current_enemy_slot() {
+        enemy_manager(|mgr| {
+            if let Some(dst) = mgr.enemies.get_mut(slot) {
+                *dst = *enemy;
+            }
+        });
+    }
+}
+
+/// Reloads externally applied changes (such as an `ENEMY_KILL_ALL` from a
+/// nested child ECL) into the locally checked-out enemy.
+pub fn reload_checked_out_enemy(enemy: &mut Enemy) {
+    if let Some(slot) = current_enemy_slot()
+        && let Some(src) = enemy_manager(|mgr| mgr.enemies.get(slot).copied())
+    {
+        *enemy = src;
+    }
+}
+
 /// `Enemy *EnemyManager::SpawnEnemy(i32, D3DXVECTOR3 *, i16, i16, i32)`.
 /// Returns the spawned slot index (`MAX_ENEMY_COUNT` for the dummy slot).
 pub fn spawn_enemy(
@@ -628,8 +651,8 @@ fn update_enemy_slot(i: usize, cur: &mut Enemy) {
             cur.timer_callback_threshold = -1;
             let mut drop_items = true;
             let mut run_boss_logic = false;
-            match cur.flags.death_mode() {
-                EnemyDeathMode::SetHpTo1 => {
+            match cur.flags.death_mode_raw() {
+                x if x == EnemyDeathMode::SetHpTo1 as u8 => {
                     cur.life = 1;
                     cur.flags.set_is_damageable(false);
                     cur.flags.set_death_mode(EnemyDeathMode::DespawnNoCallback);
@@ -646,17 +669,20 @@ fn update_enemy_slot(i: usize, cur: &mut Enemy) {
                     }
                     drop_items = false;
                 }
-                EnemyDeathMode::DisableInteraction => {
+                x if x == EnemyDeathMode::DisableInteraction as u8 => {
                     game_manager(|g| g.AddScore(cur.score));
                     cur.flags.set_is_interactable(false);
                     run_boss_logic = true;
                 }
-                EnemyDeathMode::DespawnNoCallback => {
+                x if x == EnemyDeathMode::DespawnNoCallback as u8 => {
                     game_manager(|g| g.AddScore(cur.score));
                     cur.flags.set_is_slot_occupied(false);
                     run_boss_logic = true;
                 }
-                EnemyDeathMode::DropItemsOnly => {}
+                x if x == EnemyDeathMode::DropItemsOnly as u8 => {}
+                _ => {
+                    drop_items = false;
+                }
             }
             if drop_items {
                 if run_boss_logic && cur.flags.is_boss() {

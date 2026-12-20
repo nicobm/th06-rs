@@ -394,16 +394,24 @@ impl EnemyFlags {
     }
 
     #[must_use]
-    pub const fn death_mode(self) -> EnemyDeathMode {
-        match self.get(1, 5, 0x7) {
-            0 => EnemyDeathMode::DespawnNoCallback,
-            1 => EnemyDeathMode::DisableInteraction,
-            2 => EnemyDeathMode::DropItemsOnly,
-            _ => EnemyDeathMode::SetHpTo1,
+    pub const fn death_mode_raw(self) -> u8 {
+        self.get(1, 5, 0x7)
+    }
+    pub fn set_death_mode_raw(&mut self, value: u8) {
+        self.set(1, 5, 0x7, value);
+    }
+    #[must_use]
+    pub const fn death_mode(self) -> Option<EnemyDeathMode> {
+        match self.death_mode_raw() {
+            0 => Some(EnemyDeathMode::DespawnNoCallback),
+            1 => Some(EnemyDeathMode::DisableInteraction),
+            2 => Some(EnemyDeathMode::DropItemsOnly),
+            3 => Some(EnemyDeathMode::SetHpTo1),
+            _ => None,
         }
     }
     pub fn set_death_mode(&mut self, value: EnemyDeathMode) {
-        self.set(1, 5, 0x7, value as u8);
+        self.set_death_mode_raw(value as u8);
     }
 
     #[must_use]
@@ -766,7 +774,7 @@ impl Enemy {
 
     /// `void Enemy::Despawn()`.
     pub fn Despawn(&mut self) {
-        if self.flags.death_mode() == EnemyDeathMode::DespawnNoCallback {
+        if self.flags.death_mode_raw() == EnemyDeathMode::DespawnNoCallback as u8 {
             self.flags.set_is_slot_occupied(false);
         } else {
             self.flags.set_is_interactable(false);
@@ -870,7 +878,7 @@ mod tests {
         f.set_is_timeout_spell(true);
         assert_eq!(f.movement_mode(), EnemyMoveMode::Interp);
         assert_eq!(f.move_interp_mode(), EnemyInterpMode::AccelerateFast);
-        assert_eq!(f.death_mode(), EnemyDeathMode::SetHpTo1);
+        assert_eq!(f.death_mode(), Some(EnemyDeathMode::SetHpTo1));
         assert!(f.shooting_disabled() && f.mirrored() && f.is_slot_occupied());
         assert!(f.is_interactable() && f.has_contact_hitbox() && f.has_been_in_bounds());
         assert!(f.is_boss() && f.is_damageable() && f.has_movement_bounds());

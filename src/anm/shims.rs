@@ -554,8 +554,11 @@ pub fn text_helper_render_text_to_texture(
     y_pos: i32,
     sprite_width: i32,
     _sprite_height: i32,
-    _font_width: i32,
+    // C++ `TextHelper_RenderTextToTexture` names its 5th parameter
+    // `fontHeight` and its 6th `fontWidth` (unused); `AnmManager` passes
+    // `fontWidth` as the 5th argument, so that is the rendered size.
     font_height: i32,
+    _font_width: i32,
     text_color: D3DCOLOR,
     shadow_color: D3DCOLOR,
     text: &str,

@@ -164,6 +164,10 @@ pub struct GameManager {
     pub player_movement_area_size: Float2,
     pub rank: i32,
     pub sub_rank: i32,
+    pub full_power_score_idx: i32,
+    pub lives_earned: i32,
+    pub is_in_retry_menu: BOOL,
+    pub is_in_practice_mode: BOOL,
 }
 
 impl Default for GameManager {
@@ -202,6 +206,10 @@ impl Default for GameManager {
             },
             rank: 0,
             sub_rank: 0,
+            full_power_score_idx: 0,
+            lives_earned: 0,
+            is_in_retry_menu: FALSE,
+            is_in_practice_mode: FALSE,
         }
     }
 }
@@ -546,6 +554,10 @@ pub fn game_manager<R>(f: impl FnOnce(&mut GameManager) -> R) -> R {
         g.player_movement_area_size = real.player_movement_area_size;
         g.rank = real.rank;
         g.sub_rank = real.sub_rank;
+        g.full_power_score_idx = i32::from(real.full_power_score_idx);
+        g.lives_earned = i32::from(real.lives_earned);
+        g.is_in_retry_menu = i32::from(real.is_in_retry_menu);
+        g.is_in_practice_mode = i32::from(real.is_in_practice_mode);
     });
 
     let res = f(&mut g);
@@ -573,6 +585,17 @@ pub fn game_manager<R>(f: impl FnOnce(&mut GameManager) -> R) -> R {
         real.gameplay_ticks = g.gameplay_ticks;
         real.rank = g.rank;
         real.sub_rank = g.sub_rank;
+        real.is_in_replay = g.is_in_replay;
+        real.character = g.character as u8;
+        real.shot_type = g.shot_type as u8;
+        real.current_stage = g.current_stage;
+        real.game_region_position = g.game_region_position;
+        real.game_region_size = g.game_region_size;
+        real.player_movement_area_size = g.player_movement_area_size;
+        real.full_power_score_idx = g.full_power_score_idx.clamp(-128, 127) as i8;
+        real.lives_earned = g.lives_earned.clamp(-128, 127) as i8;
+        real.is_in_retry_menu = (g.is_in_retry_menu != FALSE) as u8;
+        real.is_in_practice_mode = (g.is_in_practice_mode != FALSE) as u8;
     });
     res
 }
@@ -625,11 +648,7 @@ pub fn stage<R>(f: impl FnOnce(&mut Stage) -> R) -> R {
 pub fn supervisor<R>(f: impl FnOnce(&mut SupervisorShim) -> R) -> R {
     let (game_speed, hw_vp) = crate::system::supervisor::with_supervisor(|real| {
         (
-            if real.game_speed == 0.0 {
-                1.0
-            } else {
-                real.game_speed
-            },
+            real.game_speed,
             real.has_d3d_hardware_vertex_processing as BOOL,
         )
     });
@@ -932,12 +951,7 @@ pub fn IsHardwareBlendingDisabled() -> bool {
 
 #[must_use]
 pub fn game_speed() -> f32 {
-    let gs = crate::system::supervisor::with_supervisor(|s| s.game_speed);
-    if gs == 0.0 {
-        1.0
-    } else {
-        gs
-    }
+    crate::system::supervisor::with_supervisor(|s| s.game_speed)
 }
 
 #[cfg(test)]

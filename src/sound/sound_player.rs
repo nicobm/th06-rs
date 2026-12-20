@@ -585,7 +585,8 @@ impl SoundPlayer {
             waveFile.Close();
             return ZunResult::ZunError;
         }
-        // TODO(port): 100ms `timeGetTime()` wait in 1.01/1.02h; no timers.
+        // 1.01/1.02h wait ~100ms for the streaming buffer setup.
+        std::thread::sleep(std::time::Duration::from_millis(100));
         waveFile.Close();
         let Some(wfx) = waveFile.m_wfx else {
             return ZunResult::ZunError;
@@ -623,6 +624,8 @@ impl SoundPlayer {
             return ZunResult::ZunError;
         }
         dev::debug("comp\n");
+        // 1.01/1.02h wait ~100ms after creating the streaming buffer.
+        std::thread::sleep(std::time::Duration::from_millis(100));
         ZunResult::ZunSuccess
     }
 

@@ -37,6 +37,13 @@ fn default_tick_timer(current: &mut i32, sub_frame: &mut f32) {
 }
 
 impl ZunTimer {
+    /// A zeroed timer, matching `ZERO_MEMORY` on a C++ struct containing one.
+    pub const ZERO: Self = Self {
+        previous: 0,
+        sub_frame: 0.0,
+        current: 0,
+    };
+
     #[must_use]
     pub fn new() -> Self {
         let mut this = Self {

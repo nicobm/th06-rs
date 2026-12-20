@@ -265,28 +265,28 @@ impl Stage {
             objects: std::ptr::null_mut(),
             instances: std::ptr::null_mut(),
             script: std::ptr::null_mut(),
-            script_time: ZunTimer::default(),
+            script_time: ZunTimer::ZERO,
             instruction_index: 0,
-            tick_count: ZunTimer::default(),
+            tick_count: ZunTimer::ZERO,
             stage: 0,
             position: D3DXVECTOR3::default(),
             sky: StageSky::default(),
             sky_interp_initial: StageSky::default(),
             sky_interp_final: StageSky::default(),
             sky_interp_duration: 0,
-            sky_interp_time: ZunTimer::default(),
+            sky_interp_time: ZunTimer::ZERO,
             sky_needs_setup: 0,
             sky_alignment_padding: [0; 3],
             spellcard_state: 0,
             spellcard_ticks: 0,
-            spellcard_background: AnmVm::default(),
-            unused_vm: AnmVm::default(),
+            spellcard_background: AnmVm::ZERO,
+            unused_vm: AnmVm::ZERO,
             unpause_flag: 0,
             unpause_alignment_padding: [0; 3],
             facing_interp_initial: D3DXVECTOR3::default(),
             facing_interp_final: D3DXVECTOR3::default(),
             facing_interp_duration: 0,
-            facing_interp_time: ZunTimer::default(),
+            facing_interp_time: ZunTimer::ZERO,
             position_interp_final: D3DXVECTOR3::default(),
             position_interp_end_time: 0,
             position_interp_initial: D3DXVECTOR3::default(),
@@ -1298,6 +1298,8 @@ mod tests {
     #[test]
     fn empty_stage_is_inert() {
         let mut stage = Stage::new();
+        assert_eq!(stage.script_time.previous, 0);
+        assert_eq!(stage.tick_count.previous, 0);
         assert_eq!(Stage_OnUpdate(&mut stage), ChainCallbackResult::Continue);
         assert_eq!(stage.RenderObjects(0), ZunResult::ZunSuccess);
         assert_eq!(stage.UpdateObjects(), ZunResult::ZunSuccess);

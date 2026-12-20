@@ -196,6 +196,25 @@ pub struct PlayerBullet {
     pub alignment_padding: [u8; 2],
 }
 
+impl PlayerBullet {
+    pub const ZERO: Self = Self {
+        vm: AnmVm::ZERO,
+        position: D3DXVECTOR3::new(0.0, 0.0, 0.0),
+        size: D3DXVECTOR3::new(0.0, 0.0, 0.0),
+        velocity: Float2 { x: 0.0, y: 0.0 },
+        offset: Float2 { x: 0.0, y: 0.0 },
+        speed: 0.0,
+        angle: 0.0,
+        lifetime: ZunTimer::ZERO,
+        damage: 0,
+        bullet_state: 0,
+        bullet_type: 0,
+        delay_timer_idx: 0,
+        spawn_position_idx: 0,
+        alignment_padding: [0; 2],
+    };
+}
+
 impl Default for PlayerBullet {
     fn default() -> Self {
         Self {
@@ -231,6 +250,21 @@ pub struct BombInfo {
     pub projectile_position: [D3DXVECTOR3; MAX_BOMB_PROJECTILES],
     pub projectile_velocity: [D3DXVECTOR3; MAX_BOMB_PROJECTILES],
     pub vms: [AnmVm; MAX_BOMB_PROJECTILES * VMS_PER_BOMB_PROJECTILE],
+}
+
+impl BombInfo {
+    pub const ZERO: Self = Self {
+        is_active: FALSE,
+        duration: 0,
+        timer: ZunTimer::ZERO,
+        calc: None,
+        draw: None,
+        projectile_state: [0; MAX_BOMB_PROJECTILES],
+        projectile_custom: [0.0; MAX_BOMB_PROJECTILES],
+        projectile_position: [D3DXVECTOR3::new(0.0, 0.0, 0.0); MAX_BOMB_PROJECTILES],
+        projectile_velocity: [D3DXVECTOR3::new(0.0, 0.0, 0.0); MAX_BOMB_PROJECTILES],
+        vms: [AnmVm::ZERO; MAX_BOMB_PROJECTILES * VMS_PER_BOMB_PROJECTILE],
+    };
 }
 
 impl Default for BombInfo {
@@ -342,8 +376,8 @@ impl Player {
     #[must_use]
     pub fn new() -> Self {
         Self {
-            vm: AnmVm::default(),
-            option_vms: [AnmVm::default(); MAX_PLAYER_OPTION_COUNT + 1],
+            vm: AnmVm::ZERO,
+            option_vms: [AnmVm::ZERO; MAX_PLAYER_OPTION_COUNT + 1],
             position: D3DXVECTOR3::default(),
             unused_position: D3DXVECTOR3::default(),
             hitbox_top_left: D3DXVECTOR3::default(),
@@ -358,7 +392,7 @@ impl Player {
             damage_region_damage: [0; MAX_DAMAGE_REGION_COUNT],
             damage_region_damage_dealt: [0; MAX_DAMAGE_REGION_COUNT],
             cancel_regions: [PlayerRect::default(); MAX_CANCEL_REGION_COUNT],
-            shot_timer: [ZunTimer::default(); PLAYER_SHOT_TIMER_COUNT],
+            shot_timer: [ZunTimer::ZERO; PLAYER_SHOT_TIMER_COUNT],
             speed_multiplier_during_bomb: Float2::default(),
             respawn_timer: 0,
             bullet_grace_period: 0,
@@ -368,19 +402,19 @@ impl Player {
             is_focused: 0,
             particle_timer: 0,
             alignment_padding: [0; 3],
-            focus_movement_timer: ZunTimer::default(),
+            focus_movement_timer: ZunTimer::ZERO,
             character_data: CharacterData::default(),
             player_direction: 0,
             previous_speed: Float2::default(),
             previous_frame_input: 0,
             direction_alignment_padding: [0; 2],
             position_of_last_enemy_hit: D3DXVECTOR3::default(),
-            bullets: [PlayerBullet::default(); MAX_PLAYER_BULLETS],
-            fire_bullet_timer: ZunTimer::default(),
-            state_timer: ZunTimer::default(),
+            bullets: [PlayerBullet::ZERO; MAX_PLAYER_BULLETS],
+            fire_bullet_timer: ZunTimer::ZERO,
+            state_timer: ZunTimer::ZERO,
             fire_bullet_callback: None,
             fire_bullet_focus_callback: None,
-            bomb: BombInfo::default(),
+            bomb: BombInfo::ZERO,
             calc_chain: std::ptr::null_mut(),
             draw_chain: std::ptr::null_mut(),
             draw_effects_chain: std::ptr::null_mut(),
@@ -2019,6 +2053,9 @@ mod tests {
     #[test]
     fn collisions_and_item_box() {
         let mut player = Player::new();
+        assert_eq!(player.shot_timer[0].previous, 0);
+        assert_eq!(player.bomb.timer.previous, 0);
+        assert_eq!(player.vm.sprite_id, 0);
         player.player_state = PlayerState::PLAYER_STATE_ALIVE as i8;
         player.position = D3DXVECTOR3::new(100.0, 100.0, 0.0);
         player.hitbox_size = D3DXVECTOR3::new(2.0, 2.0, 1.0);

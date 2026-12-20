@@ -292,22 +292,20 @@ pub const DEFAULT_CHARSET: u8 = 1;
 pub const SHIFTJIS_CHARSET: u8 = 128;
 pub const OUT_DEFAULT_PRECIS: u8 = 0;
 pub const CLIP_DEFAULT_PRECIS: u8 = 0;
-pub const DEFAULT_QUALITY: u8 = 1;
+pub const DEFAULT_QUALITY: u8 = 0;
 pub const ANTIALIASED_QUALITY: u8 = 4;
 pub const FF_ROMAN: u8 = 16;
 pub const FF_MODERN: u8 = 48;
-pub const DEFAULT_PITCH: u8 = 8;
+pub const DEFAULT_PITCH: u8 = 0;
 pub const FIXED_PITCH: u8 = 1;
 pub const TRANSPARENT: i32 = 1;
 pub const BI_RGB: DWORD = 0;
 pub const BI_BITFIELDS: DWORD = 3;
 
-/// TODO(port): `TH_FONT_NAME` comes from the generated `i18n` header. The
-/// English 1.02h build uses MS Gothic; substitute the real macro when it is
-/// available.
-pub const TH_FONT_NAME: &str = "MS Gothic";
+/// `TH_JP_FONT_NAME` from `i18n.tpl`.
+pub const TH_FONT_NAME: &str = "ＭＳ ゴシック";
 
-/// The subset of `BITMAPV4HEADER` that `TextHelper::TryAllocateBuffer` sets.
+/// Win32 `BITMAPV4HEADER` (108 bytes).
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
 pub struct BITMAPV4HEADER {
@@ -318,10 +316,19 @@ pub struct BITMAPV4HEADER {
     pub bV4BitCount: u16,
     pub bV4V4Compression: DWORD,
     pub bV4SizeImage: DWORD,
+    pub bV4XPelsPerMeter: i32,
+    pub bV4YPelsPerMeter: i32,
+    pub bV4ClrUsed: DWORD,
+    pub bV4ClrImportant: DWORD,
     pub bV4RedMask: DWORD,
     pub bV4GreenMask: DWORD,
     pub bV4BlueMask: DWORD,
     pub bV4AlphaMask: DWORD,
+    pub bV4CSType: DWORD,
+    pub bV4Endpoints: [u32; 9],
+    pub bV4GammaRed: DWORD,
+    pub bV4GammaGreen: DWORD,
+    pub bV4GammaBlue: DWORD,
 }
 
 #[repr(C)]
@@ -538,6 +545,40 @@ impl Direct3DSurface8 {
                 && d_from.saturating_add(count) <= self.pixels.len()
             {
                 self.pixels.copy_within(s_from..s_from + count, d_from);
+            }
+        }
+        S_OK
+    }
+
+    /// Copies a rectangle from this surface into `dest`.
+    pub fn copy_rect_to_surface(
+        &self,
+        dest: &mut Direct3DSurface8,
+        dest_rect: &crate::compat::RECT,
+        src_rect: &crate::compat::RECT,
+    ) -> HRESULT {
+        let w = (dest_rect.right - dest_rect.left).max(0) as usize;
+        let h = (dest_rect.bottom - dest_rect.top).max(0) as usize;
+        let src_stride = self.pitch.max(0) as usize;
+        let dst_stride = dest.pitch.max(0) as usize;
+        for row in 0..h {
+            let sy = (src_rect.top.max(0) as usize).saturating_add(row);
+            let dy = (dest_rect.top.max(0) as usize).saturating_add(row);
+            let sx = src_rect.left.max(0) as usize;
+            let dx = dest_rect.left.max(0) as usize;
+            if sy >= self.desc.height as usize || dy >= dest.desc.height as usize {
+                break;
+            }
+            let s_from = sy * src_stride + sx;
+            let d_from = dy * dst_stride + dx;
+            let count = w
+                .min(src_stride.saturating_sub(sx))
+                .min(dst_stride.saturating_sub(dx));
+            if s_from.saturating_add(count) <= self.pixels.len()
+                && d_from.saturating_add(count) <= dest.pixels.len()
+            {
+                dest.pixels[d_from..d_from + count]
+                    .copy_from_slice(&self.pixels[s_from..s_from + count]);
             }
         }
         S_OK

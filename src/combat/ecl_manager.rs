@@ -20,8 +20,8 @@ use crate::game::is_valid_script_id;
 
 use super::bullet::{self, effects_color, BULLET_CANCEL};
 use super::enemy::{
-    EclValueType, Enemy, EnemyDeathMode, EnemyInterpMode, EnemyMoveMode, EnemyPose,
-    ENEMY_ANM_SLOTS, MAX_ECL_STACK_DEPTH, MAX_ENEMY_SPELL_EFFECTS, NO_SUB,
+    EclValueType, Enemy, EnemyInterpMode, EnemyMoveMode, EnemyPose, ENEMY_ANM_SLOTS,
+    MAX_ECL_STACK_DEPTH, MAX_ENEMY_SPELL_EFFECTS, NO_SUB,
 };
 use super::enemy_ecl_instr;
 use super::enemy_manager;
@@ -998,6 +998,37 @@ pub fn EclGetVar<'a>(
     }
 }
 
+/// C++ `MATH_INC`/`MATH_DEC` mutate the pointer returned by `EclGetVar` directly,
+/// even for readonly variables. Apply those backing-field mutations explicitly.
+fn math_inc_dec_readonly(enemy: &mut Enemy, var_id: i32, delta: i32) -> bool {
+    let _ = enemy;
+    match var_id {
+        x if x == EclVarId::Difficulty as i32 => {
+            game_manager(|g| g.difficulty = g.difficulty.wrapping_add(delta));
+        }
+        x if x == EclVarId::Rank as i32 => {
+            game_manager(|g| g.rank = g.rank.wrapping_add(delta));
+        }
+        x if x == EclVarId::PlayerPosX as i32
+            || x == EclVarId::PlayerPosY as i32
+            || x == EclVarId::PlayerPosZ as i32 =>
+        {
+            let idx = (x - EclVarId::PlayerPosX as i32) as usize;
+            player(|p| {
+                let field = match idx {
+                    0 => &mut p.position.x,
+                    1 => &mut p.position.y,
+                    _ => &mut p.position.z,
+                };
+                let bits = (*field).to_bits() as i32;
+                *field = f32::from_bits(bits.wrapping_add(delta) as u32);
+            });
+        }
+        _ => return false,
+    }
+    true
+}
+
 fn set_type(value_type: &mut Option<&mut EclValueType>, value: EclValueType) {
     if let Some(out) = value_type.as_deref_mut() {
         *out = value;
@@ -1172,7 +1203,7 @@ pub const SPELLCARD_SCORE: [i32; 64] = [
     200000, 200000, 200000, 200000, 200000, 200000, 200000, 250000, 250000, 250000, 250000, 250000,
     250000, 250000, 300000, 300000, 300000, 300000, 300000, 300000, 300000, 300000, 300000, 300000,
     300000, 300000, 300000, 300000, 300000, 300000, 300000, 300000, 400000, 400000, 400000, 400000,
-    400000, 400000, 400000, 400000, 500000, 500000, 500000, 500000, 500000, 600000, 600000, 600000,
+    400000, 400000, 400000, 400000, 500000, 500000, 500000, 500000, 500000, 500000, 600000, 600000,
     600000, 600000, 600000, 700000, 700000, 700000, 700000, 700000, 700000, 700000, 700000, 700000,
     700000, 700000, 700000, 700000,
 ];
@@ -1469,14 +1500,20 @@ pub fn run_ecl(enemy: &mut Enemy) -> ZunResult {
                         }
                     }
                     Some(EclOpcode::MathInc) => {
-                        let mut var = EclGetVar(enemy, arg_i32(cur, 0), None);
-                        let next = var.as_i32().wrapping_add(1);
-                        var.set_i32(next);
+                        let id = arg_i32(cur, 0);
+                        if !math_inc_dec_readonly(enemy, id, 1) {
+                            let mut var = EclGetVar(enemy, id, None);
+                            let next = var.as_i32().wrapping_add(1);
+                            var.set_i32(next);
+                        }
                     }
                     Some(EclOpcode::MathDec) => {
-                        let mut var = EclGetVar(enemy, arg_i32(cur, 0), None);
-                        let next = var.as_i32().wrapping_sub(1);
-                        var.set_i32(next);
+                        let id = arg_i32(cur, 0);
+                        if !math_inc_dec_readonly(enemy, id, -1) {
+                            let mut var = EclGetVar(enemy, id, None);
+                            let next = var.as_i32().wrapping_sub(1);
+                            var.set_i32(next);
+                        }
                     }
                     Some(EclOpcode::CmpInt) => {
                         let lhs = EclGetVar(enemy, arg_i32(cur, 0), None).as_i32();
@@ -1997,13 +2034,9 @@ pub fn run_ecl(enemy: &mut Enemy) -> ZunResult {
                         sound_player(|s| s.PlaySoundId(arg_i32(cur, 0)))
                     }
                     Some(EclOpcode::EnemyFlagsDeath) => {
-                        let mode = match arg_i32(cur, 0) & 7 {
-                            1 => EnemyDeathMode::DisableInteraction,
-                            2 => EnemyDeathMode::DropItemsOnly,
-                            3 => EnemyDeathMode::SetHpTo1,
-                            _ => EnemyDeathMode::DespawnNoCallback,
-                        };
-                        enemy.flags.set_death_mode(mode);
+                        enemy
+                            .flags
+                            .set_death_mode_raw((arg_i32(cur, 0) & 7) as u8);
                     }
                     Some(EclOpcode::DeathCallbackSub) => enemy.death_callback_sub = arg_i32(cur, 0),
                     Some(EclOpcode::EnemyInterruptSet) => {
@@ -2205,6 +2238,7 @@ pub fn run_ecl(enemy: &mut Enemy) -> ZunResult {
                         args.pos.x = EclGetVarFloat(enemy, args.pos.x, None).as_f32();
                         args.pos.y = EclGetVarFloat(enemy, args.pos.y, None).as_f32();
                         args.pos.z = EclGetVarFloat(enemy, args.pos.z, None).as_f32();
+                        enemy_manager::sync_checked_out_enemy(enemy);
                         let _ = enemy_manager::spawn_enemy(
                             args.sub_id,
                             &args.pos,
@@ -2212,6 +2246,7 @@ pub fn run_ecl(enemy: &mut Enemy) -> ZunResult {
                             args.item_drop,
                             args.score,
                         );
+                        enemy_manager::reload_checked_out_enemy(enemy);
                     }
                     Some(EclOpcode::EnemyKillAll) => {
                         enemy_manager::kill_nonboss_enemies(enemy);
@@ -2454,6 +2489,8 @@ mod tests {
         assert_eq!(EclVarId::PlayerShot as i32, -10025);
         assert_eq!(SPELLCARD_SCORE.len(), 64);
         assert_eq!(SPELLCARD_SCORE[0], 200000);
+        assert_eq!(SPELLCARD_SCORE[45], 500000);
+        assert_eq!(SPELLCARD_SCORE[46], 600000);
         assert_eq!(SPELLCARD_SCORE[63], 700000);
     }
 

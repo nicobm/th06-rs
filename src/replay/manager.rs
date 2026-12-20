@@ -507,7 +507,9 @@ pub fn register_chain(replay_mode: i32, replay_path: &str) -> ZunResult {
         }
         let _ = chain.add_to_draw_chain(draw_chain, TH_CHAIN_PRIO_DRAW_REPLAYMANAGER);
     } else if replay_mode == 0 {
-        return added_callback_record(std::ptr::null_mut());
+        // C++ ignores the recording callback's return value here and always
+        // returns ZUN_SUCCESS.
+        let _ = added_callback_record(std::ptr::null_mut());
     } else if replay_mode == 1 {
         return added_callback_playback(std::ptr::null_mut());
     }

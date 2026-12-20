@@ -491,6 +491,11 @@ pub fn game_manager<R>(f: impl FnOnce(&mut GameManagerShim) -> R) -> R {
     });
     let res = f(&mut g);
     crate::system::game_manager::with_game_manager(|real| {
+        real.game_region_position = g.game_region_position;
+        real.game_region_size = g.game_region_size;
+        real.is_time_stopped = (g.is_time_stopped != FALSE) as i8;
+        real.current_stage = g.current_stage;
+        real.difficulty = g.difficulty;
         real.current_power = g.current_power.clamp(0, i32::from(u16::MAX)) as u16;
         real.full_power_score_idx = g.full_power_score_idx.clamp(-128, 127) as i8;
         real.bombs_remaining = g.bombs_remaining.clamp(-128, 127) as i8;
