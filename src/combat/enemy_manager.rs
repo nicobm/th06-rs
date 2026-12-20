@@ -132,21 +132,9 @@ impl Default for EnemyManager {
 impl EnemyManager {
     /// `void EnemyManager::Initialize()`.
     pub fn Initialize(&mut self) {
-        self.stg_enm_anm_filename = null_mut();
-        self.stg_enm2_anm_filename = null_mut();
-        self.enemy_template = Enemy::default();
-        for enemy in &mut self.enemies {
-            *enemy = Enemy::default();
-        }
-        self.bosses.fill(0);
-        self.random_item_spawn_index = 0;
-        self.random_item_table_index = 0;
-        self.enemy_count = 0;
-        self.unreferenced0 = [0; 4];
-        self.spellcard = Spellcard::default();
-        self.unreferenced1 = [0; 4];
-        self.timeline_instr = 0;
-        self.timeline_time = ZunTimer::default();
+        // C++ `ZERO_MEMORY(this)` resets every slot and timer to zero before
+        // populating the enemy template.
+        *self = Self::ZERO;
         let e = &mut self.enemy_template;
         for vm in e.vms.iter_mut() {
             vm.script_id = crate::game::NO_SCRIPT as i16;
@@ -442,13 +430,11 @@ pub fn run_ecl_timeline() {
                         ecl_manager::timeline_u32(timeline_instr, 1) as i32,
                     );
                     enemy_manager(|mgr| {
-                        if let Some(&slot) = mgr.bosses.get(id) {
-                            if let Some(idx) = slot.checked_sub(1) {
-                                if let Some(boss) = mgr.enemies.get_mut(idx) {
+                        if let Some(&slot) = mgr.bosses.get(id)
+                            && let Some(idx) = slot.checked_sub(1)
+                                && let Some(boss) = mgr.enemies.get_mut(idx) {
                                     boss.pending_interrupt = sub;
                                 }
-                            }
-                        }
                     });
                 }
                 Some(TimelineOpcode::PlayerPower) => {
@@ -457,17 +443,14 @@ pub fn run_ecl_timeline() {
                 Some(TimelineOpcode::BossWait) => {
                     let id = instr.arg0 as usize;
                     let waiting = enemy_manager(|mgr| {
-                        if let Some(&slot) = mgr.bosses.get(id) {
-                            if let Some(idx) = slot.checked_sub(1) {
-                                if let Some(boss) = mgr.enemies.get(idx) {
-                                    if boss.flags.is_slot_occupied() {
+                        if let Some(&slot) = mgr.bosses.get(id)
+                            && let Some(idx) = slot.checked_sub(1)
+                                && let Some(boss) = mgr.enemies.get(idx)
+                                    && boss.flags.is_slot_occupied() {
                                         mgr.timeline_instr = timeline_instr;
                                         mgr.timeline_time.decrement(1);
                                         return true;
                                     }
-                                }
-                            }
-                        }
                         false
                     });
                     if waiting {
@@ -775,7 +758,7 @@ fn update_impl() -> ChainCallbackResult {
     run_ecl_timeline();
     let mut count = 0i32;
 
-    for i in 0..=MAX_ENEMY_COUNT {
+    for i in 0..MAX_ENEMY_COUNT {
         let Some(mut cur) = enemy_manager(|mgr| {
             let e = mgr.enemies[i];
             e.flags.is_slot_occupied().then_some(e)
@@ -800,7 +783,7 @@ fn update_impl() -> ChainCallbackResult {
 }
 
 fn draw_impl(mgr: &mut EnemyManager) -> ChainCallbackResult {
-    for cur in &mut mgr.enemies {
+    for cur in &mut mgr.enemies[..MAX_ENEMY_COUNT] {
         if !cur.flags.is_slot_occupied() || cur.flags.is_invisible() {
             continue;
         }

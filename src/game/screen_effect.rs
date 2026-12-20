@@ -399,7 +399,8 @@ extern "C" fn screen_effect_shake_screen_chain(arg: *mut c_void) -> ChainCallbac
 /// `static ZunResult ScreenEffect_AddedCallback(ScreenEffect *effect)`
 #[must_use]
 pub fn screen_effect_added_callback(effect: &mut ScreenEffect) -> ZunResult {
-    effect.timer.current = 0;
+    // `effect->timer = 0` invokes `ZunTimer::SetCurrent(0)`.
+    effect.timer.set_current(0);
     ZunResult::ZunSuccess
 }
 
@@ -417,11 +418,10 @@ pub fn screen_effect_deleted_callback(slot_handle: usize) -> ZunResult {
         let mut list = cell.borrow_mut();
         list.get_mut(idx).and_then(Option::take)
     });
-    if let Some(effect) = taken {
-        if !effect.draw_chain.is_null() {
+    if let Some(effect) = taken
+        && !effect.draw_chain.is_null() {
             func_chain().cut(effect.draw_chain);
         }
-    }
     ZunResult::ZunSuccess
 }
 

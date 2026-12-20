@@ -1515,9 +1515,9 @@ impl AnmManager {
 
     #[cfg(feature = "vulkan")]
     fn sync_anm_texture(&self, texture_id: i32) -> crate::platform::TextureKey {
-        if let Some(index) = valid_texture_index(texture_id) {
-            if let Some(tex) = self.textures[index].as_deref() {
-                if tex.width > 0 && tex.height > 0 && !tex.data.is_empty() {
+        if let Some(index) = valid_texture_index(texture_id)
+            && let Some(tex) = self.textures[index].as_deref()
+                && tex.width > 0 && tex.height > 0 && !tex.data.is_empty() {
                     let key = crate::platform::TextureKey::Anm(texture_id);
                     let cached_gen = UPLOADED_ANM_GENS.with(|cell| cell.borrow()[index]);
                     if cached_gen != tex.generation {
@@ -1534,8 +1534,6 @@ impl AnmManager {
                     }
                     return key;
                 }
-            }
-        }
         crate::platform::TextureKey::SolidWhite
     }
 
@@ -2577,7 +2575,7 @@ impl AnmManager {
                 (fallback.width, fallback.height, Vec::new())
             }
         };
-        let gen = next_texture_gen();
+        let generation = next_texture_gen();
         self.surface_info[index] = D3dxImageInfo {
             width,
             height,
@@ -2600,7 +2598,7 @@ impl AnmManager {
             }
         };
         copy.data = pixels;
-        copy.generation = gen;
+        copy.generation = generation;
         self.surfaces[index] = Some(copy);
         ZunResult::ZunSuccess
     }

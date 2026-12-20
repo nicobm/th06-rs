@@ -650,10 +650,20 @@ impl MidiOutput {
         let mut arg1: u8 = 0;
         let mut arg2: u8 = 0;
 
-        let mut opcode = self.tracks[track_idx].read_byte().unwrap_or(0);
-        if opcode < MidiOpcode::NoteOff as u8 {
-            opcode = self.tracks[track_idx].opcode;
-        }
+        // Running status: a data byte (< 0x80) reuses the previous opcode and
+        // stays in the stream for the argument decoder below. Only an explicit
+        // status byte is consumed here.
+        let first = self.tracks[track_idx]
+            .data
+            .get(self.tracks[track_idx].read_cursor)
+            .copied()
+            .unwrap_or(0);
+        let opcode = if first < MidiOpcode::NoteOff as u8 {
+            self.tracks[track_idx].opcode
+        } else {
+            self.tracks[track_idx].read_cursor += 1;
+            first
+        };
         let opcodeHigh = opcode & 0xf0;
         let opcodeLow = opcode & 0x0f;
         match opcodeHigh {
@@ -730,14 +740,14 @@ impl MidiOutput {
                 if arg2 != 0 {
                     arg1 = arg1.wrapping_add(self.transpose as u8);
                     let index = (arg1 >> 3) as usize;
-                    if index < MIDI_CHANNEL_COUNT * 8 && (opcodeLow as usize) < MIDI_CHANNEL_COUNT {
+                    if index < 16 && (opcodeLow as usize) < MIDI_CHANNEL_COUNT {
                         self.channels[opcodeLow as usize].keysPressed[index] |= 1u8 << (arg1 & 7);
                     }
                     // `break` in the original.
                 } else {
                     arg1 = arg1.wrapping_add(self.transpose as u8);
                     let index = (arg1 >> 3) as usize;
-                    if index < MIDI_CHANNEL_COUNT * 8 && (opcodeLow as usize) < MIDI_CHANNEL_COUNT {
+                    if index < 16 && (opcodeLow as usize) < MIDI_CHANNEL_COUNT {
                         self.channels[opcodeLow as usize].keysPressed[index] &=
                             !(1u8 << (arg1 & 7));
                     }
@@ -746,7 +756,7 @@ impl MidiOutput {
             0x80 => {
                 arg1 = arg1.wrapping_add(self.transpose as u8);
                 let index = (arg1 >> 3) as usize;
-                if index < MIDI_CHANNEL_COUNT * 8 && (opcodeLow as usize) < MIDI_CHANNEL_COUNT {
+                if index < 16 && (opcodeLow as usize) < MIDI_CHANNEL_COUNT {
                     self.channels[opcodeLow as usize].keysPressed[index] &= !(1u8 << (arg1 & 7));
                 }
             }

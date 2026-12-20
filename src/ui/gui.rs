@@ -363,7 +363,8 @@ impl Gui {
         let text = &mut self.imp().bonus_score;
         text.pos = D3DXVECTOR3::new(416.0, 32.0, 0.0);
         text.is_shown = TRUE;
-        text.timer = ZunTimer::new();
+        // C++ `timer = 0` invokes `ZunTimer::SetCurrent(0)`.
+        text.timer.set_current(0);
         text.fmt_arg = bonus_score as i32;
     }
 
@@ -374,7 +375,7 @@ impl Gui {
         let text = &mut self.imp().full_power_mode;
         text.pos = D3DXVECTOR3::new(416.0, 232.0, 0.0);
         text.is_shown = TRUE;
-        text.timer = ZunTimer::new();
+        text.timer.set_current(0);
         text.fmt_arg = fmt_arg;
     }
 
@@ -385,7 +386,7 @@ impl Gui {
         let text = &mut self.imp().spell_card_bonus;
         text.pos = D3DXVECTOR3::new(224.0, 16.0, 0.0);
         text.is_shown = TRUE;
-        text.timer = ZunTimer::new();
+        text.timer.set_current(0);
         text.fmt_arg = spellcard_score as i32;
     }
 
@@ -979,7 +980,7 @@ impl Gui {
             imp.spell_card_bonus.timer.increment(1);
         }
         if imp.finished_stage == TRUE {
-            let life_count = with_supervisor(|s| s.cfg.life_count);
+            let life_count = with_supervisor(|s| s.default_config.life_count);
             let stage_score = with_game_manager(|gm| {
                 let score = calculate_stage_score(
                     gm.current_stage,
@@ -1673,11 +1674,10 @@ impl GuiImpl {
                             shims::TH_SONG_NAME,
                             &[FormatArg::Str(&song_name)],
                         );
-                        if crate::system::supervisor::play_midi_file(music_idx) != FALSE {
-                            if let Some(song_path) = shims::stage_song_path(idx) {
+                        if crate::system::supervisor::play_midi_file(music_idx) != FALSE
+                            && let Some(song_path) = shims::stage_song_path(idx) {
                                 let _ = crate::system::supervisor::play_audio(&song_path);
                             }
-                        }
                     }
                 }
                 Some(MsgOpcode::TextIntro) => {
@@ -1897,7 +1897,7 @@ pub extern "C" fn Gui_OnDraw(_arg: *mut c_void) -> ChainCallbackResult {
                 )
             });
             let stage_score = gui.imp().stage_score as i32;
-            let life_count = with_supervisor(|s| s.cfg.life_count);
+            let life_count = with_supervisor(|s| s.default_config.life_count);
             let mut string_pos = D3DXVECTOR3::new(
                 shims::GAME_REGION_POS_X + 42.0,
                 shims::GAME_REGION_POS_Y + 112.0,

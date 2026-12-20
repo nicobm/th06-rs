@@ -132,8 +132,10 @@ impl ItemManager {
                 item.start_position_velocity.z = 0.0;
                 item.item_type = item_type as i8;
                 item.state = state as i8;
+                // `item->timer = 0` invokes `ZunTimer::SetCurrent(0)`.
                 item.timer.current = 0;
                 item.timer.previous = -999;
+                item.timer.sub_frame = 0.0;
 
                 if state == ItemState::SpawnedByPlayerDeath as i32 {
                     // From 48.0f to 336.0f

@@ -78,17 +78,21 @@ pub enum ResultScreenMainMenuCursor {
 // score.dat records.
 // ---------------------------------------------------------------------------
 
-/// Multi-character literal helper: C++ `'RCSH'` stores `R` in the low byte.
+/// C++ multi-character literal (`'K6HT'`) helper: GCC/MSVC pack the four
+/// characters most-significant first, so the integer's little-endian memory
+/// bytes are the reversed string (`"TH6K"`).
 #[must_use]
 pub const fn fourcc(bytes: &[u8; 4]) -> u32 {
-    u32::from_le_bytes(*bytes)
+    u32::from_be_bytes(*bytes)
 }
 
-pub const DEFAULT_MAGIC: u32 = fourcc(b"DMYS");
+/// `*(u32 *)"DMYS"`: a C string literal, so the bytes are read in memory
+/// order (`"DMYS"`), not with the multi-character-literal packing.
+pub const DEFAULT_MAGIC: u32 = u32::from_le_bytes(*b"DMYS");
 pub const TH6K_MAGIC: u32 = fourcc(b"K6HT");
 pub const HSCR_MAGIC: u32 = fourcc(b"RCSH");
-/// `*(i32 *)"HSCR"` in `HandleResultKeyboard` (kept verbatim from C++).
-pub const HSCR_NAME_MAGIC: u32 = fourcc(b"HSCR");
+/// `*(i32 *)"HSCR"` in `HandleResultKeyboard`; equals `HSCR_MAGIC` on disk.
+pub const HSCR_NAME_MAGIC: u32 = u32::from_le_bytes(*b"HSCR");
 pub const CLRD_MAGIC: u32 = fourcc(b"DRLC");
 pub const PSCR_MAGIC: u32 = fourcc(b"RCSP");
 pub const CATK_MAGIC: u32 = fourcc(b"KTAC");
@@ -494,8 +498,8 @@ pub fn open_score(path: &str) -> Box<ScoreDat> {
 
     let mut dat = ScoreDat::new();
     let mut found = false;
-    if let Some(bytes) = bytes.as_ref() {
-        if bytes.len() >= size_of::<ScoreDat>() {
+    if let Some(bytes) = bytes.as_ref()
+        && bytes.len() >= size_of::<ScoreDat>() {
             let mut buf = bytes.clone();
             let mut xor_value = 0u8;
             let mut checksum = 0u16;
@@ -522,9 +526,21 @@ pub fn open_score(path: &str) -> Box<ScoreDat> {
                         found = true;
                         break;
                     }
-                    let length = read_u16(&buf, at + 2) as i32;
-                    at = at.wrapping_add(length.max(0) as usize);
-                    remaining -= read_u16(&buf, at + 2) as i32;
+                    // Th6k::length is at offset 4 (after the 4-byte magic).
+                    let length = read_u16(&buf, at + 4) as i32;
+                    if length == 0 {
+                        break;
+                    }
+                    let Some(next_at) = at.checked_add(length as usize) else {
+                        break;
+                    };
+                    at = next_at;
+                    if at + 4 > buf.len() {
+                        break;
+                    }
+                    // Mirror the C++ order exactly: it advances the pointer
+                    // before subtracting the *next* record's length.
+                    remaining -= read_u16(&buf, at + 4) as i32;
                 }
                 if found {
                     with_storage(|store| {
@@ -533,7 +549,6 @@ pub fn open_score(path: &str) -> Box<ScoreDat> {
                 }
             }
         }
-    }
     if !found {
         dat.data_offset = size_of::<ScoreDat>() as u32;
         dat.file_len = size_of::<ScoreDat>() as u32;
@@ -569,8 +584,10 @@ pub fn get_high_score(
         while remaining > 0 && at + size_of::<Hscr>() <= store.bytes.len() {
             let magic = read_u32(&store.bytes, at);
             let version = store.bytes[at + 8];
-            let shot = store.bytes[at + 12];
-            let diff = store.bytes[at + 13];
+            // Hscr: Th6k (0x0c) + score (4) -> shottypeId at +0x10,
+            // difficulty at +0x11.
+            let shot = store.bytes[at + 16];
+            let diff = store.bytes[at + 17];
             if magic == HSCR_MAGIC
                 && version == TH6K_VERSION
                 && shot == shottype_id as u8
@@ -583,7 +600,7 @@ pub fn get_high_score(
                     link_dat_score(&mut store.dat_scores, hscr);
                 }
             }
-            let length = read_u16(&store.bytes, at + 2) as i32;
+            let length = read_u16(&store.bytes, at + 4) as i32;
             at = at.wrapping_add(length.max(0) as usize);
             remaining -= length;
         }
@@ -676,7 +693,7 @@ pub fn parse_catk(score_dat: &ScoreDat, out: &mut [Catk]) -> ZunResult {
                 }
                 out[idx] = read_catk(bytes, at);
             }
-            let length = read_u16(bytes, at + 2) as i32;
+            let length = read_u16(bytes, at + 4) as i32;
             at = at.wrapping_add(length.max(0) as usize);
             remaining -= length;
         }
@@ -715,7 +732,7 @@ pub fn parse_clrd(score_dat: &ScoreDat, out: &mut [Clrd]) -> ZunResult {
                 }
                 out[shottype] = read_clrd(bytes, at);
             }
-            let length = read_u16(bytes, at + 2) as i32;
+            let length = read_u16(bytes, at + 4) as i32;
             at = at.wrapping_add(length.max(0) as usize);
             remaining -= length;
         }
@@ -758,7 +775,7 @@ pub fn parse_pscr(
                 }
                 out[shottype][stage][difficulty] = read_pscr(bytes, at);
             }
-            let length = read_u16(bytes, at + 2) as i32;
+            let length = read_u16(bytes, at + 4) as i32;
             at = at.wrapping_add(length.max(0) as usize);
             remaining -= length;
         }
@@ -821,10 +838,16 @@ fn random_byte() -> u8 {
 
 /// `WriteScore` — serializes the score table back to `score.dat`.
 pub fn write_score(result: &ResultScreen) {
+    if let Some(file) = build_score_file(result) {
+        shims::write_file("score.dat", &file);
+    }
+}
+
+/// Pure serializer used by [`write_score`]; returns the obfuscated on-disk
+/// `score.dat` image.
+fn build_score_file(result: &ResultScreen) -> Option<Vec<u8>> {
     let mut file = Vec::with_capacity(shims::SCORE_DAT_FILE_BUFFER_SIZE);
-    let Some(dat) = result.score_dat.as_deref() else {
-        return;
-    };
+    let dat = result.score_dat.as_deref()?;
     file.extend_from_slice(&dat.xorseed);
     file.extend_from_slice(&dat.csum.to_le_bytes());
     file.extend_from_slice(&dat.unk_8.to_le_bytes());
@@ -877,11 +900,12 @@ pub fn write_score(result: &ResultScreen) {
                 push_catk(&mut file, catk);
             }
         }
-        #[allow(clippy::needless_range_loop)]
-        for difficulty in 0..PSCR_NUM_DIFFICULTIES {
-            for stage in 0..PSCR_NUM_STAGES {
-                for shottype in 0..4 {
-                    let pscr = &gm.pscr[shottype][stage][difficulty];
+        // The C++ walks the `pscr[shottype][stage][difficulty]` array with a
+        // flat pointer, so the on-disk order is shottype, then stage, then
+        // difficulty (the loop variable names in C++ are misleading).
+        for stages in &gm.pscr {
+            for difficulties in stages {
+                for pscr in difficulties {
                     if pscr.score != 0 {
                         push_pscr(&mut file, pscr);
                     }
@@ -894,8 +918,8 @@ pub fn write_score(result: &ResultScreen) {
     file[8..12].copy_from_slice(&(size_of::<Pscr>() as u32).to_le_bytes());
     file[16..20].copy_from_slice(&(size as u32).to_le_bytes());
     file[2..4].copy_from_slice(&0u16.to_le_bytes());
-    file[1] = random_byte();
-    file[7] = random_byte();
+    file[1] = random_byte(); // xorseed[1]
+    file[6] = random_byte(); // unk_9 (byte 7 is alignment padding)
     file[4..6].copy_from_slice(&0x10u16.to_le_bytes());
     let mut checksum = 0u16;
     for byte in file.iter().skip(4) {
@@ -911,7 +935,7 @@ pub fn write_score(result: &ResultScreen) {
         *byte ^= xor_value;
         xor_value = xor_value.wrapping_add(original_byte);
     }
-    shims::write_file("score.dat", &file);
+    Some(file)
 }
 
 // ---------------------------------------------------------------------------
@@ -1150,7 +1174,7 @@ impl ResultScreen {
                     &self.hscr,
                 )
             });
-            if rank >= 8 {
+            if rank >= HSCR_NUM_SCORES_SLOTS as i32 {
                 self.return_to_stats_without_sound();
                 return 0;
             }
@@ -1527,13 +1551,11 @@ impl ResultScreen {
             let _ = std::fs::create_dir("replay");
             for (i, replay) in self.replays.iter_mut().enumerate() {
                 let path = format!("./replay/th6_{:02}.rpy", i + 1);
-                if let Some(mut buffer) = shims::ReplayFileBuffer::open(&path) {
-                    if buffer.validate() == ZunResult::ZunSuccess {
-                        if let Some(data) = buffer.to_replay_data() {
+                if let Some(mut buffer) = shims::ReplayFileBuffer::open(&path)
+                    && buffer.validate() == ZunResult::ZunSuccess
+                        && let Some(data) = buffer.to_replay_data() {
                             *replay = data;
                         }
-                    }
-                }
             }
         }
         if self.state_timer < 20 {
@@ -2465,9 +2487,14 @@ mod tests {
 
     #[test]
     fn magics_and_page_count() {
-        assert_eq!(fourcc(b"RCSH"), 0x4853_4352);
-        assert_eq!(fourcc(b"HSCR"), 0x5243_5348);
+        assert_eq!(fourcc(b"RCSH"), 0x5243_5348);
+        assert_eq!(HSCR_MAGIC, HSCR_NAME_MAGIC);
         assert_eq!(DEFAULT_MAGIC, 0x5359_4d44);
+        assert_eq!(TH6K_MAGIC.to_le_bytes(), *b"TH6K");
+        assert_eq!(HSCR_MAGIC.to_le_bytes(), *b"HSCR");
+        assert_eq!(CLRD_MAGIC.to_le_bytes(), *b"CLRD");
+        assert_eq!(PSCR_MAGIC.to_le_bytes(), *b"PSCR");
+        assert_eq!(CATK_MAGIC.to_le_bytes(), *b"CATK");
         assert_eq!(TOTAL_SPELL_PAGES, 7);
     }
 
@@ -2529,5 +2556,158 @@ mod tests {
         assert_eq!(crate::core::ramp_up(255.0, 30.0, 60.0), 127.5);
         assert_eq!(HSCR_NUM_DIFFICULTIES, 5);
         assert_eq!(PSCR_NUM_STAGES, 6);
+    }
+
+    fn hscr_record(magic: u32, score: u32, shot: u8, diff: u8, stage: u8) -> Vec<u8> {
+        let mut rec = vec![0u8; size_of::<Hscr>()];
+        rec[0..4].copy_from_slice(&magic.to_le_bytes());
+        rec[4..6].copy_from_slice(&(size_of::<Hscr>() as u16).to_le_bytes());
+        rec[6..8].copy_from_slice(&(size_of::<Hscr>() as u16).to_le_bytes());
+        rec[8] = TH6K_VERSION;
+        rec[12..16].copy_from_slice(&score.to_le_bytes());
+        rec[16] = shot;
+        rec[17] = diff;
+        rec[18] = stage;
+        rec
+    }
+
+    #[test]
+    fn get_high_score_filters_by_shottype_and_difficulty() {
+        let mut plain = vec![0u8; size_of::<ScoreDat>()];
+        plain[0] = 0x12;
+        plain[1] = 0x34;
+        let mut file_header = vec![0u8; size_of::<Th6k>()];
+        file_header[0..4].copy_from_slice(&TH6K_MAGIC.to_le_bytes());
+        file_header[4..6].copy_from_slice(&(size_of::<Th6k>() as u16).to_le_bytes());
+        file_header[8] = TH6K_VERSION;
+        plain.extend_from_slice(&file_header);
+        plain.extend_from_slice(&hscr_record(HSCR_MAGIC, 1_500_000, 0, 1, 1));
+        plain.extend_from_slice(&hscr_record(HSCR_MAGIC, 900_000, 0, 1, 2));
+        plain.extend_from_slice(&hscr_record(HSCR_MAGIC, 950_000, 0, 2, 1));
+
+        let score_dat = ScoreDat {
+            xorseed: [0x12, 0x34],
+            csum: 0,
+            unk_8: 0,
+            unk_9: 0,
+            alignment_padding: [0],
+            data_offset: size_of::<ScoreDat>() as u32,
+            scores: 0,
+            file_len: plain.len() as u32,
+        };
+        with_storage(|store| {
+            store.bytes = plain;
+            store.dat_scores.clear();
+            for diff in &mut store.screen_scores {
+                for list in diff {
+                    list.clear();
+                }
+            }
+        });
+
+        assert_eq!(get_high_score(&score_dat, None, 0, 1), 1_500_000);
+        assert_eq!(get_high_score(&score_dat, None, 1, 1), 1_000_000);
+
+        // Same filter again, but populated into the UI score list for
+        // Normal/Reimu-A (difficulty 1, shottype 0).
+        let _ = get_high_score(&score_dat, Some((1, 0)), 0, 1);
+        with_storage(|store| {
+            let list = &store.screen_scores[1][0];
+            assert_eq!(list.len(), 2);
+            let active = Hscr::new();
+            assert_eq!(list[0].resolve(&active).score, 1_500_000);
+            assert_eq!(list[1].resolve(&active).score, 900_000);
+        });
+    }
+
+    fn decrypt_score_file(encrypted: &[u8]) -> Vec<u8> {
+        let mut buf = encrypted.to_vec();
+        let mut xor_value = 0u8;
+        for i in 0..buf.len().saturating_sub(2) {
+            xor_value = xor_value.wrapping_add(buf[i + 1]);
+            xor_value = (xor_value & 0xe0) >> 5 | (xor_value & 0x1f) << 3;
+            buf[i + 2] ^= xor_value;
+        }
+        buf
+    }
+
+    #[test]
+    fn write_score_layout_and_pscr_order_match_cpp() {
+        crate::core::init_rng(0x1234);
+        let mut reference_rng = crate::core::Rng::new(0x1234);
+        let expected_xorseed1 = reference_rng.get_random_u16_in_range(0x100) as u8;
+        let expected_unk9 = reference_rng.get_random_u16_in_range(0x100) as u8;
+
+        let mut result = ResultScreen::new();
+        result.score_dat = Some(Box::new(ScoreDat {
+            xorseed: [0xaa, 0xbb],
+            csum: 0,
+            unk_8: 0,
+            unk_9: 0x77,
+            alignment_padding: [0],
+            data_offset: size_of::<ScoreDat>() as u32,
+            scores: 0,
+            file_len: 0,
+        }));
+        with_storage(|store| {
+            store.bytes.clear();
+            for diff in &mut store.screen_scores {
+                for list in diff {
+                    list.clear();
+                }
+            }
+        });
+        with_game_manager(|gm| {
+            for catk in &mut gm.catk {
+                catk.base.magic = 0;
+            }
+            for shot in &mut gm.pscr {
+                for stage in shot {
+                    for pscr in stage {
+                        pscr.score = 0;
+                    }
+                }
+            }
+            gm.pscr[0][0][1].base.magic = PSCR_MAGIC;
+            gm.pscr[0][0][1].score = 111;
+            gm.pscr[0][0][1].shottype_id = 0;
+            gm.pscr[0][0][1].difficulty = 1;
+            gm.pscr[0][0][1].stage = 0;
+            gm.pscr[1][0][0].base.magic = PSCR_MAGIC;
+            gm.pscr[1][0][0].score = 222;
+            gm.pscr[1][0][0].shottype_id = 1;
+            gm.pscr[1][0][0].difficulty = 0;
+            gm.pscr[1][0][0].stage = 0;
+        });
+
+        let file = build_score_file(&result).unwrap_or_default();
+        assert_eq!(file.len(), 20 + 12 + 4 * 24 + 2 * 20);
+        assert_eq!(file[0], 0xaa);
+        assert_eq!(file[1], expected_xorseed1);
+
+        let plain = decrypt_score_file(&file);
+        assert_eq!(plain[6], expected_unk9);
+        assert_eq!(plain[7], 0, "byte 7 is alignment padding, not unk_9");
+        assert_eq!(&plain[4..6], &0x10u16.to_le_bytes());
+        let mut checksum = 0u16;
+        for &byte in &plain[4..] {
+            checksum = checksum.wrapping_add(u16::from(byte));
+        }
+        assert_eq!(&plain[2..4], &checksum.to_le_bytes());
+        assert_eq!(read_u32(&plain, 8), size_of::<Pscr>() as u32);
+        assert_eq!(read_u32(&plain, 16), plain.len() as u32);
+        assert_eq!(&plain[20..24], b"TH6K");
+        assert_eq!(&plain[32..36], b"CLRD");
+
+        // Memory order is pscr[shottype][stage][difficulty].
+        let first = 32 + 4 * 24;
+        assert_eq!(&plain[first..first + 4], b"PSCR");
+        assert_eq!(read_u32(&plain, first + 12), 111);
+        assert_eq!(plain[first + 16], 0);
+        assert_eq!(plain[first + 17], 1);
+        let second = first + 20;
+        assert_eq!(read_u32(&plain, second + 12), 222);
+        assert_eq!(plain[second + 16], 1);
+        assert_eq!(plain[second + 17], 0);
     }
 }

@@ -149,10 +149,10 @@ impl AssetIndex {
             return found;
         }
         for slot in ARCHIVE_SLOTS {
-            if dat_slot_rank(key, slot) > 0 || dat_slot_rank(alias, slot) > 0 {
-                if let Some(found) = find_dat_in_dir(search_base, slot) {
-                    return found;
-                }
+            if (dat_slot_rank(key, slot) > 0 || dat_slot_rank(alias, slot) > 0)
+                && let Some(found) = find_dat_in_dir(search_base, slot)
+            {
+                return found;
             }
         }
         self.root.join(alias)
@@ -230,10 +230,10 @@ pub fn resolve_path(path: &str) -> Option<PathBuf> {
 /// or `$HOME/.local/share/th06-rs`).
 #[must_use]
 pub fn default_user_data_dir() -> Option<PathBuf> {
-    if let Some(xdg) = std::env::var_os("XDG_DATA_HOME") {
-        if !xdg.is_empty() {
-            return Some(PathBuf::from(xdg).join("th06-rs"));
-        }
+    if let Some(xdg) = std::env::var_os("XDG_DATA_HOME")
+        && !xdg.is_empty()
+    {
+        return Some(PathBuf::from(xdg).join("th06-rs"));
     }
     let home = std::env::var_os("HOME")?;
     if home.is_empty() {
@@ -251,25 +251,39 @@ pub fn dir_has_required_dats(root: &Path) -> bool {
         .all(|slot| find_dat_in_dir(root, slot).is_some())
 }
 
+thread_local! {
+    static ASSET_ROOT_OVERRIDE: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
+}
+
+/// Records an explicit asset root chosen by the binary (`--assets`), avoiding
+/// process-wide environment mutation.
+pub fn set_assets_root_override(root: PathBuf) {
+    ASSET_ROOT_OVERRIDE.with(|slot| *slot.borrow_mut() = Some(root));
+}
+
 /// Resolves the active asset root in priority order:
 /// 1. Explicit path (`--assets`)
-/// 2. `TH06_ASSETS_DIR` environment variable
-/// 3. User XDG data directory (`~/.local/share/th06-rs`)
-/// 4. Current working directory (`.`)
+/// 2. Binary override (`set_assets_root_override`)
+/// 3. `TH06_ASSETS_DIR` environment variable
+/// 4. User XDG data directory (`~/.local/share/th06-rs`)
+/// 5. Current working directory (`.`)
 #[must_use]
 pub fn resolve_assets_root(explicit: Option<&Path>) -> Option<PathBuf> {
     if let Some(dir) = explicit {
         return Some(dir.to_path_buf());
     }
-    if let Some(env_dir) = std::env::var_os("TH06_ASSETS_DIR") {
-        if !env_dir.is_empty() {
-            return Some(PathBuf::from(env_dir));
-        }
+    if let Some(override_dir) = ASSET_ROOT_OVERRIDE.with(|slot| slot.borrow().clone()) {
+        return Some(override_dir);
     }
-    if let Some(user_dir) = default_user_data_dir() {
-        if dir_has_required_dats(&user_dir) {
-            return Some(user_dir);
-        }
+    if let Some(env_dir) = std::env::var_os("TH06_ASSETS_DIR")
+        && !env_dir.is_empty()
+    {
+        return Some(PathBuf::from(env_dir));
+    }
+    if let Some(user_dir) = default_user_data_dir()
+        && dir_has_required_dats(&user_dir)
+    {
+        return Some(user_dir);
     }
     let cwd = Path::new(".");
     if dir_has_required_dats(cwd) {

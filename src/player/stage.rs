@@ -530,8 +530,8 @@ impl Stage {
                         break;
                     }
                     let step = q.byte_size as isize;
-                    if q.vm_idx >= 0 {
-                        if let Some(vm) = loaded.quad_vms.get_mut(q.vm_idx as usize) {
+                    if q.vm_idx >= 0
+                        && let Some(vm) = loaded.quad_vms.get_mut(q.vm_idx as usize) {
                             match q.r#type {
                                 0 | 1 => {
                                     // Type 1 is dead code in 1.02h but ran ANM too.
@@ -545,7 +545,6 @@ impl Stage {
                                 vms_running += 1;
                             }
                         }
-                    }
                     if step <= 0 {
                         break;
                     }

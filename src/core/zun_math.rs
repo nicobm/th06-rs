@@ -119,15 +119,17 @@ pub fn reduce_angle_add(angle: f32, add: f32) -> f32 {
     let mut iters = 0;
     while angle > ZUN_PI {
         angle -= ZUN_2PI;
+        let old = iters;
         iters += 1;
-        if iters > 16 {
+        if old > 16 {
             break;
         }
     }
     while angle < -ZUN_PI {
         angle += ZUN_2PI;
+        let old = iters;
         iters += 1;
-        if iters > 16 {
+        if old > 16 {
             break;
         }
     }
@@ -141,9 +143,9 @@ pub fn reduce_angle(angle: f32) -> f32 {
 
 pub fn rotate_point(out: &mut D3DXVECTOR3, point: &D3DXVECTOR3, angle: f32) {
     let (s, c) = angle.sin_cos();
+    // `Global.cpp` only writes x and y; out.z is deliberately left untouched.
     out.x = c * point.x + s * point.y;
     out.y = c * point.y - s * point.x;
-    out.z = point.z;
 }
 
 pub fn rotate_matrix(out: &mut D3DXMATRIX, angle: f32) {
@@ -184,16 +186,17 @@ mod tests {
 
     #[test]
     fn rotate_point_matches_global_cpp() {
-        let mut out = D3DXVECTOR3::default();
+        let mut out = D3DXVECTOR3::new(0.0, 0.0, 7.0);
         rotate_point(&mut out, &D3DXVECTOR3::new(1.0, 0.0, 5.0), ZUN_HALF_PI);
         assert!(out.x.abs() < 1e-6);
         assert!((out.y - (-1.0)).abs() < 1e-6);
-        assert!((out.z - 5.0).abs() < 1e-6);
+        // C++ `RotatePoint` leaves outVector->z untouched.
+        assert_eq!(out.z, 7.0);
 
         rotate_point(&mut out, &D3DXVECTOR3::new(0.0, 1.0, 2.0), ZUN_HALF_PI);
         assert!((out.x - 1.0).abs() < 1e-6);
         assert!(out.y.abs() < 1e-6);
-        assert!((out.z - 2.0).abs() < 1e-6);
+        assert_eq!(out.z, 7.0);
     }
 
     #[test]

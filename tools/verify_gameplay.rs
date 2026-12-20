@@ -15,11 +15,10 @@ fn repo_root() -> PathBuf {
 }
 
 fn resolve_default_assets_dir() -> Option<PathBuf> {
-    if let Ok(env_dir) = env::var("TH06_ASSETS_DIR") {
-        if !env_dir.is_empty() {
+    if let Ok(env_dir) = env::var("TH06_ASSETS_DIR")
+        && !env_dir.is_empty() {
             return Some(PathBuf::from(env_dir));
         }
-    }
     let candidate = if let Ok(xdg_data) = env::var("XDG_DATA_HOME") {
         PathBuf::from(xdg_data).join("th06-rs")
     } else if let Ok(home) = env::var("HOME") {

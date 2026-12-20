@@ -483,8 +483,14 @@ impl StageMenu {
                     for vm in &mut self.vms[RETRY_MENU_SPRITES_START..RETRY_MENU_SPRITES_END] {
                         vm.set_invisible();
                     }
-                    let (lives, bombs) =
-                        with_supervisor(|s| (s.cfg.life_count as i8, s.cfg.bomb_count as i8));
+                    // 1.02g+ restores the lives/bombs recorded when the
+                    // stage started (`defaultConfig`), not the static cfg.
+                    let (lives, bombs) = with_supervisor(|s| {
+                        (
+                            s.default_config.life_count as i8,
+                            s.default_config.bomb_count as i8,
+                        )
+                    });
                     with_game_manager(|gm| {
                         gm.is_in_retry_menu = 0;
                         gm.continues_used += 1;
@@ -801,7 +807,8 @@ impl AsciiManager {
         popup.character_count = count;
         popup.in_use = 1;
         popup.color = color;
-        popup.timer = ZunTimer::new();
+        // C++ `popup->timer = 0` uses `ZunTimer::SetCurrent(0)`.
+        popup.timer.set_current(0);
         popup.position = *position;
         // BUILT_BEFORE(102) software-vertex offset is omitted: 1.02h always
         // uses the hardware path here.

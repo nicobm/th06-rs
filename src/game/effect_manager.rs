@@ -125,8 +125,10 @@ impl EffectManager {
                 anm_manager(|m| m.set_script(&mut effect.vm, info.anm_script));
                 effect.vm.color = tint;
                 effect.update_callback = info.update_callback;
+                // `effect->timer = 0` invokes `ZunTimer::SetCurrent(0)`.
                 effect.timer.current = 0;
                 effect.timer.previous = -999;
+                effect.timer.sub_frame = 0.0;
                 effect.is_fading_out = 0;
                 effect.fade_out_timer = 0;
             }
@@ -425,11 +427,10 @@ pub fn effect_manager_on_update(mgr: &mut EffectManager) -> ChainCallbackResult 
         }
 
         mgr.active_effects += 1;
-        if let Some(callback) = effect.update_callback {
-            if callback(effect) != EffectCallbackResult::EffectCallbackResultDone {
+        if let Some(callback) = effect.update_callback
+            && callback(effect) != EffectCallbackResult::EffectCallbackResultDone {
                 effect.in_use_flag = 0;
             }
-        }
 
         if anm_manager(|m| m.run_anm(&mut effect.vm)) != SCRIPT_RUNNING {
             effect.in_use_flag = 0;

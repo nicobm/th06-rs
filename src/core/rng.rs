@@ -73,7 +73,23 @@ mod tests {
     #[test]
     fn known_seed_sequence() {
         let mut rng = Rng::new(0);
-        assert_eq!(rng.get_random_u16(), 0xc374);
-        assert_eq!(rng.generation_count, 1);
+        // Golden sequence from a standalone C transcription of `Rng::GetRandomU16`.
+        let expected = [
+            0xc374, 0xbfc7, 0x1293, 0x7d40, 0x1876, 0xa3cc, 0x42a7, 0xbd11,
+        ];
+        for (i, value) in expected.into_iter().enumerate() {
+            assert_eq!(rng.get_random_u16(), value, "value {i}");
+            assert_eq!(rng.generation_count as usize, i + 1);
+        }
+    }
+
+    #[test]
+    fn range_helpers_match_cpp() {
+        let mut rng = Rng::new(0xabcd);
+        assert_eq!(rng.get_random_u16_in_range(128), 43);
+        assert_eq!(rng.get_random_u16_in_range(256), 34);
+        let seed_before = rng.get_seed();
+        assert_eq!(rng.get_random_u16_in_range(0), 0);
+        assert_eq!(rng.get_seed(), seed_before);
     }
 }

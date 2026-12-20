@@ -51,7 +51,7 @@ It preserves:
 
 ## 2. Technologies Used
 
-- **Language:** 100% pure Rust (Edition 2021), including all developer and verification tools in [`tools/`](tools/).
+- **Language:** 100% pure Rust (Edition 2024), including all developer and verification tools in [`tools/`](tools/).
 - **Windowing & Input:** `winit` (Wayland-only via `wayland-dlopen` and `wayland-csd-adwaita`).
 - **Graphics:** `wgpu` defaulting to Vulkan (`wgpu::Backends::VULKAN`) with automatic fallback to OpenGL / Mesa Zink (`wgpu::Backends::GL`).
 - **Audio:** Non-blocking **100% pure-Rust** stereo mixer backed by [`oxisound`](https://crates.io/crates/oxisound) (`oxisound-pulse`), speaking the native PulseAudio/PipeWire IPC protocol directly over Unix sockets with zero C audio libraries (`no alsa-lib`, `no libpulse`, `no cpal`), supporting WAV BGM tracks (with `.pos` loop points and fade-outs) and polyphonic sound effects.
@@ -233,12 +233,14 @@ Safety and code-quality guarantees enforced across the crate (`Cargo.toml`, `src
 - Warning-free Clippy builds (`-D warnings`) across all targets and feature sets.
 - Dependency vulnerability auditing via `cargo audit` (0 security advisories).
 
+Byte-matching tests are used where exactness is part of the observable contract: PBG3/LZSS archives, replay headers/records/obfuscation/checksums, `score.dat`/`TH6K` record layouts, and RIFF/WAVE headers. The golden vectors in [`tools/byte_exact.rs`](tools/byte_exact.rs) are independent of the Rust producers (for example, the full two-entry PBG3/LZSS archive fixture is generated from a standalone C transcription of `LzEncode.cpp` / `LzssTree.hpp`). Matching the original binary's x86 machine code itself is intentionally not a goal of the 64-bit safe-Rust port; gameplay logic is checked against the C++ source with unit and regression tests instead.
+
 ```bash
 cargo fmt --check
 cargo clippy --all-targets -- -D warnings
 cargo clippy --no-default-features --all-targets -- -D warnings
 cargo audit
-cargo test                 # 233 unit tests + 6 byte-exact tests
+cargo test                 # 232 unit tests + 7 byte-exact tests
 cargo build --examples     # helper utilities in tools/
 ```
 
@@ -265,7 +267,7 @@ cargo run --example verify_gameplay -- "/path/to/touhou6_folder"
 
 ## 9. License
 
-Released under the **MIT License** ([`LICENSE.md`](LICENSE.md)), based on [GensokyoClub/th06](https://github.com/GensokyoClub/th06) (CC0 1.0 Universal). Original Touhou Project assets and music remain the property of Team Shanghai Alice and are not included in this repository.
+Released under the **MIT License** ([`LICENSE`](LICENSE)), based on [GensokyoClub/th06](https://github.com/GensokyoClub/th06) (CC0 1.0 Universal). Original Touhou Project assets and music remain the property of Team Shanghai Alice and are not included in this repository.
 
 ---
 

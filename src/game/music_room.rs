@@ -10,7 +10,9 @@ use crate::core::{
     COLOR_MUSIC_ROOM_SONG_TITLE_SHADOW, COLOR_MUSIC_ROOM_SONG_TITLE_TEXT, COLOR_WHITE,
 };
 
-use super::anm_idx::{AnmFileIdx, ANM_OFFSET_MUSIC00, ANM_OFFSET_MUSIC01, ANM_OFFSET_MUSIC02};
+use super::anm_idx::{
+    AnmFileIdx, AnmScriptText, ANM_OFFSET_MUSIC00, ANM_OFFSET_MUSIC01, ANM_OFFSET_MUSIC02,
+};
 use super::anm_vm::{AnmVm, AnmVmAnchor};
 use super::shims::{
     anm_manager, ascii_manager, supervisor, SUPERVISOR_STATE_MAINMENU, TEXT_RIGHT_ARROW,
@@ -472,7 +474,7 @@ pub fn music_room_added_callback(music_room: &mut MusicRoom) -> ZunResult {
 
     // Two sprites are used for each line, with a split at the 32nd byte.
     for (i, vm) in music_room.description_sprites.iter_mut().enumerate() {
-        let sprite = ANM_OFFSET_MUSIC02 + i as i32;
+        let sprite = AnmScriptText::MUSIC_ROOM_DESC + i as i32;
         anm_manager(|m| m.set_new_sprite(vm, sprite));
     }
     if let Some(descriptor) = usize::try_from(music_room.selected_song_index)

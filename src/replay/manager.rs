@@ -419,12 +419,11 @@ extern "C" fn added_callback_playback(_arg: *mut c_void) -> ZunResult {
             g.full_power_score_idx = replay_data.full_power_score_idx;
             if g.current_stage >= StageNumber::Stage2 as i32 {
                 let prev_off = state.playback_stage_offsets[stage.wrapping_sub(1)];
-                if prev_off != 0 {
-                    if let Some(prev_stage) = read_stage_header(&state.playback_image, prev_off) {
+                if prev_off != 0
+                    && let Some(prev_stage) = read_stage_header(&state.playback_image, prev_off) {
                         g.score = prev_stage.score as u32;
                         g.gui_score = g.score;
                     }
-                }
             }
         });
         state.current_stage = stage;

@@ -210,8 +210,8 @@ impl MixerState {
         let mut out_r = 0.0f32;
         let out_rate = f64::from(self.output_rate.max(8000));
 
-        if self.bgm.playing {
-            if let Some(clip) = &self.bgm.clip {
+        if self.bgm.playing
+            && let Some(clip) = &self.bgm.clip {
                 if clip.frames > 0 {
                     let (l, r) = clip.sample_at(self.bgm.cursor);
                     out_l += l * self.bgm.gain;
@@ -245,7 +245,6 @@ impl MixerState {
                     self.bgm.playing = false;
                 }
             }
-        }
 
         let mut i = 0usize;
         while i < self.voices.len() {
@@ -375,32 +374,30 @@ pub fn set_bgm_loop(loop_start_frames: i32, loop_end_frames: i32) {
 
 /// Begins playing the staged BGM track from the start.
 pub fn play_bgm(is_looping: bool) {
-    if let Ok(mut guard) = engine().mixer.lock() {
-        if guard.bgm.clip.is_some() {
+    if let Ok(mut guard) = engine().mixer.lock()
+        && guard.bgm.clip.is_some() {
             guard.bgm.playing = true;
             guard.bgm.looping = is_looping;
             guard.bgm.cursor = 0.0;
             guard.bgm.gain = 1.0;
             guard.bgm.fade_step_per_sample = 0.0;
         }
-    }
 }
 
 /// Stops BGM playback immediately.
 pub fn stop_bgm() {
-    if let Some(eng) = ENGINE.get() {
-        if let Ok(mut guard) = eng.mixer.lock() {
+    if let Some(eng) = ENGINE.get()
+        && let Ok(mut guard) = eng.mixer.lock() {
             guard.bgm.playing = false;
             guard.bgm.fade_step_per_sample = 0.0;
         }
-    }
 }
 
 /// Smoothly fades out BGM over `seconds`.
 pub fn fade_out_bgm(seconds: f32) {
-    if let Some(eng) = ENGINE.get() {
-        if let Ok(mut guard) = eng.mixer.lock() {
-            if guard.bgm.playing {
+    if let Some(eng) = ENGINE.get()
+        && let Ok(mut guard) = eng.mixer.lock()
+            && guard.bgm.playing {
                 if seconds <= 0.0 {
                     guard.bgm.playing = false;
                     guard.bgm.gain = 0.0;
@@ -409,8 +406,6 @@ pub fn fade_out_bgm(seconds: f32) {
                     guard.bgm.fade_step_per_sample = (guard.bgm.gain as f64 / samples) as f32;
                 }
             }
-        }
-    }
 }
 
 /// Decodes and caches a WAV sound effect in slot `file_idx`.

@@ -151,73 +151,75 @@ pub fn ExInsShootStarPattern(
     enemy: &mut Enemy,
     _cur_instr: usize,
 ) {
-    // All mutable extra data lives in one closure so the borrow is short-lived.
-    let mut spawn_at = Vec::new();
-    ecl_manager(|mgr| {
-        let ctx = &mut enemy.current_context;
-        if ctx.int2 >= ctx.int3 {
-            ctx.func_set_func = None;
-            return;
-        }
-        if ctx.int2 == 0 {
-            let pos = enemy.position;
-            let player_pos = player(|p| p.position);
+    if enemy.current_context.int2 >= enemy.current_context.int3 {
+        enemy.current_context.func_set_func = None;
+        return;
+    }
+
+    if enemy.current_context.int2 == 0 {
+        let pos = enemy.position;
+        let player_pos = player(|p| p.position);
+        ecl_manager(|mgr| {
             mgr.extra.coords[ENEMY_POS] = pos;
             mgr.extra.coords[PLAYER_POS] = player_pos;
             mgr.extra.star_angle_table[0] =
                 with_rng(|rng| rng.get_random_f32_in_range(ZUN_2PI)) - ZUN_PI;
-            mgr.extra.star_angle_table[1] =
-                crate::core::reduce_angle_add(mgr.extra.star_angle_table[0], 4.0 * ZUN_PI / 5.0);
-        }
-        if ctx.int2 % 30 == 0 {
+            mgr.extra.star_angle_table[1] = crate::core::reduce_angle_add(
+                mgr.extra.star_angle_table[0],
+                4.0 * ZUN_PI / 5.0,
+            );
+        });
+    }
+    if enemy.current_context.int2 % 30 == 0 {
+        ecl_manager(|mgr| {
+            mgr.extra.star_angle_table[0] = mgr.extra.star_angle_table[1];
             for i in 0..5 {
-                mgr.extra.star_angle_table[i] = mgr.extra.star_angle_table[i + 1];
                 mgr.extra.star_angle_table[i + 1] = crate::core::reduce_angle_add(
                     mgr.extra.star_angle_table[i],
                     4.0 * ZUN_PI / 5.0,
                 );
             }
-        }
-        if ctx.int2 % 6 == 0 {
-            let pattern_position = ctx.int2 as f32 / ctx.int3 as f32;
-            let lerp_ratio = pattern_position * 0.1;
-            let mut base_position = vec_lerp(
-                mgr.extra.coords[ENEMY_POS],
-                mgr.extra.coords[PLAYER_POS],
-                lerp_ratio,
-            );
-            base_position.z = 0.0;
-            let pattern_position = pattern_position + 0.5;
-            enemy.bullet_props.angle1 = (ZUN_PI / 3.0) * pattern_position;
-            for i in 0..5 {
-                let ratio = (ctx.int2 % 30) as f32 / 30.0;
-                let mut offset = D3DXVECTOR3::default();
-                let mut offset_max = D3DXVECTOR3::default();
-                sincosmul(&mut offset, mgr.extra.star_angle_table[i], ctx.float3);
-                sincosmul(
-                    &mut offset_max,
-                    mgr.extra.star_angle_table[i + 1],
-                    ctx.float3,
-                );
-                let mut offset = vec_lerp(offset, offset_max, ratio);
-                offset.z = 0.0;
-                let mut props = enemy.bullet_props;
-                props.position = base_position + offset;
-                let backup = props.speed1;
-                props.speed1 += with_rng(|rng| rng.get_random_f32_in_range(props.speed2));
-                props.angle1 -= (ZUN_PI / 6.0) * pattern_position;
-                spawn_at.push(props);
-                let _ = backup;
-            }
-        }
-        ctx.int2 += 1;
-    });
-    for props in spawn_at {
-        bullet_manager(|mgr| {
-            mgr.SpawnBulletPattern(&props);
         });
     }
-    sound_player(|s| s.PlaySoundId(SOUND_BULLET_4));
+    if enemy.current_context.int2 % 6 == 0 {
+        let (enemy_coord, player_coord, star_angles) = ecl_manager(|mgr| {
+            (
+                mgr.extra.coords[ENEMY_POS],
+                mgr.extra.coords[PLAYER_POS],
+                mgr.extra.star_angle_table,
+            )
+        });
+        let int2 = enemy.current_context.int2;
+        let int3 = enemy.current_context.int3;
+        let float3 = enemy.current_context.float3;
+        let pattern_position = int2 as f32 / int3 as f32;
+        let lerp_ratio = pattern_position * 0.1;
+        let mut base_position = vec_lerp(enemy_coord, player_coord, lerp_ratio);
+        base_position.z = 0.0;
+        let pattern_position = pattern_position + 0.5;
+        enemy.bullet_props.angle1 = (ZUN_PI / 3.0) * pattern_position;
+        for i in 0..5 {
+            let ratio = (int2 % 30) as f32 / 30.0;
+            let mut offset = D3DXVECTOR3::default();
+            let mut offset_max = D3DXVECTOR3::default();
+            sincosmul(&mut offset, star_angles[i], float3);
+            sincosmul(&mut offset_max, star_angles[i + 1], float3);
+            let mut offset = vec_lerp(offset, offset_max, ratio);
+            offset.z = 0.0;
+            enemy.bullet_props.position = base_position + offset;
+            let backup = enemy.bullet_props.speed1;
+            enemy.bullet_props.speed1 +=
+                with_rng(|rng| rng.get_random_f32_in_range(enemy.bullet_props.speed2));
+            let props = enemy.bullet_props;
+            bullet_manager(|mgr| {
+                mgr.SpawnBulletPattern(&props);
+            });
+            enemy.bullet_props.speed1 = backup;
+            enemy.bullet_props.angle1 -= (ZUN_PI / 6.0) * pattern_position;
+        }
+        sound_player(|s| s.PlaySoundId(SOUND_BULLET_4));
+    }
+    enemy.current_context.int2 += 1;
 }
 
 /// `void ExInsPatchouliShottypeSetVars(Enemy *, EclRawInstr *)`.
@@ -558,6 +560,10 @@ pub fn ExInsStage6Func9(enemy: &mut Enemy, _cur_instr: usize) {
 /// `void ExInsStage6Func11(Enemy *, EclRawInstr *)`.
 pub fn ExInsStage6Func11(enemy: &mut Enemy, _cur_instr: usize) {
     let enemy_pos = enemy.position;
+    // The C++ computes `unusedRandomAngle` before spawning the flash even
+    // though it never reads it; keep the RNG advancement for determinism.
+    let _unused_random_angle =
+        with_rng(|rng| rng.get_random_f32_in_range(ZUN_2PI)) - ZUN_PI;
     effect_manager(|mgr| {
         let _ = mgr.SpawnParticles(PARTICLE_FLASH, &enemy_pos, 1, COLOR_WHITE);
     });

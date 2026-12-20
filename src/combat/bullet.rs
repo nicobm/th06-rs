@@ -489,17 +489,7 @@ impl BulletManager {
     /// ~1 MiB temporary on the caller's stack.
     #[must_use]
     pub fn new_boxed() -> Box<Self> {
-        let mut this = Box::new(Self::ZERO);
-        for t in &mut this.bullet_templates {
-            *t = BulletBase::default();
-        }
-        for b in &mut this.bullets {
-            *b = Bullet::default();
-        }
-        for l in &mut this.lasers {
-            *l = Laser::default();
-        }
-        this
+        Box::new(Self::ZERO)
     }
 }
 
@@ -721,7 +711,7 @@ fn set_spawn_sprite(vm: &AnmVm, effect: &mut AnmVm, color: i16) {
 impl BulletManager {
     /// `BulletManager::Reset()` — `ZERO_MEMORY(this)`.
     pub fn Reset(&mut self) {
-        *self = BulletManager::default();
+        *self = BulletManager::ZERO;
     }
 
     /// `u32 BulletManager::SpawnSingleBullet(EnemyShooter *, i32, i32, f32)`.
@@ -930,10 +920,10 @@ impl BulletManager {
     /// `ZunResult BulletManager::SpawnBulletPattern(EnemyShooter *)`.
     pub fn SpawnBulletPattern(&mut self, bullet_props: &EnemyShooter) -> ZunResult {
         let angle = player(|p| p.AngleToPlayer(&bullet_props.position));
-        for idx1 in 0..bullet_props.count2 as i32 {
+        'outer: for idx1 in 0..bullet_props.count2 as i32 {
             for idx2 in 0..bullet_props.count1 as i32 {
                 if self.SpawnSingleBullet(bullet_props, idx2, idx1, angle) != 0 {
-                    break;
+                    break 'outer;
                 }
             }
         }
@@ -968,7 +958,7 @@ impl BulletManager {
                 laser.angle += aimed;
             }
             laser.flags = bullet_props.flags as u16;
-            laser.timer = ZunTimer::default();
+            laser.timer.set_current(0);
             laser.start_offset = bullet_props.start_offset();
             laser.end_offset = bullet_props.end_offset();
             laser.max_length = bullet_props.max_length();
@@ -1053,7 +1043,7 @@ impl BulletManager {
             }
             if spawn_done {
                 cur.state = BulletState::Fired;
-                cur.timer = ZunTimer::default();
+                cur.timer.set_current(0);
             }
 
             if cur.state == BulletState::Fired {
@@ -1061,7 +1051,7 @@ impl BulletManager {
                     let flags = cur.ex_flags as u32;
                     if flags & EX_SPEEDUP != 0 {
                         if cur.timer.current <= 16 {
-                            let speed = ramp_down(5.0, cur.timer.current as f32, 16.0);
+                            let speed = ramp_down(5.0, cur.timer.value_f32(), 16.0);
                             sincosmul(&mut cur.velocity, cur.angle, speed + cur.speed);
                         } else {
                             cur.ex_flags ^= EX_SPEEDUP as u16;
@@ -1199,7 +1189,7 @@ impl BulletManager {
         if cur.state == LaserState::StartDelay {
             if cur.flags as u32 & LASER_FLAG_FADE_IN_OUT != 0 {
                 let mut laser_alpha =
-                    ramp_up(255.0, cur.timer.current as f32, cur.start_time as f32) as i32;
+                    ramp_up(255.0, cur.timer.value_f32(), cur.start_time as f32) as i32;
                 if laser_alpha > 255 {
                     laser_alpha = 255;
                 }
@@ -1210,7 +1200,7 @@ impl BulletManager {
                 size = if cur.start_time - res < cur.timer.current {
                     ramp_up(
                         cur.max_width,
-                        cur.timer.current as f32,
+                        cur.timer.value_f32(),
                         cur.start_time as f32,
                     )
                 } else {
@@ -1231,11 +1221,10 @@ impl BulletManager {
                 });
             }
             if cur.timer.current < cur.start_time {
-                cur.timer.tick();
-                anm_manager(|mgr| mgr.RunAnm(&mut cur.vm));
+                finish_laser_frame(cur);
                 return;
             }
-            cur.timer = ZunTimer::default();
+            cur.timer.set_current(0);
             cur.state = LaserState::Active;
         }
 
@@ -1250,11 +1239,10 @@ impl BulletManager {
                 );
             });
             if cur.timer.current < cur.duration {
-                cur.timer.tick();
-                anm_manager(|mgr| mgr.RunAnm(&mut cur.vm));
+                finish_laser_frame(cur);
                 return;
             }
-            cur.timer = ZunTimer::default();
+            cur.timer.set_current(0);
             cur.state = LaserState::Despawning;
             if cur.despawn_duration == 0 {
                 cur.in_use = FALSE;
@@ -1265,7 +1253,7 @@ impl BulletManager {
         if cur.state == LaserState::Despawning {
             if cur.flags as u32 & LASER_FLAG_FADE_IN_OUT != 0 {
                 let mut laser_alpha =
-                    ramp_up(255.0, cur.timer.current as f32, cur.start_time as f32) as i32;
+                    ramp_up(255.0, cur.timer.value_f32(), cur.start_time as f32) as i32;
                 if laser_alpha > 255 {
                     laser_alpha = 255;
                 }
@@ -1273,7 +1261,7 @@ impl BulletManager {
             } else if cur.despawn_duration > 0 {
                 size = ramp_down(
                     cur.max_width,
-                    cur.timer.current as f32,
+                    cur.timer.value_f32(),
                     cur.despawn_duration as f32,
                 );
                 cur.vm.scale_x = size / 16.0;
@@ -1291,21 +1279,14 @@ impl BulletManager {
                 });
             }
             if cur.timer.current < cur.despawn_duration {
-                cur.timer.tick();
-                anm_manager(|mgr| mgr.RunAnm(&mut cur.vm));
+                finish_laser_frame(cur);
                 return;
             }
             cur.in_use = FALSE;
             return;
         }
 
-        // BUG(?): compares a screen coordinate with GAME_WINDOW_WIDTH; the
-        // game region is much narrower, so this rarely triggers.
-        if cur.start_offset >= GAME_WINDOW_WIDTH as f32 {
-            cur.in_use = FALSE;
-        }
-        cur.timer.tick();
-        anm_manager(|mgr| mgr.RunAnm(&mut cur.vm));
+        finish_laser_frame(cur);
     }
 
     /// `ChainCallbackResult BulletManager_OnDraw(BulletManager *)`.
@@ -1437,7 +1418,7 @@ fn apply_angle_change(bullet: &mut Bullet, kind: AngleChangeKind) {
     } else {
         let speed = ramp_down(
             bullet.speed,
-            bullet.timer.current as f32 - (interval * count) as f32,
+            bullet.timer.value_f32() - (interval * count) as f32,
             interval as f32,
         );
         sincosmul(&mut bullet.velocity, bullet.angle, speed);
@@ -1480,6 +1461,19 @@ fn apply_bounce(bullet: &mut Bullet, top_left_right_bottom: bool) {
 
 fn laser_length(laser: &Laser) -> f32 {
     laser.end_offset - laser.start_offset
+}
+
+/// Shared tail of the C++ `BulletManager_OnUpdate` laser loop: the
+/// out-of-bounds despawn check runs every frame a live laser remains in its
+/// current state, followed by `timer++` and `RunAnm`.
+fn finish_laser_frame(laser: &mut Laser) {
+    // BUG(?): compares a screen coordinate with GAME_WINDOW_WIDTH; the
+    // game region is much narrower, so this rarely triggers.
+    if laser.start_offset >= GAME_WINDOW_WIDTH as f32 {
+        laser.in_use = FALSE;
+    }
+    laser.timer.tick();
+    anm_manager(|mgr| mgr.RunAnm(&mut laser.vm));
 }
 
 #[must_use]
@@ -1548,7 +1542,7 @@ fn despawn_bullets_impl(
         }
         if laser.state < LaserState::Despawning {
             laser.state = LaserState::Despawning;
-            laser.timer = ZunTimer::default();
+            laser.timer.set_current(0);
             if spawn_cancel_items != FALSE {
                 let mut offset = laser.start_offset;
                 let (mut sine, mut cosine) = (0.0f32, 0.0f32);
@@ -1607,7 +1601,7 @@ fn despawn_bullets_for_score_impl(
         }
         if laser.state < LaserState::Despawning {
             laser.state = LaserState::Despawning;
-            laser.timer = ZunTimer::default();
+            laser.timer.set_current(0);
             if spawn_cancel_items != FALSE {
                 // 1.02h: spawn an extra item at the laser origin before the
                 // items spaced along its length.

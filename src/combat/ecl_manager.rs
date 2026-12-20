@@ -1873,13 +1873,12 @@ pub fn run_ecl(enemy: &mut Enemy) -> ZunResult {
                     }
                     Some(EclOpcode::LaserRotateFromPlayer) => {
                         let id = arg_i32(cur, 0) as usize;
-                        if let Some(&handle) = enemy.lasers.get(id) {
-                            if let Some(pos) = bullet::with_laser(handle, |laser| laser.pos) {
+                        if let Some(&handle) = enemy.lasers.get(id)
+                            && let Some(pos) = bullet::with_laser(handle, |laser| laser.pos) {
                                 let angle = player(|p| p.AngleToPlayer(&pos))
                                     + EclGetVarFloat(enemy, arg_f32(cur, 1), None).as_f32();
                                 bullet::with_laser(handle, |laser| laser.angle = angle);
                             }
-                        }
                     }
                     Some(EclOpcode::LaserOffset) => {
                         let args = arg_struct::<EclRawInstrLaserOffsetArgs>(cur, 0);

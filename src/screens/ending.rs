@@ -12,8 +12,8 @@ use std::ptr;
 
 use crate::compat::{BOOL, D3DCOLOR, FALSE, TRUE};
 use crate::core::{
-    button, func_chain, is_pressed, ramp_down, ramp_up, was_pressed, ChainCallbackResult,
-    ChainElem, Float2, FloatRect, ZunResult, ZunTimer, COLOR_BLACK, COLOR_END_TEXT_SHADOW,
+    button, func_chain, is_pressed, was_pressed, ChainCallbackResult, ChainElem, Float2,
+    FloatRect, ZunResult, ZunTimer, COLOR_BLACK, COLOR_END_TEXT_SHADOW,
     COLOR_TRANSPARENT, COLOR_WHITE, TH_CHAIN_PRIO_CALC_ENDING, TH_CHAIN_PRIO_DRAW_ENDING,
 };
 use crate::game::{AnmFileIdx, AnmScriptText, AnmVm, ANM_OFFSET_STAFF01};
@@ -279,8 +279,10 @@ impl Ending {
                     self.fade_type = EndingFadeType::NoFade;
                     self.fade_color = COLOR_TRANSPARENT;
                 } else {
+                    // C++ `RAMP_DOWN(255, fadeTimer, fadeDuration)` uses integer
+                    // arithmetic: 255 - (time * 255 / duration).
                     let alpha =
-                        ramp_down(255.0, self.fade_timer as f32, self.fade_duration as f32) as u32;
+                        (255 - self.fade_timer * 255 / self.fade_duration) as u32;
                     self.fade_color = crate::core::color_set_alpha(
                         if self.fade_type == EndingFadeType::FadeInBlack {
                             COLOR_BLACK
@@ -301,8 +303,7 @@ impl Ending {
                 if self.fade_timer >= self.fade_duration {
                     self.fade_color = color;
                 } else {
-                    let alpha =
-                        ramp_up(255.0, self.fade_timer as f32, self.fade_duration as f32) as u32;
+                    let alpha = (self.fade_timer * 255 / self.fade_duration) as u32;
                     self.fade_color = crate::core::color_set_alpha(color, alpha);
                     self.fade_timer += 1;
                 }
@@ -798,9 +799,30 @@ mod tests {
 
     #[test]
     fn fade_ramps() {
-        assert_eq!(ramp_down(255.0, 0.0, 8.0), 255.0);
-        assert_eq!(ramp_down(255.0, 8.0, 8.0), 0.0);
-        assert_eq!(ramp_up(255.0, 8.0, 8.0), 255.0);
+        let mut ending = Ending {
+            fade_type: EndingFadeType::FadeInBlack,
+            fade_duration: 8,
+            ..Ending::default()
+        };
+        ending.fading_effect();
+        assert_eq!(ending.fade_color, crate::core::color_set_alpha(COLOR_BLACK, 255));
+        assert_eq!(ending.fade_timer, 1);
+        ending.fade_timer = 8;
+        ending.fading_effect();
+        assert_eq!(ending.fade_type, EndingFadeType::NoFade);
+        assert_eq!(ending.fade_color, COLOR_TRANSPARENT);
+
+        ending.fade_type = EndingFadeType::FadeOutWhite;
+        ending.fade_timer = 0;
+        ending.fade_duration = 8;
+        ending.fading_effect();
+        assert_eq!(ending.fade_color, crate::core::color_set_alpha(COLOR_WHITE, 0));
+        ending.fade_timer = 4;
+        ending.fading_effect();
+        assert_eq!(ending.fade_color, crate::core::color_set_alpha(COLOR_WHITE, 127));
+        ending.fade_timer = 8;
+        ending.fading_effect();
+        assert_eq!(ending.fade_color, COLOR_WHITE);
     }
 
     #[test]

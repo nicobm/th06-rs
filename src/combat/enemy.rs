@@ -745,7 +745,8 @@ impl Enemy {
             ecl_manager::set_context_sub(self, self.timer_callback_sub as i16);
             self.timer_callback_threshold = -1;
             self.timer_callback_sub = self.death_callback_sub;
-            self.phase_timer.current = 0;
+            // C++ `phaseTimer = 0` uses `ZunTimer::SetCurrent(0)`.
+            self.phase_timer.set_current(0);
             if !self.flags.is_timeout_spell() {
                 enemy_manager(|mgr| {
                     mgr.spellcard.is_capturing = FALSE;

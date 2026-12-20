@@ -205,13 +205,6 @@ pub fn game_window_present() {
     });
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum FrameAction {
-    None,
-    SkipFrame,
-    EndFrameSkip,
-}
-
 /// The `end_frame_skip:` block of `GameWindow::Render`.
 fn finish_frame() {
     game_window_present();
@@ -254,10 +247,16 @@ pub fn game_window_render() -> RenderResult {
         return RenderResult::KeepRunning;
     }
 
-    'frame: loop {
-        if with_game_window(|w| w.cur_frame_ticks == 0) {
+    // C++ uses `goto skip_frame` / `goto end_frame_skip`. `skip_frame` is the
+    // label inside the `curFrameTicks == 0` block that runs the calc chain
+    // even when the tick counter is nonzero, so track the jump explicitly.
+    let mut skip_frame = false;
+    loop {
+        let run_skip_frame = std::mem::take(&mut skip_frame);
+        let cur_ticks = with_game_window(|w| w.cur_frame_ticks);
+        if cur_ticks == 0 || run_skip_frame {
             let frameskip = with_supervisor(|s| s.cfg.frameskip_config);
-            if frameskip <= with_game_window(|w| w.cur_frame_ticks) {
+            if frameskip <= cur_ticks {
                 let fog_color = shims::stage(|stage| stage.sky_fog_color);
                 let force_clear = with_supervisor(|s| {
                     let force_clear = s.should_force_backbuffer_clear();
@@ -333,7 +332,6 @@ pub fn game_window_render() -> RenderResult {
             with_game_window(|w| w.cur_frame_ticks = w.cur_frame_ticks.wrapping_add(1));
         }
 
-        let mut action = FrameAction::None;
         let wayland_live = {
             #[cfg(feature = "vulkan")]
             {
@@ -352,38 +350,32 @@ pub fn game_window_render() -> RenderResult {
             )
         });
         let cur_ticks = with_game_window(|w| w.cur_frame_ticks);
-        if (wayland_live || is_windowed != FALSE || run_at_60 != FALSE)
-            && cur_ticks != 0 {
-                with_supervisor(|s| s.framerate_multiplier = 1.0);
-                shims::time_begin_period(1);
-                let cur_time = shims::time_get_time() as f64;
-                let (last, delta) = frame_delta(last_frame_time(), cur_time);
-                set_last_frame_time(last);
-                shims::time_end_period(1);
+        if (wayland_live || is_windowed != FALSE || run_at_60 != FALSE) && cur_ticks != 0 {
+            with_supervisor(|s| s.framerate_multiplier = 1.0);
+            shims::time_begin_period(1);
+            let cur_time = shims::time_get_time() as f64;
+            let (last, delta) = frame_delta(last_frame_time(), cur_time);
+            set_last_frame_time(last);
+            shims::time_end_period(1);
 
-                if delta >= FRAME_TIME {
-                    let (last, _) = advance_frame_time(last, delta);
-                    set_last_frame_time(last);
-                    // BUG preserved: on the first call `last` is the uptime.
-                    action = if frameskip_cfg < cur_ticks {
-                        FrameAction::EndFrameSkip
-                    } else {
-                        FrameAction::SkipFrame
-                    };
-                } else if wayland_live
-                    && std::env::var_os("TH06_FAST_BOOT").is_none()
-                    && std::env::var_os("TH06_EXIT_AFTER_FRAMES").is_none()
-                {
-                    std::thread::sleep(std::time::Duration::from_millis(1));
+            if delta >= FRAME_TIME {
+                let (last, _) = advance_frame_time(last, delta);
+                set_last_frame_time(last);
+                // BUG preserved: on the first call `last` is the uptime.
+                if frameskip_cfg < cur_ticks {
+                    // `goto end_frame_skip`
+                    finish_frame();
+                    return RenderResult::KeepRunning;
                 }
+                // `goto skip_frame`
+                skip_frame = true;
+                continue;
+            } else if wayland_live
+                && std::env::var_os("TH06_FAST_BOOT").is_none()
+                && std::env::var_os("TH06_EXIT_AFTER_FRAMES").is_none()
+            {
+                std::thread::sleep(std::time::Duration::from_millis(1));
             }
-        match action {
-            FrameAction::SkipFrame => continue 'frame,
-            FrameAction::EndFrameSkip => {
-                finish_frame();
-                continue 'frame;
-            }
-            FrameAction::None => {}
         }
 
         let (is_windowed, run_at_60, frameskip_cfg) = with_supervisor(|s| {
@@ -397,8 +389,10 @@ pub fn game_window_render() -> RenderResult {
         if !wayland_live && is_windowed == FALSE && run_at_60 == FALSE {
             if frameskip_cfg >= cur_ticks {
                 game_window_present();
-                continue 'frame;
+                skip_frame = true;
+                continue;
             }
+            // `end_frame_skip:`
             finish_frame();
         }
         return RenderResult::KeepRunning;
@@ -588,7 +582,7 @@ pub fn game_window_init_d3d_rendering() -> i32 {
         present_params.EnableAutoDepthStencil = TRUE;
         present_params.AutoDepthStencilFormat = shims::D3DFMT_D16;
         present_params.Flags = shims::D3DPRESENTFLAG_LOCKABLE_BACKBUFFER;
-        s.lockable_backbuffer = FALSE as u8;
+        s.lockable_backbuffer = TRUE as u8;
         s.present_parameters = present_params;
 
         'device: loop {
@@ -699,8 +693,8 @@ pub fn game_window_init_d3d_rendering() -> i32 {
             log(shims::ERR_CANT_FORCE_60FPS_NO_ASYNC_FLIP);
             s.cfg.opts.set(7, FALSE); // force60Fps
         }
-        if s.is_16bit_color_mode() == FALSE && using_d3d_hal {
-            if let Some(iface) = s.d3d_iface.as_deref() {
+        if s.is_16bit_color_mode() == FALSE && using_d3d_hal
+            && let Some(iface) = s.d3d_iface.as_deref() {
                 let ok = iface.check_device_format(
                     0,
                     shims::D3DDEVTYPE_HAL,
@@ -717,7 +711,6 @@ pub fn game_window_init_d3d_rendering() -> i32 {
                     log(shims::ERR_D3DFMT_A8R8G8B8_UNSUPPORTED);
                 }
             }
-        }
         0
     });
     if init_res != 0 {
@@ -901,6 +894,7 @@ pub fn win_main(
 ) -> i32 {
     let mut render_result = RenderResult::KeepRunning;
 
+    crate::system::supervisor::install_timer_hooks();
     crate::assets::init_from_current_dir();
 
     if !check_for_running_game_instance().is_success() {
@@ -981,7 +975,7 @@ pub fn win_main(
                 let _ = shims::show_cursor(FALSE);
             }
             with_game_window(|w| w.cur_frame_ticks = 0);
-            'pump: loop {
+            'pump: while with_game_window(|w| w.is_app_closing == FALSE) {
                 let mut msg = MSG::default();
                 if shims::peek_message(&mut msg, std::ptr::null_mut(), 0, 0, PM_REMOVE) != FALSE {
                     shims::translate_message(&msg);

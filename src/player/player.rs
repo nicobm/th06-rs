@@ -1690,12 +1690,11 @@ pub fn Player_OnUpdate(player: &mut Player) -> ChainCallbackResult {
 /// `static ChainCallbackResult Player_OnDraw(Player *player)`.
 pub fn Player_OnDraw(player: &mut Player) -> ChainCallbackResult {
     DrawBullets(player);
-    if player.bomb.is_active != FALSE {
-        if let Some(draw) = player.bomb.draw {
+    if player.bomb.is_active != FALSE
+        && let Some(draw) = player.bomb.draw {
             // The draw callback is one of `G_BOMB_DATA`.
             draw(player);
         }
-    }
     let region_pos = game_manager(|g| g.game_region_position);
     player.vm.pos.x = region_pos.x + player.position.x;
     player.vm.pos.y = region_pos.y + player.position.y;

@@ -1163,11 +1163,10 @@ fn d3d_device_discard(s: &mut Supervisor) {
 fn d3d_device_present_and_reset() {
     with_supervisor(|s| {
         let params = s.present_parameters;
-        if let Some(dev) = s.d3d_device.as_deref_mut() {
-            if crate::compat::failed(dev.present()) {
+        if let Some(dev) = s.d3d_device.as_deref_mut()
+            && crate::compat::failed(dev.present()) {
                 let _ = dev.reset(&params);
             }
-        }
     });
 }
 
@@ -1345,7 +1344,9 @@ pub extern "C" fn supervisor_on_update(arg: *mut c_void) -> ChainCallbackResult 
 }
 
 thread_local! {
-    static FPS_LAST_TIME: std::cell::Cell<DWORD> = const { std::cell::Cell::new(0) };
+    // C++ `static DWORD g_LastTime = timeGetTime();` initializes on the first
+    // call, not to zero (which is the machine uptime on the first frame).
+    static FPS_LAST_TIME: std::cell::Cell<Option<DWORD>> = const { std::cell::Cell::new(None) };
     static FPS_FRAMES: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
     static LAST_FPS_TEXT: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
 }
@@ -1353,7 +1354,10 @@ thread_local! {
 /// `DrawFpsCounter`, adapted from the original fps_disp sample.
 pub fn draw_fps_counter() {
     let cur_time = shims::time_get_time();
-    let last_time = FPS_LAST_TIME.with(|c| c.get());
+    let last_time = FPS_LAST_TIME.with(|c| c.get().unwrap_or_else(|| {
+        c.set(Some(cur_time));
+        cur_time
+    }));
     let frameskip = with_supervisor(|s| s.cfg.frameskip_config as u32);
     let frames = FPS_FRAMES.with(|c| {
         let value = c.get() + 1 + frameskip;
@@ -1364,7 +1368,7 @@ pub fn draw_fps_counter() {
     if 500u32 <= cur_time.wrapping_sub(last_time) {
         let elapsed = cur_time.wrapping_sub(last_time) as f32 / 1000.0;
         let fps = frames as f32 / elapsed;
-        FPS_LAST_TIME.with(|c| c.set(cur_time));
+        FPS_LAST_TIME.with(|c| c.set(Some(cur_time)));
         FPS_FRAMES.with(|c| c.set(0));
         LAST_FPS_TEXT.with(|cell| {
             *cell.borrow_mut() = format!("{fps:.2}fps");
@@ -1580,7 +1584,8 @@ pub extern "C" fn supervisor_added_callback(_arg: *mut c_void) -> ZunResult {
         let _ = setup_dinput(s);
         s.midi_output = Some(Box::new(MidiOutputShim::default()));
     });
-    crate::core::init_rng(startup_time as u16);
+    // C++ calls `timeGetTime()` again for `g_Rng.Initialize`.
+    crate::core::init_rng(shims::time_get_time() as u16);
     shims::sound_player(|player| player.init_sound_buffers());
     if shims::anm_manager(|anm| {
         anm.load_anm(
@@ -1637,6 +1642,7 @@ pub extern "C" fn supervisor_deleted_callback(_arg: *mut c_void) -> ZunResult {
 
 /// `Supervisor_RegisterChain`.
 pub fn supervisor_register_chain() -> ZunResult {
+    install_timer_hooks();
     with_supervisor(|s| {
         s.wanted_state = 0;
         s.cur_state = -1;
@@ -1683,13 +1689,21 @@ pub fn timer_decrement(timer: &mut crate::core::ZunTimer, value: i32) {
     timer_decrement_with(mult, speed, timer, value);
 }
 
-/// Installs the supervisor's `ZunTimer` ticker in `core::timer`.
+/// Installs the supervisor's `ZunTimer` hooks in `core::timer`.
 pub fn install_timer_hooks() {
     fn tick(frames: &mut i32, subframes: &mut f32) {
         let (mult, speed) = with_supervisor(|s| (s.framerate_multiplier, s.game_speed));
         tick_timer_with(mult, speed, frames, subframes);
     }
+    fn increment(timer: &mut crate::core::ZunTimer, value: i32) {
+        timer_increment(timer, value);
+    }
+    fn decrement(timer: &mut crate::core::ZunTimer, value: i32) {
+        timer_decrement(timer, value);
+    }
     crate::core::set_tick_timer(tick);
+    crate::core::set_timer_increment_hook(increment);
+    crate::core::set_timer_decrement_hook(decrement);
 }
 
 #[cfg(test)]

@@ -698,9 +698,9 @@ impl MainMenu {
                 let mut loaded_buffers = Vec::new();
                 for i in 0..REPLAYS_PER_PAGE {
                     let path = format!("./replay/th6_{:02}.rpy", i + 1);
-                    if let Some(mut buffer) = shims::ReplayFileBuffer::open(&path) {
-                        if buffer.validate() == ZunResult::ZunSuccess {
-                            if let Some(data) = buffer.to_replay_data() {
+                    if let Some(mut buffer) = shims::ReplayFileBuffer::open(&path)
+                        && buffer.validate() == ZunResult::ZunSuccess
+                            && let Some(data) = buffer.to_replay_data() {
                                 self.replay_file_data[replay_index] = data;
                                 copy_path(&mut self.replay_file_paths[replay_index], &path);
                                 let name = format!("No.{:02}", i + 1);
@@ -708,25 +708,21 @@ impl MainMenu {
                                 replay_index += 1;
                                 loaded_buffers.push(buffer);
                             }
-                        }
-                    }
                 }
                 let _ = std::fs::create_dir("./replay");
                 for path in shims::find_user_replay_paths()
                     .into_iter()
                     .take(USER_REPLAY_COUNT)
                 {
-                    if let Some(mut buffer) = shims::ReplayFileBuffer::open(&path) {
-                        if buffer.validate() == ZunResult::ZunSuccess {
-                            if let Some(data) = buffer.to_replay_data() {
+                    if let Some(mut buffer) = shims::ReplayFileBuffer::open(&path)
+                        && buffer.validate() == ZunResult::ZunSuccess
+                            && let Some(data) = buffer.to_replay_data() {
                                 self.replay_file_data[replay_index] = data;
                                 copy_path(&mut self.replay_file_paths[replay_index], &path);
                                 copy_short_name(&mut self.replay_names[replay_index], "User ");
                                 replay_index += 1;
                                 loaded_buffers.push(buffer);
                             }
-                        }
-                    }
                 }
                 REPLAY_BUFFERS.with(|c| c.borrow_mut().extend(loaded_buffers));
                 self.replay_files_num = replay_index as i32;
@@ -762,14 +758,12 @@ impl MainMenu {
                         sound_player().play_sound_id(SOUND_MENU_SELECT);
 
                         let path = c_str(&self.replay_file_paths[self.chosen_replay as usize]);
-                        if let Some(mut buffer) = shims::ReplayFileBuffer::open(&path) {
-                            if buffer.validate() == ZunResult::ZunSuccess {
-                                if let Some(data) = buffer.to_replay_data() {
+                        if let Some(mut buffer) = shims::ReplayFileBuffer::open(&path)
+                            && buffer.validate() == ZunResult::ZunSuccess
+                                && let Some(data) = buffer.to_replay_data() {
                                     REPLAY_BUFFERS.with(|c| c.borrow_mut().push(buffer));
                                     self.current_replay = Some(Box::new(data));
                                 }
-                            }
-                        }
                         let Some(replay) = self.current_replay.as_deref() else {
                             return FALSE;
                         };
@@ -838,14 +832,13 @@ impl MainMenu {
                                     break;
                                 }
                             }
-                            if i < STAGE_COUNT {
-                                if let Some(stage) =
+                            if i < STAGE_COUNT
+                                && let Some(stage) =
                                     shims::get_replay_stage(replay.stage_replay_data[i])
                                 {
                                     gm.lives_remaining = stage.lives_remaining;
                                     gm.bombs_remaining = stage.bombs_remaining;
                                 }
-                            }
                         }
                         gm.current_stage = current_stage;
                     });
@@ -920,8 +913,8 @@ impl MainMenu {
                 ],
             );
         }
-        if self.game_state == MenuState::ReplaySelect as i32 {
-            if let Some(replay) = self.current_replay.as_deref() {
+        if self.game_state == MenuState::ReplaySelect as i32
+            && let Some(replay) = self.current_replay.as_deref() {
                 ascii_manager().set_color(COLOR_WHITE);
                 ascii_manager().set_is_selected(FALSE);
                 ascii_manager().add_format_text(
@@ -966,7 +959,6 @@ impl MainMenu {
                     }
                 }
             }
-        }
         ascii_manager().set_color(COLOR_WHITE);
         ascii_manager().set_is_selected(FALSE);
         ZunResult::ZunSuccess

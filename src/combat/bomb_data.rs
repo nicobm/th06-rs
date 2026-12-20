@@ -55,16 +55,17 @@ fn DarkenViewport(player: &Player) {
         bottom: GAME_REGION_POS_BOTTOM,
     };
     let timer = player.bomb.timer.current;
+    let timer_f = player.bomb.timer.value_f32();
     let duration = player.bomb.duration;
     let darkness_level = if timer < 60 {
-        let darkening_time_left = ramp_up(176.0, timer as f32, 60.0);
+        let darkening_time_left = ramp_up(176.0, timer_f, 60.0);
         if darkening_time_left >= 176.0 {
             176
         } else {
             darkening_time_left as i32
         }
     } else if timer >= duration - 60 {
-        let darkening_time_left = ramp_up(176.0, duration as f32 - timer as f32, 60.0);
+        let darkening_time_left = ramp_up(176.0, duration as f32 - timer_f, 60.0);
         if darkening_time_left < 0.0 {
             0
         } else {

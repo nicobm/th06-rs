@@ -439,14 +439,17 @@ impl TextHelper {
                         let mut green = ((word >> 5) & 0x1f) as i32;
                         let mut red = ((word >> 10) & 0x1f) as i32;
                         let alpha = (word >> 15) & 1;
+                        // C++ toggles alpha first, then tests the new value:
+                        // original alpha 0 -> new 1 -> darken existing color;
+                        // original alpha 1 -> new 0 -> generate a gradient.
                         if alpha == 0 {
-                            red = 31 - i as i32 * 31 / doubleArea as i32 / 2;
-                            green = 31 - i as i32 * 31 / doubleArea as i32 / 2;
-                            blue = 31 - i as i32 * 31 / doubleArea as i32 / 4;
-                        } else {
                             red -= red * i as i32 / doubleArea as i32 / 2;
                             green -= green * i as i32 / doubleArea as i32 / 2;
                             blue -= blue * i as i32 / doubleArea as i32 / 4;
+                        } else {
+                            red = 31 - i as i32 * 31 / doubleArea as i32 / 2;
+                            green = 31 - i as i32 * 31 / doubleArea as i32 / 2;
+                            blue = 31 - i as i32 * 31 / doubleArea as i32 / 4;
                         }
                         let out = (blue as u16 & 0x1f)
                             | ((green as u16 & 0x1f) << 5)
@@ -780,14 +783,31 @@ mod tests {
     #[test]
     fn invert_alpha_toggles_a1r5g5b5_alpha() {
         let mut helper = TextHelper::new();
-        assert!(helper.TryAllocateBuffer(2, 2, dev::D3DFormat::A1R5G5B5));
-        // 2 pixels * 16bpp = 4 bytes per row, 8 bytes total.
-        assert!(helper.InvertAlpha(0, 0, 2, 2));
+        assert!(helper.TryAllocateBuffer(2, 1, dev::D3DFormat::A1R5G5B5));
+        // 2 pixels * 16bpp = 4 bytes total.
+        let words = [
+            0x8000u16, // black, alpha 1 -> new alpha 0 -> gradient
+            0x0000u16, // black, alpha 0 -> new alpha 1 -> stays black
+        ];
+        assert!(helper
+            .with_buffer_mut(|bytes| {
+                bytes[0..2].copy_from_slice(&words[0].to_le_bytes());
+                bytes[2..4].copy_from_slice(&words[1].to_le_bytes());
+            })
+            .is_some());
+        assert!(helper.InvertAlpha(0, 0, 2, 1));
         let bytes = helper.buffer_slice().expect("buffer allocated");
-        assert_eq!(u16::from_le_bytes([bytes[0], bytes[1]]) & 0x8000, 0x8000);
-        // Inverting again restores the original transparent pixels.
-        assert!(helper.InvertAlpha(0, 0, 2, 2));
-        let bytes = helper.buffer_slice().expect("buffer allocated");
-        assert_eq!(u16::from_le_bytes([bytes[0], bytes[1]]) & 0x8000, 0);
+        let first = u16::from_le_bytes([bytes[0], bytes[1]]);
+        // Original alpha 1 toggles to 0 and takes the gradient branch:
+        // red/green = 31 - i*31/doubleArea/2; blue = 31 - i*31/doubleArea/4.
+        // doubleArea = 2*1*2 = 4, i = 0.
+        assert_eq!(first & 0x8000, 0);
+        assert_eq!((first >> 10) & 0x1f, 31);
+        assert_eq!((first >> 5) & 0x1f, 31);
+        assert_eq!(first & 0x1f, 31);
+        let second = u16::from_le_bytes([bytes[2], bytes[3]]);
+        // Original alpha 0 toggles to 1 and takes the darken branch; black
+        // stays black.
+        assert_eq!(second, 0x8000);
     }
 }

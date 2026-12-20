@@ -20,18 +20,47 @@ fn exit_with_err(msg: &str, code: i32) -> ! {
     std::process::exit(code);
 }
 
-fn absolutize_env_path(key: &str) {
-    let Some(val) = std::env::var_os(key) else {
-        return;
-    };
+fn resolved_dump_path() -> Option<PathBuf> {
+    let val = std::env::var_os("TH06_DUMP_FRAME")?;
     if val.is_empty() {
-        return;
+        return None;
     }
     let path = PathBuf::from(&val);
-    if path.is_relative() {
-        if let Ok(cwd) = std::env::current_dir() {
-            std::env::set_var(key, cwd.join(path));
-        }
+    Some(if path.is_relative() {
+        std::env::current_dir()
+            .map(|cwd| cwd.join(&path))
+            .unwrap_or(path)
+    } else {
+        path
+    })
+}
+
+/// Re-executes the binary with `FONTCONFIG_FILE` set for `sctk-adwaita`
+/// Japanese title rendering. Edition 2024 makes `std::env::set_var` unsafe, so
+/// the environment is passed to a child process instead.
+#[cfg(feature = "vulkan")]
+fn reexec_with_csd_fontconfig() {
+    if std::env::var_os("FONTCONFIG_FILE").is_some()
+        || std::env::var_os("TH06_CSD_FONTCONFIG_REEXEC").is_some()
+    {
+        return;
+    }
+    let Some(conf_path) =
+        th06::platform::prepare_wayland_csd_font_config(th06::system::shims::WINDOW_TITLE)
+    else {
+        return;
+    };
+    let Ok(exe) = std::env::current_exe() else {
+        return;
+    };
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    if let Ok(status) = std::process::Command::new(exe)
+        .args(args)
+        .env("FONTCONFIG_FILE", conf_path)
+        .env("TH06_CSD_FONTCONFIG_REEXEC", "1")
+        .status()
+    {
+        std::process::exit(status.code().unwrap_or(1));
     }
 }
 
@@ -82,20 +111,19 @@ fn main() {
         None => {}
     }
 
-    if let Some(ref dir) = explicit_assets {
-        if dir.is_file()
-            && dir
-                .extension()
-                .and_then(|e| e.to_str())
-                .is_some_and(|e| e.eq_ignore_ascii_case("zip"))
-        {
-            eprintln!(
-                "{} is a .zip archive. Install it into ~/.local first:\n  th06 install {:?}",
-                dir.display(),
-                dir
-            );
-            std::process::exit(2);
-        }
+    if let Some(ref dir) = explicit_assets
+        && dir.is_file()
+        && dir
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case("zip"))
+    {
+        eprintln!(
+            "{} is a .zip archive. Install it into ~/.local first:\n  th06 install {:?}",
+            dir.display(),
+            dir
+        );
+        std::process::exit(2);
     }
 
     let Some(root) = resolve_assets_root(explicit_assets.as_deref()) else {
@@ -112,11 +140,16 @@ fn main() {
         std::process::exit(2);
     }
 
-    // Resolve absolute path before switching CWD into the asset/save folder so
+    // Resolve absolute paths before switching CWD into the asset/save folder so
     // `cfg.cfg`, `score.dat`, `log.txt`, and `replay/` stay isolated there.
-    absolutize_env_path("TH06_DUMP_FRAME");
+    #[cfg(feature = "vulkan")]
+    reexec_with_csd_fontconfig();
+    #[cfg(feature = "vulkan")]
+    th06::platform::set_frame_dump_path(resolved_dump_path());
+    #[cfg(not(feature = "vulkan"))]
+    let _ = resolved_dump_path();
     let abs_root = std::fs::canonicalize(&root).unwrap_or(root);
-    std::env::set_var("TH06_ASSETS_DIR", &abs_root);
+    th06::assets::set_assets_root_override(abs_root.clone());
     let _ = std::fs::create_dir_all(abs_root.join("replay"));
     let _ = std::env::set_current_dir(&abs_root);
     init_from_dir(&abs_root);

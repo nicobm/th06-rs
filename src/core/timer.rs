@@ -16,9 +16,19 @@ const _: () = assert!(std::mem::size_of::<ZunTimer>() == 0xc);
 /// here during initialization. Before that, a simple one-tick-per-call
 /// implementation keeps standalone use predictable.
 static TICK_TIMER: OnceLock<fn(&mut i32, &mut f32)> = OnceLock::new();
+static INCREMENT_TIMER: OnceLock<fn(&mut ZunTimer, i32)> = OnceLock::new();
+static DECREMENT_TIMER: OnceLock<fn(&mut ZunTimer, i32)> = OnceLock::new();
 
 pub fn set_tick_timer(f: fn(&mut i32, &mut f32)) {
     let _ = TICK_TIMER.set(f);
+}
+
+pub fn set_timer_increment_hook(f: fn(&mut ZunTimer, i32)) {
+    let _ = INCREMENT_TIMER.set(f);
+}
+
+pub fn set_timer_decrement_hook(f: fn(&mut ZunTimer, i32)) {
+    let _ = DECREMENT_TIMER.set(f);
 }
 
 fn default_tick_timer(current: &mut i32, sub_frame: &mut f32) {
@@ -39,19 +49,28 @@ impl ZunTimer {
     }
 
     pub fn initialize(&mut self) {
-        self.previous = -999;
+        // `ZunTimer::Initialize` (Supervisor.cpp) uses -1, unlike `SetCurrent`.
+        self.previous = -1;
         self.sub_frame = 0.0;
         self.current = 0;
     }
 
     pub fn increment(&mut self, value: i32) {
-        self.previous = self.current;
-        self.current = self.current.wrapping_add(value);
+        if let Some(hook) = INCREMENT_TIMER.get() {
+            hook(self, value);
+        } else {
+            self.previous = self.current;
+            self.current = self.current.wrapping_add(value);
+        }
     }
 
     pub fn decrement(&mut self, value: i32) {
-        self.previous = self.current;
-        self.current = self.current.wrapping_sub(value);
+        if let Some(hook) = DECREMENT_TIMER.get() {
+            hook(self, value);
+        } else {
+            self.previous = self.current;
+            self.current = self.current.wrapping_sub(value);
+        }
     }
 
     pub fn tick(&mut self) -> i32 {

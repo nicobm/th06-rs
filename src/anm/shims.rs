@@ -483,11 +483,10 @@ fn draw_string_with_ab_glyph(
             .unwrap_or_else(|| (0, fonts[0].glyph_id(ch)));
         let font = &fonts[font_idx];
         let scaled = font.as_scaled(scale);
-        if let Some((prev_idx, prev)) = prev_glyph {
-            if prev_idx == font_idx {
+        if let Some((prev_idx, prev)) = prev_glyph
+            && prev_idx == font_idx {
                 caret_x += scaled.kern(prev, gid);
             }
-        }
         let glyph = gid.with_scale_and_position(scale, ab_glyph::point(caret_x, baseline));
         if let Some(outlined) = font.outline_glyph(glyph) {
             let bounds = outlined.px_bounds();

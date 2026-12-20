@@ -37,7 +37,7 @@ const DEMO_FADEOUT_FRAMES: i32 = 3600;
 const DEMO_FRAMES: i32 = 3720;
 const GUI_SCORE_STEP: u32 = 78910;
 const MAX_LIVES: i8 = 8;
-const CATK_MAGIC: u32 = 0x4341_544b; // mmioFOURCC('K','T','A','C') == 'KTAC'
+const CATK_MAGIC: u32 = crate::screens::result_screen::CATK_MAGIC;
 const TH6K_VERSION: u8 = 16;
 
 #[repr(i32)]
@@ -461,7 +461,7 @@ pub extern "C" fn game_manager_on_update(arg: *mut c_void) -> ChainCallbackResul
             if mgr.is_in_retry_menu == 0
                 && mgr.is_in_game_menu == 0
                 && mgr.demo_mode == 0
-                && was_pressed(button::TH_BUTTON_ENTER)
+                && was_pressed(button::TH_BUTTON_MENU)
             {
                 mgr.is_in_game_menu = 1;
                 mgr.game_region_position.x = GAME_REGION_POS_X;
@@ -528,7 +528,7 @@ pub extern "C" fn game_manager_on_update(arg: *mut c_void) -> ChainCallbackResul
     let (play_extend, redraw_lives) = with_game_manager(|mgr| {
         let mut play_extend = false;
         let mut redraw_lives = false;
-        if mgr.score as i32 > MAX_SCORE {
+        if mgr.score >= (MAX_SCORE + 1) as u32 {
             mgr.score = (MAX_SCORE - 9) as u32;
         }
         if mgr.gui_score != mgr.score {
@@ -710,7 +710,30 @@ pub extern "C" fn game_manager_added_callback(_arg: *mut c_void) -> ZunResult {
                     entry.captures = 0;
                 }
 
+                let scoredat = crate::screens::result_screen::open_score("score.dat");
+                let shottype = mgr.current_shottype();
                 let difficulty = mgr.difficulty as usize;
+                mgr.high_score = crate::screens::result_screen::get_high_score(
+                    &scoredat,
+                    None,
+                    shottype as u32,
+                    mgr.difficulty as u32,
+                );
+                crate::screens::result_screen::parse_catk(&scoredat, &mut mgr.catk);
+                crate::screens::result_screen::parse_clrd(&scoredat, &mut mgr.clrd);
+                crate::screens::result_screen::parse_pscr(&scoredat, &mut mgr.pscr);
+                if mgr.is_in_practice_mode != 0 {
+                    let stage = mgr.current_stage as usize;
+                    if let Some(score) = mgr
+                        .pscr
+                        .get(shottype as usize)
+                        .and_then(|stages| stages.get(stage))
+                        .and_then(|diffs| diffs.get(difficulty))
+                    {
+                        mgr.high_score = score.score as u32;
+                    }
+                }
+                crate::screens::result_screen::release_score_dat(Some(scoredat));
                 mgr.reset_rank(difficulty.min(4) as i32);
                 mgr.deaths = 0;
                 mgr.bombs_used = 0;
@@ -886,7 +909,7 @@ pub extern "C" fn game_manager_deleted_callback(_arg: *mut c_void) -> ZunResult 
     shims::ecl_manager(|manager| manager.Unload());
     shims::effect_manager_cut_chain();
     shims::gui_cut_chain();
-    shims::save_replay("", "");
+    crate::replay::stop_recording_replay();
     with_game_manager(|mgr| mgr.is_in_gameplay = 0);
     crate::ui::ascii_manager::with_ascii_manager(|am| am.initialize_vms());
     ZunResult::ZunSuccess
@@ -959,7 +982,7 @@ mod tests {
         assert_eq!(MAX_CONTINUE_CREDITS, 3);
         assert_eq!(ALL_CLEARED, 99);
         assert_eq!(TH6K_VERSION, 16);
-        assert_eq!(CATK_MAGIC, 0x4341_544b);
+        assert_eq!(CATK_MAGIC, 0x4b54_4143);
     }
 
     #[test]

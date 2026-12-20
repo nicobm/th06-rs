@@ -195,8 +195,9 @@ impl GameErrorContext {
     }
 
     pub fn reset_context(&mut self) {
+        // C++ rewinds `m_BufferEnd` to `m_Buffer` and writes `'\0'` there;
+        // the next Log overwrites it from the start.
         self.buffer.clear();
-        self.buffer.push(0);
     }
 
     pub fn log(&mut self, message: &str) {

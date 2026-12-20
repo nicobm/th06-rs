@@ -840,7 +840,7 @@ mod tests {
         assert_eq!(vm.flags.flags(), 3);
         assert_eq!(vm.auto_rotate, AnmAutoRotate::AnmAutoRotateOff as i16);
         assert_eq!(vm.script_time.current, 0);
-        assert_eq!(vm.script_time.previous, -999);
+        assert_eq!(vm.script_time.previous, -1);
         assert_eq!(vm.is_visible(), 1);
         vm.set_invisible();
         assert_eq!(vm.is_visible(), 0);
