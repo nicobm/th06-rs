@@ -573,31 +573,31 @@ pub fn set_controller_mapping(mapping: ControllerMapping) {
     crate::system::shims::set_controller_mapping(mapping);
 }
 
-/// TODO(port): key-config joystick latch.
+/// Static key-config joystick latch (initialised to DOWN like the original).
 #[must_use]
 pub fn last_joystick_input() -> ControllerButton {
     LAST_JOYSTICK_INPUT.with(Cell::get)
 }
 
-/// TODO(port): key-config joystick latch setter.
+/// Sets the static key-config joystick latch.
 pub fn set_last_joystick_input(button: ControllerButton) {
     LAST_JOYSTICK_INPUT.with(|c| c.set(button));
 }
 
-/// TODO(port): real `timeGetTime`; milliseconds since process start.
+/// Shared `timeGetTime` clock from [`crate::system::shims`] so menu timing,
+/// tests and supervisor frame pacing observe the same monotonic source.
 pub fn time_get_time() -> u32 {
-    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
-    START
-        .get_or_init(std::time::Instant::now)
-        .elapsed()
-        .as_millis()
-        .min(u32::MAX as u128) as u32
+    crate::system::shims::time_get_time()
 }
 
-/// TODO(port): real `timeBeginPeriod`.
-pub fn time_begin_period(_period: u32) {}
-/// TODO(port): real `timeEndPeriod`.
-pub fn time_end_period(_period: u32) {}
+/// `timeBeginPeriod` (no-op on Linux; kept for call parity).
+pub fn time_begin_period(period: u32) {
+    crate::system::shims::time_begin_period(period);
+}
+/// `timeEndPeriod` (no-op on Linux; kept for call parity).
+pub fn time_end_period(period: u32) {
+    crate::system::shims::time_end_period(period);
+}
 
 // ---------------------------------------------------------------------------
 // Replay-file helpers.
