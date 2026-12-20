@@ -1310,7 +1310,7 @@ pub fn screen_effect_fade_out(duration: u32, color: crate::compat::D3DCOLOR) {
 pub fn replay_register_chain(mode: i32, path: &str) -> ZunResult {
     crate::replay::register_chain(mode, path)
 }
-pub fn save_replay(path: &str, name: &str) {
+pub fn save_replay(path: &str, name: &[u8]) {
     crate::replay::save_replay(path, name);
 }
 

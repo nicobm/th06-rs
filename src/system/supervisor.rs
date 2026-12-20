@@ -1150,7 +1150,7 @@ fn return_to_menu_from_game() -> Option<ChainCallbackResult> {
     with_supervisor(|s| {
         s.cur_state = SupervisorState::Init as i32;
     });
-    shims::save_replay("", "");
+    shims::save_replay("", b"");
     reinit_main_menu(false)
 }
 
@@ -1272,7 +1272,7 @@ pub extern "C" fn supervisor_on_update(arg: *mut c_void) -> ChainCallbackResult 
                 SupervisorState::MainMenuReplay => {
                     game_manager_cut_chain();
                     with_supervisor(|s| s.cur_state = SupervisorState::Init as i32);
-                    shims::save_replay("", "");
+                    shims::save_replay("", b"");
                     with_supervisor(|s| {
                         s.cur_state = SupervisorState::MainMenu as i32;
                         d3d_device_discard(s);
@@ -1295,12 +1295,12 @@ pub extern "C" fn supervisor_on_update(arg: *mut c_void) -> ChainCallbackResult 
             },
             SupervisorState::ResultScreenFromGame => match current {
                 SupervisorState::ExitSuccess => {
-                    shims::save_replay("", "");
+                    shims::save_replay("", b"");
                     Some(ChainCallbackResult::ExitGameSuccess)
                 }
                 SupervisorState::MainMenu => {
                     with_supervisor(|s| s.cur_state = SupervisorState::Init as i32);
-                    shims::save_replay("", "");
+                    shims::save_replay("", b"");
                     reinit_main_menu(false)
                 }
                 _ => None,
@@ -1630,7 +1630,7 @@ pub extern "C" fn supervisor_deleted_callback(_arg: *mut c_void) -> ZunResult {
     if let Some(mut midi) = midi {
         midi.stop_playback();
     }
-    shims::save_replay("", "");
+    shims::save_replay("", b"");
     shims::text_helper_release_text_buffer();
     with_supervisor(|s| {
         release_dinput_device(&mut s.keyboard);

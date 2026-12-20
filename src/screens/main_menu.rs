@@ -432,7 +432,6 @@ fn start_gameplay(menu: &mut MainMenu) -> ChainCallbackResult {
             gm.bombs_remaining = shims::DEFAULT_BOMB_COUNT as i8;
         }
         gm.is_in_replay = FALSE;
-        gm.demo_mode = 0;
     });
     with_supervisor(|s| s.cur_state = SUPERVISOR_STATE_GAMEMANAGER);
     sound_player().play_sound_id(SOUND_MENU_SELECT);
@@ -751,8 +750,15 @@ impl MainMenu {
                         for i in 0..25 {
                             self.vms[MENU_VMS_REPLAY + 1 + i].pending_interrupt = 17;
                         }
-                        self.vms[MENU_VMS_REPLAY + 3 + self.chosen_replay as usize]
-                            .pending_interrupt = 16;
+                        // C++ indexes `vm[99 + chosenReplay]` without the
+                        // page offset; replicate in-bounds writes and skip
+                        // the out-of-bounds UB for indices past `vms`.
+                        if let Some(vm) = self
+                            .vms
+                            .get_mut(MENU_VMS_REPLAY + 3 + self.chosen_replay as usize)
+                        {
+                            vm.pending_interrupt = 16;
+                        }
                         self.state_timer = 0;
                         self.cursor = 0;
                         sound_player().play_sound_id(SOUND_MENU_SELECT);
@@ -764,15 +770,17 @@ impl MainMenu {
                                     REPLAY_BUFFERS.with(|c| c.borrow_mut().push(buffer));
                                     self.current_replay = Some(Box::new(data));
                                 }
-                        let Some(replay) = self.current_replay.as_deref() else {
+                        if self.current_replay.is_none() {
                             return FALSE;
-                        };
-                        if !replay.stage_replay_data.iter().all(|p| p.is_null()) {
-                            while replay.stage_replay_data[self.cursor as usize].is_null() {
-                                self.cursor += 1;
-                                if self.cursor as usize >= STAGE_COUNT {
-                                    return FALSE;
-                                }
+                        }
+                        let chosen = self.chosen_replay as usize;
+                        while self.replay_file_data[chosen].stage_replay_data
+                            [self.cursor as usize]
+                            .is_null()
+                        {
+                            self.cursor += 1;
+                            if self.cursor as usize >= STAGE_COUNT {
+                                return FALSE;
                             }
                         }
                     }

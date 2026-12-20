@@ -652,6 +652,10 @@ pub fn find_user_replay_paths() -> Vec<String> {
             }
         }
     }
+    // `FindFirstFile` on Windows/NTFS returns directory entries in filename
+    // order; Linux `read_dir` order is filesystem-dependent, so sort to keep
+    // user replay slots deterministic and matching the original.
+    paths.sort();
     paths
 }
 
@@ -732,10 +736,10 @@ pub fn ascii_manager() -> AsciiManagerHandle {
 // i18n strings used by the score keyboard (original Japanese build values).
 // ---------------------------------------------------------------------------
 
-/// TODO(port): from `i18n.tpl`; byte 0xB1 is Shift-JIS `･`, preserved so the
-/// keyboard's 96 slots keep their original indices.
+/// `TH_JP_KEYBOARD` from `i18n.tpl`; byte 0xA5 is Shift-JIS `･`, preserved so
+/// the keyboard's 96 slots keep their original indices.
 pub const TH_KEYBOARD: &[u8; 96] =
-    b"ABCDEFGHIJKLMNOPQRSTUVWXYZ.,:;\xB1@abcdefghijklmnopqrstuvwxyz+-/*=%0123456789(){}[]<>#!?'\"$      --";
+    b"ABCDEFGHIJKLMNOPQRSTUVWXYZ.,:;\xA5@abcdefghijklmnopqrstuvwxyz+-/*=%0123456789(){}[]<>#!?'\"$      --";
 /// `TH_UNKNOWN_SPELLCARD` from `i18n.tpl`: `"？？？？？"` in CP932/Shift-JIS
 /// (the original Japanese v1.02h release).
 pub const TH_UNKNOWN_SPELLCARD: &[u8] = &[
@@ -794,6 +798,11 @@ mod tests {
         assert_eq!(HSCR_NUM_SCORES_SLOTS, 10);
         assert_eq!(TOTAL_REPLAY_COUNT, 60);
         assert_eq!(TH_KEYBOARD.len(), RESULT_KEYBOARD_CHARACTERS);
+        assert_eq!(TH_KEYBOARD[30], 0xA5);
+        assert_eq!(
+            crate::compat::decode_shift_jis(&TH_KEYBOARD[30..31]),
+            "･"
+        );
         // The last two keyboard slots show SP/END sprites, so the raw '--'
         // bytes are replaced by the draw code rather than read as characters.
         assert_eq!(TH_KEYBOARD[RESULT_KEYBOARD_SPACE], b'-');

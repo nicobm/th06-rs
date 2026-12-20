@@ -105,6 +105,9 @@ pub const TOTAL_SPELL_PAGES: usize = CATK_COUNT / SPELLS_PER_PAGE
         0
     };
 pub const MAX_SPELL_ATTEMPTS: u16 = 9999;
+/// `sizeof(ScoreDat)` on the original 32-bit target; `ScoreDat` contains a
+/// host-sized pointer in Rust, so use the fixed on-disk header size.
+pub const SCORE_DAT_HEADER_SIZE: u32 = 0x14;
 
 /// `struct Th6k` (0xc bytes).
 #[repr(C)]
@@ -499,7 +502,7 @@ pub fn open_score(path: &str) -> Box<ScoreDat> {
     let mut dat = ScoreDat::new();
     let mut found = false;
     if let Some(bytes) = bytes.as_ref()
-        && bytes.len() >= size_of::<ScoreDat>() {
+        && bytes.len() >= SCORE_DAT_HEADER_SIZE as usize {
             let mut buf = bytes.clone();
             let mut xor_value = 0u8;
             let mut checksum = 0u16;
@@ -550,10 +553,15 @@ pub fn open_score(path: &str) -> Box<ScoreDat> {
             }
         }
     if !found {
-        dat.data_offset = size_of::<ScoreDat>() as u32;
-        dat.file_len = size_of::<ScoreDat>() as u32;
+        dat.data_offset = SCORE_DAT_HEADER_SIZE;
+        dat.file_len = SCORE_DAT_HEADER_SIZE;
     }
-    with_storage(|store| store.dat_scores.clear());
+    with_storage(|store| {
+        if !found {
+            store.bytes.clear();
+        }
+        store.dat_scores.clear();
+    });
     Box::new(dat)
 }
 
@@ -991,6 +999,15 @@ impl ResultScreen {
     /// `ResultScreen::ResultScreen()` — zeroed, then `cursor = NORMAL`.
     #[must_use]
     pub fn new() -> Self {
+        // `ZERO_MEMORY(this)` in the C++ constructor clears the per-screen
+        // score lists; they live in thread-local storage here.
+        with_storage(|store| {
+            for diff in &mut store.screen_scores {
+                for list in diff {
+                    list.clear();
+                }
+            }
+        });
         Self {
             score_dat: None,
             state_timer: 0,
@@ -1007,9 +1024,9 @@ impl ResultScreen {
             cheat_code_step: 0,
             replay_name: [0; 9],
             alignment_padding: [0; 3],
-            vms: std::array::from_fn(|_| AnmVm::new()),
-            text_line_vms: std::array::from_fn(|_| AnmVm::new()),
-            unk_39a0: AnmVm::new(),
+            vms: [AnmVm::ZERO; 38],
+            text_line_vms: [AnmVm::ZERO; 16],
+            unk_39a0: AnmVm::ZERO,
             scores: std::array::from_fn(|_| std::array::from_fn(|_| ScoreListNode::new())),
             default_score: std::array::from_fn(|_| {
                 std::array::from_fn(|_| std::array::from_fn(|_| Hscr::new()))
@@ -1454,7 +1471,7 @@ impl ResultScreen {
                         self.replay_name[idx] = b' ' as c_char;
                     } else {
                         let path = format!("./replay/th6_{:02}.rpy", self.replay_number + 1);
-                        let name = c_string(&self.replay_name);
+                        let name = shims::c_char_bytes(&self.replay_name);
                         save_replay(&path, &name);
                         self.state_timer = 0;
                         self.state = ResultScreenState::Exiting as i32;
@@ -1636,14 +1653,6 @@ impl ResultScreen {
             FALSE
         }
     }
-}
-
-fn c_string(bytes: &[c_char]) -> String {
-    bytes
-        .iter()
-        .take_while(|&&c| c != 0)
-        .map(|&c| c as u8 as char)
-        .collect()
 }
 
 // ---------------------------------------------------------------------------
@@ -2215,7 +2224,7 @@ fn on_draw(result: &mut ResultScreen) -> ChainCallbackResult {
                     "No.%.2d %8s %8s %7s %9d",
                     &[
                         FormatArg::Int(i as i32 + 1),
-                        FormatArg::Str(c_string(&replay_name).into_bytes()),
+                        FormatArg::Str(shims::c_char_bytes(&replay_name)),
                         FormatArg::Str(shims::c_char_bytes(&default_replay.date)),
                         FormatArg::Str(SHORT_CHARACTER_LIST[current_shottype].as_bytes().to_vec()),
                         FormatArg::Int(default_replay.score),
@@ -2551,6 +2560,24 @@ mod tests {
     }
 
     #[test]
+    fn new_result_screen_starts_with_empty_score_lists() {
+        with_storage(|store| {
+            store.screen_scores[0][0].push(ScoreEntry::Stored(Hscr::new()));
+        });
+        let _result = ResultScreen::new();
+        with_storage(|store| {
+            assert!(store.screen_scores.iter().all(|diff| {
+                diff.iter().all(Vec::is_empty)
+            }));
+        });
+    }
+
+    #[test]
+    fn score_dat_header_size_is_32bit_on_disk_layout() {
+        assert_eq!(SCORE_DAT_HEADER_SIZE, 0x14);
+    }
+
+    #[test]
     fn rating_constants() {
         // Guards the 1.02h values used by `DrawFinalStats`.
         assert_eq!(crate::core::ramp_up(255.0, 30.0, 60.0), 127.5);
@@ -2573,7 +2600,7 @@ mod tests {
 
     #[test]
     fn get_high_score_filters_by_shottype_and_difficulty() {
-        let mut plain = vec![0u8; size_of::<ScoreDat>()];
+        let mut plain = vec![0u8; SCORE_DAT_HEADER_SIZE as usize];
         plain[0] = 0x12;
         plain[1] = 0x34;
         let mut file_header = vec![0u8; size_of::<Th6k>()];
@@ -2591,7 +2618,7 @@ mod tests {
             unk_8: 0,
             unk_9: 0,
             alignment_padding: [0],
-            data_offset: size_of::<ScoreDat>() as u32,
+            data_offset: SCORE_DAT_HEADER_SIZE,
             scores: 0,
             file_len: plain.len() as u32,
         };
@@ -2645,7 +2672,7 @@ mod tests {
             unk_8: 0,
             unk_9: 0x77,
             alignment_padding: [0],
-            data_offset: size_of::<ScoreDat>() as u32,
+            data_offset: SCORE_DAT_HEADER_SIZE,
             scores: 0,
             file_len: 0,
         }));
