@@ -133,9 +133,7 @@ impl ItemManager {
                 item.item_type = item_type as i8;
                 item.state = state as i8;
                 // `item->timer = 0` invokes `ZunTimer::SetCurrent(0)`.
-                item.timer.current = 0;
-                item.timer.previous = -999;
-                item.timer.sub_frame = 0.0;
+                item.timer.set_current(0);
 
                 if state == ItemState::SpawnedByPlayerDeath as i32 {
                     // From 48.0f to 336.0f
@@ -437,7 +435,7 @@ impl ItemManager {
                 continue;
             }
 
-            cur.timer += 1;
+            cur.timer.tick();
             anm_manager(|m| m.run_anm(&mut cur.vm));
         }
 
@@ -456,7 +454,7 @@ impl ItemManager {
 
     /// `void ItemManager::OnDraw()`
     pub fn on_draw(&mut self) {
-        for cur in &mut self.items {
+        for cur in self.items.iter_mut().take(MAX_ITEMS) {
             if cur.is_in_use == 0 {
                 continue;
             }

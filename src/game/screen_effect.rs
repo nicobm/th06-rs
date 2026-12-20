@@ -158,7 +158,7 @@ pub fn screen_effect_calc_fade_in(effect: &mut ScreenEffect) -> ChainCallbackRes
         return ChainCallbackResult::ContinueAndRemoveJob;
     }
 
-    effect.timer += 1;
+    effect.timer.tick();
     ChainCallbackResult::Continue
 }
 
@@ -243,7 +243,7 @@ pub fn screen_effect_calc_fade_out(effect: &mut ScreenEffect) -> ChainCallbackRe
         return ChainCallbackResult::ContinueAndRemoveJob;
     }
 
-    effect.timer += 1;
+    effect.timer.tick();
     ChainCallbackResult::Continue
 }
 
@@ -315,8 +315,8 @@ extern "C" fn screen_effect_draw_fade_out_chain(arg: *mut c_void) -> ChainCallba
 /// The interpolated shake magnitude, lifted out of the original inline
 /// expression so it can be tested without global state.
 #[must_use]
-pub fn shake_screen_offset(timer: i32, duration: i32, base: i32, shakiness: i32) -> f32 {
-    ((timer as f32 * (shakiness - base) as f32) / duration as f32) + base as f32
+pub fn shake_screen_offset(timer: f32, duration: i32, base: i32, shakiness: i32) -> f32 {
+    ((timer * (shakiness - base) as f32) / duration as f32) + base as f32
 }
 
 /// `static ChainCallbackResult ScreenEffect_ShakeScreen(ScreenEffect *effect)`
@@ -332,7 +332,7 @@ pub fn screen_effect_shake_screen(effect: &mut ScreenEffect) -> ChainCallbackRes
         return ChainCallbackResult::Continue;
     }
 
-    effect.timer += 1;
+    effect.timer.tick();
     if effect.timer >= effect.duration {
         game_manager(|mgr| {
             mgr.game_region_position.x = GAME_REGION_POS_X;
@@ -344,7 +344,7 @@ pub fn screen_effect_shake_screen(effect: &mut ScreenEffect) -> ChainCallbackRes
     }
 
     let screen_offset = shake_screen_offset(
-        effect.timer.current,
+        effect.timer.value_f32(),
         effect.duration,
         effect.generic_param,
         effect.shakiness_param,
@@ -605,9 +605,9 @@ mod tests {
 
     #[test]
     fn shake_offset_is_linear() {
-        assert_eq!(shake_screen_offset(0, 8, 4, 12), 4.0);
-        assert_eq!(shake_screen_offset(4, 8, 4, 12), 8.0);
-        assert_eq!(shake_screen_offset(8, 8, 4, 12), 12.0);
+        assert_eq!(shake_screen_offset(0.0, 8, 4, 12), 4.0);
+        assert_eq!(shake_screen_offset(4.0, 8, 4, 12), 8.0);
+        assert_eq!(shake_screen_offset(8.0, 8, 4, 12), 12.0);
     }
 
     #[test]

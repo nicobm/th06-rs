@@ -126,9 +126,7 @@ impl EffectManager {
                 effect.vm.color = tint;
                 effect.update_callback = info.update_callback;
                 // `effect->timer = 0` invokes `ZunTimer::SetCurrent(0)`.
-                effect.timer.current = 0;
-                effect.timer.previous = -999;
-                effect.timer.sub_frame = 0.0;
+                effect.timer.set_current(0);
                 effect.is_fading_out = 0;
                 effect.fade_out_timer = 0;
             }
@@ -436,7 +434,9 @@ pub fn effect_manager_on_update(mgr: &mut EffectManager) -> ChainCallbackResult 
             effect.in_use_flag = 0;
         }
 
-        effect.timer += 1;
+        // C++ `effect->timer++` calls `ZunTimer::Tick`, which also updates
+        // `previous` (unlike `Increment` in fixed-framerate mode).
+        effect.timer.tick();
     }
 
     ChainCallbackResult::Continue

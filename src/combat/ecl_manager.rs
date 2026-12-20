@@ -1448,9 +1448,11 @@ pub fn run_ecl(enemy: &mut Enemy) -> ZunResult {
                         let y2 = EclGetVarFloat(enemy, arg_f32(cur, 3), None).as_f32();
                         let x2 = EclGetVarFloat(enemy, arg_f32(cur, 4), None).as_f32();
                         let mut out = EclGetVar(enemy, arg_i32(cur, 0), None);
-                        // BUG: the C++ passes (y1, y2) and (x2, x1) swapped.
+                        // Faithful to EclMathLineAngle's swapped lookups:
+                        // atan2(x2 - y1, y2 - x1) with the C++ argument names
+                        // (x1/y1/y2/x2 = args 1/2/3/4).
                         if out.value_type() == EclValueType::Float {
-                            out.set_f32((x2 - x1).atan2(y2 - y1));
+                            out.set_f32((x2 - y1).atan2(y2 - x1));
                         }
                     }
                     Some(EclOpcode::MathInc) => {
@@ -1859,7 +1861,9 @@ pub fn run_ecl(enemy: &mut Enemy) -> ZunResult {
                             1
                         };
                         let laser = bullet::spawn_laser_pattern(shooter);
-                        enemy.lasers[enemy.laser_store as usize] = laser;
+                        if let Some(slot) = enemy.lasers.get_mut(enemy.laser_store as usize) {
+                            *slot = laser;
+                        }
                     }
                     Some(EclOpcode::LaserIndex) => {
                         enemy.laser_store = EclGetVar(enemy, arg_i32(cur, 0), None).as_i32();
@@ -2028,10 +2032,18 @@ pub fn run_ecl(enemy: &mut Enemy) -> ZunResult {
                             let id = id.min(CATK_COUNT - 1);
                             game_manager(|g| {
                                 let catk = &mut g.catk[id];
-                                catk.name[..cstr.len().min(33)]
-                                    .copy_from_slice(&cstr[..cstr.len().min(33)]);
+                                // C++ `strcpy(catk->name, ...)` copies the string
+                                // and its terminator; the checksum walks only
+                                // that string (`strlen`), not the stale tail.
+                                let copy_len = cstr.len().min(catk.name.len() - 1);
+                                for (dst, &byte) in
+                                    catk.name[..copy_len].iter_mut().zip(&cstr[..copy_len])
+                                {
+                                    *dst = byte;
+                                }
+                                catk.name[copy_len] = 0;
                                 let mut csum = 0u32;
-                                for &b in &catk.name {
+                                for &b in &catk.name[..copy_len] {
                                     csum = csum.wrapping_add(b as u32);
                                 }
                                 if catk.name_csum != csum as u8 {
@@ -2127,17 +2139,12 @@ pub fn run_ecl(enemy: &mut Enemy) -> ZunResult {
                                 - ITEM_DROP_RANGE / 2.0;
                             let full_power = game_manager(|g| g.current_power >= MAX_POWER);
                             let item = if full_power {
-                                if i == 0 {
-                                    ITEM_POWER_BIG
-                                } else {
-                                    ITEM_POWER_SMALL
-                                }
-                            } else {
                                 ITEM_POINT
+                            } else if i == 0 {
+                                ITEM_POWER_BIG
+                            } else {
+                                ITEM_POWER_SMALL
                             };
-                            // BUG: the C++ chooses the big power item when
-                            // power is full, point items otherwise; the
-                            // `i == 0` branch above mirrors the source.
                             item_manager(|mgr| mgr.SpawnItem(&pos, item, ITEM_STATE_FALLING));
                         }
                     }
