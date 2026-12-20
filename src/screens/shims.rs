@@ -729,23 +729,33 @@ pub fn ascii_manager() -> AsciiManagerHandle {
 }
 
 // ---------------------------------------------------------------------------
-// i18n strings used by the score keyboard (English build values).
+// i18n strings used by the score keyboard (original Japanese build values).
 // ---------------------------------------------------------------------------
 
 /// TODO(port): from `i18n.tpl`; byte 0xB1 is Shift-JIS `･`, preserved so the
 /// keyboard's 96 slots keep their original indices.
 pub const TH_KEYBOARD: &[u8; 96] =
     b"ABCDEFGHIJKLMNOPQRSTUVWXYZ.,:;\xB1@abcdefghijklmnopqrstuvwxyz+-/*=%0123456789(){}[]<>#!?'\"$      --";
-/// TODO(port): from `i18n.tpl`.
-pub const TH_UNKNOWN_SPELLCARD: &[u8] = b"??????";
-/// TODO(port): from `i18n.tpl`.
-pub const CHARACTER_NAMES: [&str; 6] = [
-    "Hakurei Reimu (Spirit)",
-    "Hakurei Reimu (Dream)",
-    "Kirisame Marisa (Devil)",
-    "Kirisame Marisa (Love)",
-    "Satsuki Rin (Flower)",
-    "Satsuki Rin (Wind)",
+/// `TH_UNKNOWN_SPELLCARD` from `i18n.tpl`: `"？？？？？"` in CP932/Shift-JIS
+/// (the original Japanese v1.02h release).
+pub const TH_UNKNOWN_SPELLCARD: &[u8] = &[
+    0x81, 0x48, 0x81, 0x48, 0x81, 0x48, 0x81, 0x48, 0x81, 0x48,
+];
+/// `g_CharacterList` from `ResultScreen.cpp`, encoded in Shift-JIS like the
+/// original Japanese string literals.
+pub const CHARACTER_NAMES: [&[u8]; 6] = [
+    // 博麗 霊夢 (霊)
+    &[0x94, 0x8e, 0x97, 0xed, 0x20, 0x97, 0xec, 0x96, 0xb2, 0x20, 0x28, 0x97, 0xec, 0x29],
+    // 博麗 霊夢 (夢)
+    &[0x94, 0x8e, 0x97, 0xed, 0x20, 0x97, 0xec, 0x96, 0xb2, 0x20, 0x28, 0x96, 0xb2, 0x29],
+    // 霧雨 魔理沙 (魔)
+    &[0x96, 0xb6, 0x89, 0x4a, 0x20, 0x96, 0x82, 0x97, 0x9d, 0x8d, 0xb9, 0x20, 0x28, 0x96, 0x82, 0x29],
+    // 霧雨 魔理沙 (恋)
+    &[0x96, 0xb6, 0x89, 0x4a, 0x20, 0x96, 0x82, 0x97, 0x9d, 0x8d, 0xb9, 0x20, 0x28, 0x97, 0xf6, 0x29],
+    // 冴月 麟 (花)
+    &[0x8d, 0xe1, 0x8c, 0x8e, 0x20, 0x97, 0xd9, 0x20, 0x28, 0x89, 0xd4, 0x29],
+    // 冴月 麟 (風)
+    &[0x8d, 0xe1, 0x8c, 0x8e, 0x20, 0x97, 0xd9, 0x20, 0x28, 0x95, 0x97, 0x29],
 ];
 /// TODO(port): from `AnmIdx.hpp`.
 pub const ANM_SCRIPT_TEXT_RESULTSCREEN_CHARACTER_NAME: i32 = 0x708;
@@ -788,6 +798,26 @@ mod tests {
         // bytes are replaced by the draw code rather than read as characters.
         assert_eq!(TH_KEYBOARD[RESULT_KEYBOARD_SPACE], b'-');
         assert_eq!(TH_KEYBOARD[RESULT_KEYBOARD_END], b'-');
+    }
+
+    #[test]
+    fn japanese_result_strings_match_i18n_tpl() {
+        assert_eq!(
+            crate::compat::decode_shift_jis(TH_UNKNOWN_SPELLCARD),
+            "？？？？？"
+        );
+        assert_eq!(
+            crate::compat::decode_shift_jis(CHARACTER_NAMES[0]),
+            "博麗 霊夢 (霊)"
+        );
+        assert_eq!(
+            crate::compat::decode_shift_jis(CHARACTER_NAMES[3]),
+            "霧雨 魔理沙 (恋)"
+        );
+        assert_eq!(
+            crate::compat::decode_shift_jis(CHARACTER_NAMES[5]),
+            "冴月 麟 (風)"
+        );
     }
 
     #[test]

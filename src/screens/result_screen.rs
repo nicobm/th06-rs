@@ -1140,7 +1140,7 @@ impl ResultScreen {
                 &mut self.text_line_vms[0],
                 crate::core::color_rgb(COLOR_WHITE),
                 crate::core::color_rgb(COLOR_BLACK),
-                CHARACTER_NAMES[shot_a].as_bytes(),
+                CHARACTER_NAMES[shot_a],
             );
             if shot_type != 0 {
                 self.text_line_vms[0].color = COLOR_TRANSPARENT_WHITE;
@@ -1149,7 +1149,7 @@ impl ResultScreen {
                 &mut self.text_line_vms[1],
                 crate::core::color_rgb(COLOR_WHITE),
                 crate::core::color_rgb(COLOR_BLACK),
-                CHARACTER_NAMES[shot_b].as_bytes(),
+                CHARACTER_NAMES[shot_b],
             );
             if shot_type != 1 {
                 self.text_line_vms[1].color = COLOR_TRANSPARENT_WHITE;
@@ -1882,13 +1882,13 @@ fn update_score_browser(result: &mut ResultScreen, extra: bool) {
             &mut result.text_line_vms[0],
             crate::core::color_rgb(COLOR_WHITE),
             crate::core::color_rgb(COLOR_BLACK),
-            CHARACTER_NAMES[a].as_bytes(),
+            CHARACTER_NAMES[a],
         );
         anm.draw_text_to_texture_center(
             &mut result.text_line_vms[1],
             crate::core::color_rgb(COLOR_WHITE),
             crate::core::color_rgb(COLOR_BLACK),
-            CHARACTER_NAMES[b].as_bytes(),
+            CHARACTER_NAMES[b],
         );
     }
     if result.state_timer < 30 {
