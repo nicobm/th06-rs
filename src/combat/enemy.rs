@@ -722,7 +722,7 @@ impl Enemy {
             self.timer_callback_sub = self.death_callback_sub;
             self.ResetRank();
             self.stack_depth = 0;
-            enemy_manager::kill_nonboss_enemies();
+            enemy_manager::kill_nonboss_enemies(self);
             return TRUE;
         }
         FALSE
@@ -756,7 +756,7 @@ impl Enemy {
                 });
                 bullet::despawn_bullets(FALSE);
             }
-            enemy_manager::kill_nonboss_enemies();
+            enemy_manager::kill_nonboss_enemies(self);
             self.ResetRank();
             self.stack_depth = 0;
             return TRUE;

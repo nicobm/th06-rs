@@ -208,10 +208,6 @@ thread_local! {
     /// Slot index of the enemy currently executing ECL or callbacks.
     static CURRENT_ENEMY_SLOT: std::cell::Cell<Option<usize>> =
         const { std::cell::Cell::new(None) };
-    /// Set if `kill_nonboss_enemies` targeted `CURRENT_ENEMY_SLOT` while it was
-    /// checked out for safe updating.
-    static CURRENT_ENEMY_KILLED: std::cell::Cell<bool> =
-        const { std::cell::Cell::new(false) };
     /// `g_EnemyManagerCalcChain`.
     static CALC_CHAIN: std::cell::RefCell<ChainElem> =
         std::cell::RefCell::new(ChainElem::new());
@@ -228,17 +224,6 @@ pub fn enemy_manager<R>(f: impl FnOnce(&mut EnemyManager) -> R) -> R {
 #[must_use]
 pub fn current_enemy_slot() -> Option<usize> {
     CURRENT_ENEMY_SLOT.with(|c| c.get())
-}
-
-fn apply_pending_kill_to_current(cur: &mut Enemy) {
-    let killed = CURRENT_ENEMY_KILLED.with(|c| c.replace(false));
-    if killed && cur.flags.is_slot_occupied() && !cur.flags.is_boss() {
-        cur.life = 0;
-        if !cur.flags.is_interactable() && super::enemy::IS_VALID_SUB_ID(cur.death_callback_sub) {
-            ecl_manager::set_context_sub(cur, cur.death_callback_sub as i16);
-            cur.death_callback_sub = NO_SUB;
-        }
-    }
 }
 
 /// `Enemy *EnemyManager::SpawnEnemy(i32, D3DXVECTOR3 *, i16, i16, i32)`.
@@ -272,10 +257,7 @@ pub fn spawn_enemy(
     ecl_manager::set_context_sub(&mut new_enemy, ecl_sub_id as i16);
 
     let prev_slot = CURRENT_ENEMY_SLOT.with(|c| c.replace(Some(slot)));
-    let prev_killed = CURRENT_ENEMY_KILLED.with(|c| c.replace(false));
     ecl_manager::run_ecl(&mut new_enemy);
-    apply_pending_kill_to_current(&mut new_enemy);
-    CURRENT_ENEMY_KILLED.with(|c| c.set(prev_killed));
     CURRENT_ENEMY_SLOT.with(|c| c.set(prev_slot));
 
     new_enemy.color = new_enemy.primary_vm.color;
@@ -498,15 +480,29 @@ fn randomize_pos(mut pos: D3DXVECTOR3) -> D3DXVECTOR3 {
     pos
 }
 
-/// The manager-wide loop from `Enemy::HandleLifeCallback` and
-/// `Enemy::HandleTimerCallback`: kill all non-boss enemies and run any pending
-/// death callbacks.
-pub fn kill_nonboss_enemies() {
-    let current = current_enemy_slot();
+/// The manager-wide loop from `Enemy::HandleLifeCallback`,
+/// `Enemy::HandleTimerCallback`, and `ECL_OPCODE_ENEMY_KILL_ALL`: kill all
+/// non-boss enemies and run any pending death callbacks.
+///
+/// The enemy currently checked out of the manager is passed explicitly so it
+/// is updated immediately (its manager slot still holds the pre-update copy).
+pub fn kill_nonboss_enemies(current_enemy: &mut Enemy) {
+    let current_slot = current_enemy_slot();
+    if current_enemy.flags.is_slot_occupied() && !current_enemy.flags.is_boss() {
+        current_enemy.life = 0;
+        if !current_enemy.flags.is_interactable()
+            && super::enemy::IS_VALID_SUB_ID(current_enemy.death_callback_sub)
+        {
+            ecl_manager::set_context_sub(
+                current_enemy,
+                current_enemy.death_callback_sub as i16,
+            );
+            current_enemy.death_callback_sub = NO_SUB;
+        }
+    }
     enemy_manager(|mgr| {
         for (idx, e) in mgr.enemies[..MAX_ENEMY_COUNT].iter_mut().enumerate() {
-            if Some(idx) == current {
-                CURRENT_ENEMY_KILLED.with(|c| c.set(true));
+            if Some(idx) == current_slot {
                 continue;
             }
             if !e.flags.is_slot_occupied() || e.flags.is_boss() {
@@ -559,14 +555,11 @@ fn update_enemy_slot(i: usize, cur: &mut Enemy) {
     }
     if cur.life_callback_threshold >= 0 {
         cur.HandleLifeCallback();
-        apply_pending_kill_to_current(cur);
     }
     if cur.timer_callback_threshold >= 0 {
         cur.HandleTimerCallback();
-        apply_pending_kill_to_current(cur);
     }
     let ecl_res = ecl_manager::run_ecl(cur);
-    apply_pending_kill_to_current(cur);
     if ecl_res == ZunResult::ZunError {
         cur.flags.set_is_slot_occupied(false);
         cur.Despawn();
@@ -767,9 +760,7 @@ fn update_impl() -> ChainCallbackResult {
         };
         count += 1;
         let prev_slot = CURRENT_ENEMY_SLOT.with(|c| c.replace(Some(i)));
-        let prev_killed = CURRENT_ENEMY_KILLED.with(|c| c.replace(false));
         update_enemy_slot(i, &mut cur);
-        CURRENT_ENEMY_KILLED.with(|c| c.set(prev_killed));
         CURRENT_ENEMY_SLOT.with(|c| c.set(prev_slot));
         enemy_manager(|mgr| {
             mgr.enemies[i] = cur;

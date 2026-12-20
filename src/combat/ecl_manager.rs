@@ -1025,6 +1025,19 @@ pub fn EclGetVarFloat<'a>(
     // raw integer bit patterns.
     let var_id = value as i32;
     match EclGetVar(enemy, var_id, value_type) {
+        // Read-only integer variables are backed by real pointers in C++, so
+        // reading them through `EclGetVarFloat` reinterprets those integer
+        // bits as a float rather than treating the id as an immediate.
+        EclVarRef::LiteralInt(bits)
+            if matches!(
+                var_id,
+                v if v == EclVarId::Difficulty as i32
+                    || v == EclVarId::Rank as i32
+                    || v == EclVarId::PlayerShot as i32
+            ) =>
+        {
+            EclVarRef::LiteralFloat(f32::from_bits(bits as u32))
+        }
         EclVarRef::LiteralInt(_) => EclVarRef::LiteralFloat(value),
         other => other,
     }
@@ -1555,7 +1568,7 @@ pub fn run_ecl(enemy: &mut Enemy) -> ZunResult {
                     }
                     Some(EclOpcode::AnmSetSlot) => {
                         let idx = arg_i32(cur, 0);
-                        if idx >= ENEMY_ANM_SLOTS as i32 {
+                        if !(0..ENEMY_ANM_SLOTS as i32).contains(&idx) {
                             report_ecl_error("error : sub anim overflow\n");
                         } else {
                             anm_manager(|mgr| {
@@ -1971,16 +1984,20 @@ pub fn run_ecl(enemy: &mut Enemy) -> ZunResult {
                         enemy.hitbox_size.z = arg_f32(cur, 2);
                     }
                     Some(EclOpcode::EnemyFlagCollision) => {
-                        enemy.flags.set_has_contact_hitbox(arg_i32(cur, 0) != 0);
+                        enemy
+                            .flags
+                            .set_has_contact_hitbox((arg_i32(cur, 0) & 1) != 0);
                     }
                     Some(EclOpcode::EnemyFlagCanTakeDamage) => {
-                        enemy.flags.set_is_damageable(arg_i32(cur, 0) != 0);
+                        enemy
+                            .flags
+                            .set_is_damageable((arg_i32(cur, 0) & 1) != 0);
                     }
                     Some(EclOpcode::EffectSound) => {
                         sound_player(|s| s.PlaySoundId(arg_i32(cur, 0)))
                     }
                     Some(EclOpcode::EnemyFlagsDeath) => {
-                        let mode = match arg_i32(cur, 0) {
+                        let mode = match arg_i32(cur, 0) & 7 {
                             1 => EnemyDeathMode::DisableInteraction,
                             2 => EnemyDeathMode::DropItemsOnly,
                             3 => EnemyDeathMode::SetHpTo1,
@@ -2118,7 +2135,9 @@ pub fn run_ecl(enemy: &mut Enemy) -> ZunResult {
                     }
                     Some(EclOpcode::TimerCallbackSub) => enemy.timer_callback_sub = arg_i32(cur, 0),
                     Some(EclOpcode::EnemyFlagInteractable) => {
-                        enemy.flags.set_is_interactable(arg_i32(cur, 0) != 0)
+                        enemy
+                            .flags
+                            .set_is_interactable((arg_i32(cur, 0) & 1) != 0)
                     }
                     Some(EclOpcode::EffectParticle) => {
                         effect_manager(|mgr| {
@@ -2149,7 +2168,9 @@ pub fn run_ecl(enemy: &mut Enemy) -> ZunResult {
                         }
                     }
                     Some(EclOpcode::AnmFlagRotation) => {
-                        enemy.flags.set_rotate_anm(arg_i32(cur, 0) != 0)
+                        enemy
+                            .flags
+                            .set_rotate_anm((arg_i32(cur, 0) & 1) != 0)
                     }
                     Some(EclOpcode::ExInsCall) => {
                         let idx = arg_i32(cur, 0) as usize;
@@ -2193,7 +2214,7 @@ pub fn run_ecl(enemy: &mut Enemy) -> ZunResult {
                         );
                     }
                     Some(EclOpcode::EnemyKillAll) => {
-                        enemy_manager::kill_nonboss_enemies();
+                        enemy_manager::kill_nonboss_enemies(enemy);
                     }
                     Some(EclOpcode::AnmInterruptMain) => {
                         enemy.primary_vm.pending_interrupt = arg_i32(cur, 0) as i16;
@@ -2215,7 +2236,9 @@ pub fn run_ecl(enemy: &mut Enemy) -> ZunResult {
                         }
                     }
                     Some(EclOpcode::EnemyFlagDisableCallstack) => {
-                        enemy.flags.set_disable_call_stack(arg_i32(cur, 0) != 0)
+                        enemy
+                            .flags
+                            .set_disable_call_stack((arg_i32(cur, 0) & 1) != 0)
                     }
                     Some(EclOpcode::BulletRankInfluence) => {
                         enemy.bullet_rank_speed_low = arg_f32(cur, 0);
@@ -2226,14 +2249,18 @@ pub fn run_ecl(enemy: &mut Enemy) -> ZunResult {
                         enemy.bullet_rank_amount2_high = arg_i32(cur, 5) as i16;
                     }
                     Some(EclOpcode::EnemyFlagInvisible) => {
-                        enemy.flags.set_is_invisible(arg_i32(cur, 0) != 0)
+                        enemy
+                            .flags
+                            .set_is_invisible((arg_i32(cur, 0) & 1) != 0)
                     }
                     Some(EclOpcode::PhaseAdvance) => {
                         enemy.timer_callback_sub = enemy.death_callback_sub;
                         enemy.phase_timer.set_current(0);
                     }
                     Some(EclOpcode::SpellcardFlagTimeout) => {
-                        enemy.flags.set_is_timeout_spell(arg_i32(cur, 0) != 0)
+                        enemy
+                            .flags
+                            .set_is_timeout_spell((arg_i32(cur, 0) & 1) != 0)
                     }
                     Some(EclOpcode::Nop) | Some(EclOpcode::DebugWatch) | None => {}
             }
@@ -2242,11 +2269,9 @@ pub fn run_ecl(enemy: &mut Enemy) -> ZunResult {
                 return ZunResult::ZunError;
             }
             if do_jump {
-                // `handle_jump`: time = arg0, cur += arg1.
-                enemy
-                    .current_context
-                    .time
-                    .set_current(arg_i32(cur, 0));
+                // `handle_jump`: time.current = arg0 (direct field write in
+                // C++, preserving subFrame/previous), cur += arg1.
+                enemy.current_context.time.current = arg_i32(cur, 0);
                 cur = instr_add(cur, arg_i32(cur, 1));
                 enemy.current_context.current_instr = cur;
                 continue;
@@ -2476,6 +2501,47 @@ mod tests {
         assert!((resolved.as_f32() - 2.75).abs() < 1e-6);
         let literal = EclGetVarFloat(&mut enemy, 3.25, None);
         assert!((literal.as_f32() - 3.25).abs() < 1e-6);
+        crate::system::game_manager::with_game_manager(|gm| gm.difficulty = 2);
+        let difficulty = EclGetVarFloat(&mut enemy, EclVarId::Difficulty as i32 as f32, None);
+        assert_eq!(difficulty.as_f32().to_bits(), 2);
+    }
+
+    #[test]
+    fn enemy_kill_all_clears_current_enemy_immediately() {
+        let mut bytes = vec![0u8; 0x10 + 4 + 24];
+        bytes[0..2].copy_from_slice(&1u16.to_le_bytes());
+        let sub_off: u32 = 0x10 + 4;
+        bytes[0x10..0x14].copy_from_slice(&sub_off.to_le_bytes());
+        let i0 = sub_off as usize;
+        bytes[i0..i0 + 4].copy_from_slice(&0i32.to_le_bytes());
+        bytes[i0 + 4..i0 + 6].copy_from_slice(&(EclOpcode::EnemyKillAll as i16).to_le_bytes());
+        bytes[i0 + 6..i0 + 8].copy_from_slice(&12i16.to_le_bytes());
+        bytes[i0 + 8] = 0xff;
+        bytes[i0 + 9] = 0xff;
+        let i1 = i0 + 12;
+        bytes[i1..i1 + 4].copy_from_slice(&1i32.to_le_bytes());
+        bytes[i1 + 4..i1 + 6].copy_from_slice(&(EclOpcode::EnemyDelete as i16).to_le_bytes());
+        bytes[i1 + 6..i1 + 8].copy_from_slice(&12i16.to_le_bytes());
+        bytes[i1 + 8] = 0xff;
+        bytes[i1 + 9] = 0xff;
+
+        ECL_STORAGE.with(|s| {
+            *s.borrow_mut() = LoadedEcl {
+                bytes,
+                sub_offsets: vec![sub_off as usize],
+                timeline_offset: 0,
+            };
+        });
+
+        let mut enemy = Enemy::default();
+        enemy.flags.set_is_slot_occupied(true);
+        enemy.life = 100;
+        enemy.current_context.current_instr = sub_off as usize;
+        enemy.current_context.time.set_current(0);
+
+        assert_eq!(run_ecl(&mut enemy), ZunResult::ZunSuccess);
+        assert_eq!(enemy.life, 0);
+        assert_eq!(enemy.current_context.time.current, 1);
     }
 
     #[test]
