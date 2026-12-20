@@ -170,7 +170,7 @@ static ECL_FILES: [&str; 8] = [
     "data/ecldata7.ecl",
 ];
 static ANM_STAGE_FILES: [[Option<&str>; 2]; 8] = [
-    [None, None],
+    [Some("dummy"), Some("dummy")],
     [Some("data/stg1enm.anm"), Some("data/stg1enm2.anm")],
     [Some("data/stg2enm.anm"), Some("data/stg2enm2.anm")],
     [Some("data/stg3enm.anm"), None],
@@ -984,6 +984,7 @@ mod tests {
         assert_eq!(ALL_CLEARED, 99);
         assert_eq!(TH6K_VERSION, 16);
         assert_eq!(CATK_MAGIC, 0x4b54_4143);
+        assert_eq!(ANM_STAGE_FILES[0], [Some("dummy"), Some("dummy")]);
     }
 
     #[test]
