@@ -676,13 +676,139 @@ pub fn write_file(path: &str, data: &[u8]) {
     let _ = file_system::write_data_to_file(path, data);
 }
 
-/// TODO(port): real `_strdate`; formats `MM/DD/YY` from the current date.
-#[must_use]
-pub fn format_date() -> [c_char; 9] {
-    let secs = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or(0);
+fn be_u32(bytes: &[u8], at: usize) -> Option<u32> {
+    let b = bytes.get(at..at.checked_add(4)?)?;
+    Some(u32::from_be_bytes([b[0], b[1], b[2], b[3]]))
+}
+
+fn be_i32(bytes: &[u8], at: usize) -> Option<i32> {
+    be_u32(bytes, at).map(|v| v as i32)
+}
+
+fn be_i64(bytes: &[u8], at: usize) -> Option<i64> {
+    let b = bytes.get(at..at.checked_add(8)?)?;
+    Some(i64::from_be_bytes([
+        b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7],
+    ]))
+}
+
+#[derive(Clone, Copy)]
+struct TzifCounts {
+    timecnt: usize,
+    typecnt: usize,
+    charcnt: usize,
+    leapcnt: usize,
+    isstdcnt: usize,
+    isutcnt: usize,
+}
+
+fn tzif_counts(bytes: &[u8], header: usize) -> Option<TzifCounts> {
+    if bytes.get(header..header.checked_add(4)?)? != b"TZif" {
+        return None;
+    }
+    // Header layout: magic[4], version[1], reserved[15], then six u32
+    // counts (isutcnt, isstdcnt, leapcnt, timecnt, typecnt, charcnt).
+    let field = |slot: usize| be_u32(bytes, header + 20 + slot * 4);
+    Some(TzifCounts {
+        isutcnt: usize::try_from(field(0)?).ok()?,
+        isstdcnt: usize::try_from(field(1)?).ok()?,
+        leapcnt: usize::try_from(field(2)?).ok()?,
+        timecnt: usize::try_from(field(3)?).ok()?,
+        typecnt: usize::try_from(field(4)?).ok()?,
+        charcnt: usize::try_from(field(5)?).ok()?,
+    })
+}
+
+fn tzif_block_len(counts: TzifCounts, time_size: usize, leap_size: usize) -> Option<usize> {
+    counts
+        .timecnt
+        .checked_mul(time_size.checked_add(1)?)?
+        .checked_add(counts.typecnt.checked_mul(6)?)?
+        .checked_add(counts.charcnt)?
+        .checked_add(counts.leapcnt.checked_mul(leap_size)?)?
+        .checked_add(counts.isstdcnt)?
+        .checked_add(counts.isutcnt)
+}
+
+/// Parses a TZif v1/v2/v3 file and returns the UTC offset (seconds east) in
+/// effect at `unix_secs`.
+fn tzif_utc_offset(bytes: &[u8], unix_secs: i64) -> Option<i32> {
+    let version = *bytes.get(4)?;
+    let first = tzif_counts(bytes, 0)?;
+    let (counts, block_data, time_size) = if matches!(version, b'2' | b'3' | b'4') {
+        let first_len = tzif_block_len(first, 4, 8)?;
+        let second_header = 44usize.checked_add(first_len)?;
+        let second = tzif_counts(bytes, second_header)?;
+        (second, second_header.checked_add(44)?, 8usize)
+    } else {
+        (first, 44usize, 4usize)
+    };
+    if counts.typecnt == 0 {
+        return None;
+    }
+    let transitions = block_data;
+    let indices = transitions.checked_add(counts.timecnt.checked_mul(time_size)?)?;
+    let types = indices.checked_add(counts.timecnt)?;
+    let types_end = types.checked_add(counts.typecnt.checked_mul(6)?)?;
+    if types_end > bytes.len() {
+        return None;
+    }
+    let mut type_index = 0usize;
+    if counts.timecnt != 0 {
+        let mut found = None;
+        for i in 0..counts.timecnt {
+            let at = transitions.checked_add(i.checked_mul(time_size)?)?;
+            let timestamp = if time_size == 8 {
+                be_i64(bytes, at)?
+            } else {
+                i64::from(be_i32(bytes, at)?)
+            };
+            if timestamp <= unix_secs {
+                found = Some(i);
+            } else {
+                break;
+            }
+        }
+        if let Some(i) = found {
+            type_index = usize::from(*bytes.get(indices.checked_add(i)?)?);
+        }
+    }
+    if type_index >= counts.typecnt {
+        type_index = 0;
+    }
+    let offset = be_i32(bytes, types.checked_add(type_index.checked_mul(6)?)?)?;
+    // Reject corrupt offsets outside +/- 24 hours.
+    (offset.abs() <= 24 * 60 * 60).then_some(offset)
+}
+
+fn local_utc_offset(unix_secs: i64) -> i32 {
+    if let Ok(tz) = std::env::var("TZ") {
+        let tz = tz.strip_prefix(':').unwrap_or(&tz);
+        if matches!(tz, "UTC" | "GMT" | "UTC0" | "GMT0") {
+            return 0;
+        }
+        let path = if tz.starts_with('/') {
+            Some(tz.to_owned())
+        } else if !tz.is_empty() {
+            Some(format!("/usr/share/zoneinfo/{tz}"))
+        } else {
+            None
+        };
+        if let Some(path) = path
+            && let Ok(bytes) = std::fs::read(path)
+            && let Some(offset) = tzif_utc_offset(&bytes, unix_secs)
+        {
+            return offset;
+        }
+        return 0;
+    }
+    std::fs::read("/etc/localtime")
+        .ok()
+        .and_then(|bytes| tzif_utc_offset(&bytes, unix_secs))
+        .unwrap_or(0)
+}
+
+fn format_date_secs(secs: i64) -> [c_char; 9] {
     let days = secs.div_euclid(86_400);
     // Howard Hinnant's civil_from_days algorithm.
     let z = days + 719_468;
@@ -703,6 +829,16 @@ pub fn format_date() -> [c_char; 9] {
         *slot = *byte as c_char;
     }
     out
+}
+
+/// `_strdate`: formats the current local date as `MM/DD/YY`.
+#[must_use]
+pub fn format_date() -> [c_char; 9] {
+    let unix_secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    format_date_secs(unix_secs + i64::from(local_utc_offset(unix_secs)))
 }
 
 // ---------------------------------------------------------------------------
@@ -844,6 +980,33 @@ mod tests {
         assert_eq!(date[2], b'/' as c_char);
         assert_eq!(date[5], b'/' as c_char);
         assert_eq!(date[8], 0);
+    }
+
+    #[test]
+    fn format_date_secs_handles_epoch_and_leap_day() {
+        let epoch = format_date_secs(0);
+        let text: String = epoch[..8].iter().map(|&c| c as u8 as char).collect();
+        assert_eq!(text, "01/01/70");
+        let leap = format_date_secs(951_782_400); // 2000-02-29 UTC
+        let text: String = leap[..8].iter().map(|&c| c as u8 as char).collect();
+        assert_eq!(text, "02/29/00");
+    }
+
+    #[test]
+    fn tzif_utc_offset_reads_v1_ttinfo() {
+        let mut bytes = vec![0u8; 44];
+        bytes[0..4].copy_from_slice(b"TZif");
+        bytes[20..24].copy_from_slice(&0u32.to_be_bytes()); // isutcnt
+        bytes[24..28].copy_from_slice(&0u32.to_be_bytes()); // isstdcnt
+        bytes[28..32].copy_from_slice(&0u32.to_be_bytes()); // leapcnt
+        bytes[32..36].copy_from_slice(&0u32.to_be_bytes()); // timecnt
+        bytes[36..40].copy_from_slice(&1u32.to_be_bytes()); // typecnt
+        bytes[40..44].copy_from_slice(&1u32.to_be_bytes()); // charcnt
+        bytes.extend_from_slice(&(-10_800i32).to_be_bytes());
+        bytes.push(0); // isdst
+        bytes.push(0); // abbrind
+        bytes.push(b'X');
+        assert_eq!(tzif_utc_offset(&bytes, 0), Some(-10_800));
     }
 
     #[test]
