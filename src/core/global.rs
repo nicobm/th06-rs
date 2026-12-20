@@ -240,13 +240,21 @@ thread_local! {
 }
 
 pub mod file_system {
-    use crate::compat::BOOL;
+    use crate::compat::{BOOL, FALSE};
 
-    /// The game reads loose files from disk; PBG3 archives are opened through
-    /// `Pbg3Archive` instead.
+    /// `FileSystem::OpenPath`: external resources (saves, replays, config) are
+    /// read directly from disk, while game resources come from the PBG3
+    /// archives (with the port's loose-file fallback). Sets `g_ReadFileSize` on
+    /// success just like the original.
     #[must_use]
-    pub fn open_path(filepath: &str, _is_external_resource: BOOL) -> Option<Vec<u8>> {
-        crate::assets::with_assets(|assets| assets.open(filepath))
+    pub fn open_path(filepath: &str, is_external_resource: BOOL) -> Option<Vec<u8>> {
+        let bytes = if is_external_resource != FALSE {
+            std::fs::read(filepath).ok()?
+        } else {
+            crate::assets::with_assets(|assets| assets.open(filepath))?
+        };
+        super::set_read_file_size(bytes.len() as i32);
+        Some(bytes)
     }
 
     pub fn write_data_to_file(path: &str, data: &[u8]) -> i32 {

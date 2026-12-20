@@ -46,7 +46,7 @@ pub struct Effect {
 impl Default for Effect {
     fn default() -> Self {
         Self {
-            vm: AnmVm::default(),
+            vm: AnmVm::ZERO,
             position: D3DXVECTOR3::default(),
             velocity: D3DXVECTOR3::default(),
             acceleration: D3DXVECTOR3::default(),
@@ -55,7 +55,7 @@ impl Default for Effect {
             quaternion: D3DXQUATERNION::default(),
             radius: 0.0,
             angle: 0.0,
-            timer: ZunTimer::default(),
+            timer: ZunTimer::ZERO,
             unreferenced: [0; 4],
             update_callback: None,
             in_use_flag: 0,
@@ -116,7 +116,8 @@ mod tests {
     fn default_callback_is_none() {
         let effect = Effect::default();
         assert!(effect.update_callback.is_none());
-        assert_eq!(effect.vm.sprite_id, super::super::anm_vm::NO_SPRITE as i16);
+        assert_eq!(effect.vm.sprite_id, 0);
+        assert_eq!(effect.timer.previous, 0);
     }
 
     #[cfg(target_pointer_width = "32")]

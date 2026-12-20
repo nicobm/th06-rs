@@ -35,7 +35,7 @@ pub const D3DFVF_TEX1: u32 = 0x100;
 pub const D3DPT_TRIANGLESTRIP: u32 = 5;
 
 pub const D3DRS_ZWRITEENABLE: u32 = 14;
-pub const D3DRS_DESTBLEND: u32 = 19;
+pub const D3DRS_DESTBLEND: u32 = 20;
 pub const D3DRS_TEXTUREFACTOR: u32 = 57;
 pub const D3DBLEND_ONE: u32 = 1;
 pub const D3DBLEND_INVSRCALPHA: u32 = 6;

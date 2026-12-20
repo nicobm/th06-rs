@@ -395,6 +395,7 @@ pub struct RedrawFramesShim {
     pub point_item_counter: i32,
     pub bomb_icons: i32,
     pub life_icons: i32,
+    pub graze_counter: i32,
 }
 
 /// TODO(port): replace with the real `Gui` from `Gui.hpp`.
@@ -468,6 +469,7 @@ pub fn supervisor<R>(f: impl FnOnce(&mut SupervisorShim) -> R) -> R {
     let res = f(&mut s);
     crate::system::supervisor::with_supervisor(|real| {
         real.viewport = s.viewport;
+        real.game_speed = s.game_speed;
         real.cur_state = s.cur_state;
     });
     res
@@ -496,15 +498,12 @@ pub fn game_manager<R>(f: impl FnOnce(&mut GameManagerShim) -> R) -> R {
         real.is_time_stopped = g.is_time_stopped as i8;
         real.current_stage = g.current_stage;
         real.difficulty = g.difficulty;
-        real.current_power = g.current_power.clamp(0, i32::from(u16::MAX)) as u16;
-        real.full_power_score_idx = g.full_power_score_idx.clamp(-128, 127) as i8;
-        real.bombs_remaining = g.bombs_remaining.clamp(-128, 127) as i8;
-        real.lives_remaining = g.lives_remaining.clamp(-128, 127) as i8;
-        real.point_items_collected_in_stage = g
-            .point_items_collected_in_stage
-            .clamp(0, i32::from(u16::MAX)) as u16;
-        real.point_items_collected =
-            g.point_items_collected.clamp(0, i32::from(u16::MAX)) as u16;
+        real.current_power = g.current_power as u16;
+        real.full_power_score_idx = g.full_power_score_idx as i8;
+        real.bombs_remaining = g.bombs_remaining as i8;
+        real.lives_remaining = g.lives_remaining as i8;
+        real.point_items_collected_in_stage = g.point_items_collected_in_stage as u16;
+        real.point_items_collected = g.point_items_collected as u16;
         real.graze_in_stage = g.graze_in_stage;
     });
     res
@@ -519,7 +518,12 @@ pub fn player<R>(f: impl FnOnce(&mut PlayerShim) -> R) -> R {
             is_active: bomb_active,
         },
     };
-    f(&mut p)
+    let res = f(&mut p);
+    crate::player::player::with_player(|real| {
+        real.position = p.position;
+        real.bomb.is_active = p.bomb.is_active;
+    });
+    res
 }
 
 pub fn bullet_manager<R>(f: impl FnOnce(&mut BulletManagerShim) -> R) -> R {
@@ -534,30 +538,27 @@ pub fn sound_player<R>(f: impl FnOnce(&mut SoundPlayerShim) -> R) -> R {
 
 pub fn gui<R>(f: impl FnOnce(&mut GuiShim) -> R) -> R {
     let mut g = GuiShim::default();
+    crate::ui::gui::with_gui(|real| {
+        g.redraw_frames = RedrawFramesShim {
+            power_gauge: real.redraw_frames.power_gauge() as i32,
+            point_item_counter: real.redraw_frames.point_item_counter() as i32,
+            bomb_icons: real.redraw_frames.bomb_icons() as i32,
+            life_icons: real.redraw_frames.life_icons() as i32,
+            graze_counter: real.redraw_frames.graze_counter() as i32,
+        };
+    });
     let res = f(&mut g);
     let redraw = g.redraw_frames;
-    if redraw.power_gauge != 0
-        || redraw.point_item_counter != 0
-        || redraw.bomb_icons != 0
-        || redraw.life_icons != 0
-    {
-        crate::ui::gui::with_gui(|real| {
-            if redraw.power_gauge != 0 {
-                real.redraw_frames
-                    .set_power_gauge(redraw.power_gauge as u32);
-            }
-            if redraw.point_item_counter != 0 {
-                real.redraw_frames
-                    .set_point_item_counter(redraw.point_item_counter as u32);
-            }
-            if redraw.bomb_icons != 0 {
-                real.redraw_frames.set_bomb_icons(redraw.bomb_icons as u32);
-            }
-            if redraw.life_icons != 0 {
-                real.redraw_frames.set_life_icons(redraw.life_icons as u32);
-            }
-        });
-    }
+    crate::ui::gui::with_gui(|real| {
+        real.redraw_frames
+            .set_power_gauge(redraw.power_gauge as u32);
+        real.redraw_frames
+            .set_point_item_counter(redraw.point_item_counter as u32);
+        real.redraw_frames.set_bomb_icons(redraw.bomb_icons as u32);
+        real.redraw_frames.set_life_icons(redraw.life_icons as u32);
+        real.redraw_frames
+            .set_graze_counter(redraw.graze_counter as u32);
+    });
     res
 }
 

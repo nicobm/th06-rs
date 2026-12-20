@@ -61,7 +61,7 @@ impl Default for ScreenEffect {
             generic_param: 0,
             shakiness_param: 0,
             unused_param: 0,
-            timer: ZunTimer::default(),
+            timer: ZunTimer::ZERO,
         }
     }
 }
@@ -90,7 +90,7 @@ const D3DTOP_MODULATE: u32 = 4;
 const D3DTA_TEXTURE: u32 = 0x0000_0002;
 const D3DTA_DIFFUSE: u32 = 0x0000_0010;
 const D3DRS_ZWRITEENABLE: u32 = 14;
-const D3DRS_DESTBLEND: u32 = 19;
+const D3DRS_DESTBLEND: u32 = 20;
 const D3DRS_ZFUNC: u32 = 23;
 const D3DCMP_LESSEQUAL: u32 = 4;
 const D3DCMP_ALWAYS: u32 = 8;

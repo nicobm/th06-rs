@@ -93,7 +93,7 @@ const _: () = assert!(size_of::<AsciiManagerString>() == 0x60);
 
 /// `struct AsciiManagerPopup` (0x28 bytes).
 #[repr(C)]
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug)]
 pub struct AsciiManagerPopup {
     pub digits: [u8; 8],
     pub position: D3DXVECTOR3,
@@ -103,6 +103,20 @@ pub struct AsciiManagerPopup {
     pub character_count: u8,
     /// `alignment_padding(0x2)` in the C++ struct.
     pub alignment_padding: [u8; 2],
+}
+
+impl Default for AsciiManagerPopup {
+    fn default() -> Self {
+        Self {
+            digits: [0; 8],
+            position: D3DXVECTOR3::default(),
+            color: 0,
+            timer: ZunTimer::ZERO,
+            in_use: 0,
+            character_count: 0,
+            alignment_padding: [0; 2],
+        }
+    }
 }
 
 #[cfg(target_pointer_width = "32")]
@@ -156,12 +170,23 @@ pub const RETRY_MENU_SPRITES_END: usize = RETRY_MENU_SPRITES_START + RETRY_MENU_
 
 /// `class StageMenu` (0x778 bytes on the original 32-bit build).
 #[repr(C)]
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug)]
 pub struct StageMenu {
     pub cur_state: u32,
     pub state_timer: i32,
     pub vms: [AnmVm; 6],
     pub background: AnmVm,
+}
+
+impl Default for StageMenu {
+    fn default() -> Self {
+        Self {
+            cur_state: 0,
+            state_timer: 0,
+            vms: [AnmVm::ZERO; 6],
+            background: AnmVm::ZERO,
+        }
+    }
 }
 
 #[cfg(target_pointer_width = "32")]
@@ -635,8 +660,8 @@ const _: () = assert!(size_of::<AsciiManager>() == 0xc1ac);
 impl AsciiManager {
     fn zeroed() -> Self {
         Self {
-            font_vm: AnmVm::default(),
-            popup_vm: AnmVm::default(),
+            font_vm: AnmVm::ZERO,
+            popup_vm: AnmVm::ZERO,
             strings: [AsciiManagerString::default(); ASCII_STRING_COUNT],
             num_strings: 0,
             color: 0,

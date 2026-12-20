@@ -284,7 +284,7 @@ impl Gui {
         crate::ui::gui::with_gui(|g| g.show_bomb_name_portrait(script as u32, name));
     }
     pub fn ShowBonusScore(&mut self, score: i32) {
-        crate::ui::gui::with_gui(|g| g.show_bonus_score(score.max(0) as u32));
+        crate::ui::gui::with_gui(|g| g.show_bonus_score(score as u32));
     }
     #[must_use]
     pub fn IsMsgActive(&self) -> BOOL {
@@ -324,7 +324,7 @@ impl Gui {
         crate::ui::gui::with_gui(|g| g.spellcard_seconds_remaining)
     }
     pub fn ShowSpellcardBonus(&mut self, score: i32) {
-        crate::ui::gui::with_gui(|g| g.show_spellcard_bonus(score.max(0) as u32));
+        crate::ui::gui::with_gui(|g| g.show_spellcard_bonus(score as u32));
     }
     pub fn SetLives(&mut self, lives: i32) {
         crate::ui::gui::with_gui(|g| g.boss_life_count = lives);
@@ -470,13 +470,25 @@ impl Default for SupervisorShim {
 
 /// TODO(port): replace with the real `ScreenEffect` from `ScreenEffect.hpp`.
 #[repr(C)]
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug)]
 pub struct ScreenEffectShim {
     pub effect_type: i32,
     pub duration: u32,
     pub generic_param: u32,
     pub shakiness_param: u32,
     pub timer: ZunTimer,
+}
+
+impl Default for ScreenEffectShim {
+    fn default() -> Self {
+        Self {
+            effect_type: 0,
+            duration: 0,
+            generic_param: 0,
+            shakiness_param: 0,
+            timer: ZunTimer::ZERO,
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -490,9 +502,11 @@ thread_local! {
 
 fn copy_catk_to_shim(src: &crate::system::game_manager::Catk, dst: &mut Catk) {
     dst.base[..4].copy_from_slice(&src.base.magic.to_le_bytes());
-    dst.base[4..6].copy_from_slice(&src.base.unk_len.to_le_bytes());
-    dst.base[6..8].copy_from_slice(&src.base.length.to_le_bytes());
+    dst.base[4..6].copy_from_slice(&src.base.length.to_le_bytes());
+    dst.base[6..8].copy_from_slice(&src.base.unk_len.to_le_bytes());
     dst.base[8] = src.base.version;
+    dst.base[9] = src.base.flag_9;
+    dst.base[10..12].copy_from_slice(&src.base.alignment_padding);
     dst.capture_score = src.capture_score;
     dst.idx = src.idx;
     dst.name_csum = src.name_csum;
@@ -507,9 +521,11 @@ fn copy_catk_to_shim(src: &crate::system::game_manager::Catk, dst: &mut Catk) {
 
 fn copy_catk_from_shim(src: &Catk, dst: &mut crate::system::game_manager::Catk) {
     dst.base.magic = u32::from_le_bytes([src.base[0], src.base[1], src.base[2], src.base[3]]);
-    dst.base.unk_len = u16::from_le_bytes([src.base[4], src.base[5]]);
-    dst.base.length = u16::from_le_bytes([src.base[6], src.base[7]]);
+    dst.base.length = u16::from_le_bytes([src.base[4], src.base[5]]);
+    dst.base.unk_len = u16::from_le_bytes([src.base[6], src.base[7]]);
     dst.base.version = src.base[8];
+    dst.base.flag_9 = src.base[9];
+    dst.base.alignment_padding = [src.base[10], src.base[11]];
     dst.capture_score = src.capture_score;
     dst.idx = src.idx;
     dst.name_csum = src.name_csum;
@@ -574,14 +590,11 @@ pub fn game_manager<R>(f: impl FnOnce(&mut GameManager) -> R) -> R {
         for (src, dst) in g.catk.iter().zip(real.catk.iter_mut()) {
             copy_catk_from_shim(src, dst);
         }
-        real.current_power = g.current_power.clamp(0, i32::from(u16::MAX)) as u16;
-        real.point_items_collected_in_stage = g
-            .point_items_collected_in_stage
-            .clamp(0, i32::from(u16::MAX)) as u16;
-        real.point_items_collected =
-            g.point_items_collected.clamp(0, i32::from(u16::MAX)) as u16;
-        real.lives_remaining = g.lives_remaining.clamp(-128, 127) as i8;
-        real.bombs_remaining = g.bombs_remaining.clamp(-128, 127) as i8;
+        real.current_power = g.current_power as u16;
+        real.point_items_collected_in_stage = g.point_items_collected_in_stage as u16;
+        real.point_items_collected = g.point_items_collected as u16;
+        real.lives_remaining = g.lives_remaining as i8;
+        real.bombs_remaining = g.bombs_remaining as i8;
         real.gameplay_ticks = g.gameplay_ticks;
         real.rank = g.rank;
         real.sub_rank = g.sub_rank;
@@ -592,10 +605,10 @@ pub fn game_manager<R>(f: impl FnOnce(&mut GameManager) -> R) -> R {
         real.game_region_position = g.game_region_position;
         real.game_region_size = g.game_region_size;
         real.player_movement_area_size = g.player_movement_area_size;
-        real.full_power_score_idx = g.full_power_score_idx.clamp(-128, 127) as i8;
-        real.lives_earned = g.lives_earned.clamp(-128, 127) as i8;
-        real.is_in_retry_menu = (g.is_in_retry_menu != FALSE) as u8;
-        real.is_in_practice_mode = (g.is_in_practice_mode != FALSE) as u8;
+        real.full_power_score_idx = g.full_power_score_idx as i8;
+        real.lives_earned = g.lives_earned as i8;
+        real.is_in_retry_menu = g.is_in_retry_menu as u8;
+        real.is_in_practice_mode = g.is_in_practice_mode as u8;
     });
     res
 }
@@ -657,7 +670,12 @@ pub fn supervisor<R>(f: impl FnOnce(&mut SupervisorShim) -> R) -> R {
         has_d3d_hardware_vertex_processing: hw_vp,
         ..SupervisorShim::default()
     };
-    f(&mut s)
+    let res = f(&mut s);
+    crate::system::supervisor::with_supervisor(|real| {
+        real.game_speed = s.game_speed;
+        real.has_d3d_hardware_vertex_processing = s.has_d3d_hardware_vertex_processing as u8;
+    });
+    res
 }
 pub fn ascii_manager<R>(f: impl FnOnce(&mut AsciiManager) -> R) -> R {
     let mut shim = AsciiManager { last_color: 0 };

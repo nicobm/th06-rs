@@ -212,6 +212,12 @@ pub fn setup_camera_stage_background(extra_render_distance: f32) {
         );
         sup.projection_matrix =
             d3dx_matrix_perspective_fov_lh(fov, aspect, 100.0, 10000.0 + extra_render_distance);
+        let view = sup.view_matrix;
+        let projection = sup.projection_matrix;
+        if let Some(device) = sup.d3d_device.as_deref_mut() {
+            device.set_transform(crate::system::shims::D3DTS_VIEW, &view);
+            device.set_transform(crate::system::shims::D3DTS_PROJECTION, &projection);
+        }
         game_manager(|gm| gm.camera_distance = distance.abs());
     });
 }

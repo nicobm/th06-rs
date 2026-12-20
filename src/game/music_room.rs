@@ -103,9 +103,9 @@ impl Default for MusicRoom {
             listing_offset: 0,
             num_descriptors: 0,
             track_descriptors: None,
-            main_vm: std::array::from_fn(|_| AnmVm::default()),
-            title_sprites: std::array::from_fn(|_| AnmVm::default()),
-            description_sprites: std::array::from_fn(|_| AnmVm::default()),
+            main_vm: [AnmVm::ZERO; 1],
+            title_sprites: [AnmVm::ZERO; 32],
+            description_sprites: [AnmVm::ZERO; 16],
         }
     }
 }

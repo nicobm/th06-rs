@@ -305,7 +305,11 @@ impl ChainArena {
         }
 
         let slot = self.slots[idx].as_mut()?;
-        let added = slot.added_callback.take();
+        let added = if list == ChainList::Calc {
+            slot.added_callback.take()
+        } else {
+            slot.added_callback
+        };
         let arg = slot.arg;
         Some((added, arg))
     }
@@ -396,6 +400,7 @@ impl ChainFacade {
         let deleted = G_CHAIN_ARENA.with(|arena| {
             let mut a = arena.borrow_mut();
             let idx = a.resolve_live(to_remove)?;
+            a.slots.get(idx).and_then(Option::as_ref)?.list?;
             a.unlink_and_remove(idx)
         });
         if let Some((Some(cb), arg)) = deleted {

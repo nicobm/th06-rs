@@ -210,7 +210,9 @@ impl<'a> From<i32> for FormatArg<'a> {
 }
 impl<'a> From<u32> for FormatArg<'a> {
     fn from(value: u32) -> Self {
-        Self::Int(i64::from(value))
+        // C varargs has no type information: `%d` reads the 32-bit slot as
+        // a signed int, so keep the same two's-complement interpretation.
+        Self::Int(i64::from(value as i32))
     }
 }
 impl<'a> From<&'a str> for FormatArg<'a> {
@@ -337,14 +339,25 @@ pub fn format_text(fmt: &str, args: &[FormatArg<'_>]) -> String {
                 }
             }
             ('s', FormatArg::Str(text)) => {
+                let mut byte_len = 0usize;
                 let text = if let Some(limit) = precision {
-                    let end = text.char_indices().nth(limit).map_or(text.len(), |(idx, _)| idx);
+                    let mut end = text.len();
+                    for (idx, ch) in text.char_indices() {
+                        let mut buf = [0u8; 4];
+                        let n = crate::compat::shift_jis_byte_len(ch.encode_utf8(&mut buf));
+                        if byte_len + n > limit {
+                            end = idx;
+                            break;
+                        }
+                        byte_len += n;
+                    }
                     &text[..end]
                 } else {
+                    byte_len = crate::compat::shift_jis_byte_len(text);
                     text
                 };
-                if width > text.chars().count() {
-                    let pad = width - text.chars().count();
+                if width > byte_len {
+                    let pad = width - byte_len;
                     if left_align {
                         out.push_str(text);
                         for _ in 0..pad {
