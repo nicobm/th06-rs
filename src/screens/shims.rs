@@ -297,7 +297,7 @@ pub enum FormatArg {
 }
 
 impl FormatArg {
-    fn text(&self, spec: &str) -> String {
+    fn bytes(&self, spec: &str) -> Vec<u8> {
         let zero_pad = spec.starts_with('0') || spec.starts_with('.');
         let left_align = spec.starts_with('-');
         let width: usize = spec
@@ -308,34 +308,8 @@ impl FormatArg {
             .parse()
             .unwrap_or(0);
         match self {
-            Self::Int(v) => {
-                let raw = v.to_string();
-                if width > raw.len() {
-                    let pad = if zero_pad { '0' } else { ' ' };
-                    let mut s = String::with_capacity(width);
-                    for _ in 0..(width - raw.len()) {
-                        s.push(pad);
-                    }
-                    s.push_str(&raw);
-                    s
-                } else {
-                    raw
-                }
-            }
-            Self::Uint(v) => {
-                let raw = v.to_string();
-                if width > raw.len() {
-                    let pad = if zero_pad { '0' } else { ' ' };
-                    let mut s = String::with_capacity(width);
-                    for _ in 0..(width - raw.len()) {
-                        s.push(pad);
-                    }
-                    s.push_str(&raw);
-                    s
-                } else {
-                    raw
-                }
-            }
+            Self::Int(v) => pad_number_bytes(v.to_string().into_bytes(), width, zero_pad),
+            Self::Uint(v) => pad_number_bytes(v.to_string().into_bytes(), width, zero_pad),
             Self::Float(v) => {
                 let precision = spec
                     .split('.')
@@ -348,60 +322,81 @@ impl FormatArg {
                             .ok()
                     })
                     .unwrap_or(2);
-                format!("{v:.*}", precision)
+                format!("{v:.*}", precision).into_bytes()
             }
             Self::Str(bytes) => {
                 let end = bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len());
-                let raw = crate::compat::decode_shift_jis(&bytes[..end]);
-                // printf `%Ns` pads by byte count; the original strings are
-                // Shift-JIS, so count encoded bytes rather than UTF-8 chars.
-                let byte_len = crate::compat::shift_jis_byte_len(&raw);
-                if width > byte_len {
-                    let mut s = String::with_capacity(width);
+                let raw = &bytes[..end];
+                // `printf("%Ns", ...)` pads by byte count; the original
+                // strings are raw Shift-JIS bytes.
+                if width > raw.len() {
+                    let mut out = Vec::with_capacity(width);
+                    let pad = width - raw.len();
                     if left_align {
-                        s.push_str(&raw);
-                        for _ in 0..(width - byte_len) {
-                            s.push(' ');
-                        }
+                        out.extend_from_slice(raw);
+                        out.resize(width, b' ');
                     } else {
-                        for _ in 0..(width - byte_len) {
-                            s.push(' ');
-                        }
-                        s.push_str(&raw);
+                        out.resize(pad, b' ');
+                        out.extend_from_slice(raw);
                     }
-                    s
+                    out
                 } else {
-                    raw
+                    raw.to_vec()
                 }
             }
         }
     }
 }
 
-fn format_ascii_args(fmt: &str, args: &[FormatArg]) -> String {
-    let mut out = String::new();
-    let mut chars = fmt.chars().peekable();
+fn pad_number_bytes(raw: Vec<u8>, width: usize, zero_pad: bool) -> Vec<u8> {
+    if width <= raw.len() {
+        return raw;
+    }
+    let pad = if zero_pad { b'0' } else { b' ' };
+    let mut out = Vec::with_capacity(width);
+    out.resize(width - raw.len(), pad);
+    out.extend_from_slice(&raw);
+    out
+}
+
+fn format_ascii_bytes(fmt: &str, args: &[FormatArg]) -> Vec<u8> {
+    let bytes = fmt.as_bytes();
+    let mut out = Vec::new();
+    let mut i = 0usize;
     let mut arg_idx = 0usize;
-    while let Some(c) = chars.next() {
-        if c != '%' {
-            out.push(c);
-            continue;
-        }
-        if chars.peek() == Some(&'%') {
-            chars.next();
-            out.push('%');
-            continue;
-        }
-        let mut spec = String::new();
-        while let Some(&ch) = chars.peek() {
-            chars.next();
-            if matches!(ch, 's' | 'd' | 'f' | 'u') {
+    while i < bytes.len() {
+        if bytes[i] != b'%' {
+            let ch = fmt[i..].chars().next();
+            if let Some(ch) = ch {
+                out.extend_from_slice(&bytes[i..i + ch.len_utf8()]);
+                i += ch.len_utf8();
+            } else {
                 break;
             }
-            spec.push(ch);
+            continue;
         }
+        i += 1;
+        if i >= bytes.len() {
+            out.push(b'%');
+            break;
+        }
+        if bytes[i] == b'%' {
+            out.push(b'%');
+            i += 1;
+            continue;
+        }
+        let spec_start = i;
+        while i < bytes.len() && !matches!(bytes[i], b's' | b'd' | b'f' | b'u') {
+            i += 1;
+        }
+        if i >= bytes.len() {
+            out.extend_from_slice(&bytes[spec_start - 1..]);
+            break;
+        }
+        let spec = std::str::from_utf8(&bytes[spec_start..i]).unwrap_or("");
+        i += 1;
         if let Some(arg) = args.get(arg_idx) {
-            out.push_str(&arg.text(&spec));
+            out.extend_from_slice(&arg.bytes(spec));
             arg_idx += 1;
         }
     }
@@ -421,10 +416,11 @@ impl AsciiManagerShim {
         crate::ui::ascii_manager::with_ascii_manager(|am| am.add_bytes(pos, &text[..end]));
     }
     pub fn add_format_text(&mut self, pos: &D3DXVECTOR3, fmt: &str, args: &[FormatArg]) {
-        let out = format_ascii_args(fmt, args);
+        let out = format_ascii_bytes(fmt, args);
+        let rendered = crate::compat::decode_shift_jis(&out);
         self.rendered
-            .push(format!("@({:.0},{:.0}) {}", pos.x, pos.y, out));
-        crate::ui::ascii_manager::with_ascii_manager(|am| am.add_string(pos, &out));
+            .push(format!("@({:.0},{:.0}) {}", pos.x, pos.y, rendered));
+        crate::ui::ascii_manager::with_ascii_manager(|am| am.add_bytes(pos, &out));
     }
     pub fn set_scale(&mut self, x: f32, y: f32) {
         self.scale_x = x;
@@ -450,8 +446,8 @@ impl AsciiManagerHandle {
         crate::ui::ascii_manager::with_ascii_manager(|am| am.add_bytes(pos, &text[..end]));
     }
     pub fn add_format_text(&self, pos: &D3DXVECTOR3, fmt: &str, args: &[FormatArg]) {
-        let out = format_ascii_args(fmt, args);
-        crate::ui::ascii_manager::with_ascii_manager(|am| am.add_string(pos, &out));
+        let out = format_ascii_bytes(fmt, args);
+        crate::ui::ascii_manager::with_ascii_manager(|am| am.add_bytes(pos, &out));
     }
     pub fn set_scale(&self, x: f32, y: f32) {
         crate::ui::ascii_manager::with_ascii_manager(|am| am.set_scale(x, y));
@@ -838,6 +834,20 @@ mod tests {
         );
         // 紅魔郷 is 6 Shift-JIS bytes, so `%8s` pads with two spaces.
         assert!(ascii.rendered[0].ends_with("  紅魔郷"));
+        let raw = crate::ui::ascii_manager::with_ascii_manager(|am| am.strings[0].text[..8].to_vec());
+        assert_eq!(
+            raw,
+            vec![
+                b' ' as c_char,
+                b' ' as c_char,
+                0x8d_u8 as c_char,
+                0x67,
+                0x96_u8 as c_char,
+                0x82_u8 as c_char,
+                0x8b_u8 as c_char,
+                0xbd_u8 as c_char,
+            ]
+        );
     }
 
     #[test]
