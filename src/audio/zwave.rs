@@ -497,7 +497,8 @@ impl CSound {
         sound.fill_buffer_slot(0, FALSE);
 
         // Make DirectSound do pre-processing on sound effects.
-        for slot in &mut sound.m_apDSBuffer {
+        let count = (sound.m_dwNumBuffers as usize).min(sound.m_apDSBuffer.len());
+        for slot in sound.m_apDSBuffer.iter_mut().take(count) {
             if let Some(buffer) = slot.as_deref_mut() {
                 buffer.SetCurrentPosition(0);
             }
@@ -613,13 +614,13 @@ impl CSound {
 
     #[must_use]
     fn get_free_buffer_index(&self) -> Option<usize> {
-        let count = self.m_apDSBuffer.len();
+        let count = (self.m_dwNumBuffers as usize).min(self.m_apDSBuffer.len());
         if count == 0 {
             return None;
         }
         // C++ only inspects non-null slots (`if (m_apDSBuffer[i])`); a null
         // slot is skipped, not selected as the first free slot.
-        for (i, slot) in self.m_apDSBuffer.iter().enumerate() {
+        for (i, slot) in self.m_apDSBuffer.iter().take(count).enumerate() {
             if let Some(buffer) = slot.as_deref() {
                 let mut dwStatus = 0;
                 buffer.GetStatus(&mut dwStatus);
@@ -639,6 +640,9 @@ impl CSound {
 
     #[must_use]
     pub fn GetBuffer(&mut self, dwIndex: DWORD) -> Option<&mut DirectSoundBuffer> {
+        if dwIndex >= self.m_dwNumBuffers {
+            return None;
+        }
         self.m_apDSBuffer
             .get_mut(dwIndex as usize)
             .and_then(|s| s.as_deref_mut())
@@ -652,7 +656,7 @@ impl CSound {
         if self.m_apDSBuffer.is_empty() {
             return CO_E_NOTINITIALIZED;
         }
-        if dwIndex as usize >= self.m_apDSBuffer.len() {
+        if dwIndex >= self.m_dwNumBuffers {
             return E_INVALIDARG;
         }
 
@@ -704,7 +708,8 @@ impl CSound {
         let mut hr: HRESULT = 0;
         crate::debug_print!("CSound::Stop ");
 
-        for (i, slot) in self.m_apDSBuffer.iter_mut().enumerate() {
+        let count = (self.m_dwNumBuffers as usize).min(self.m_apDSBuffer.len());
+        for (i, slot) in self.m_apDSBuffer.iter_mut().take(count).enumerate() {
             crate::debug_print!("{} ", i);
             if let Some(buffer) = slot.as_deref_mut() {
                 hr |= buffer.Stop();
@@ -723,7 +728,8 @@ impl CSound {
         }
 
         let mut hr: HRESULT = 0;
-        for slot in &mut self.m_apDSBuffer {
+        let count = (self.m_dwNumBuffers as usize).min(self.m_apDSBuffer.len());
+        for slot in self.m_apDSBuffer.iter_mut().take(count) {
             if let Some(buffer) = slot.as_deref_mut() {
                 hr |= buffer.SetCurrentPosition(0);
             }
@@ -735,7 +741,8 @@ impl CSound {
     pub fn IsSoundPlaying(&self) -> BOOL {
         let mut bIsPlaying: BOOL = FALSE;
 
-        for slot in &self.m_apDSBuffer {
+        let count = (self.m_dwNumBuffers as usize).min(self.m_apDSBuffer.len());
+        for slot in self.m_apDSBuffer.iter().take(count) {
             if let Some(buffer) = slot.as_deref() {
                 let mut dwStatus = 0;
                 buffer.GetStatus(&mut dwStatus);
@@ -1215,7 +1222,7 @@ impl CWaveFile {
                 // Seek to the data, then search for the 'data' chunk.
                 if mmio_seek(
                     hmmio,
-                    self.m_ckRiff.dwDataOffset + std::mem::size_of::<FOURCC>() as LONG,
+                    self.m_ckRiff.dwDataOffset as LONG + std::mem::size_of::<FOURCC>() as LONG,
                     SEEK_SET,
                 ) == -1
                 {
@@ -1271,9 +1278,6 @@ impl CWaveFile {
 
     pub fn Read(&mut self, buffer: &mut [u8], pdwSizeRead: &mut DWORD) -> HRESULT {
         if self.m_bIsReadingFromMemory != 0 {
-            if self.m_pbData.is_empty() {
-                return CO_E_NOTINITIALIZED;
-            }
             *pdwSizeRead = 0;
 
             let available = self.m_pbData.len().saturating_sub(self.m_pbDataCur);

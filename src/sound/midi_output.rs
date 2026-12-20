@@ -9,6 +9,7 @@
 use std::cell::RefCell;
 use std::ffi::{c_char, c_void};
 use std::ptr;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use crate::compat::{BOOL, DWORD, FALSE, TRUE, WORD};
 use crate::core::{MidiCC, MidiMetaEvent, MidiOpcode, ZunResult};
@@ -29,13 +30,11 @@ pub struct MidiTimer {
     pub timeCaps: dev::TIMECAPS,
 }
 
+static NEXT_MIDI_TIMER_TOKEN: AtomicUsize = AtomicUsize::new(1);
+
 impl Default for MidiTimer {
     fn default() -> Self {
-        Self {
-            vtable: ptr::null_mut(),
-            timerId: 0,
-            timeCaps: dev::TIMECAPS::default(),
-        }
+        Self::new()
     }
 }
 
@@ -46,13 +45,31 @@ impl MidiTimer {
     /// `MidiTimer::MidiTimer()`
     #[must_use]
     pub fn new() -> Self {
-        let mut this = Self::default();
+        let token = NEXT_MIDI_TIMER_TOKEN.fetch_add(1, Ordering::Relaxed);
+        let mut this = Self {
+            vtable: token as *mut c_void,
+            timerId: 0,
+            timeCaps: dev::TIMECAPS::default(),
+        };
         let _ = dev::time_get_dev_caps(
             &mut this.timeCaps,
             std::mem::size_of::<dev::TIMECAPS>() as u32,
         );
         this.timerId = 0;
         this
+    }
+
+    fn ensure_token(&mut self) -> usize {
+        if self.vtable.is_null() {
+            let token = NEXT_MIDI_TIMER_TOKEN.fetch_add(1, Ordering::Relaxed);
+            self.vtable = token as *mut c_void;
+        }
+        self.vtable as usize
+    }
+
+    #[must_use]
+    pub fn timer_token(&self) -> usize {
+        self.vtable as usize
     }
 
     /// `MidiTimer::~MidiTimer()`
@@ -76,13 +93,16 @@ impl MidiTimer {
                 data,
                 dev::TIME_PERIODIC,
             ),
-            None => dev::time_set_event(
-                delay,
-                self.timeCaps.wPeriodMin,
-                Some(midi_timer_default_timer_callback),
-                data,
-                dev::TIME_PERIODIC,
-            ),
+            None => {
+                let token = self.ensure_token();
+                dev::time_set_event(
+                    delay,
+                    self.timeCaps.wPeriodMin,
+                    Some(midi_timer_default_timer_callback),
+                    token as dev::DWORD_PTR,
+                    dev::TIME_PERIODIC,
+                )
+            }
         };
         self.timerId
     }
@@ -102,11 +122,19 @@ impl MidiTimer {
 pub extern "C" fn midi_timer_default_timer_callback(
     _uTimerID: UINT,
     _uMsg: UINT,
-    _dwUser: dev::DWORD_PTR,
+    dwUser: dev::DWORD_PTR,
     _dw1: dev::DWORD_PTR,
     _dw2: dev::DWORD_PTR,
 ) {
-    with_midi_output(|output| output.OnTimerElapsed());
+    // C++ passes `this` (a `MidiTimer *`) as `dwUser`. Safe Rust cannot
+    // reconstruct a mutable reference from that pointer, so the timer token
+    // identifies the registered global `MidiOutput` instead of blindly
+    // firing whichever instance happens to be current.
+    with_midi_output(|output| {
+        if output.base.timer_token() == dwUser {
+            output.OnTimerElapsed();
+        }
+    });
 }
 
 use crate::compat::UINT;
@@ -394,11 +422,11 @@ fn read_u32(data: &[u8], at: usize) -> Option<DWORD> {
 impl MidiOutput {
     /// `ZunResult MidiOutput::ReadFileData(u32 idx, const char *path)`
     pub fn ReadFileData(&mut self, idx: usize, path: &str) -> ZunResult {
-        if idx >= MAX_MIDI_FILES {
-            return ZunResult::ZunError;
-        }
         if dev::supervisor(|s| s.cfg.music_mode) != dev::MusicMode::Midi as u8 {
             return ZunResult::ZunSuccess;
+        }
+        if idx >= MAX_MIDI_FILES {
+            return ZunResult::ZunError;
         }
         self.StopPlayback();
         self.ReleaseFileData(idx);
@@ -500,6 +528,10 @@ impl MidiOutput {
         ZunResult::ZunSuccess
     }
 
+    fn active_track_count(&self) -> usize {
+        (self.numTracks.max(0) as usize).min(self.tracks.len())
+    }
+
     /// `void MidiOutput::PlayTracks()`
     pub fn PlayTracks(&mut self) {
         self.volumeMultiplier = 1.0;
@@ -507,7 +539,8 @@ impl MidiOutput {
         self.isFadingOut = FALSE;
         self.msSinceLastTempoEvent = 0;
         self.msOfLastTempoEvent = 0;
-        for track in &mut self.tracks {
+        let count = self.active_track_count();
+        for track in self.tracks.iter_mut().take(count) {
             track.read_cursor = 0;
             track.loop_point_cursor = 0;
             track.is_playing = TRUE;
@@ -599,13 +632,14 @@ impl MidiOutput {
     /// `void MidiOutput::OnTimerElapsed()`
     pub fn OnTimerElapsed(&mut self) {
         let mut tracksPlaying = FALSE;
-        if self.tempo == 0 {
-            // The original divides by `tempo` here; avoid a Rust panic on a
-            // malformed/uninitialised file.
-            return;
-        }
-        let mut now = self.msOfLastTempoEvent
-            + self.msSinceLastTempoEvent * self.divisions as u64 * 1000 / self.tempo as u64;
+        // C++ divides by `tempo` unconditionally (including 0); guard the
+        // malformed-file case while still running the fade/playback tail.
+        let mut now = if self.tempo == 0 {
+            self.msOfLastTempoEvent
+        } else {
+            self.msOfLastTempoEvent
+                + self.msSinceLastTempoEvent * self.divisions as u64 * 1000 / self.tempo as u64
+        };
         if self.isFadingOut != 0 {
             if self.fadeOutTimer < self.fadeOutDuration {
                 if self.fadeOutDuration != 0 {
@@ -622,13 +656,11 @@ impl MidiOutput {
                 return;
             }
         }
-        if self.tracks.is_empty() {
-            return;
-        }
-        for i in 0..self.tracks.len() {
+        let track_count = self.active_track_count();
+        for i in 0..track_count {
             if self.tracks[i].is_playing != 0 {
                 tracksPlaying = TRUE;
-                while self.tracks[i].is_playing != 0 && (self.tracks[i].time as u64) <= now {
+                while self.tracks[i].is_playing != 0 && self.tracks[i].time <= now as i32 {
                     self.ProcessMsg(i);
                     if self.tempo == 0 {
                         break;
@@ -791,7 +823,9 @@ impl MidiOutput {
                         }
                         cc if cc == MidiCC::BreathControl as u8 => {
                             // Loop-start marker.
-                            for t in &mut self.tracks {
+                            let count = (self.numTracks.max(0) as usize)
+                                .min(self.tracks.len());
+                            for t in self.tracks.iter_mut().take(count) {
                                 t.loop_point_cursor = t.read_cursor;
                                 t.loop_point_time = t.time;
                             }
@@ -801,7 +835,9 @@ impl MidiOutput {
                         }
                         cc if cc == MidiCC::FootPedal as u8 => {
                             // Loop-end marker.
-                            for t in &mut self.tracks {
+                            let count = (self.numTracks.max(0) as usize)
+                                .min(self.tracks.len());
+                            for t in self.tracks.iter_mut().take(count) {
                                 t.read_cursor = t.loop_point_cursor;
                                 t.time = t.loop_point_time;
                             }

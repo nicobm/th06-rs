@@ -60,12 +60,23 @@ pub const SEEK_SET: i32 = 0;
 pub const SEEK_CUR: i32 = 1;
 pub const SEEK_END: i32 = 2;
 
-pub const MMIOERR_ACCESSDENIED: MMRESULT = crate::compat::mmio_fourcc(b'a', b'c', b'c', 0);
-pub const MMIOERR_INVALIDFILE: MMRESULT = crate::compat::mmio_fourcc(b'f', b'i', b'l', 0);
-pub const MMIOERR_PATHNOTFOUND: MMRESULT = crate::compat::mmio_fourcc(b'p', b't', b'h', 0);
-pub const MMIOERR_SHARINGVIOLATION: MMRESULT = crate::compat::mmio_fourcc(b's', b'h', b'r', 0);
-pub const MMIOERR_TOOMANYOPENFILES: MMRESULT = crate::compat::mmio_fourcc(b't', b'o', b'f', 0);
-pub const MMIOERR_CANNOTSEEK: MMRESULT = crate::compat::mmio_fourcc(b'c', b's', b'k', 0);
+pub const MMIOERR_BASE: MMRESULT = 256;
+pub const MMIOERR_FILENOTFOUND: MMRESULT = MMIOERR_BASE + 1;
+pub const MMIOERR_OUTOFMEMORY: MMRESULT = MMIOERR_BASE + 2;
+pub const MMIOERR_CANNOTOPEN: MMRESULT = MMIOERR_BASE + 3;
+pub const MMIOERR_CANNOTCLOSE: MMRESULT = MMIOERR_BASE + 4;
+pub const MMIOERR_CANNOTREAD: MMRESULT = MMIOERR_BASE + 5;
+pub const MMIOERR_CANNOTWRITE: MMRESULT = MMIOERR_BASE + 6;
+pub const MMIOERR_CANNOTSEEK: MMRESULT = MMIOERR_BASE + 7;
+pub const MMIOERR_CANNOTEXPAND: MMRESULT = MMIOERR_BASE + 8;
+pub const MMIOERR_CHUNKNOTFOUND: MMRESULT = MMIOERR_BASE + 9;
+pub const MMIOERR_UNBUFFERED: MMRESULT = MMIOERR_BASE + 10;
+pub const MMIOERR_PATHNOTFOUND: MMRESULT = MMIOERR_BASE + 11;
+pub const MMIOERR_ACCESSDENIED: MMRESULT = MMIOERR_BASE + 12;
+pub const MMIOERR_SHARINGVIOLATION: MMRESULT = MMIOERR_BASE + 13;
+pub const MMIOERR_NETWORKERROR: MMRESULT = MMIOERR_BASE + 14;
+pub const MMIOERR_TOOMANYOPENFILES: MMRESULT = MMIOERR_BASE + 15;
+pub const MMIOERR_INVALIDFILE: MMRESULT = MMIOERR_BASE + 16;
 
 pub const FOURCC_RIFF: FOURCC = crate::compat::mmio_fourcc(b'R', b'I', b'F', b'F');
 pub const FOURCC_WAVE: FOURCC = crate::compat::mmio_fourcc(b'W', b'A', b'V', b'E');
@@ -87,16 +98,16 @@ pub struct GUID {
 }
 
 pub const IID_IDirectSoundNotify: GUID = GUID {
-    Data1: 0xB021_0789,
-    Data2: 0x8000,
+    Data1: 0xB021_0783,
+    Data2: 0x89CD,
     Data3: 0x11D0,
-    Data4: [0xAF, 0x82, 0x00, 0xA0, 0xC9, 0x11, 0xDC, 0x9B],
+    Data4: [0xAF, 0x08, 0x00, 0xA0, 0xC9, 0x25, 0xCD, 0x16],
 };
 pub const IID_IDirectSound3DBuffer: GUID = GUID {
-    Data1: 0x3B59_4124,
-    Data2: 0x8E59,
-    Data3: 0x11D3,
-    Data4: [0xA0, 0x57, 0x00, 0x00, 0xF8, 0x1D, 0xFB, 0x73],
+    Data1: 0x279A_FA86,
+    Data2: 0x4981,
+    Data3: 0x11CE,
+    Data4: [0xA5, 0x21, 0x00, 0x20, 0xAF, 0x0B, 0xE5, 0x60],
 };
 
 /// 14-byte `WAVEFORMAT` from `mmreg.h` (the header uses 1-byte packing).
@@ -157,7 +168,7 @@ pub struct MMCKINFO {
     pub ckid: FOURCC,
     pub cksize: DWORD,
     pub fccType: FOURCC,
-    pub dwDataOffset: LONG,
+    pub dwDataOffset: DWORD,
     pub dwFlags: DWORD,
 }
 
@@ -219,9 +230,13 @@ pub fn mmio_open(path: &str, info: Option<&mut MMIOINFO>, _flags: DWORD) -> Opti
             pos: 0,
             error: 0,
         })),
-        Err(_) => {
+        Err(err) => {
             if let Some(info) = info {
-                info.wErrorRet = MMIOERR_PATHNOTFOUND;
+                info.wErrorRet = match err.kind() {
+                    std::io::ErrorKind::NotFound => MMIOERR_FILENOTFOUND,
+                    std::io::ErrorKind::PermissionDenied => MMIOERR_ACCESSDENIED,
+                    _ => MMIOERR_PATHNOTFOUND,
+                };
             }
             None
         }
@@ -280,7 +295,7 @@ pub fn mmio_descend(
     let limit = match parent {
         None => file.data.len(),
         Some(p) => {
-            (p.dwDataOffset + p.cksize as i64).clamp(0, file.data.len() as i64) as usize
+            (p.dwDataOffset as i64 + p.cksize as i64).clamp(0, file.data.len() as i64) as usize
         }
     };
     let find = (flags & MMIO_FINDCHUNK) != 0;
@@ -312,7 +327,7 @@ pub fn mmio_descend(
             ckinfo.cksize = cksize;
             ckinfo.fccType = fccType;
             // Matches Windows: dwDataOffset points just past ckid+cksize.
-            ckinfo.dwDataOffset = (cur + 8) as LONG;
+            ckinfo.dwDataOffset = (cur + 8) as DWORD;
             ckinfo.dwFlags = 0;
             // A RIFF chunk's payload starts after the four-byte form type;
             // Windows leaves the cursor there so FINDCHUNK scans chunks.
@@ -329,7 +344,7 @@ pub fn mmio_descend(
 }
 
 pub fn mmio_ascend(file: &mut MmioFile, ckinfo: &mut MMCKINFO, _flags: UINT) -> MMRESULT {
-    let end = ckinfo.dwDataOffset + ckinfo.cksize as i64;
+    let end = ckinfo.dwDataOffset as i64 + ckinfo.cksize as i64;
     if end < 0 || end as usize > file.data.len() {
         return MMIOERR_CANNOTSEEK;
     }
@@ -394,6 +409,7 @@ impl DirectSound8 {
     ) -> HRESULT {
         *out = Some(Box::new(DirectSoundBuffer {
             data: vec![0u8; dsbd.dwBufferBytes as usize],
+            playing: false,
         }));
         S_OK
     }
@@ -404,7 +420,10 @@ impl DirectSound8 {
         out: &mut Option<Box<DirectSoundBuffer>>,
     ) -> HRESULT {
         let data = src.map_or_else(Vec::new, |s| s.data.clone());
-        *out = Some(Box::new(DirectSoundBuffer { data }));
+        *out = Some(Box::new(DirectSoundBuffer {
+            data,
+            playing: false,
+        }));
         S_OK
     }
 }
@@ -412,6 +431,8 @@ impl DirectSound8 {
 pub struct DirectSoundBuffer {
     /// Backing store handed out by `Lock`.
     pub data: Vec<u8>,
+    /// Whether `Play` has started this buffer and `Stop` has not ended it.
+    pub playing: bool,
 }
 
 impl DirectSoundBuffer {
@@ -420,9 +441,9 @@ impl DirectSoundBuffer {
         S_OK
     }
 
-    // TODO(port): buffers never get lost in the shim, so status is always 0.
+    // TODO(port): buffers never get lost in the shim; only report playing.
     pub fn GetStatus(&self, lpdwStatus: &mut DWORD) -> HRESULT {
-        *lpdwStatus = 0;
+        *lpdwStatus = if self.playing { DSBSTATUS_PLAYING } else { 0 };
         S_OK
     }
 
@@ -437,10 +458,12 @@ impl DirectSoundBuffer {
 
     pub fn Play(&mut self, _dwReserved1: DWORD, _dwPriority: DWORD, _dwFlags: DWORD) -> HRESULT {
         // TODO(port): no device, so playback is a no-op but succeeds.
+        self.playing = true;
         S_OK
     }
 
     pub fn Stop(&mut self) -> HRESULT {
+        self.playing = false;
         S_OK
     }
 

@@ -360,7 +360,7 @@ impl Default for SoundPlayer {
             backgroundMusicThreadId: 0,
             backgroundMusicThreadHandle: ptr::null_mut(),
             unused_5f0: [0; 4],
-            soundBuffersToPlay: [SoundIdx::NoSound as i32; SFX_QUEUE_LENGTH],
+            soundBuffersToPlay: [0; SFX_QUEUE_LENGTH],
             backgroundMusic: None,
             backgroundMusicUpdateEvent: ptr::null_mut(),
             isLooping: FALSE,
@@ -606,6 +606,7 @@ impl SoundPlayer {
         dev::bgm_thread_continue();
         self.backgroundMusicThreadHandle =
             dev::create_event(ptr::null(), FALSE, FALSE, ptr::null());
+        self.backgroundMusicThreadId = 1;
 
         let res = match self.manager.as_deref_mut() {
             Some(manager) => manager.CreateStreaming(
@@ -782,13 +783,13 @@ impl SoundPlayer {
             if sndBufIdx >= SOUND_EFFECT_COUNT {
                 continue;
             }
-            if sndBufIdx < G_SOUND_EFFECTS.len() {
-                let eff = G_SOUND_EFFECTS[sndBufIdx];
-                if eff.fileIdx >= 0 {
-                    crate::audio::output::play_sfx(eff.fileIdx as usize, eff.volume as i32);
-                }
-            }
             if let Some(buffer) = self.duplicateSoundBuffers[sndBufIdx].as_deref_mut() {
+                if sndBufIdx < G_SOUND_EFFECTS.len() {
+                    let eff = G_SOUND_EFFECTS[sndBufIdx];
+                    if eff.fileIdx >= 0 {
+                        crate::audio::output::play_sfx(eff.fileIdx as usize, eff.volume as i32);
+                    }
+                }
                 buffer.Stop();
                 buffer.SetCurrentPosition(0);
                 buffer.Play(0, 0, 0);
@@ -975,10 +976,7 @@ mod tests {
         let player = SoundPlayer::default();
         assert!(player.manager.is_none());
         assert!(player.unk408.iter().all(|&v| v == -1));
-        assert!(player
-            .soundBuffersToPlay
-            .iter()
-            .all(|&v| v == SoundIdx::NoSound as i32));
+        assert!(player.soundBuffersToPlay.iter().all(|&v| v == 0));
         assert_eq!(player.soundBuffers.len(), SOUND_EFFECT_COUNT);
         assert_eq!(player.duplicateSoundBuffers.len(), SOUND_EFFECT_COUNT);
     }
@@ -986,6 +984,9 @@ mod tests {
     #[test]
     fn play_sound_id_queues_and_deduplicates() {
         let mut player = SoundPlayer::default();
+        // `InitSoundBuffers` fills the queue with NO_SOUND; the constructor
+        // itself leaves it zeroed like `ZERO_MEMORY(this)`.
+        player.soundBuffersToPlay.fill(SoundIdx::NoSound as i32);
         player.PlaySoundId(SoundIdx::SoundShoot as i32, 0);
         player.PlaySoundId(SoundIdx::SoundItemCollect as i32, 0);
         player.PlaySoundId(SoundIdx::SoundShoot as i32, 0);

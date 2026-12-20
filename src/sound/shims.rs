@@ -75,14 +75,14 @@ pub struct MIDIHDR {
     pub dwFlags: DWORD,
     pub lpNext: *mut MIDIHDR,
     pub reserved: DWORD_PTR,
-    pub dwOffset: DWORD_PTR,
-    pub adwReserved: [DWORD_PTR; 4],
+    pub dwOffset: DWORD,
+    pub dwReserved: [DWORD_PTR; 8],
 }
 
 #[cfg(target_pointer_width = "32")]
 const _: () = assert!(std::mem::size_of::<TIMECAPS>() == 8);
 #[cfg(target_pointer_width = "32")]
-const _: () = assert!(std::mem::size_of::<MIDIHDR>() == 0x28);
+const _: () = assert!(std::mem::size_of::<MIDIHDR>() == 0x40);
 
 /// Instrumentation: last short message submitted through [`midi_out_short_msg`].
 /// Tests use it to verify the byte packing done by `MidiDevice::SendShortMsg`.
@@ -102,15 +102,17 @@ pub fn reset_device_instrumentation() {
     LONG_MSG_COUNT.store(0, Ordering::Relaxed);
 }
 
-/// TODO(port): no MIDI device. Reports success without opening a handle.
+/// TODO(port): no MIDI device. Stores a non-null sentinel handle so the
+/// original null-handle checks in `MidiDevice` stay on the success path.
 #[must_use]
 pub fn midi_out_open(
-    _ph_midi_out: *mut HMIDIOUT,
+    ph_midi_out: &mut HMIDIOUT,
     _u_device_id: u32,
     _dw_callback: DWORD_PTR,
     _dw_instance: DWORD_PTR,
     _dw_flags: DWORD,
 ) -> UINT {
+    *ph_midi_out = std::ptr::dangling_mut::<c_void>();
     MMSYSERR_NOERROR
 }
 
@@ -244,7 +246,7 @@ pub fn create_event(
     // A non-null sentinel keeps the original "event created" branches live.
     std::ptr::dangling_mut::<c_void>()
 }
-pub const QS_ALLEVENTS: DWORD = 0x07ff;
+pub const QS_ALLEVENTS: DWORD = 0x00bf;
 pub const WM_QUIT: UINT = 0x0012;
 pub const INFINITE: DWORD = u32::MAX;
 pub const WAIT_OBJECT_0: DWORD = 0;
@@ -388,10 +390,29 @@ pub fn create_compatible_dc(_hdc: HDC) -> HDC {
     2usize as *mut c_void
 }
 
-/// TODO(port): remembers the selected object but does not rasterize anything.
+thread_local! {
+    static SELECTED_GDI_OBJECTS: RefCell<std::collections::HashMap<usize, HGDIOBJ>> =
+        RefCell::new(std::collections::HashMap::new());
+}
+
+/// TODO(port): remembers the selected object per DC but does not rasterize
+/// anything. Returns the previous GDI object like Win32 `SelectObject`.
 #[must_use]
-pub fn select_object(_hdc: HDC, _hgdiobj: HGDIOBJ) -> HGDIOBJ {
-    ptr::null_mut()
+pub fn select_object(hdc: HDC, hgdiobj: HGDIOBJ) -> HGDIOBJ {
+    if hdc.is_null() {
+        return ptr::null_mut();
+    }
+    SELECTED_GDI_OBJECTS.with(|cell| {
+        let previous = cell
+            .borrow_mut()
+            .insert(hdc as usize, hgdiobj)
+            .unwrap_or_else(std::ptr::dangling_mut::<c_void>);
+        if previous.is_null() {
+            std::ptr::dangling_mut::<c_void>()
+        } else {
+            previous
+        }
+    })
 }
 pub fn delete_dc(_hdc: HDC) -> BOOL {
     TRUE
@@ -458,10 +479,9 @@ pub fn draw_text(_hdc: HDC, _text: &[u8], rect: *mut crate::compat::RECT, _flags
     1
 }
 #[must_use]
-pub fn text_out(_hdc: HDC, _x: i32, _y: i32, text: &[u8]) -> BOOL {
-    if !text.is_empty() {
-        GDI_DRAW_CALLS.fetch_add(1, Ordering::Relaxed);
-    }
+pub fn text_out(_hdc: HDC, _x: i32, _y: i32, _text: &[u8]) -> BOOL {
+    // `TextOut` is called even for an empty string by the original.
+    GDI_DRAW_CALLS.fetch_add(1, Ordering::Relaxed);
     TRUE
 }
 
@@ -525,63 +545,241 @@ impl Direct3DSurface8 {
         dest_rect: &crate::compat::RECT,
         src_rect: &crate::compat::RECT,
     ) -> HRESULT {
-        let w = (dest_rect.right - dest_rect.left).max(0) as usize;
-        let h = (dest_rect.bottom - dest_rect.top).max(0) as usize;
-        let stride = self.pitch.max(0) as usize;
-        for row in 0..h {
-            let sy = (src_rect.top.max(0) as usize).saturating_add(row);
-            let dy = (dest_rect.top.max(0) as usize).saturating_add(row);
-            let sx = src_rect.left.max(0) as usize;
-            let dx = dest_rect.left.max(0) as usize;
-            if sy >= self.desc.height as usize || dy >= self.desc.height as usize {
-                break;
-            }
-            let s_from = sy * stride + sx;
-            let d_from = dy * stride + dx;
-            let count = w
-                .min(stride.saturating_sub(sx))
-                .min(stride.saturating_sub(dx));
-            if s_from.saturating_add(count) <= self.pixels.len()
-                && d_from.saturating_add(count) <= self.pixels.len()
-            {
-                self.pixels.copy_within(s_from..s_from + count, d_from);
-            }
-        }
+        let snapshot = Direct3DSurface8 {
+            desc: self.desc,
+            pitch: self.pitch,
+            pixels: self.pixels.clone(),
+        };
+        blit_surface(&snapshot, self, dest_rect, src_rect);
         S_OK
     }
 
-    /// Copies a rectangle from this surface into `dest`.
+    /// Copies (and scales) a rectangle from this surface into `dest`, like
+    /// `D3DXLoadSurfaceFromSurface`.
     pub fn copy_rect_to_surface(
         &self,
         dest: &mut Direct3DSurface8,
         dest_rect: &crate::compat::RECT,
         src_rect: &crate::compat::RECT,
     ) -> HRESULT {
-        let w = (dest_rect.right - dest_rect.left).max(0) as usize;
-        let h = (dest_rect.bottom - dest_rect.top).max(0) as usize;
-        let src_stride = self.pitch.max(0) as usize;
-        let dst_stride = dest.pitch.max(0) as usize;
-        for row in 0..h {
-            let sy = (src_rect.top.max(0) as usize).saturating_add(row);
-            let dy = (dest_rect.top.max(0) as usize).saturating_add(row);
-            let sx = src_rect.left.max(0) as usize;
-            let dx = dest_rect.left.max(0) as usize;
-            if sy >= self.desc.height as usize || dy >= dest.desc.height as usize {
-                break;
-            }
-            let s_from = sy * src_stride + sx;
-            let d_from = dy * dst_stride + dx;
-            let count = w
-                .min(src_stride.saturating_sub(sx))
-                .min(dst_stride.saturating_sub(dx));
-            if s_from.saturating_add(count) <= self.pixels.len()
-                && d_from.saturating_add(count) <= dest.pixels.len()
-            {
-                dest.pixels[d_from..d_from + count]
-                    .copy_from_slice(&self.pixels[s_from..s_from + count]);
-            }
-        }
+        blit_surface(self, dest, dest_rect, src_rect);
         S_OK
+    }
+}
+
+fn format_bpp(format: D3DFormat) -> Option<usize> {
+    match format {
+        D3DFormat::A8R8G8B8 | D3DFormat::X8R8G8B8 => Some(4),
+        D3DFormat::R5G6B5
+        | D3DFormat::X1R5G5B5
+        | D3DFormat::A1R5G5B5
+        | D3DFormat::A4R4G4B4 => Some(2),
+        D3DFormat::Unknown | D3DFormat::ForceDword => None,
+    }
+}
+
+fn pixel_offset(surface: &Direct3DSurface8, x: i32, y: i32) -> Option<usize> {
+    if x < 0 || y < 0 || x >= surface.desc.width as i32 || y >= surface.desc.height as i32 {
+        return None;
+    }
+    let bpp = format_bpp(surface.desc.format)?;
+    let stride = surface.pitch.max(0) as usize;
+    let offset = (y as usize).checked_mul(stride)?.checked_add((x as usize).checked_mul(bpp)?)?;
+    (offset + bpp <= surface.pixels.len()).then_some(offset)
+}
+
+fn decode_surface_pixel(surface: &Direct3DSurface8, x: i32, y: i32) -> [f32; 4] {
+    let Some(offset) = pixel_offset(surface, x, y) else {
+        return [0.0; 4];
+    };
+    let px = &surface.pixels[offset..];
+    let (r, g, b, a) = match surface.desc.format {
+        D3DFormat::A8R8G8B8 | D3DFormat::X8R8G8B8 => {
+            let a = if surface.desc.format == D3DFormat::X8R8G8B8 {
+                255
+            } else {
+                px[3]
+            };
+            (px[2], px[1], px[0], a)
+        }
+        D3DFormat::R5G6B5 => {
+            let word = u16::from_le_bytes([px[0], px[1]]);
+            let r = ((word >> 11) & 0x1f) as u8;
+            let g = ((word >> 5) & 0x3f) as u8;
+            let b = (word & 0x1f) as u8;
+            (
+                (r * 255 + 15) / 31,
+                (g * 255 + 31) / 63,
+                (b * 255 + 15) / 31,
+                255,
+            )
+        }
+        D3DFormat::X1R5G5B5 | D3DFormat::A1R5G5B5 => {
+            let word = u16::from_le_bytes([px[0], px[1]]);
+            let r = ((word >> 10) & 0x1f) as u8;
+            let g = ((word >> 5) & 0x1f) as u8;
+            let b = (word & 0x1f) as u8;
+            let a = if surface.desc.format == D3DFormat::A1R5G5B5 && (word & 0x8000) != 0 {
+                255
+            } else {
+                0
+            };
+            (
+                (r * 255 + 15) / 31,
+                (g * 255 + 15) / 31,
+                (b * 255 + 15) / 31,
+                a,
+            )
+        }
+        D3DFormat::A4R4G4B4 => {
+            let word = u16::from_le_bytes([px[0], px[1]]);
+            let r = ((word >> 8) & 0x0f) as u8;
+            let g = ((word >> 4) & 0x0f) as u8;
+            let b = (word & 0x0f) as u8;
+            let a = ((word >> 12) & 0x0f) as u8;
+            (r * 17, g * 17, b * 17, a * 17)
+        }
+        D3DFormat::Unknown | D3DFormat::ForceDword => (0, 0, 0, 0),
+    };
+    [
+        f32::from(r) / 255.0,
+        f32::from(g) / 255.0,
+        f32::from(b) / 255.0,
+        f32::from(a) / 255.0,
+    ]
+}
+
+fn write_surface_pixel(surface: &mut Direct3DSurface8, x: i32, y: i32, rgba: [f32; 4]) {
+    let Some(offset) = pixel_offset(surface, x, y) else {
+        return;
+    };
+    let clamp = |v: f32| v.clamp(0.0, 1.0);
+    let r = clamp(rgba[0]);
+    let g = clamp(rgba[1]);
+    let b = clamp(rgba[2]);
+    let a = clamp(rgba[3]);
+    let to_u8 = |v: f32| (v * 255.0 + 0.5) as u8;
+    match surface.desc.format {
+        D3DFormat::A8R8G8B8 | D3DFormat::X8R8G8B8 => {
+            surface.pixels[offset] = to_u8(b);
+            surface.pixels[offset + 1] = to_u8(g);
+            surface.pixels[offset + 2] = to_u8(r);
+            surface.pixels[offset + 3] = if surface.desc.format == D3DFormat::A8R8G8B8 {
+                to_u8(a)
+            } else {
+                0
+            };
+        }
+        D3DFormat::R5G6B5 => {
+            let r5 = (r * 31.0 + 0.5) as u16;
+            let g6 = (g * 63.0 + 0.5) as u16;
+            let b5 = (b * 31.0 + 0.5) as u16;
+            let word = (r5 << 11) | (g6 << 5) | b5;
+            let bytes = word.to_le_bytes();
+            surface.pixels[offset] = bytes[0];
+            surface.pixels[offset + 1] = bytes[1];
+        }
+        D3DFormat::X1R5G5B5 | D3DFormat::A1R5G5B5 => {
+            let r5 = (r * 31.0 + 0.5) as u16;
+            let g5 = (g * 31.0 + 0.5) as u16;
+            let b5 = (b * 31.0 + 0.5) as u16;
+            let alpha = if surface.desc.format == D3DFormat::A1R5G5B5 && a >= 0.5 {
+                0x8000
+            } else {
+                0
+            };
+            let word = alpha | (r5 << 10) | (g5 << 5) | b5;
+            let bytes = word.to_le_bytes();
+            surface.pixels[offset] = bytes[0];
+            surface.pixels[offset + 1] = bytes[1];
+        }
+        D3DFormat::A4R4G4B4 => {
+            let r4 = (r * 15.0 + 0.5) as u16;
+            let g4 = (g * 15.0 + 0.5) as u16;
+            let b4 = (b * 15.0 + 0.5) as u16;
+            let a4 = (a * 15.0 + 0.5) as u16;
+            let word = (a4 << 12) | (r4 << 8) | (g4 << 4) | b4;
+            let bytes = word.to_le_bytes();
+            surface.pixels[offset] = bytes[0];
+            surface.pixels[offset + 1] = bytes[1];
+        }
+        D3DFormat::Unknown | D3DFormat::ForceDword => {}
+    }
+}
+
+fn sample_surface_rgba(surface: &Direct3DSurface8, fx: f32, fy: f32) -> [f32; 4] {
+    let max_x = surface.desc.width.saturating_sub(1) as f32;
+    let max_y = surface.desc.height.saturating_sub(1) as f32;
+    let fx = fx.clamp(0.0, max_x);
+    let fy = fy.clamp(0.0, max_y);
+    let x0 = fx.floor() as i32;
+    let y0 = fy.floor() as i32;
+    let x1 = (x0 + 1).min(max_x as i32);
+    let y1 = (y0 + 1).min(max_y as i32);
+    let tx = fx - x0 as f32;
+    let ty = fy - y0 as f32;
+    let p00 = decode_surface_pixel(surface, x0, y0);
+    let p10 = decode_surface_pixel(surface, x1, y0);
+    let p01 = decode_surface_pixel(surface, x0, y1);
+    let p11 = decode_surface_pixel(surface, x1, y1);
+    let mut out = [0.0f32; 4];
+    for i in 0..4 {
+        let top = p00[i] + (p10[i] - p00[i]) * tx;
+        let bottom = p01[i] + (p11[i] - p01[i]) * tx;
+        out[i] = top + (bottom - top) * ty;
+    }
+    out
+}
+
+fn blit_surface(
+    src: &Direct3DSurface8,
+    dst: &mut Direct3DSurface8,
+    dest_rect: &crate::compat::RECT,
+    src_rect: &crate::compat::RECT,
+) {
+    let dst_left = dest_rect.left;
+    let dst_top = dest_rect.top;
+    let dst_w = dest_rect
+        .right
+        .saturating_sub(dest_rect.left)
+        .max(0) as usize;
+    let dst_h = dest_rect
+        .bottom
+        .saturating_sub(dest_rect.top)
+        .max(0) as usize;
+    let src_w = src_rect.right.saturating_sub(src_rect.left).max(0);
+    let src_h = src_rect.bottom.saturating_sub(src_rect.top).max(0);
+    if dst_w == 0 || dst_h == 0 || src_w <= 0 || src_h <= 0 {
+        return;
+    }
+    if format_bpp(src.desc.format).is_none() || format_bpp(dst.desc.format).is_none() {
+        return;
+    }
+    let mut pixels = Vec::with_capacity(dst_w * dst_h * 4);
+    for dy in 0..dst_h {
+        let fy = src_rect.top as f32
+            + ((dy as f32 + 0.5) * src_h as f32 / dst_h as f32)
+            - 0.5;
+        for dx in 0..dst_w {
+            let fx = src_rect.left as f32
+                + ((dx as f32 + 0.5) * src_w as f32 / dst_w as f32)
+                - 0.5;
+            let rgba = sample_surface_rgba(src, fx, fy);
+            pixels.extend_from_slice(&rgba);
+        }
+    }
+    for dy in 0..dst_h {
+        let y = dst_top as i32 + dy as i32;
+        for dx in 0..dst_w {
+            let x = dst_left as i32 + dx as i32;
+            let base = (dy * dst_w + dx) * 4;
+            write_surface_pixel(
+                dst,
+                x,
+                y,
+                [pixels[base], pixels[base + 1], pixels[base + 2], pixels[base + 3]],
+            );
+        }
     }
 }
 
