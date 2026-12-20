@@ -136,6 +136,9 @@ impl AssetIndex {
     }
 
     fn loose_path(&self, key: &str) -> PathBuf {
+        if Path::new(key).is_absolute() {
+            return PathBuf::from(key);
+        }
         let search_base = if self.root.as_os_str().is_empty() {
             Path::new(".")
         } else {
@@ -149,6 +152,15 @@ impl AssetIndex {
             .find(|(from, _)| *from == key)
             .map_or(key, |(_, to)| *to);
         if let Some(found) = resolve_case_insensitive_rel(search_base, alias) {
+            return found;
+        }
+        // Some official/extracted layouts keep BGM/effect files flat in the
+        // game directory even though the engine opens them under `bgm/` or
+        // `data/wav/`. Fall back to the basename before reporting a miss.
+        let base = alias.rsplit(['/', '\\']).next().unwrap_or(alias);
+        if base != alias
+            && let Some(found) = resolve_case_insensitive_rel(search_base, base)
+        {
             return found;
         }
         for slot in ARCHIVE_SLOTS {
@@ -335,6 +347,29 @@ mod tests {
         assert_eq!(index.loose_path("紅魔郷IN.dat"), PathBuf::from("IN.DAT"));
         assert_eq!(index.loose_path("東方紅魔郷.cfg"), PathBuf::from("cfg.cfg"));
         assert_eq!(index.loose_path("KOUMAKYO_TL.dat"), PathBuf::from("TL.DAT"));
+    }
+
+    #[test]
+    fn loose_path_handles_absolute_and_flat_bgm_layouts() {
+        let dir = std::env::temp_dir().join(format!(
+            "th06_assets_flat_bgm_test_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("create temp test dir");
+        let wav = dir.join("th06_01.wav");
+        std::fs::write(&wav, b"RIFF").expect("write temp wav");
+
+        let mut index = AssetIndex::new();
+        index.root = dir.clone();
+        assert_eq!(index.loose_path("bgm/th06_01.wav"), wav);
+        assert_eq!(index.loose_path(&wav.to_string_lossy()), wav);
+        assert_eq!(
+            index.open("bgm/th06_01.wav").as_deref(),
+            Some(&b"RIFF"[..])
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

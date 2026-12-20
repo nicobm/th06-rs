@@ -306,7 +306,14 @@ extern "C" fn on_draw(_arg: *mut c_void) -> ChainCallbackResult {
 
 fn stage_index_from_current() -> usize {
     let stage = with_game_manager(|g| g.current_stage);
-    stage_index(StageNumber::try_from(stage).unwrap_or(StageNumber::DummyStage))
+    // `stage_index` subtracts one; clamp the dummy/invalid stage instead of
+    // underflowing (the original indexes `stageReplayData[-1]` in that case).
+    StageNumber::try_from(stage)
+        .ok()
+        .and_then(|n| (n as i32).checked_sub(1))
+        .and_then(|v| usize::try_from(v).ok())
+        .filter(|&idx| idx < STAGE_COUNT)
+        .unwrap_or(0)
 }
 
 extern "C" fn added_callback_record(_arg: *mut c_void) -> ZunResult {
@@ -644,6 +651,14 @@ mod tests {
     fn stage_index_matches_cpp_macro() {
         assert_eq!(stage_index(StageNumber::Stage1), 0);
         assert_eq!(stage_index(StageNumber::Stage6), 5);
+    }
+
+    #[test]
+    fn dummy_stage_index_is_safe() {
+        with_game_manager(|g| g.current_stage = 0);
+        assert_eq!(stage_index_from_current(), 0);
+        with_game_manager(|g| g.current_stage = 7);
+        assert_eq!(stage_index_from_current(), STAGE_COUNT - 1);
     }
 
     fn make_valid_image() -> Vec<u8> {

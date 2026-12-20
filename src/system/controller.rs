@@ -863,11 +863,14 @@ fn scan_input_devices() {
 
 /// Ensures the background hotplug scanner thread is running (once per process).
 pub fn ensure_monitor_started() {
-    if cfg!(test) || std::env::var_os("TH06_NO_GAMEPAD").is_some() {
+    if cfg!(test) {
         return;
     }
     static STARTED: OnceLock<()> = OnceLock::new();
     STARTED.get_or_init(|| {
+        if std::env::var_os("TH06_NO_GAMEPAD").is_some() {
+            return;
+        }
         // Perform an immediate scan so controllers already plugged in at launch
         // are ready on frame 0 without waiting for the first sleep interval.
         scan_input_devices();

@@ -2462,6 +2462,7 @@ extern "C" fn deleted_cb(_arg: *mut c_void) -> ZunResult {
 
 /// `ResultScreen_RegisterChain`
 pub fn result_screen_register_chain(unk: BOOL) -> ZunResult {
+    shims::clear_replay_stage_cache();
     let mut screen = Box::new(ResultScreen::new());
     crate::debug_print!("counat = {}", with_game_manager(|gm| gm.gameplay_ticks));
     let calc_chain = func_chain().create_elem_with(

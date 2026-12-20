@@ -2555,6 +2555,7 @@ extern "C" fn deleted_cb(_arg: *mut c_void) -> ZunResult {
 
 /// `MainMenu_RegisterChain`
 pub fn main_menu_register_chain(is_demo: BOOL) -> ZunResult {
+    shims::clear_replay_stage_cache();
     REPLAY_BUFFERS.with(|c| c.borrow_mut().clear());
     with_game_manager(|gm| gm.is_in_game_menu = 0);
     let vram = with_supervisor(|s| {

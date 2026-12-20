@@ -632,6 +632,12 @@ pub fn get_replay_stage(handle: *const ReplayStageData) -> Option<ReplayStageDat
     REPLAY_STAGE_CACHE.with(|cache| cache.borrow().get(idx).copied())
 }
 
+/// Releases all cached replay-stage headers from previously opened menus/
+/// result screens so repeated menu visits do not grow the cache forever.
+pub fn clear_replay_stage_cache() {
+    REPLAY_STAGE_CACHE.with(|cache| cache.borrow_mut().clear());
+}
+
 /// TODO(port): replace with the real file object returned by `FileSystem::OpenPath`.
 ///
 /// Validation de-obfuscates the bytes in place.
