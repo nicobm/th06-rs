@@ -791,27 +791,23 @@ impl MidiOutput {
                         }
                         cc if cc == MidiCC::BreathControl as u8 => {
                             // Loop-start marker.
-                            if !self.tracks.is_empty() {
-                                for t in &mut self.tracks {
-                                    t.loop_point_cursor = t.read_cursor;
-                                    t.loop_point_time = t.time;
-                                }
-                                self.loopTempo = self.tempo;
-                                self.loopMsSinceLastTempoEvent = self.msSinceLastTempoEvent;
-                                self.loopMsOfLastTempoEvent = self.msOfLastTempoEvent;
+                            for t in &mut self.tracks {
+                                t.loop_point_cursor = t.read_cursor;
+                                t.loop_point_time = t.time;
                             }
+                            self.loopTempo = self.tempo;
+                            self.loopMsSinceLastTempoEvent = self.msSinceLastTempoEvent;
+                            self.loopMsOfLastTempoEvent = self.msOfLastTempoEvent;
                         }
                         cc if cc == MidiCC::FootPedal as u8 => {
                             // Loop-end marker.
-                            if !self.tracks.is_empty() {
-                                for t in &mut self.tracks {
-                                    t.read_cursor = t.loop_point_cursor;
-                                    t.time = t.loop_point_time;
-                                }
-                                self.tempo = self.loopTempo;
-                                self.msSinceLastTempoEvent = self.loopMsSinceLastTempoEvent;
-                                self.msOfLastTempoEvent = self.loopMsOfLastTempoEvent;
+                            for t in &mut self.tracks {
+                                t.read_cursor = t.loop_point_cursor;
+                                t.time = t.loop_point_time;
                             }
+                            self.tempo = self.loopTempo;
+                            self.msSinceLastTempoEvent = self.loopMsSinceLastTempoEvent;
+                            self.msOfLastTempoEvent = self.loopMsOfLastTempoEvent;
                         }
                         _ => {}
                     }

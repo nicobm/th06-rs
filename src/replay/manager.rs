@@ -580,6 +580,7 @@ pub fn save_replay(replay_path: &str, replay_name: &str) {
 
                 // C++ `strcpy(replayCopy.name, replayName)`: replace the field
                 // with the NUL-terminated name (max 8 characters + NUL).
+                header.date = crate::screens::shims::format_date().map(|c| c as u8);
                 header.name = [0u8; 9];
                 let name_bytes = replay_name.as_bytes();
                 let copy_len = name_bytes.len().min(header.name.len() - 1);

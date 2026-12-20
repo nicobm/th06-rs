@@ -952,32 +952,32 @@ impl Gui {
         if imp.bonus_score.is_shown != FALSE {
             if imp.bonus_score.timer.current < 30 {
                 imp.bonus_score.pos.x = shims::GAME_REGION_POS_RIGHT
-                    + ramp_up(-312.0, imp.bonus_score.timer.current as f32, 30.0);
+                    + ramp_up(-312.0, imp.bonus_score.timer.value_f32(), 30.0);
             } else {
                 imp.bonus_score.pos.x = 104.0;
             }
             if imp.bonus_score.timer.current >= 250 {
                 imp.bonus_score.is_shown = FALSE;
             }
-            imp.bonus_score.timer.increment(1);
+            imp.bonus_score.timer.tick();
         }
         if imp.full_power_mode.is_shown != FALSE {
             if imp.full_power_mode.timer.current < 30 {
                 imp.full_power_mode.pos.x = shims::GAME_REGION_POS_RIGHT
-                    + -312.0 * imp.full_power_mode.timer.current as f32 / 30.0;
+                    + -312.0 * imp.full_power_mode.timer.value_f32() / 30.0;
             } else {
                 imp.full_power_mode.pos.x = 104.0;
             }
             if imp.full_power_mode.timer.current >= 180 {
                 imp.full_power_mode.is_shown = FALSE;
             }
-            imp.full_power_mode.timer.increment(1);
+            imp.full_power_mode.timer.tick();
         }
         if imp.spell_card_bonus.is_shown != FALSE {
             if imp.spell_card_bonus.timer.current >= 280 {
                 imp.spell_card_bonus.is_shown = FALSE;
             }
-            imp.spell_card_bonus.timer.increment(1);
+            imp.spell_card_bonus.timer.tick();
         }
         if imp.finished_stage == TRUE {
             let life_count = with_supervisor(|s| s.default_config.life_count);
@@ -1536,7 +1536,7 @@ impl GuiImpl {
                     let off = self.msg.current_instr;
                     data.bytes
                         .get(off..off + 2)
-                        .map(|b| i16::from_le_bytes([b[0], b[1]]) as i32)
+                        .map(|b| u16::from_le_bytes([b[0], b[1]]) as i32)
                 })
             });
             if let Some(time) = time {
@@ -1555,7 +1555,7 @@ impl GuiImpl {
                 let data = borrow.as_ref()?;
                 let off = self.msg.current_instr;
                 let hdr = data.bytes.get(off..off + MsgRawInstr::HEADER_SIZE)?;
-                let time = i16::from_le_bytes([hdr[0], hdr[1]]) as i32;
+                let time = u16::from_le_bytes([hdr[0], hdr[1]]) as i32;
                 let opcode = hdr[2];
                 let arg_size = hdr[3];
                 let args_start = off + MsgRawInstr::HEADER_SIZE;

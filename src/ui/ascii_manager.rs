@@ -924,7 +924,7 @@ pub extern "C" fn AsciiManager_OnUpdate(_arg: *mut c_void) -> ChainCallbackResul
                     continue;
                 }
                 popup.position.y -= 0.5 * game_speed;
-                popup.timer.increment(1);
+                popup.timer.tick();
                 if popup.timer.current > 60 {
                     popup.in_use = 0;
                 }

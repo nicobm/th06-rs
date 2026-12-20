@@ -935,7 +935,9 @@ impl CStreamingSound {
     }
 
     pub fn Reset(&mut self) -> HRESULT {
-        if self.base.m_pWaveFile.is_none() {
+        if self.base.m_apDSBuffer.first().is_none_or(Option::is_none)
+            || self.base.m_pWaveFile.is_none()
+        {
             return CO_E_NOTINITIALIZED;
         }
 

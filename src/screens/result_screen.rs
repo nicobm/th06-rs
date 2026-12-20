@@ -1330,7 +1330,7 @@ impl ResultScreen {
                     );
                     rating += completion * 70.0;
                 } else {
-                    ascii_manager().add_string(&str_pos, b"      100%%");
+                    ascii_manager().add_format_text(&str_pos, "      100%%", &[]);
                     rating += 70.0;
                 }
                 str_pos.y += 22.0;
@@ -1794,19 +1794,19 @@ fn on_update(result: &mut ResultScreen) -> ChainCallbackResult {
                     );
                 }
             }
-            if result.state_timer < 30 {
-                // handled by the common tail
-            } else if result.move_result_cursor_horizontally(TOTAL_SPELL_PAGES as i32) != FALSE {
-                result.state_timer = 0;
-                set_all_interrupts(result, (result.difficulty + 3) as i16);
-            }
-            if was_pressed(button::TH_BUTTON_RETURNMENU) {
-                sound_player().play_sound_id(SOUND_MENU_CANCEL);
-                result.state = ResultScreenState::Init as i32;
-                result.state_timer = 1;
-                set_all_interrupts(result, 1);
-                result.saved_cursor_spellcards = result.cursor;
-                result.cursor = result.difficulty;
+            if result.state_timer >= 30 {
+                if result.move_result_cursor_horizontally(TOTAL_SPELL_PAGES as i32) != FALSE {
+                    result.state_timer = 0;
+                    set_all_interrupts(result, (result.difficulty + 3) as i16);
+                }
+                if was_pressed(button::TH_BUTTON_RETURNMENU) {
+                    sound_player().play_sound_id(SOUND_MENU_CANCEL);
+                    result.state = ResultScreenState::Init as i32;
+                    result.state_timer = 1;
+                    set_all_interrupts(result, 1);
+                    result.saved_cursor_spellcards = result.cursor;
+                    result.cursor = result.difficulty;
+                }
             }
         }
         Some(ResultScreenState::WritingHighscoreName) => {

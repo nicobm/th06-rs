@@ -2029,11 +2029,16 @@ fn on_update(menu: &mut MainMenu) -> ChainCallbackResult {
             if menu.begin_startup() == ZunResult::ZunError {
                 return ChainCallbackResult::ContinueAndRemoveJob;
             }
-            // C++ falls through into PRE_INPUT.
-            pre_input_case(menu);
+            // C++ falls through into PRE_INPUT; the demo branch returns
+            // ContinueAndRemoveJob directly.
+            if pre_input_case(menu) {
+                return ChainCallbackResult::ContinueAndRemoveJob;
+            }
         }
         Some(MenuState::PreInput) => {
-            pre_input_case(menu);
+            if pre_input_case(menu) {
+                return ChainCallbackResult::ContinueAndRemoveJob;
+            }
         }
         Some(MenuState::MainMenu) => {
             let _ = menu.draw_start_menu();
@@ -2155,17 +2160,17 @@ fn start_demo_replay() {
     });
 }
 
-fn pre_input_case(menu: &mut MainMenu) {
+fn pre_input_case(menu: &mut MainMenu) -> bool {
     menu.idle_frames += 1;
     if is_pressed(button::TH_BUTTON_ANY) {
         menu.idle_frames = 0;
     }
     if menu.idle_frames >= TITLE_SCREEN_DEMO_DELAY {
         start_demo_replay();
-        return;
+        return true;
     }
     if menu.weird_second_input_check() != FALSE {
-        return;
+        return false;
     }
     menu.idle_frames = 0;
     let _ = menu.draw_start_menu();
@@ -2175,7 +2180,9 @@ fn pre_input_case(menu: &mut MainMenu) {
     menu.idle_frames += 1;
     if menu.idle_frames >= TITLE_SCREEN_DEMO_DELAY {
         start_demo_replay();
+        return true;
     }
+    false
 }
 
 // ---------------------------------------------------------------------------
