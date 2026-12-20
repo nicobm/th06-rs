@@ -728,6 +728,48 @@ mod tests {
     }
 
     #[test]
+    fn surface_copy_converts_pixel_format_and_scales_rectangles() {
+        let src = dev::Direct3DSurface8 {
+            desc: dev::D3DSurfaceDesc {
+                format: dev::D3DFormat::A1R5G5B5,
+                width: 2,
+                height: 1,
+            },
+            pitch: 4,
+            // pixel 0: opaque red (0xfc00), pixel 1: opaque blue (0x801f).
+            pixels: vec![0x00, 0xfc, 0x1f, 0x80],
+        };
+        let mut dst = dev::Direct3DSurface8 {
+            desc: dev::D3DSurfaceDesc {
+                format: dev::D3DFormat::A8R8G8B8,
+                width: 2,
+                height: 1,
+            },
+            pitch: 8,
+            pixels: vec![0; 8],
+        };
+        let dest_rect = crate::compat::RECT {
+            left: 0,
+            top: 0,
+            right: 2,
+            bottom: 1,
+        };
+        let src_rect = crate::compat::RECT {
+            left: 0,
+            top: 0,
+            right: 2,
+            bottom: 1,
+        };
+        assert_eq!(
+            src.copy_rect_to_surface(&mut dst, &dest_rect, &src_rect),
+            crate::compat::S_OK
+        );
+        // A8R8G8B8 is stored BGRA in memory.
+        assert_eq!(&dst.pixels[0..4], &[0, 0, 255, 255]);
+        assert_eq!(&dst.pixels[4..8], &[255, 0, 0, 255]);
+    }
+
+    #[test]
     fn default_text_helper_is_unallocated() {
         let mut helper = TextHelper::new();
         assert!(!helper.IsAllocated());

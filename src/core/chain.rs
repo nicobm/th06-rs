@@ -559,6 +559,32 @@ mod tests {
     }
 
     #[test]
+    fn cutting_an_unlinked_element_does_not_invoke_deleted_callback() {
+        let chain = func_chain();
+        chain.release();
+        TEST_DELETED_CALLS.with(|c| c.set(0));
+        let elem = chain.create_elem_with(
+            noop_callback,
+            std::ptr::null_mut(),
+            None,
+            Some(cut_sibling_on_delete),
+        );
+        chain.cut(elem);
+        assert_eq!(TEST_DELETED_CALLS.with(Cell::get), 0);
+        // A linked element still invokes its callback when cut.
+        let elem = chain.create_elem_with(
+            noop_callback,
+            std::ptr::null_mut(),
+            None,
+            Some(cut_sibling_on_delete),
+        );
+        TEST_SIBLING.with(|s| s.set(std::ptr::null_mut()));
+        let _ = chain.add_to_calc_chain(elem, 1);
+        chain.cut(elem);
+        assert_eq!(TEST_DELETED_CALLS.with(Cell::get), 1);
+    }
+
+    #[test]
     fn restart_from_first_job_resets_updated_count() {
         let chain = func_chain();
         chain.release();

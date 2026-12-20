@@ -604,40 +604,40 @@ fn decode_surface_pixel(surface: &Direct3DSurface8, x: i32, y: i32) -> [f32; 4] 
         }
         D3DFormat::R5G6B5 => {
             let word = u16::from_le_bytes([px[0], px[1]]);
-            let r = ((word >> 11) & 0x1f) as u8;
-            let g = ((word >> 5) & 0x3f) as u8;
-            let b = (word & 0x1f) as u8;
+            let r = (word >> 11) & 0x1f;
+            let g = (word >> 5) & 0x3f;
+            let b = word & 0x1f;
             (
-                (r * 255 + 15) / 31,
-                (g * 255 + 31) / 63,
-                (b * 255 + 15) / 31,
+                ((r * 255 + 15) / 31) as u8,
+                ((g * 255 + 31) / 63) as u8,
+                ((b * 255 + 15) / 31) as u8,
                 255,
             )
         }
         D3DFormat::X1R5G5B5 | D3DFormat::A1R5G5B5 => {
             let word = u16::from_le_bytes([px[0], px[1]]);
-            let r = ((word >> 10) & 0x1f) as u8;
-            let g = ((word >> 5) & 0x1f) as u8;
-            let b = (word & 0x1f) as u8;
+            let r = (word >> 10) & 0x1f;
+            let g = (word >> 5) & 0x1f;
+            let b = word & 0x1f;
             let a = if surface.desc.format == D3DFormat::A1R5G5B5 && (word & 0x8000) != 0 {
                 255
             } else {
                 0
             };
             (
-                (r * 255 + 15) / 31,
-                (g * 255 + 15) / 31,
-                (b * 255 + 15) / 31,
+                ((r * 255 + 15) / 31) as u8,
+                ((g * 255 + 15) / 31) as u8,
+                ((b * 255 + 15) / 31) as u8,
                 a,
             )
         }
         D3DFormat::A4R4G4B4 => {
             let word = u16::from_le_bytes([px[0], px[1]]);
-            let r = ((word >> 8) & 0x0f) as u8;
-            let g = ((word >> 4) & 0x0f) as u8;
-            let b = (word & 0x0f) as u8;
-            let a = ((word >> 12) & 0x0f) as u8;
-            (r * 17, g * 17, b * 17, a * 17)
+            let r = (word >> 8) & 0x0f;
+            let g = (word >> 4) & 0x0f;
+            let b = word & 0x0f;
+            let a = (word >> 12) & 0x0f;
+            ((r * 17) as u8, (g * 17) as u8, (b * 17) as u8, (a * 17) as u8)
         }
         D3DFormat::Unknown | D3DFormat::ForceDword => (0, 0, 0, 0),
     };

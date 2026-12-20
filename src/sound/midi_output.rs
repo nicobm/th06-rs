@@ -984,6 +984,45 @@ mod tests {
     }
 
     #[test]
+    fn midi_device_opens_a_handle_and_submits_messages() {
+        dev::reset_device_instrumentation();
+        let mut device = MidiDevice::new();
+        assert_eq!(device.OpenDevice(dev::MIDI_MAPPER), FALSE);
+        assert!(!device.handle.is_null());
+        assert_eq!(device.SendShortMsgBytes(0x90, 40, 100), FALSE);
+        assert_eq!(dev::last_short_msg(), 0x0064_2890);
+        assert_eq!(device.Close(), ZunResult::ZunSuccess);
+        assert!(device.handle.is_null());
+    }
+
+    #[test]
+    fn on_timer_elapsed_without_tracks_restarts_playback_timing() {
+        let mut output = MidiOutput {
+            tempo: 500_000,
+            numTracks: 0,
+            volumeMultiplier: 0.0,
+            isFadingOut: FALSE,
+            msSinceLastTempoEvent: 5,
+            ..Default::default()
+        };
+        output.OnTimerElapsed();
+        assert!(output.volumeMultiplier == 1.0);
+        assert_eq!(output.isFadingOut, FALSE);
+        assert_eq!(output.msSinceLastTempoEvent, 0);
+        assert_eq!(output.unk2dc, 0);
+
+        let mut output = MidiOutput {
+            tempo: 0,
+            isFadingOut: TRUE,
+            fadeOutDuration: 10,
+            fadeOutTimer: 0,
+            ..Default::default()
+        };
+        output.OnTimerElapsed();
+        assert_eq!(output.fadeOutTimer, 1);
+    }
+
+    #[test]
     fn parse_file_reads_header_and_tracks() {
         // One track containing: delta 0, note-on, delta 0, note-off, EOT.
         let track: [u8; 9] = [0x00, 0x90, 40, 100, 0x00, 0x80, 40, 0, 0xff];
