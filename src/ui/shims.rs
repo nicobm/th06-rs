@@ -237,6 +237,7 @@ pub fn format_text(fmt: &str, args: &[FormatArg<'_>]) -> String {
             }
             continue;
         }
+        let spec_start = i;
         i += 1;
         if i >= bytes.len() {
             out.push('%');
@@ -247,9 +248,14 @@ pub fn format_text(fmt: &str, args: &[FormatArg<'_>]) -> String {
             i += 1;
             continue;
         }
+        let mut left_align = false;
         let mut zero_pad = false;
-        if bytes[i] == b'.' {
-            zero_pad = true;
+        while i < bytes.len() && matches!(bytes[i], b'-' | b'0') {
+            if bytes[i] == b'-' {
+                left_align = true;
+            } else {
+                zero_pad = true;
+            }
             i += 1;
         }
         let width_start = i;
@@ -261,35 +267,104 @@ pub fn format_text(fmt: &str, args: &[FormatArg<'_>]) -> String {
         } else {
             0
         };
+        let mut precision: Option<usize> = None;
+        if i < bytes.len() && bytes[i] == b'.' {
+            i += 1;
+            let precision_start = i;
+            while i < bytes.len() && bytes[i].is_ascii_digit() {
+                i += 1;
+            }
+            precision = Some(if i > precision_start {
+                fmt[precision_start..i].parse().unwrap_or(0)
+            } else {
+                0
+            });
+        }
         if i >= bytes.len() {
-            out.push('%');
+            out.push_str(&fmt[spec_start..]);
             break;
         }
         let spec = bytes[i] as char;
         i += 1;
         let Some(arg) = args.get(arg_index) else {
-            out.push('%');
-            out.push(spec);
+            out.push_str(&fmt[spec_start..i]);
             continue;
         };
-        arg_index += 1;
         match (spec, *arg) {
-            ('d', FormatArg::Int(value)) => {
-                let text = value.to_string();
-                if width > text.len() {
-                    let pad = if zero_pad { '0' } else { ' ' };
-                    for _ in 0..(width - text.len()) {
-                        out.push(pad);
+            ('d' | 'i', FormatArg::Int(value)) => {
+                let raw = value.to_string();
+                let (sign, digits) = if let Some(rest) = raw.strip_prefix('-') {
+                    ("-", rest)
+                } else {
+                    ("", raw.as_str())
+                };
+                let min_digits = precision.unwrap_or(0);
+                let zeros = min_digits.saturating_sub(digits.len());
+                let content_len = sign.len() + zeros + digits.len();
+                if width > content_len {
+                    let pad = width - content_len;
+                    if left_align {
+                        out.push_str(sign);
+                        for _ in 0..zeros {
+                            out.push('0');
+                        }
+                        out.push_str(digits);
+                        for _ in 0..pad {
+                            out.push(' ');
+                        }
+                    } else if zero_pad && precision.is_none() {
+                        out.push_str(sign);
+                        for _ in 0..pad {
+                            out.push('0');
+                        }
+                        out.push_str(digits);
+                    } else {
+                        for _ in 0..pad {
+                            out.push(' ');
+                        }
+                        out.push_str(sign);
+                        for _ in 0..zeros {
+                            out.push('0');
+                        }
+                        out.push_str(digits);
                     }
+                } else {
+                    out.push_str(sign);
+                    for _ in 0..zeros {
+                        out.push('0');
+                    }
+                    out.push_str(digits);
                 }
-                out.push_str(&text);
             }
-            ('s', FormatArg::Str(text)) => out.push_str(text),
+            ('s', FormatArg::Str(text)) => {
+                let text = if let Some(limit) = precision {
+                    let end = text.char_indices().nth(limit).map_or(text.len(), |(idx, _)| idx);
+                    &text[..end]
+                } else {
+                    text
+                };
+                if width > text.chars().count() {
+                    let pad = width - text.chars().count();
+                    if left_align {
+                        out.push_str(text);
+                        for _ in 0..pad {
+                            out.push(' ');
+                        }
+                    } else {
+                        for _ in 0..pad {
+                            out.push(' ');
+                        }
+                        out.push_str(text);
+                    }
+                } else {
+                    out.push_str(text);
+                }
+            }
             _ => {
-                out.push('%');
-                out.push(spec);
+                out.push_str(&fmt[spec_start..i]);
             }
         }
+        arg_index += 1;
     }
     out
 }
@@ -809,6 +884,10 @@ mod tests {
         );
         assert_eq!(format_text("%.2d", &[7.into()]), "07");
         assert_eq!(format_text("%.9d", &[42.into()]), "000000042");
+        assert_eq!(format_text("%03d", &[(-1).into()]), "-01");
+        assert_eq!(format_text("%-5d", &[7.into()]), "7    ");
+        assert_eq!(format_text("%5s", &["ab".into()]), "   ab");
+        assert_eq!(format_text("%.1s", &["abc".into()]), "a");
         assert_eq!(format_text("♪%s", &["Title".into()]), "♪Title");
         assert_eq!(format_text("100%%", &[]), "100%");
         assert_eq!(format_text("%d", &[]), "%d");

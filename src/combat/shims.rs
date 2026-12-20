@@ -536,7 +536,7 @@ pub fn game_manager<R>(f: impl FnOnce(&mut GameManager) -> R) -> R {
         g.deaths = real.deaths;
         g.bombs_used = real.bombs_used;
         g.spellcards_captured = real.spellcards_captured;
-        g.is_time_stopped = real.is_time_stopped as BOOL;
+        g.is_time_stopped = i32::from(real.is_time_stopped);
         for (dst, src) in g.catk.iter_mut().zip(real.catk.iter()) {
             copy_catk_to_shim(src, dst);
         }
@@ -570,7 +570,7 @@ pub fn game_manager<R>(f: impl FnOnce(&mut GameManager) -> R) -> R {
         real.deaths = g.deaths;
         real.bombs_used = g.bombs_used;
         real.spellcards_captured = g.spellcards_captured;
-        real.is_time_stopped = (g.is_time_stopped != FALSE) as i8;
+        real.is_time_stopped = g.is_time_stopped as i8;
         for (src, dst) in g.catk.iter().zip(real.catk.iter_mut()) {
             copy_catk_from_shim(src, dst);
         }

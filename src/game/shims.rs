@@ -478,7 +478,7 @@ pub fn game_manager<R>(f: impl FnOnce(&mut GameManagerShim) -> R) -> R {
     crate::system::game_manager::with_game_manager(|real| {
         g.game_region_position = real.game_region_position;
         g.game_region_size = real.game_region_size;
-        g.is_time_stopped = real.is_time_stopped as BOOL;
+        g.is_time_stopped = i32::from(real.is_time_stopped);
         g.current_stage = real.current_stage;
         g.difficulty = real.difficulty;
         g.current_power = i32::from(real.current_power);
@@ -493,7 +493,7 @@ pub fn game_manager<R>(f: impl FnOnce(&mut GameManagerShim) -> R) -> R {
     crate::system::game_manager::with_game_manager(|real| {
         real.game_region_position = g.game_region_position;
         real.game_region_size = g.game_region_size;
-        real.is_time_stopped = (g.is_time_stopped != FALSE) as i8;
+        real.is_time_stopped = g.is_time_stopped as i8;
         real.current_stage = g.current_stage;
         real.difficulty = g.difficulty;
         real.current_power = g.current_power.clamp(0, i32::from(u16::MAX)) as u16;

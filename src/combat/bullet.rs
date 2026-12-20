@@ -1292,7 +1292,12 @@ impl BulletManager {
 
     /// `ChainCallbackResult BulletManager_OnDraw(BulletManager *)`.
     pub fn OnDraw(&mut self) -> ChainCallbackResult {
-        supervisor(|s| s.d3d_device.SetRenderState(7, 1)); // D3DRS_ZFUNC, D3DCMP_ALWAYS
+        supervisor(|s| {
+            s.d3d_device.SetRenderState(
+                crate::system::shims::D3DRS_ZFUNC,
+                crate::system::shims::D3DCMP_ALWAYS,
+            )
+        });
         for cur in &mut self.lasers {
             if cur.in_use == FALSE {
                 continue;
@@ -1380,7 +1385,12 @@ impl BulletManager {
                 }
             }
         }
-        supervisor(|s| s.d3d_device.SetRenderState(7, 2)); // D3DCMP_LESSEQUAL
+        supervisor(|s| {
+            s.d3d_device.SetRenderState(
+                crate::system::shims::D3DRS_ZFUNC,
+                crate::system::shims::D3DCMP_LESSEQUAL,
+            )
+        });
         ChainCallbackResult::Continue
     }
 }

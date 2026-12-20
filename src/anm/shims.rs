@@ -277,9 +277,7 @@ pub fn supervisor<R>(f: impl FnOnce(&mut SupervisorShim) -> R) -> R {
     let real_gs = crate::system::supervisor::with_supervisor(|s| s.game_speed);
     SUPERVISOR.with(|cell| {
         let mut shim = cell.borrow_mut();
-        if real_gs != 0.0 {
-            shim.game_speed = real_gs;
-        }
+        shim.game_speed = real_gs;
         f(&mut shim)
     })
 }
