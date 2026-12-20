@@ -159,6 +159,12 @@ pub fn advance_frame_time(mut last_time: f64, mut delta: f64) -> (f64, f64) {
     (last_time, delta)
 }
 
+/// Remaining wall-clock time until the next 60 Hz frame deadline.
+#[must_use]
+pub fn remaining_frame_sleep_ms(delta_ms: f64) -> f64 {
+    (FRAME_TIME - delta_ms).clamp(0.0, 1000.0)
+}
+
 /// Pure form of the effective-game-speed heuristic at `end_frame_skip`.
 #[must_use]
 pub fn effective_game_speed(delta_ms: f64, frameskip_config: u8) -> f32 {
@@ -392,7 +398,10 @@ pub fn game_window_render() -> RenderResult {
                 && std::env::var_os("TH06_FAST_BOOT").is_none()
                 && std::env::var_os("TH06_EXIT_AFTER_FRAMES").is_none()
             {
-                std::thread::sleep(std::time::Duration::from_millis(1));
+                let sleep_ms = remaining_frame_sleep_ms(delta);
+                if sleep_ms > 0.0 {
+                    std::thread::sleep(std::time::Duration::from_secs_f64(sleep_ms / 1000.0));
+                }
             }
         }
 
@@ -1143,6 +1152,9 @@ mod tests {
         let (last, delta) = advance_frame_time(0.0, 35.0);
         assert!((last - FRAME_TIME * 2.0).abs() < 1e-9);
         assert!((delta - (35.0 - FRAME_TIME * 2.0)).abs() < 1e-9);
+        assert!((remaining_frame_sleep_ms(0.0) - FRAME_TIME).abs() < 1e-9);
+        assert_eq!(remaining_frame_sleep_ms(FRAME_TIME), 0.0);
+        assert_eq!(remaining_frame_sleep_ms(100.0), 0.0);
     }
 
     #[test]

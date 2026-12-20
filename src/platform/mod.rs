@@ -1003,6 +1003,7 @@ fn fs_textured(input: VertexOutput) -> @location(0) vec4f {
                             .get_default_config(&adapter, width, height)
                             .ok_or_else(|| "no surface configuration".to_owned())?;
                         config.format = preferred_format;
+                        config.present_mode = Self::choose_present_mode(&caps.present_modes);
                         let surface_supports_copy_src =
                             caps.usages.contains(wgpu::TextureUsages::COPY_SRC);
                         if surface_supports_copy_src {
@@ -1170,6 +1171,22 @@ fn fs_textured(input: VertexOutput) -> @location(0) vec4f {
 
         rx.recv()
             .map_err(|e| format!("Wayland setup channel: {e}"))?
+    }
+
+    /// Chooses a non-blocking swapchain present mode when the compositor
+    /// supports one. The game already paces itself to 60 Hz; waiting on FIFO
+    /// vblank in addition can miss a vblank and visibly hitch.
+    #[must_use]
+    fn choose_present_mode(available: &[wgpu::PresentMode]) -> wgpu::PresentMode {
+        [
+            wgpu::PresentMode::Mailbox,
+            wgpu::PresentMode::Immediate,
+            wgpu::PresentMode::FifoRelaxed,
+            wgpu::PresentMode::Fifo,
+        ]
+        .into_iter()
+        .find(|mode| available.contains(mode))
+        .unwrap_or(wgpu::PresentMode::AutoVsync)
     }
 
     fn resize_if_needed(&mut self) {
@@ -2537,6 +2554,31 @@ pub fn prepare_wayland_csd_font_config(title: &str) -> Option<std::path::PathBuf
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn prefers_non_blocking_present_modes() {
+        use wgpu::PresentMode;
+        assert_eq!(
+            VulkanBackend::choose_present_mode(&[PresentMode::Fifo, PresentMode::Mailbox]),
+            PresentMode::Mailbox
+        );
+        assert_eq!(
+            VulkanBackend::choose_present_mode(&[PresentMode::Fifo, PresentMode::Immediate]),
+            PresentMode::Immediate
+        );
+        assert_eq!(
+            VulkanBackend::choose_present_mode(&[PresentMode::Fifo, PresentMode::FifoRelaxed]),
+            PresentMode::FifoRelaxed
+        );
+        assert_eq!(
+            VulkanBackend::choose_present_mode(&[PresentMode::Fifo]),
+            PresentMode::Fifo
+        );
+        assert_eq!(
+            VulkanBackend::choose_present_mode(&[]),
+            PresentMode::AutoVsync
+        );
+    }
 
     #[test]
     fn jkli_skip_key_and_menu_bits() {

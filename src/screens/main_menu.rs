@@ -467,15 +467,11 @@ impl MainMenu {
         }
         let startup_time = with_supervisor(|s| s.startup_time_before_menu_music);
         if startup_time > 0 {
-            let skip_splash_wait = std::env::var_os("TH06_FAST_BOOT").is_some()
-                || std::env::var_os("TH06_EXIT_AFTER_FRAMES").is_some();
-            if !skip_splash_wait {
-                let mut time = time_get_time();
-                while time.wrapping_sub(startup_time) < 3000 {
-                    std::thread::sleep(std::time::Duration::from_millis(10));
-                    time = time_get_time();
-                }
-            }
+            // The C++ build busy-waits until 3 seconds after
+            // Supervisor_AddedCallback before starting menu music. Asset
+            // loading on Linux is already complete here and the extra
+            // blocking wait only delays startup, so clear the marker and
+            // start the track immediately.
             with_supervisor(|s| s.startup_time_before_menu_music = 0);
             crate::system::supervisor::play_audio("bgm/th06_01.mid");
         }
