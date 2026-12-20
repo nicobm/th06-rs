@@ -16,6 +16,15 @@ use crate::compat::{
 use crate::core::{func_chain, COLOR_NONE, GAME_ERROR_CONTEXT, ZUN_PI};
 
 use super::shims::{self, D3dDeviceShim, CONFIG_FILE};
+
+/// Resolves the config file using the Linux `cfg.cfg` alias, preferring an
+/// existing `東方紅魔郷.cfg` or `cfg.cfg`, and defaults to `cfg.cfg` on first
+/// run so it matches the installer and README.
+fn resolved_config_path() -> String {
+    crate::assets::resolve_path_or_default(CONFIG_FILE)
+        .to_string_lossy()
+        .into_owned()
+}
 use super::supervisor::{
     supervisor_register_chain, with_supervisor, GAME_WINDOW_HEIGHT, GAME_WINDOW_WIDTH,
 };
@@ -101,14 +110,23 @@ pub fn with_game_window<R>(f: impl FnOnce(&mut GameWindow) -> R) -> R {
 
 thread_local! {
     static TICK_COUNT_TO_EFFECTIVE_FRAMERATE: std::cell::Cell<i32> = const { std::cell::Cell::new(0) };
-    static LAST_FRAME_TIME: std::cell::Cell<f64> = const { std::cell::Cell::new(0.0) };
+    static LAST_FRAME_TIME: std::cell::Cell<Option<f64>> = const { std::cell::Cell::new(None) };
 }
 
 fn last_frame_time() -> f64 {
-    LAST_FRAME_TIME.with(|c| c.get())
+    LAST_FRAME_TIME.with(|c| {
+        if let Some(value) = c.get() {
+            value
+        } else {
+            // Default C++ build: `static f64 g_LastFrameTime = timeGetTime()`.
+            let now = shims::time_get_time() as f64;
+            c.set(Some(now));
+            now
+        }
+    })
 }
 fn set_last_frame_time(value: f64) {
-    LAST_FRAME_TIME.with(|c| c.set(value));
+    LAST_FRAME_TIME.with(|c| c.set(Some(value)));
 }
 fn tick_count() -> i32 {
     TICK_COUNT_TO_EFFECTIVE_FRAMERATE.with(|c| c.get())
@@ -903,9 +921,10 @@ pub fn win_main(
     }
     // `CheckDirectXVersion` is compiled out for 1.02h.
 
+    let config_path = resolved_config_path();
     let config_failed = with_supervisor(|s| {
         s.h_instance = h_instance;
-        s.load_config(CONFIG_FILE).is_error()
+        s.load_config(&config_path).is_error()
     });
     if config_failed {
         flush();
@@ -1032,7 +1051,8 @@ pub fn win_main(
 
         {
             let bytes = with_supervisor(|s| s.cfg.to_bytes());
-            let _ = crate::core::file_system::write_data_to_file(CONFIG_FILE, &bytes);
+            let config_path = resolved_config_path();
+            let _ = crate::core::file_system::write_data_to_file(&config_path, &bytes);
         }
         let window = with_game_window(|w| *w);
         shims::system_parameters_info(

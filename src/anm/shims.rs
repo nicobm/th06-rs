@@ -36,13 +36,13 @@ pub const D3DPT_TRIANGLESTRIP: u32 = 5;
 
 pub const D3DRS_ZWRITEENABLE: u32 = 14;
 pub const D3DRS_DESTBLEND: u32 = 20;
-pub const D3DRS_TEXTUREFACTOR: u32 = 57;
-pub const D3DBLEND_ONE: u32 = 1;
+pub const D3DRS_TEXTUREFACTOR: u32 = 60;
+pub const D3DBLEND_ONE: u32 = 2;
 pub const D3DBLEND_INVSRCALPHA: u32 = 6;
 pub const D3DTSS_COLOROP: u32 = 1;
-pub const D3DTOP_ADD: u32 = 2;
+pub const D3DTOP_ADD: u32 = 7;
 pub const D3DTOP_MODULATE: u32 = 4;
-pub const D3DTS_WORLD: u32 = 0;
+pub const D3DTS_WORLD: u32 = 256;
 pub const D3DTS_TEXTURE0: u32 = 16;
 
 // ---------------------------------------------------------------------------
@@ -676,10 +676,12 @@ mod tests {
     fn d3d_constants_match_d3d8() {
         assert_eq!(D3DFVF_XYZRHW | D3DFVF_DIFFUSE | D3DFVF_TEX1, 0x144);
         assert_eq!(D3DPT_TRIANGLESTRIP, 5);
-        assert_eq!(D3DBLEND_ONE, 1);
+        assert_eq!(D3DBLEND_ONE, 2);
         assert_eq!(D3DBLEND_INVSRCALPHA, 6);
         assert_eq!(D3DTOP_MODULATE, 4);
-        assert_eq!(D3DTOP_ADD, 2);
+        assert_eq!(D3DTOP_ADD, 7);
+        assert_eq!(D3DRS_TEXTUREFACTOR, 60);
+        assert_eq!(D3DTS_WORLD, 256);
     }
 
     #[test]

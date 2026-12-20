@@ -565,10 +565,10 @@ impl Supervisor {
             viewport: D3DVIEWPORT8 {
                 x: 0,
                 y: 0,
-                width: GAME_WINDOW_WIDTH as u32,
-                height: GAME_WINDOW_HEIGHT as u32,
+                width: 0,
+                height: 0,
                 minZ: 0.0,
-                maxZ: 1.0,
+                maxZ: 0.0,
             },
             present_parameters: D3dPresentParameters {
                 BackBufferWidth: 0,
@@ -1176,6 +1176,7 @@ fn d3d_device_present_and_reset() {
 }
 
 fn update_input_state() {
+    shims::sound_player(|player| player.update_fades());
     let state = update_frame_input(
         crate::core::cur_frame_input(),
         shims::controller_get_input(),
@@ -1183,7 +1184,6 @@ fn update_input_state() {
     );
     set_frame_input(state.previous, state.current, state.eighth);
     set_count_frames_inputs_were_held(state.held_count);
-    shims::sound_player(|player| player.update_fades());
 }
 
 /// `Supervisor_OnUpdate` — the global state machine.
@@ -1398,11 +1398,9 @@ pub fn draw_fps_counter() {
     if with_supervisor(|s| s.is_in_ending == FALSE) {
         LAST_FPS_TEXT.with(|cell| {
             let text = cell.borrow();
-            if !text.is_empty() {
-                crate::ui::ascii_manager::with_ascii_manager(|am| {
-                    am.add_string(&crate::compat::D3DXVECTOR3::new(512.0, 464.0, 0.0), &text);
-                });
-            }
+            crate::ui::ascii_manager::with_ascii_manager(|am| {
+                am.add_string(&crate::compat::D3DXVECTOR3::new(512.0, 464.0, 0.0), &text);
+            });
         });
     }
 }
@@ -1450,8 +1448,8 @@ fn enum_game_controller_objects_callback(object_type: DWORD, context: *mut c_voi
     let range = DipropRange {
         dwSize: std::mem::size_of::<DipropRange>() as DWORD,
         dwHeaderSize: 8,
-        dwHow: shims::DIPH_BYID,
         dwObj: object_type,
+        dwHow: shims::DIPH_BYID,
         lMin: -1000,
         lMax: 1000,
     };

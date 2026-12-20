@@ -80,7 +80,7 @@ fn with_effect<R>(arg: *mut c_void, f: impl FnOnce(&mut ScreenEffect) -> R) -> O
 // TODO(port): these D3D8 constants belong in `crate::compat` once the
 // DirectX 8 enums are ported. Values are the ones from d3d8types.h.
 const D3DCLEAR_TARGET: u32 = 0x0000_0001;
-const D3DCLEAR_ZBUFFER: u32 = 0x0000_0004;
+const D3DCLEAR_ZBUFFER: u32 = 0x0000_0002;
 const D3DTSS_COLOROP: u32 = 1;
 const D3DTSS_COLORARG1: u32 = 2;
 const D3DTSS_ALPHAOP: u32 = 4;
@@ -88,7 +88,7 @@ const D3DTSS_ALPHAARG1: u32 = 5;
 const D3DTOP_SELECTARG1: u32 = 2;
 const D3DTOP_MODULATE: u32 = 4;
 const D3DTA_TEXTURE: u32 = 0x0000_0002;
-const D3DTA_DIFFUSE: u32 = 0x0000_0010;
+const D3DTA_DIFFUSE: u32 = 0;
 const D3DRS_ZWRITEENABLE: u32 = 14;
 const D3DRS_DESTBLEND: u32 = 20;
 const D3DRS_ZFUNC: u32 = 23;

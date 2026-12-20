@@ -130,11 +130,11 @@ pub const D3DDEVTYPE_HAL: u32 = 1;
 pub const D3DDEVTYPE_REF: u32 = 2;
 pub const D3DCREATE_HARDWARE_VERTEXPROCESSING: DWORD = 0x0000_0040;
 pub const D3DCREATE_SOFTWARE_VERTEXPROCESSING: DWORD = 0x0000_0020;
-pub const D3DFMT_R5G6B5: u32 = 1;
+pub const D3DFMT_R5G6B5: u32 = 23;
 pub const D3DFMT_X8R8G8B8: u32 = 22;
 pub const D3DFMT_A8R8G8B8: u32 = 21;
 pub const D3DFMT_D16: u32 = 80;
-pub const D3DSWAPEFFECT_FLIP: u32 = 1;
+pub const D3DSWAPEFFECT_FLIP: u32 = 2;
 pub const D3DSWAPEFFECT_COPY: u32 = 3;
 pub const D3DSWAPEFFECT_COPY_VSYNC: u32 = 4;
 pub const D3DPRESENT_INTERVAL_ONE: DWORD = 1;
@@ -145,7 +145,7 @@ pub const D3DTEXOPCAPS_ADD: DWORD = 0x0000_0040;
 pub const D3DTS_VIEW: u32 = 2;
 pub const D3DTS_PROJECTION: u32 = 3;
 pub const D3DCLEAR_TARGET: DWORD = 0x0000_0001;
-pub const D3DCLEAR_ZBUFFER: DWORD = 0x0000_0004;
+pub const D3DCLEAR_ZBUFFER: DWORD = 0x0000_0002;
 pub const D3D_OK: HRESULT = 0;
 pub const D3DERR_DEVICENOTRESET: HRESULT = 0x8876_0869u32 as i32;
 
@@ -180,8 +180,8 @@ pub const D3DBLEND_SRCALPHA: u32 = 5;
 pub const D3DBLEND_INVSRCALPHA: u32 = 6;
 pub const D3DCMP_LESSEQUAL: u32 = 4;
 pub const D3DCMP_ALWAYS: u32 = 8;
-pub const D3DCMP_GREATEREQUAL: u32 = 10;
-pub const D3DFOG_LINEAR: u32 = 2;
+pub const D3DCMP_GREATEREQUAL: u32 = 7;
+pub const D3DFOG_LINEAR: u32 = 3;
 
 pub const D3DTSS_COLOROP: u32 = 1;
 pub const D3DTSS_COLORARG1: u32 = 2;
@@ -189,21 +189,21 @@ pub const D3DTSS_COLORARG2: u32 = 3;
 pub const D3DTSS_ALPHAOP: u32 = 4;
 pub const D3DTSS_ALPHAARG1: u32 = 5;
 pub const D3DTSS_ALPHAARG2: u32 = 6;
-pub const D3DTSS_MIPFILTER: u32 = 31;
-pub const D3DTSS_MAGFILTER: u32 = 29;
-pub const D3DTSS_MINFILTER: u32 = 30;
-pub const D3DTSS_ADDRESSU: u32 = 25;
-pub const D3DTSS_ADDRESSV: u32 = 26;
-pub const D3DTSS_ADDRESSW: u32 = 27;
+pub const D3DTSS_MIPFILTER: u32 = 18;
+pub const D3DTSS_MAGFILTER: u32 = 16;
+pub const D3DTSS_MINFILTER: u32 = 17;
+pub const D3DTSS_ADDRESSU: u32 = 13;
+pub const D3DTSS_ADDRESSV: u32 = 14;
+pub const D3DTSS_ADDRESSW: u32 = 25;
 pub const D3DTSS_TEXTURETRANSFORMFLAGS: u32 = 24;
 
 pub const D3DTOP_SELECTARG1: u32 = 2;
 pub const D3DTOP_MODULATE: u32 = 4;
 pub const D3DTA_TEXTURE: u32 = 0x0000_0002;
-pub const D3DTA_DIFFUSE: u32 = 0x0000_0010;
-pub const D3DTA_TFACTOR: u32 = 0x0000_0020;
+pub const D3DTA_DIFFUSE: u32 = 0;
+pub const D3DTA_TFACTOR: u32 = 3;
 pub const D3DTEXF_NONE: u32 = 0;
-pub const D3DTEXF_LINEAR: u32 = 1;
+pub const D3DTEXF_LINEAR: u32 = 2;
 pub const D3DTTFF_COUNT2: u32 = 2;
 pub const D3DTADDRESS_WRAP: u32 = 1;
 pub const D3DTADDRESS_CLAMP: u32 = 3;
@@ -605,12 +605,12 @@ impl D3dInterfaceShim {
 
 pub const DIRECTINPUT_VERSION: DWORD = 0x0800;
 pub const GUID_SYS_KEYBOARD: u32 = 0;
-pub const DIPROP_RANGE: u32 = 1;
-pub const DIPH_BYID: DWORD = 0;
-pub const DI8DEVCLASS_GAMECTRL: u32 = 2;
-pub const DIEDFL_ATTACHEDONLY: DWORD = 0;
-pub const DIDFT_AXIS: DWORD = 0x0000_0002;
-pub const DIDFT_ALL: DWORD = 0x0100_0000;
+pub const DIPROP_RANGE: u32 = 4;
+pub const DIPH_BYID: DWORD = 2;
+pub const DI8DEVCLASS_GAMECTRL: u32 = 4;
+pub const DIEDFL_ATTACHEDONLY: DWORD = 1;
+pub const DIDFT_AXIS: DWORD = 0x0000_0003;
+pub const DIDFT_ALL: DWORD = 0;
 pub const DISCL_NONEXCLUSIVE: DWORD = 0x0000_0002;
 pub const DISCL_FOREGROUND: DWORD = 0x0000_0004;
 pub const DISCL_NOWINKEY: DWORD = 0x0000_0010;
@@ -653,8 +653,8 @@ const _: () = assert!(std::mem::size_of::<DidevCaps>() == 0x3c);
 pub struct DipropRange {
     pub dwSize: DWORD,
     pub dwHeaderSize: DWORD,
-    pub dwHow: DWORD,
     pub dwObj: DWORD,
+    pub dwHow: DWORD,
     pub lMin: i32,
     pub lMax: i32,
 }
@@ -778,10 +778,15 @@ static MONOTONIC_START: std::sync::OnceLock<std::time::Instant> = std::sync::Onc
 thread_local! {
     static WIN32_TIME: Cell<Option<DWORD>> = const { Cell::new(None) };
     static WIN32_LAST_ERROR: Cell<DWORD> = const { Cell::new(0) };
-    static WIN32_MUTEX: Cell<HANDLE> = const { Cell::new(std::ptr::null_mut()) };
+    static WIN32_MUTEX: Cell<Option<HANDLE>> = const { Cell::new(None) };
     static D3D_IFACE: Cell<Option<D3dInterfaceShim>> = const { Cell::new(None) };
     static CONTROLLER_INPUT: Cell<u16> = const { Cell::new(0) };
 }
+
+/// Keeps the singleton-instance abstract Unix socket alive for the process.
+#[cfg(target_os = "linux")]
+static INSTANCE_LOCK: std::sync::Mutex<Option<std::os::unix::net::UnixListener>> =
+    std::sync::Mutex::new(None);
 
 static DUMMY_MUTEX: u8 = 0;
 static DUMMY_WINDOW: u8 = 0;
@@ -819,26 +824,55 @@ pub fn set_last_error(value: DWORD) {
     WIN32_LAST_ERROR.with(|c| c.set(value));
 }
 
-/// TODO(port): `CreateMutex`. Returns a dummy handle unless overridden.
+/// `CreateMutex`: uses a process-wide abstract Unix socket on Linux so a
+/// second instance detects `ERROR_ALREADY_EXISTS` without filesystem residue.
 #[must_use]
 pub fn create_mutex(
     _attributes: *const c_void,
     _initial_owner: BOOL,
     _name: *const c_char,
 ) -> HANDLE {
-    WIN32_MUTEX.with(|c| {
-        let handle = if c.get().is_null() {
-            &DUMMY_MUTEX as *const u8 as HANDLE
-        } else {
-            c.get()
+    WIN32_LAST_ERROR.with(|c| c.set(0));
+    if let Some(handle) = WIN32_MUTEX.with(|c| c.get()) {
+        return handle;
+    }
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::linux::net::SocketAddrExt;
+        use std::os::unix::net::{SocketAddr, UnixListener};
+        const ERROR_ALREADY_EXISTS: DWORD = 183;
+        let mut guard = match INSTANCE_LOCK.lock() {
+            Ok(guard) => guard,
+            Err(_) => return std::ptr::null_mut(),
         };
-        c.set(handle);
-        handle
-    })
+        if guard.is_some() {
+            set_last_error(ERROR_ALREADY_EXISTS);
+            return &DUMMY_MUTEX as *const u8 as HANDLE;
+        }
+        let addr = match SocketAddr::from_abstract_name(b"Touhou Koumakyou App") {
+            Ok(addr) => addr,
+            Err(_) => return std::ptr::null_mut(),
+        };
+        match UnixListener::bind_addr(&addr) {
+            Ok(listener) => {
+                *guard = Some(listener);
+                &DUMMY_MUTEX as *const u8 as HANDLE
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::AddrInUse => {
+                set_last_error(ERROR_ALREADY_EXISTS);
+                &DUMMY_MUTEX as *const u8 as HANDLE
+            }
+            Err(_) => std::ptr::null_mut(),
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        &DUMMY_MUTEX as *const u8 as HANDLE
+    }
 }
 /// Overrides the handle returned by [`create_mutex`]; null simulates failure.
 pub fn set_mutex_handle(handle: HANDLE) {
-    WIN32_MUTEX.with(|c| c.set(handle));
+    WIN32_MUTEX.with(|c| c.set(Some(handle)));
 }
 
 /// TODO(port): `SystemParametersInfo`.
@@ -1407,6 +1441,28 @@ mod tests {
         #[cfg(target_pointer_width = "64")]
         assert_eq!(std::mem::size_of::<D3dPresentParameters>(), 0x40);
         assert_eq!(std::mem::size_of::<DidevCaps>(), 0x3c);
+        assert_eq!(D3DFMT_R5G6B5, 23);
+        assert_eq!(D3DSWAPEFFECT_FLIP, 2);
+        assert_eq!(D3DCLEAR_ZBUFFER, 2);
+        assert_eq!(D3DCMP_GREATEREQUAL, 7);
+        assert_eq!(D3DFOG_LINEAR, 3);
+        assert_eq!(D3DTSS_MIPFILTER, 18);
+        assert_eq!(D3DTSS_MAGFILTER, 16);
+        assert_eq!(D3DTSS_MINFILTER, 17);
+        assert_eq!(D3DTSS_ADDRESSU, 13);
+        assert_eq!(D3DTSS_ADDRESSV, 14);
+        assert_eq!(D3DTSS_ADDRESSW, 25);
+        assert_eq!(D3DTA_DIFFUSE, 0);
+        assert_eq!(D3DTA_TFACTOR, 3);
+        assert_eq!(D3DTEXF_LINEAR, 2);
+        assert_eq!(DIPH_BYID, 2);
+        assert_eq!(DIEDFL_ATTACHEDONLY, 1);
+        assert_eq!(DIDFT_AXIS, 3);
+        assert_eq!(DIDFT_ALL, 0);
+        assert_eq!(DI8DEVCLASS_GAMECTRL, 4);
+        assert_eq!(DIPROP_RANGE, 4);
+        assert_eq!(std::mem::offset_of!(DipropRange, dwObj), 8);
+        assert_eq!(std::mem::offset_of!(DipropRange, dwHow), 12);
         const _: () = assert!(D3D_OK == 0);
         const _: () = assert!(D3DERR_DEVICENOTRESET < 0);
     }

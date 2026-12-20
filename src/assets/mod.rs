@@ -231,6 +231,14 @@ pub fn resolve_path(path: &str) -> Option<PathBuf> {
     })
 }
 
+/// Returns the alias-aware loose path for `path`, preferring an existing file
+/// (`東方紅魔郷.cfg` or `cfg.cfg`) and otherwise the canonical alias path under
+/// the active asset root.
+#[must_use]
+pub fn resolve_path_or_default(path: &str) -> PathBuf {
+    with_assets(|assets| assets.loose_path(path))
+}
+
 /// User-level XDG data directory for installed assets (`$XDG_DATA_HOME/th06-rs`
 /// or `$HOME/.local/share/th06-rs`).
 #[must_use]
