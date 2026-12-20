@@ -2393,9 +2393,11 @@ fn on_draw(menu: &mut MainMenu) -> ChainCallbackResult {
         if menu.num_frames_since_active < menu.frames_active as i32 {
             menu.num_frames_since_active += 1;
         }
-        let target = color_alpha(menu.menu_text_color) - color_alpha(menu.minimum_opacity);
-        let alpha = target * menu.num_frames_since_active as u32 / menu.frames_active
-            + color_alpha(menu.minimum_opacity);
+        let target =
+            color_alpha(menu.menu_text_color).wrapping_sub(color_alpha(menu.minimum_opacity));
+        let alpha = (target.wrapping_mul(menu.num_frames_since_active as u32)
+            / menu.frames_active)
+            .wrapping_add(color_alpha(menu.minimum_opacity));
         shims::screen_effect_draw_rect(
             &crate::core::FloatRect {
                 left: 0.0,
@@ -2407,9 +2409,11 @@ fn on_draw(menu: &mut MainMenu) -> ChainCallbackResult {
         );
     } else if menu.num_frames_since_active != 0 {
         menu.num_frames_since_active -= 1;
-        let target = color_alpha(menu.menu_text_color) - color_alpha(menu.minimum_opacity);
-        let alpha = target * menu.num_frames_since_active as u32 / menu.frames_inactive
-            + color_alpha(menu.minimum_opacity);
+        let target =
+            color_alpha(menu.menu_text_color).wrapping_sub(color_alpha(menu.minimum_opacity));
+        let alpha = (target.wrapping_mul(menu.num_frames_since_active as u32)
+            / menu.frames_inactive)
+            .wrapping_add(color_alpha(menu.minimum_opacity));
         shims::screen_effect_draw_rect(
             &crate::core::FloatRect {
                 left: 0.0,

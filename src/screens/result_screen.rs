@@ -519,6 +519,7 @@ pub fn open_score(path: &str) -> Box<ScoreDat> {
             dat.csum = stored_checksum;
             dat.unk_8 = read_u16(&buf, 4);
             dat.unk_9 = buf[6];
+            dat.alignment_padding[0] = buf[7];
             dat.data_offset = read_u32(&buf, 8);
             dat.file_len = read_u32(&buf, 16);
             if stored_checksum == checksum {

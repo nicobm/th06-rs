@@ -560,7 +560,7 @@ impl Ending {
 
     /// `LoadEnding`
     pub fn load_ending(&mut self, end_file_path: &str) -> ZunResult {
-        let mut bytes = match shims::file_bytes(end_file_path) {
+        let mut bytes = match crate::core::file_system::open_path(end_file_path, FALSE) {
             Some(bytes) => bytes,
             None => {
                 // TODO(port): real `g_GameErrorContext.Log`.
