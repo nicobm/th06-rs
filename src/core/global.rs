@@ -417,16 +417,42 @@ pub mod file_system {
     }
 
     pub fn write_data_to_file(path: &str, data: &[u8]) -> i32 {
-        match std::fs::write(path, data) {
-            Ok(()) => 0,
-            Err(_) => -1,
+        use std::io::Write;
+
+        let Ok(mut file) = std::fs::File::create(path) else {
+            return -1;
+        };
+        if file.write_all(data).is_err() {
+            return -2;
         }
+        0
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn write_data_to_file_matches_cpp_error_codes() {
+        let dir = std::env::temp_dir();
+        let path = dir.join(format!("th06-write-test-{}.bin", std::process::id()));
+        let path_str = path.to_string_lossy().into_owned();
+        assert_eq!(file_system::write_data_to_file(&path_str, b"abc"), 0);
+        assert_eq!(std::fs::read(&path).ok().as_deref(), Some(&b"abc"[..]));
+        let _ = std::fs::remove_file(&path);
+        let missing_dir_path = dir.join(format!(
+            "th06-write-missing-dir-{}/file.bin",
+            std::process::id()
+        ));
+        assert_eq!(
+            file_system::write_data_to_file(&missing_dir_path.to_string_lossy(), b"abc"),
+            -1
+        );
+        if std::path::Path::new("/dev/full").exists() {
+            assert_eq!(file_system::write_data_to_file("/dev/full", b"abc"), -2);
+        }
+    }
 
     #[test]
     fn error_context_logs_verbatim_and_honors_buffer_limit() {

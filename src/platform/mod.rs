@@ -94,8 +94,9 @@ pub struct GpuVertex {
 
 const _: () = assert!(std::mem::size_of::<GpuVertex>() == 64);
 
-fn vertices_as_bytes(verts: &[GpuVertex]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(std::mem::size_of_val(verts));
+fn write_vertices_as_bytes(verts: &[GpuVertex], out: &mut Vec<u8>) {
+    out.clear();
+    out.reserve(std::mem::size_of_val(verts));
     for v in verts {
         for f in v.clip_pos {
             out.extend_from_slice(&f.to_le_bytes());
@@ -112,6 +113,11 @@ fn vertices_as_bytes(verts: &[GpuVertex]) -> Vec<u8> {
         out.extend_from_slice(&v.fog_factor.to_le_bytes());
         out.extend_from_slice(&v._pad.to_le_bytes());
     }
+}
+
+fn vertices_as_bytes(verts: &[GpuVertex]) -> Vec<u8> {
+    let mut out = Vec::new();
+    write_vertices_as_bytes(verts, &mut out);
     out
 }
 
@@ -323,24 +329,41 @@ pub fn primary_key_label(action: usize) -> String {
 
 #[must_use]
 fn key_bit(key: KeyCode) -> u16 {
+    let mut primary = 0u16;
     if let Ok(keys) = primary_keys().lock() {
         for (i, &bound) in keys.iter().enumerate() {
             if bound == key {
-                return ACTION_BITS[i];
+                primary |= ACTION_BITS[i];
             }
         }
+    }
+    if primary != 0 {
+        // The default Linux movement binding uses `S` for Down. The original
+        // keyboard layout also exposes `S` as TH_BUTTON_S for the Extra-stage
+        // unlock cheat, so keep both bits active instead of swallowing the
+        // legacy bit behind the ergonomic binding.
+        if key == KeyCode::KeyS {
+            primary |= button::TH_BUTTON_S;
+        }
+        return primary;
     }
     match key {
         KeyCode::KeyZ | KeyCode::Space => button::TH_BUTTON_SHOOT,
         KeyCode::KeyX => button::TH_BUTTON_BOMB,
         KeyCode::ShiftLeft | KeyCode::ShiftRight => button::TH_BUTTON_FOCUS,
-        KeyCode::ArrowUp => button::TH_BUTTON_UP,
-        KeyCode::ArrowDown => button::TH_BUTTON_DOWN,
-        KeyCode::ArrowLeft => button::TH_BUTTON_LEFT,
-        KeyCode::ArrowRight => button::TH_BUTTON_RIGHT,
+        KeyCode::ArrowUp | KeyCode::Numpad8 => button::TH_BUTTON_UP,
+        KeyCode::ArrowDown | KeyCode::Numpad2 => button::TH_BUTTON_DOWN,
+        KeyCode::ArrowLeft | KeyCode::Numpad4 => button::TH_BUTTON_LEFT,
+        KeyCode::ArrowRight | KeyCode::Numpad6 => button::TH_BUTTON_RIGHT,
+        KeyCode::Numpad7 => button::TH_BUTTON_UP_LEFT,
+        KeyCode::Numpad9 => button::TH_BUTTON_UP_RIGHT,
+        KeyCode::Numpad1 => button::TH_BUTTON_DOWN_LEFT,
+        KeyCode::Numpad3 => button::TH_BUTTON_DOWN_RIGHT,
         KeyCode::ControlLeft | KeyCode::ControlRight => button::TH_BUTTON_SKIP,
         KeyCode::Enter => button::TH_BUTTON_ENTER,
         KeyCode::KeyQ => button::TH_BUTTON_Q,
+        KeyCode::KeyS => button::TH_BUTTON_S,
+        KeyCode::Home => button::TH_BUTTON_HOME,
         _ => 0,
     }
 }
@@ -358,6 +381,7 @@ fn parse_key_name(name: &str) -> u16 {
         "skip" | "i" | "ctrl" => button::TH_BUTTON_SKIP,
         "enter" => button::TH_BUTTON_ENTER,
         "q" => button::TH_BUTTON_Q,
+        "home" => button::TH_BUTTON_HOME,
         _ => 0,
     }
 }
@@ -675,6 +699,7 @@ struct VulkanBackend {
     vertex_buffer: Option<wgpu::Buffer>,
     vertex_buffer_capacity: usize,
     scratch_vertices: Vec<GpuVertex>,
+    scratch_vertex_bytes: Vec<u8>,
     scratch_batches: Vec<Batch>,
     input: Arc<InputState>,
     width: u32,
@@ -1120,6 +1145,9 @@ fn fs_textured(input: VertexOutput) -> @location(0) vec4f {
                             vertex_buffer: None,
                             vertex_buffer_capacity: 0,
                             scratch_vertices: Vec::with_capacity(4096),
+                            scratch_vertex_bytes: Vec::with_capacity(
+                                4096 * std::mem::size_of::<GpuVertex>(),
+                            ),
                             scratch_batches: Vec::with_capacity(64),
                             input: Arc::new(InputState::new()),
                             width,
@@ -1619,6 +1647,7 @@ fn fs_textured(input: VertexOutput) -> @location(0) vec4f {
         // Reuse scratch buffers across frames so bullet-heavy spell cards
         // perform zero per-frame heap or GPU buffer allocations.
         let mut all_vertices = std::mem::take(&mut self.scratch_vertices);
+        let mut vertex_bytes = std::mem::take(&mut self.scratch_vertex_bytes);
         let mut batches = std::mem::take(&mut self.scratch_batches);
         all_vertices.clear();
         batches.clear();
@@ -1631,9 +1660,9 @@ fn fs_textured(input: VertexOutput) -> @location(0) vec4f {
         );
 
         if !all_vertices.is_empty() {
-            let bytes = vertices_as_bytes(&all_vertices);
-            if bytes.len() > self.vertex_buffer_capacity {
-                let next_cap = bytes.len().max(256 * 1024).next_power_of_two();
+            write_vertices_as_bytes(&all_vertices, &mut vertex_bytes);
+            if vertex_bytes.len() > self.vertex_buffer_capacity {
+                let next_cap = vertex_bytes.len().max(256 * 1024).next_power_of_two();
                 self.vertex_buffer = Some(self.device.create_buffer(&wgpu::BufferDescriptor {
                     label: Some("th06-frame-vertices"),
                     size: next_cap as u64,
@@ -1643,7 +1672,7 @@ fn fs_textured(input: VertexOutput) -> @location(0) vec4f {
                 self.vertex_buffer_capacity = next_cap;
             }
             if let Some(buf) = self.vertex_buffer.as_ref() {
-                self.queue.write_buffer(buf, 0, &bytes);
+                self.queue.write_buffer(buf, 0, &vertex_bytes);
             }
         }
         let vertex_buffer = if all_vertices.is_empty() {
@@ -1697,6 +1726,7 @@ fn fs_textured(input: VertexOutput) -> @location(0) vec4f {
             }
         }
         self.scratch_vertices = all_vertices;
+        self.scratch_vertex_bytes = vertex_bytes;
         self.scratch_batches = batches;
         self.queue.present(frame);
         if let Some(limit) = self.exit_after_frames
@@ -2136,18 +2166,25 @@ pub fn begin_frame() {
 }
 
 pub fn end_frame() {
-    let (clear_color, quads) = FRAME_STATE.with(|cell| {
-        let mut state = cell.borrow_mut();
-        (state.clear_color.take(), std::mem::take(&mut state.quads))
-    });
+    let clear_color = FRAME_STATE.with(|cell| cell.borrow_mut().clear_color.take());
     let Some(mut guard) = backend() else { return };
-    if let Some(backend) = guard.as_mut() {
-        backend.render_batched(clear_color, &quads);
-    }
+    let Some(backend) = guard.as_mut() else { return };
+    FRAME_STATE.with(|cell| {
+        let state = cell.borrow();
+        backend.render_batched(clear_color, &state.quads);
+    });
+    // Keep two quad buffers alive and swap them each frame instead of
+    // allocating a fresh `Vec` through `mem::take` in the render hot path.
     FRAME_STATE.with(|cell| {
         let mut state = cell.borrow_mut();
-        state.last_frame_quads = quads;
         state.last_clear_color = clear_color;
+        let RenderFrameState {
+            last_frame_quads,
+            quads,
+            ..
+        } = &mut *state;
+        std::mem::swap(last_frame_quads, quads);
+        quads.clear();
     });
 }
 
@@ -2556,6 +2593,25 @@ mod tests {
     use super::*;
 
     #[test]
+    fn gpu_vertex_serialization_reuses_buffer() {
+        let mut out = vec![0xff; 8];
+        let verts = [GpuVertex {
+            clip_pos: [1.0, 2.0, 3.0, 4.0],
+            uv: [0.5, 0.25],
+            color: [0.1, 0.2, 0.3, 0.4],
+            fog_color_op: [0.0, 0.0, 0.0, 1.0],
+            fog_factor: 0.75,
+            _pad: 0.0,
+        }];
+        write_vertices_as_bytes(&verts, &mut out);
+        assert_eq!(out.len(), std::mem::size_of::<GpuVertex>());
+        assert_eq!(out.len(), 64);
+        assert_eq!(&out[0..4], &1.0f32.to_le_bytes());
+        assert_eq!(&out[16..20], &0.5f32.to_le_bytes());
+        assert_eq!(&out[56..60], &0.75f32.to_le_bytes());
+    }
+
+    #[test]
     fn prefers_non_blocking_present_modes() {
         use wgpu::PresentMode;
         assert_eq!(
@@ -2591,6 +2647,24 @@ mod tests {
         assert_eq!(parse_key_name("u"), 0);
         assert_eq!(parse_key_name("enter"), button::TH_BUTTON_ENTER);
         assert_eq!(parse_key_name("esc"), button::TH_BUTTON_MENU);
+    }
+
+    #[test]
+    fn legacy_cheat_and_numpad_keys_are_mapped() {
+        // Default WASD movement keeps Down while also producing TH_BUTTON_S.
+        let s = key_bit(KeyCode::KeyS);
+        assert!(s & button::TH_BUTTON_DOWN != 0);
+        assert!(s & button::TH_BUTTON_S != 0);
+        assert_eq!(key_bit(KeyCode::Home), button::TH_BUTTON_HOME);
+        assert_eq!(key_bit(KeyCode::Numpad8), button::TH_BUTTON_UP);
+        assert_eq!(key_bit(KeyCode::Numpad2), button::TH_BUTTON_DOWN);
+        assert_eq!(key_bit(KeyCode::Numpad4), button::TH_BUTTON_LEFT);
+        assert_eq!(key_bit(KeyCode::Numpad6), button::TH_BUTTON_RIGHT);
+        assert_eq!(key_bit(KeyCode::Numpad7), button::TH_BUTTON_UP_LEFT);
+        assert_eq!(key_bit(KeyCode::Numpad9), button::TH_BUTTON_UP_RIGHT);
+        assert_eq!(key_bit(KeyCode::Numpad1), button::TH_BUTTON_DOWN_LEFT);
+        assert_eq!(key_bit(KeyCode::Numpad3), button::TH_BUTTON_DOWN_RIGHT);
+        assert_eq!(parse_key_name("home"), button::TH_BUTTON_HOME);
     }
 
     #[test]

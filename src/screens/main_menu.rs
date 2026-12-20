@@ -795,21 +795,37 @@ impl MainMenu {
                 if self.state_timer < 40 {
                     return FALSE;
                 }
-                let movement = move_cursor(self, STAGE_COUNT as i32);
+                if self.chosen_replay < 0
+                    || self.chosen_replay as usize >= self.replay_file_data.len()
+                {
+                    return FALSE;
+                }
                 let chosen = self.chosen_replay as usize;
+                if self.cursor < 0 || self.cursor as usize >= STAGE_COUNT {
+                    self.cursor = 0;
+                }
+                let movement = move_cursor(self, STAGE_COUNT as i32);
                 if movement.as_i32() < 0 {
-                    while self.replay_file_data[chosen].stage_replay_data[self.cursor as usize]
-                        .is_null()
-                    {
+                    for _ in 0..STAGE_COUNT {
+                        if !self.replay_file_data[chosen].stage_replay_data
+                            [self.cursor as usize]
+                            .is_null()
+                        {
+                            break;
+                        }
                         self.cursor -= 1;
                         if self.cursor < 0 {
                             self.cursor = STAGE_COUNT as i32 - 1;
                         }
                     }
                 } else if movement.as_i32() > 0 {
-                    while self.replay_file_data[chosen].stage_replay_data[self.cursor as usize]
-                        .is_null()
-                    {
+                    for _ in 0..STAGE_COUNT {
+                        if !self.replay_file_data[chosen].stage_replay_data
+                            [self.cursor as usize]
+                            .is_null()
+                        {
+                            break;
+                        }
                         self.cursor += 1;
                         if self.cursor as usize >= STAGE_COUNT {
                             self.cursor = 0;
@@ -817,9 +833,12 @@ impl MainMenu {
                     }
                 }
                 let has_stage = self
-                    .current_replay
-                    .as_deref()
-                    .is_some_and(|r| !r.stage_replay_data[self.cursor as usize].is_null());
+                    .cursor >= 0
+                    && (self.cursor as usize) < STAGE_COUNT
+                    && self
+                        .current_replay
+                        .as_deref()
+                        .is_some_and(|r| !r.stage_replay_data[self.cursor as usize].is_null());
                 if was_pressed(button::TH_BUTTON_SELECTMENU) && has_stage {
                     let path = c_str(&self.replay_file_paths[self.chosen_replay as usize]);
                     let replay_opt = self.current_replay.take();

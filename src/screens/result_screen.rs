@@ -779,10 +779,33 @@ pub fn parse_pscr(
                 let shottype = bytes[at + 0x10] as usize;
                 let difficulty = bytes[at + 0x11] as usize;
                 let stage = bytes[at + 0x12] as usize;
-                if shottype >= 4 || difficulty >= PSCR_NUM_DIFFICULTIES || stage >= PSCR_NUM_STAGES {
+                // Original bounds check allows the extra difficulty (4) and a
+                // seventh stage (6); both are stored through the flat C array
+                // offset, spilling into the following stage/shottype slot.
+                if shottype >= 4
+                    || difficulty > PSCR_NUM_DIFFICULTIES
+                    || stage > PSCR_NUM_STAGES
+                {
                     break;
                 }
-                out[shottype][stage][difficulty] = read_pscr(bytes, at);
+                let flat_idx = shottype * PSCR_NUM_STAGES * PSCR_NUM_DIFFICULTIES
+                    + stage * PSCR_NUM_DIFFICULTIES
+                    + difficulty;
+                let mut remaining = flat_idx;
+                let mut placed = false;
+                'place: for stages in out.iter_mut() {
+                    for diffs in stages.iter_mut() {
+                        if remaining < diffs.len() {
+                            diffs[remaining] = read_pscr(bytes, at);
+                            placed = true;
+                            break 'place;
+                        }
+                        remaining -= diffs.len();
+                    }
+                }
+                if !placed {
+                    break;
+                }
             }
             let length = read_u16(bytes, at + 4) as i32;
             at = at.wrapping_add(length.max(0) as usize);
@@ -1783,7 +1806,9 @@ fn on_update(result: &mut ResultScreen) -> ChainCallbackResult {
                 result.spell_page_num = result.cursor;
                 let page_entries: Vec<(usize, Vec<u8>)> = with_game_manager(|gm| {
                     let mut out = Vec::with_capacity(SPELLS_PER_PAGE);
-                    let start = result.spell_page_num as usize * SPELLS_PER_PAGE;
+                    let start = (result.spell_page_num.max(0) as usize)
+                        .saturating_mul(SPELLS_PER_PAGE)
+                        .min(CATK_COUNT);
                     let end = (start + SPELLS_PER_PAGE).min(CATK_COUNT);
                     for (i, catk) in gm.catk[start..end].iter().enumerate() {
                         let text = if catk.attempts == 0 {
@@ -2117,8 +2142,10 @@ fn on_draw(result: &mut ResultScreen) -> ChainCallbackResult {
             pos.y += 16.0;
             let page_stats: Vec<(usize, u16, u16)> = with_game_manager(|gm| {
                 let mut out = Vec::with_capacity(SPELLS_PER_PAGE);
+                let page_start = (result.spell_page_num.max(0) as usize)
+                    .saturating_mul(SPELLS_PER_PAGE);
                 for i in 0..SPELLS_PER_PAGE {
-                    let spellcard_id = result.spell_page_num as usize * SPELLS_PER_PAGE + i;
+                    let spellcard_id = page_start.saturating_add(i);
                     if spellcard_id >= CATK_COUNT {
                         break;
                     }
@@ -2257,7 +2284,8 @@ fn on_draw(result: &mut ResultScreen) -> ChainCallbackResult {
                         FormatArg::Str(shims::c_char_bytes(&result.replays[i].name)),
                         FormatArg::Str(shims::c_char_bytes(&result.replays[i].date)),
                         FormatArg::Str(
-                            SHORT_CHARACTER_LIST[result.replays[i].shottype_id as usize]
+                            SHORT_CHARACTER_LIST
+                                [usize::from(result.replays[i].shottype_id).min(SHORT_CHARACTER_LIST.len() - 1)]
                                 .as_bytes()
                                 .to_vec(),
                         ),
@@ -2657,6 +2685,55 @@ mod tests {
             buf[i + 2] ^= xor_value;
         }
         buf
+    }
+
+    #[test]
+    fn parse_pscr_matches_cpp_flat_boundary_indexing() {
+        fn pscr_record(score: i32, shot: u8, difficulty: u8, stage: u8) -> Vec<u8> {
+            let mut rec = vec![0u8; size_of::<Pscr>()];
+            rec[0..4].copy_from_slice(&PSCR_MAGIC.to_le_bytes());
+            rec[4..6].copy_from_slice(&(size_of::<Pscr>() as u16).to_le_bytes());
+            rec[6..8].copy_from_slice(&(size_of::<Pscr>() as u16).to_le_bytes());
+            rec[8] = TH6K_VERSION;
+            rec[12..16].copy_from_slice(&score.to_le_bytes());
+            rec[16] = shot;
+            rec[17] = difficulty;
+            rec[18] = stage;
+            rec
+        }
+
+        let mut bytes = Vec::new();
+        // Difficulty 4 is allowed by C++ and lands in the next stage's
+        // difficulty 0 slot through pointer arithmetic.
+        bytes.extend_from_slice(&pscr_record(111, 0, PSCR_NUM_DIFFICULTIES as u8, 0));
+        // Stage 6 is allowed and lands in the next shottype's first slot.
+        bytes.extend_from_slice(&pscr_record(222, 0, 0, PSCR_NUM_STAGES as u8));
+        // Out-of-range difficulty aborts parsing, as in C++.
+        bytes.extend_from_slice(&pscr_record(333, 2, PSCR_NUM_DIFFICULTIES as u8 + 1, 0));
+        bytes.extend_from_slice(&pscr_record(444, 3, 3, 5));
+
+        let score_dat = ScoreDat {
+            xorseed: [0; 2],
+            csum: 0,
+            unk_8: 0,
+            unk_9: 0,
+            alignment_padding: [0],
+            data_offset: 0,
+            scores: 0,
+            file_len: bytes.len() as u32,
+        };
+        with_storage(|store| {
+            store.bytes = bytes;
+        });
+        let mut out =
+            [[[Pscr::new(); PSCR_NUM_DIFFICULTIES]; PSCR_NUM_STAGES]; 4];
+        assert_eq!(parse_pscr(&score_dat, &mut out), ZunResult::ZunSuccess);
+        assert_eq!(out[0][1][0].score, 111);
+        assert_eq!(out[0][1][0].difficulty, PSCR_NUM_DIFFICULTIES as u8);
+        assert_eq!(out[1][0][0].score, 222);
+        assert_eq!(out[1][0][0].stage, PSCR_NUM_STAGES as u8);
+        assert_eq!(out[3][5][3].score, 0);
+        assert_eq!(out[3][5][3].base.magic, PSCR_MAGIC);
     }
 
     #[test]
