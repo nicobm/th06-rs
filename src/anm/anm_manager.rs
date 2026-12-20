@@ -322,8 +322,8 @@ thread_local! {
     /// Fast thread-local cache of texture/surface generations already uploaded
     /// to the GPU backend, avoiding per-quad `Mutex` locks during dense patterns.
     #[cfg(feature = "vulkan")]
-    static UPLOADED_ANM_GENS: std::cell::RefCell<[u64; MAX_TEXTURE_FILES]> =
-        const { std::cell::RefCell::new([0; MAX_TEXTURE_FILES]) };
+    static UPLOADED_ANM_GENS: std::cell::RefCell<[u64; MAX_TEXTURE_FILES + 8]> =
+        const { std::cell::RefCell::new([0; MAX_TEXTURE_FILES + 8]) };
     #[cfg(feature = "vulkan")]
     static UPLOADED_SURF_GENS: std::cell::RefCell<[u64; MAX_SURFACES]> =
         const { std::cell::RefCell::new([0; MAX_SURFACES]) };
@@ -1026,7 +1026,9 @@ impl AnmManager {
         };
         set_read_file_size(data.len() as i32);
         let decoded = decode_image_rgba(&data);
-        self.texture_files[index] = Some(data);
+        if let Some(slot) = self.texture_files.get_mut(index) {
+            *slot = Some(data);
+        }
 
         let mut format = texture_format;
         if supervisor(|s| s.is_16bit_color_mode()) != FALSE {
@@ -1118,7 +1120,9 @@ impl AnmManager {
             crate::platform::unload_texture(crate::platform::TextureKey::Anm(texture_id));
         }
         self.textures[index] = None;
-        self.texture_files[index] = None;
+        if let Some(slot) = self.texture_files.get_mut(index) {
+            *slot = None;
+        }
     }
 
     // ---- Archive handling -------------------------------------------------
@@ -2581,15 +2585,8 @@ impl AnmManager {
             }
         };
         set_read_file_size(data.len() as i32);
-        let (width, height, pixels) = match decode_image_rgba(&data) {
-            Some(decoded) => decoded,
-            None => {
-                let fallback = match supervisor(|s| s.d3d_device.create_image_surface(640, 1024)) {
-                    Some(f) => f,
-                    None => return ZunResult::ZunError,
-                };
-                (fallback.width, fallback.height, Vec::new())
-            }
+        let Some((width, height, pixels)) = decode_image_rgba(&data) else {
+            return ZunResult::ZunError;
         };
         let generation = next_texture_gen();
         self.surface_info[index] = D3dxImageInfo {
@@ -2599,12 +2596,14 @@ impl AnmManager {
             ..D3dxImageInfo::default()
         };
         let current = supervisor(|s| s.d3d_device.create_render_target(width, height));
-        let stored = match current
+        let mut stored = match current
             .or_else(|| supervisor(|s| s.d3d_device.create_image_surface(width, height)))
         {
             Some(s) => s,
             None => return ZunResult::ZunError,
         };
+        stored.data = pixels.clone();
+        stored.generation = generation;
         self.current_surfaces[index] = Some(stored);
         let mut copy = match supervisor(|s| s.d3d_device.create_image_surface(width, height)) {
             Some(c) => c,
@@ -2746,8 +2745,11 @@ impl AnmManager {
         let surface = supervisor(|s| s.d3d_device.create_render_target(w, h))
             .or_else(|| supervisor(|s| s.d3d_device.create_image_surface(w, h)));
         match surface {
-            Some(surface) => {
-                // TODO(port): real D3DXLoadSurfaceFromSurface.
+            Some(mut surface) => {
+                if let Some(src) = self.surfaces[index].as_deref() {
+                    surface.data = src.data.clone();
+                    surface.generation = src.generation;
+                }
                 self.current_surfaces[index] = Some(surface);
                 true
             }
@@ -2843,7 +2845,7 @@ fn sprite_bounds(
 /// The float coordinates stay float until passed to `DrawTextToTexture`,
 /// which truncates them exactly like the C++ implicit conversion does.
 fn sprite_text_metrics(manager: &AnmManager, vm: &AnmVm) -> (i32, f32, f32, i32, i32) {
-    manager.sprite_for(vm).map_or((0, 0.0, 0.0, 0, 0), |s| {
+    manager.sprite_for(vm).map_or((NO_TEXTURE, 0.0, 0.0, 0, 0), |s| {
         (
             s.texture_id,
             s.bounds.left,

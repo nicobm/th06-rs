@@ -302,7 +302,7 @@ impl TextHelper {
         };
         // TODO(port): the original multiplies unchecked i32s; reject invalid
         // dimensions here rather than wrapping into a bogus allocation.
-        if width <= 0 || height <= 0 {
+        if width <= 0 || height <= 0 || formatInfo.bitCount <= 0 {
             return false;
         }
         let imageWidthInBytes = ((((width * formatInfo.bitCount) / 8) + 3) / 4) * 4;
@@ -800,6 +800,7 @@ mod tests {
         assert_eq!(helper.GetFormat(), dev::D3DFormat::A4R4G4B4);
         assert_eq!(helper.GetImageWidthInBytes(), 4);
         assert!(!helper.AllocateBufferWithFallback(2, 2, dev::D3DFormat::ForceDword));
+        assert!(!helper.TryAllocateBuffer(2, 2, dev::D3DFormat::Unknown));
     }
 
     #[test]

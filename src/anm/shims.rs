@@ -583,21 +583,24 @@ pub fn text_helper_render_text_to_texture(
         tex.data.resize(expected, 0);
     }
 
-    let clear_h = _sprite_height.max(font_height).max(16) as usize;
+    // C++ blits into `destRect = {0, yPos, spriteWidth, yPos + 16}`, so only
+    // that target band is overwritten; the rest of the atlas stays intact.
     let clear_w = (sprite_width.max(0) as usize).min(tex_w);
-    let x0 = (x_pos.max(0) as usize).min(tex_w);
-    let x1 = x0.saturating_add(clear_w).min(tex_w);
-    let y0 = (y_pos.max(0) as usize).min(tex_h);
-    let y1 = y0.saturating_add(clear_h).min(tex_h);
-    for row in y0..y1 {
-        let start = row * tex_w * 4;
-        tex.data[start + x0 * 4..start + x1 * 4].fill(0);
+    let y0 = y_pos.max(0).min(tex_h as i32) as usize;
+    let y1 = y_pos
+        .saturating_add(16)
+        .clamp(0, tex_h as i32) as usize;
+    if y1 > y0 && clear_w != 0 {
+        for row in y0..y1 {
+            let start = row * tex_w * 4;
+            tex.data[start..start + clear_w * 4].fill(0);
+        }
     }
 
     let clean_text = text.trim_end_matches('\0');
     if !clean_text.trim().is_empty() {
         let px_h = (font_height.max(10) as f32).min(24.0);
-        let draw_shadow = (shadow_color & 0x00ff_ffff) != 0x00ff_ffff;
+        let draw_shadow = shadow_color != crate::core::COLOR_WHITE;
         let shadow_rgb = colorref_rgb(shadow_color);
         let text_rgb = colorref_rgb(text_color);
 
@@ -677,6 +680,36 @@ mod tests {
         assert_eq!(D3DBLEND_INVSRCALPHA, 6);
         assert_eq!(D3DTOP_MODULATE, 4);
         assert_eq!(D3DTOP_ADD, 2);
+    }
+
+    #[test]
+    fn text_render_only_clears_the_destination_band() {
+        let mut tex = D3dTexture8Shim {
+            width: 8,
+            height: 32,
+            data: vec![0xaa; 8 * 32 * 4],
+            ..D3dTexture8Shim::default()
+        };
+        text_helper_render_text_to_texture(
+            2,
+            5,
+            4,
+            32,
+            8,
+            8,
+            crate::core::COLOR_WHITE,
+            crate::core::COLOR_WHITE,
+            "",
+            Some(&mut tex),
+        );
+        for row in 0..32usize {
+            for col in 0..8usize {
+                let idx = (row * 8 + col) * 4;
+                let cleared = (5..21).contains(&row) && col < 4;
+                let want = if cleared { 0 } else { 0xaa };
+                assert_eq!(tex.data[idx], want, "row {row} col {col}");
+            }
+        }
     }
 
     #[test]
