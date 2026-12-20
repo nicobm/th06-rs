@@ -217,10 +217,16 @@ fn main() -> ExitCode {
     .expect("title_vulkan execution error");
     assert!(rc == 0 && title_png.exists(), "title_vulkan failed");
     let (w, h, title_rgb) = decode_png_rgb(title_png).expect("decode title_png");
-    assert_eq!((w, h), (800, 600), "expected 800x600, got {w}x{h}");
+    // The live window defaults to borderless fullscreen, so the captured
+    // surface follows the compositor/monitor size rather than a fixed 4:3
+    // window. Only require at least the logical 640x480 canvas.
+    assert!(
+        w >= 640 && h >= 480,
+        "expected at least 640x480, got {w}x{h}"
+    );
     let t_stats = image_stats(&title_rgb);
     println!(
-        "  title stats: non_black_pct={:.2} mean_luma={:.2} distinct_colors_sampled={}",
+        "  title stats: {w}x{h} non_black_pct={:.2} mean_luma={:.2} distinct_colors_sampled={}",
         t_stats.non_black_pct, t_stats.mean_luma, t_stats.distinct_colors_sampled
     );
     assert!(t_stats.non_black_pct > 15.0, "title looks blank");
@@ -308,12 +314,12 @@ fn main() -> ExitCode {
     let (gw, gh, gl_rgb) = decode_png_rgb(gl_png).expect("decode gl_png");
     assert_eq!(
         (gw, gh),
-        (800, 600),
-        "gl_fallback expected 800x600, got {gw}x{gh}"
+        (w, h),
+        "gl_fallback resolution {gw}x{gh} differs from title {w}x{h}"
     );
     let gl_stats = image_stats(&gl_rgb);
     println!(
-        "  gl_fallback stats: non_black_pct={:.2} mean_luma={:.2} distinct_colors_sampled={}",
+        "  gl_fallback stats: {gw}x{gh} non_black_pct={:.2} mean_luma={:.2} distinct_colors_sampled={}",
         gl_stats.non_black_pct, gl_stats.mean_luma, gl_stats.distinct_colors_sampled
     );
     assert!(gl_stats.non_black_pct > 15.0, "gl_fallback looks blank");
