@@ -98,7 +98,7 @@ The authentic v1.02h release of Touhou 06 is **100% in Japanese** (encoded in Sh
 
 Compare your files against the official **SHA-256** checksums of the six original Japanese `.DAT` archives (matching [GensokyoClub/th06](https://github.com/GensokyoClub/th06)):
 
-| Original File (Kanji) | Role | Official v1.02h SHA-256 |
+| Original File | Role | Official v1.02h SHA-256 |
 | :--- | :--- | :--- |
 | `紅魔郷IN.DAT` | Shared menus, sprites, shots, SFX, fonts | `65d7ee9c4303bcb39f5f08a0ceaf7004e47fccc8242fd73db54b31a911f41af0` |
 | `紅魔郷MD.DAT` | MIDI music tracks | `8f8db1918842857a63eb7c76e7f971fb931203a6239c26828304fa3ce12da911` |
@@ -106,8 +106,9 @@ Compare your files against the official **SHA-256** checksums of the six origina
 | `紅魔郷CM.DAT` | Player & bomb/bullet resources | `a899853d04e214ae4df8090bad7fd42698527027aa9dfccb4650fbb1d7828a0a` |
 | `紅魔郷ED.DAT` | Ending screens & staff roll | `3fbb51f00785c98d6b4141a7a5a303f5955df3d181d2f220c2c6e81d717e9fee` |
 | `紅魔郷TL.DAT` | Title screen & menu backgrounds | `c05f4fa755602f9369d7cebd5689cf3655ec81bb746f5b269ee0faf3d5f0a020` |
+| `bgm/th06_01.wav` … `bgm/th06_17.wav` | Required 17 stereo PCM soundtrack tracks for BGM (their `.pos` loop data is inside `紅魔郷MD.DAT`) | *(varies by CD/rip)* |
 
-The original `東方紅魔郷.exe` is not required: the port never executes it. You also need the 17 stereo PCM soundtrack tracks as `bgm/th06_*.wav` (their `.pos` loop data is already inside `紅魔郷MD.DAT`).
+The original `東方紅魔郷.exe` is not required: the port never executes it.
 
 Both Kanji (`紅魔郷IN.DAT`) and clean ASCII (`IN.DAT`) names are accepted automatically, and clean dumps are prioritized over `th06e_*` patched archives if both exist in the same folder.
 
