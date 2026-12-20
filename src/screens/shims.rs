@@ -298,35 +298,59 @@ pub enum FormatArg {
 
 impl FormatArg {
     fn bytes(&self, spec: &str) -> Vec<u8> {
-        let zero_pad = spec.starts_with('0') || spec.starts_with('.');
-        let left_align = spec.starts_with('-');
-        let width: usize = spec
-            .trim_start_matches(['-', '0', '.'])
-            .chars()
-            .take_while(|c| c.is_ascii_digit())
-            .collect::<String>()
-            .parse()
-            .unwrap_or(0);
+        let spec_bytes = spec.as_bytes();
+        let mut i = 0usize;
+        let mut left_align = false;
+        let mut zero_pad = false;
+        while i < spec_bytes.len() {
+            match spec_bytes[i] {
+                b'-' => left_align = true,
+                b'0' => zero_pad = true,
+                _ => break,
+            }
+            i += 1;
+        }
+        let width_start = i;
+        while i < spec_bytes.len() && spec_bytes[i].is_ascii_digit() {
+            i += 1;
+        }
+        let width: usize = spec[width_start..i].parse().unwrap_or(0);
+        let mut precision: Option<usize> = None;
+        if i < spec_bytes.len() && spec_bytes[i] == b'.' {
+            i += 1;
+            let precision_start = i;
+            while i < spec_bytes.len() && spec_bytes[i].is_ascii_digit() {
+                i += 1;
+            }
+            precision = Some(if i > precision_start {
+                spec[precision_start..i].parse().unwrap_or(0)
+            } else {
+                0
+            });
+        }
         match self {
-            Self::Int(v) => pad_number_bytes(v.to_string().into_bytes(), width, zero_pad),
-            Self::Uint(v) => pad_number_bytes(v.to_string().into_bytes(), width, zero_pad),
+            Self::Int(v) => format_int_bytes(
+                &v.to_string(),
+                width,
+                precision,
+                left_align,
+                zero_pad,
+            ),
+            Self::Uint(v) => format_int_bytes(
+                &v.to_string(),
+                width,
+                precision,
+                left_align,
+                zero_pad,
+            ),
             Self::Float(v) => {
-                let precision = spec
-                    .split('.')
-                    .nth(1)
-                    .and_then(|s| {
-                        s.chars()
-                            .take_while(|c| c.is_ascii_digit())
-                            .collect::<String>()
-                            .parse()
-                            .ok()
-                    })
-                    .unwrap_or(2);
-                format!("{v:.*}", precision).into_bytes()
+                let text = format!("{v:.*}", precision.unwrap_or(6));
+                pad_number_bytes(text.into_bytes(), width, zero_pad, left_align)
             }
             Self::Str(bytes) => {
                 let end = bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len());
                 let raw = &bytes[..end];
+                let raw = precision.map_or(raw, |limit| &raw[..raw.len().min(limit)]);
                 // `printf("%Ns", ...)` pads by byte count; the original
                 // strings are raw Shift-JIS bytes.
                 if width > raw.len() {
@@ -348,14 +372,61 @@ impl FormatArg {
     }
 }
 
-fn pad_number_bytes(raw: Vec<u8>, width: usize, zero_pad: bool) -> Vec<u8> {
+fn format_int_bytes(
+    raw: &str,
+    width: usize,
+    precision: Option<usize>,
+    left_align: bool,
+    zero_pad: bool,
+) -> Vec<u8> {
+    let (sign, digits) = match raw.strip_prefix('-') {
+        Some(rest) => ("-", rest),
+        None => ("", raw),
+    };
+    let zero_digits = precision.unwrap_or(0).saturating_sub(digits.len());
+    let content_len = sign.len() + zero_digits + digits.len();
+    let pad = width.saturating_sub(content_len);
+    let mut out = Vec::with_capacity(width.max(content_len));
+    if left_align {
+        out.extend_from_slice(sign.as_bytes());
+        out.resize(out.len() + zero_digits, b'0');
+        out.extend_from_slice(digits.as_bytes());
+        out.resize(out.len() + pad, b' ');
+    } else if zero_pad && precision.is_none() {
+        out.extend_from_slice(sign.as_bytes());
+        out.resize(out.len() + pad, b'0');
+        out.extend_from_slice(digits.as_bytes());
+    } else {
+        out.resize(pad, b' ');
+        out.extend_from_slice(sign.as_bytes());
+        out.resize(out.len() + zero_digits, b'0');
+        out.extend_from_slice(digits.as_bytes());
+    }
+    out
+}
+
+fn pad_number_bytes(raw: Vec<u8>, width: usize, zero_pad: bool, left_align: bool) -> Vec<u8> {
     if width <= raw.len() {
         return raw;
     }
-    let pad = if zero_pad { b'0' } else { b' ' };
+    let pad = width - raw.len();
+    let (sign, digits) = if raw.first() == Some(&b'-') {
+        (&raw[..1], &raw[1..])
+    } else {
+        (&raw[..0], &raw[..])
+    };
     let mut out = Vec::with_capacity(width);
-    out.resize(width - raw.len(), pad);
-    out.extend_from_slice(&raw);
+    if left_align {
+        out.extend_from_slice(&raw);
+        out.resize(width, b' ');
+    } else if zero_pad {
+        out.extend_from_slice(sign);
+        out.resize(out.len() + pad, b'0');
+        out.extend_from_slice(digits);
+    } else {
+        out.resize(pad, b' ');
+        out.extend_from_slice(&raw);
+    }
     out
 }
 
@@ -1023,6 +1094,17 @@ mod tests {
             ],
         );
         assert!(ascii.rendered[0].ends_with(" 7 1.23%       AB"));
+
+        ascii.add_format_text(
+            &pos,
+            "%05d|%-5d|%.4d",
+            &[
+                FormatArg::Int(-7),
+                FormatArg::Int(7),
+                FormatArg::Int(-7),
+            ],
+        );
+        assert!(ascii.rendered[1].ends_with("-0007|7    |-0007"));
     }
 
     #[test]
