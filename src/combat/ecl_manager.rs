@@ -1037,7 +1037,7 @@ fn set_type(value_type: &mut Option<&mut EclValueType>, value: EclValueType) {
 
 #[must_use]
 pub fn current_shottype() -> i32 {
-    game_manager(|g| shottype_id(g.character, g.shot_type))
+    game_manager(|g| shottype_id(i32::from(g.character), i32::from(g.shot_type)))
 }
 
 #[must_use]
@@ -2031,7 +2031,7 @@ pub fn run_ecl(enemy: &mut Enemy) -> ZunResult {
                             .set_is_damageable((arg_i32(cur, 0) & 1) != 0);
                     }
                     Some(EclOpcode::EffectSound) => {
-                        sound_player(|s| s.PlaySoundId(arg_i32(cur, 0)))
+                        sound_player(|s| s.PlaySoundId(arg_i32(cur, 0), 0))
                     }
                     Some(EclOpcode::EnemyFlagsDeath) => {
                         enemy
@@ -2089,12 +2089,12 @@ pub fn run_ecl(enemy: &mut Enemy) -> ZunResult {
                                 for (dst, &byte) in
                                     catk.name[..copy_len].iter_mut().zip(&cstr[..copy_len])
                                 {
-                                    *dst = byte;
+                                    *dst = byte as std::ffi::c_char;
                                 }
                                 catk.name[copy_len] = 0;
                                 let mut csum = 0u32;
                                 for &b in &catk.name[..copy_len] {
-                                    csum = csum.wrapping_add(b as u32);
+                                    csum = csum.wrapping_add(u32::from(b as u8));
                                 }
                                 if catk.name_csum != csum as u8 {
                                     catk.captures = 0;
@@ -2139,7 +2139,7 @@ pub fn run_ecl(enemy: &mut Enemy) -> ZunResult {
                                     if !in_replay {
                                         let id = id.min(CATK_COUNT - 1);
                                         game_manager(|g| {
-                                            let shottype = (g.character * 2 + g.shot_type) as u8;
+                                            let shottype = g.character * 2 + g.shot_type;
                                             let catk = &mut g.catk[id];
                                             catk.captures = catk.captures.wrapping_add(1);
                                             for j in (1..catk.recent_shot_types.len()).rev() {
@@ -2189,7 +2189,8 @@ pub fn run_ecl(enemy: &mut Enemy) -> ZunResult {
                                 - ITEM_DROP_RANGE / 2.0;
                             pos.y += with_rng(|rng| rng.get_random_f32_in_range(ITEM_DROP_RANGE))
                                 - ITEM_DROP_RANGE / 2.0;
-                            let full_power = game_manager(|g| g.current_power >= MAX_POWER);
+                            let full_power =
+                                game_manager(|g| i32::from(g.current_power) >= MAX_POWER);
                             let item = if full_power {
                                 ITEM_POINT
                             } else if i == 0 {

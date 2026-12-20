@@ -14,9 +14,10 @@ use super::anm_idx::{
     AnmFileIdx, AnmScriptText, ANM_OFFSET_MUSIC00, ANM_OFFSET_MUSIC01, ANM_OFFSET_MUSIC02,
 };
 use super::anm_vm::{AnmVm, AnmVmAnchor};
-use super::shims::{
-    anm_manager, ascii_manager, supervisor, SUPERVISOR_STATE_MAINMENU, TEXT_RIGHT_ARROW,
-};
+use super::shims::{SUPERVISOR_STATE_MAINMENU, TEXT_RIGHT_ARROW};
+use crate::anm::anm_manager;
+use crate::system::supervisor::with_supervisor as supervisor;
+use crate::ui::ascii_manager::with_ascii_manager as ascii_manager;
 
 use crate::core::color_set_alpha;
 
@@ -160,12 +161,13 @@ fn refresh_description_lines(
         let vm = &mut music_room.description_sprites[i];
         if line_char_buffer[0] != 0 {
             vm.flags.set_is_visible_override(true);
+            let text = crate::compat::decode_shift_jis(&line_char_buffer);
             anm_manager(|m| {
                 m.draw_text_to_texture_left(
                     vm,
                     COLOR_MUSIC_ROOM_SONG_DESC_TEXT,
                     COLOR_MUSIC_ROOM_SONG_DESC_SHADOW,
-                    &line_char_buffer,
+                    &text,
                 )
             });
         } else {
@@ -218,7 +220,13 @@ pub fn process_input(music_room: &mut MusicRoom) -> BOOL {
             .and_then(|descs| usize::try_from(music_room.selected_song_index).ok().and_then(|idx| descs.get(idx)))
             .copied();
         if let Some(descriptor) = descriptor {
-            supervisor(|s| s.play_audio(&descriptor.path));
+            let len = descriptor
+                .path
+                .iter()
+                .position(|&b| b == 0)
+                .unwrap_or(descriptor.path.len());
+            let path = crate::compat::decode_shift_jis(&descriptor.path[..len]);
+            let _ = crate::system::supervisor::play_audio(&path);
             refresh_description_lines(music_room, &descriptor, &descriptor);
         }
     }
@@ -298,11 +306,17 @@ pub fn music_room_on_draw(music_room: &mut MusicRoom) -> ChainCallbackResult {
         text_pos.x -= 60.0;
 
         if music_room.cursor == i {
-            ascii_manager(|m| m.add_string(&text_pos, &right_arrow_str));
+            ascii_manager(|m| m.add_bytes(&text_pos, &right_arrow_str));
         }
 
         text_pos.x += 15.0;
-        ascii_manager(|m| m.add_format_text(&text_pos, "%2d.", i + 1));
+        ascii_manager(|m| {
+            m.add_format_text(
+                &text_pos,
+                "%2d.",
+                &[crate::ui::shims::FormatArg::from(i + 1)],
+            )
+        });
 
         i += 1;
     }
@@ -466,12 +480,14 @@ pub fn music_room_added_callback(music_room: &mut MusicRoom) -> ZunResult {
         };
         let sprite = ANM_OFFSET_MUSIC01 + i as i32;
         anm_manager(|m| m.set_new_sprite(vm, sprite));
+        let title_len = c_str_len(&descriptor.title);
+        let title = crate::compat::decode_shift_jis(&descriptor.title[..title_len]);
         anm_manager(|m| {
             m.draw_text_to_texture_left(
                 vm,
                 COLOR_MUSIC_ROOM_SONG_TITLE_TEXT,
                 COLOR_MUSIC_ROOM_SONG_TITLE_SHADOW,
-                &descriptor.title,
+                &title,
             )
         });
         vm.pos.x = 93.0;

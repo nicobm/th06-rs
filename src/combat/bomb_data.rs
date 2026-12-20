@@ -129,7 +129,7 @@ pub fn BombReimuACalc(player: &mut Player) {
                     anm.SetNewScript(&mut player.bomb.vms[base + j], 0x485 + j as i32);
                 }
             });
-            sound_player(|s| s.PlaySoundId(SOUND_FANTASY_SEAL_START));
+            sound_player(|s| s.PlaySoundId(SOUND_FANTASY_SEAL_START, 0));
         }
     }
 
@@ -192,7 +192,7 @@ pub fn BombReimuACalc(player: &mut Player) {
                     player.cancel_regions[i].size.x = 256.0;
                     player.cancel_regions[i].size.y = 256.0;
                     // ZUN moment: `projectileVelocity[i] / 8.0f;` with no assignment.
-                    sound_player(|s| s.PlaySoundId(SOUND_FANTASY_SEAL_ATTACK));
+                    sound_player(|s| s.PlaySoundId(SOUND_FANTASY_SEAL_ATTACK, 0));
                     let _ = ScreenEffect_RegisterChain(SCREEN_EFFECT_SHAKE, 16, 8, 0, 0);
                 }
             }
@@ -263,7 +263,7 @@ pub fn BombReimuBCalc(player: &mut Player) {
                 anm.SetNewScript(vm, 0x489 + i as i32);
             }
         });
-        sound_player(|s| s.PlaySoundId(SOUND_CHARGE_2));
+        sound_player(|s| s.PlaySoundId(SOUND_CHARGE_2, 0));
         player.bomb.projectile_position[0].x = player.position.x;
         player.bomb.projectile_position[0].y = GAME_REGION_CENTER_Y;
         player.bomb.projectile_position[0].z = 0.42;
@@ -350,7 +350,7 @@ pub fn BombMarisaACalc(player: &mut Player) {
             player.bomb.projectile_velocity[i].y = star_angle.sin() * 2.0;
             player.bomb.projectile_velocity[i].z = 0.0;
         }
-        sound_player(|s| s.PlaySoundId(SOUND_CHARGE_2));
+        sound_player(|s| s.PlaySoundId(SOUND_CHARGE_2, 0));
         let _ = ScreenEffect_RegisterChain(SCREEN_EFFECT_SHAKE, 120, 4, 1, 0);
     } else {
         for i in 0..MARISA_A_BOMB_PROJECTILES {
@@ -434,7 +434,7 @@ pub fn BombMarisaBCalc(player: &mut Player) {
             anm_manager(|anm| anm.SetNewScript(&mut player.bomb.vms[i], 0x408 + i as i32));
             player.bomb.projectile_position[i] = player.position;
         }
-        sound_player(|s| s.PlaySoundId(SOUND_MASTER_SPARK));
+        sound_player(|s| s.PlaySoundId(SOUND_MASTER_SPARK, 0));
         player.speed_multiplier_during_bomb.x = 0.3;
         player.speed_multiplier_during_bomb.y = 0.3;
     } else {

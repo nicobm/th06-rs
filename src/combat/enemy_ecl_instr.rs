@@ -217,7 +217,7 @@ pub fn ExInsShootStarPattern(
             enemy.bullet_props.speed1 = backup;
             enemy.bullet_props.angle1 -= (ZUN_PI / 6.0) * pattern_position;
         }
-        sound_player(|s| s.PlaySoundId(SOUND_BULLET_4));
+        sound_player(|s| s.PlaySoundId(SOUND_BULLET_4, 0));
     }
     enemy.current_context.int2 += 1;
 }
@@ -245,7 +245,7 @@ pub fn ExInsStage56Func4(enemy: &mut Enemy, cur_instr: usize) {
         effect_manager(|mgr| {
             let _ = mgr.SpawnParticles(PARTICLE_FLASH, &pos, 1, COLOR_WHITE);
         });
-        game_manager(|g| g.is_time_stopped = time_stop);
+        game_manager(|g| g.is_time_stopped = time_stop as i8);
     } else {
         let mut bullets_left = if game_manager(|g| g.difficulty) <= Difficulty::Normal as i32 {
             14
@@ -362,7 +362,7 @@ pub fn ExInsStage5Func5(enemy: &mut Enemy, _cur_instr: usize) {
         });
         bullet_angle += ZUN_PI / 18.0;
     }
-    sound_player(|s| s.PlaySoundId(SOUND_BULLET));
+    sound_player(|s| s.PlaySoundId(SOUND_BULLET, 0));
     enemy.current_context.int2 += 1;
 }
 

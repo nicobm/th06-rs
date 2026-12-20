@@ -2091,6 +2091,62 @@ thread_local! {
 }
 
 /// Applies `f` to the global `g_Gui`.
+/// C++-named helpers used by the translated ECL/bomb/enemy modules.
+#[allow(non_snake_case)]
+impl Gui {
+    pub fn EndPlayerSpellcard(&mut self) {
+        self.end_player_spellcard();
+    }
+    pub fn EndEnemySpellcard(&mut self) {
+        self.end_enemy_spellcard();
+    }
+    pub fn ShowBombNamePortrait(&mut self, script: i32, name: &str) {
+        self.show_bomb_name_portrait(script as u32, name);
+    }
+    pub fn ShowBonusScore(&mut self, score: i32) {
+        self.show_bonus_score(score as u32);
+    }
+    #[must_use]
+    pub fn IsMsgActive(&self) -> BOOL {
+        self.is_msg_active()
+    }
+    #[must_use]
+    pub fn IsBossPresent(&self) -> BOOL {
+        self.boss_present as BOOL
+    }
+    pub fn SetSpellcardSeconds(&mut self, seconds: i32) {
+        self.spellcard_seconds_remaining = seconds;
+    }
+    pub fn MsgRead(&mut self, script: i32) {
+        self.msg_read(script);
+    }
+    #[must_use]
+    pub fn MsgWait(&mut self) -> BOOL {
+        self.msg_wait()
+    }
+    pub fn SetBossPresent(&mut self, present: BOOL) {
+        self.boss_present = present != FALSE;
+    }
+    pub fn SetBossHealthBar(&mut self, percent: f32) {
+        self.boss_health_bar_value = percent;
+    }
+    pub fn ShowSpellcard(&mut self, sprite: i32, name: &[u8]) {
+        let len = name.iter().position(|&b| b == 0).unwrap_or(name.len());
+        let decoded = crate::compat::decode_shift_jis(&name[..len]);
+        self.show_spellcard(sprite, &decoded);
+    }
+    #[must_use]
+    pub fn SpellcardSecondsRemaining(&self) -> i32 {
+        self.spellcard_seconds_remaining
+    }
+    pub fn ShowSpellcardBonus(&mut self, score: i32) {
+        self.show_spellcard_bonus(score as u32);
+    }
+    pub fn SetLives(&mut self, lives: i32) {
+        self.boss_life_count = lives;
+    }
+}
+
 pub fn with_gui<R>(f: impl FnOnce(&mut Gui) -> R) -> R {
     G_GUI.with(|cell| f(&mut cell.borrow_mut()))
 }

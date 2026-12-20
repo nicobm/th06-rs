@@ -390,6 +390,37 @@ impl GameManager {
     }
 }
 
+/// C++-named inline helpers retained for the gameplay modules that still use
+/// the original call spelling.
+#[allow(non_snake_case)]
+impl GameManager {
+    pub fn AddScore(&mut self, points: i32) {
+        self.add_score(points);
+    }
+    pub fn IncreaseSubrank(&mut self, amount: i32) {
+        self.increase_subrank(amount);
+    }
+    pub fn DecreaseSubrank(&mut self, amount: i32) {
+        self.decrease_subrank(amount);
+    }
+    #[must_use]
+    pub const fn GetLives(&self) -> i32 {
+        self.lives_remaining as i32
+    }
+    #[must_use]
+    pub fn IsInBounds(&self, x: f32, y: f32, width: f32, height: f32) -> BOOL {
+        self.is_in_bounds(x, y, width, height)
+    }
+    #[must_use]
+    pub const fn RankLerpInt(&self, min_val: i32, max_val: i32) -> i32 {
+        self.rank * (max_val - min_val) / 32 + min_val
+    }
+    #[must_use]
+    pub fn RankLerpFloat(&self, min_val: f32, max_val: f32) -> f32 {
+        self.rank as f32 * (max_val - min_val) / 32.0 + min_val
+    }
+}
+
 impl Default for GameManager {
     fn default() -> Self {
         Self::new()

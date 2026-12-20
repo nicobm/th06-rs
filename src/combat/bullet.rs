@@ -928,7 +928,7 @@ impl BulletManager {
             }
         }
         if bullet_props.flags & EX_SPAWN_SOUND != 0 {
-            sound_player(|s| s.PlaySoundId(bullet_props.shoot_sfx));
+            sound_player(|s| s.PlaySoundId(bullet_props.shoot_sfx, 0));
         }
         ZunResult::ZunSuccess
     }
@@ -1008,7 +1008,7 @@ impl BulletManager {
 
     /// `ChainCallbackResult BulletManager_OnUpdate(BulletManager *)`.
     pub fn OnUpdate(&mut self) -> ChainCallbackResult {
-        if game_manager(|g| g.is_time_stopped) != FALSE {
+        if game_manager(|g| g.is_time_stopped) != 0 {
             return ChainCallbackResult::Continue;
         }
         self.bullet_count = 0;
@@ -1674,7 +1674,7 @@ pub fn with_laser<R>(handle: usize, f: impl FnOnce(&mut Laser) -> R) -> Option<R
 // ---------------------------------------------------------------------------
 
 extern "C" fn on_update(_arg: *mut c_void) -> ChainCallbackResult {
-    if game_manager(|g| g.is_time_stopped) != FALSE {
+    if game_manager(|g| g.is_time_stopped) != 0 {
         return ChainCallbackResult::Continue;
     }
     crate::game::item_manager::on_update_global();

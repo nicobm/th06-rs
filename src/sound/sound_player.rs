@@ -793,6 +793,11 @@ impl SoundPlayer {
         }
     }
 
+    /// Lowercase alias used by the translated gameplay managers.
+    pub fn play_sound_id(&mut self, sound: i32) {
+        self.PlaySoundId(sound, 0);
+    }
+
     /// `SoundPlayer::UpdateFades()`
     pub fn UpdateFades(&mut self) {
         if let Some(bgm) = self.backgroundMusic.as_deref_mut() {

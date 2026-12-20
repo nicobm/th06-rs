@@ -418,7 +418,7 @@ pub fn run_ecl_timeline() {
                     } else {
                         instr.arg0 as i32
                     };
-                    gui(|g| g.MsgRead(MSG_SCRIPT_ID(character, num)));
+                    gui(|g| g.MsgRead(MSG_SCRIPT_ID(i32::from(character), num)));
                 }
                 Some(TimelineOpcode::MsgWait) => {
                     if gui(|g| g.MsgWait()) != FALSE {
@@ -443,7 +443,7 @@ pub fn run_ecl_timeline() {
                     });
                 }
                 Some(TimelineOpcode::PlayerPower) => {
-                    game_manager(|g| g.current_power = instr.arg0 as i32)
+                    game_manager(|g| g.current_power = instr.arg0 as u16)
                 }
                 Some(TimelineOpcode::BossWait) => {
                     let id = instr.arg0 as usize;
@@ -736,7 +736,7 @@ fn update_enemy_slot(i: usize, cur: &mut Enemy) {
                 }
                 cur.life = 0;
             }
-            sound_player(|s| s.PlaySoundId((i % 2) as i32 + SOUND_ENEMY_DIE));
+            sound_player(|s| s.PlaySoundId((i % 2) as i32 + SOUND_ENEMY_DIE, 0));
             effect_manager(|e| {
                 let _ = e.SpawnParticles(cur.death_particle as i32, &cur.position, 1, COLOR_WHITE);
                 let _ = e.SpawnParticles(
@@ -760,7 +760,7 @@ fn update_enemy_slot(i: usize, cur: &mut Enemy) {
             cur.hit_effect_delay -= 1;
             cur.primary_vm.flags.set_color_op_bit(false);
         } else if enemy_life_before_dmg > cur.life {
-            sound_player(|s| s.PlaySoundId(SOUND_ENEMY_HIT));
+            sound_player(|s| s.PlaySoundId(SOUND_ENEMY_HIT, 0));
             cur.primary_vm.flags.set_color_op_bit(true);
             cur.hit_effect_delay = 4;
         } else {
@@ -768,7 +768,7 @@ fn update_enemy_slot(i: usize, cur: &mut Enemy) {
         }
     }
     enemy::update_spell_effects(cur);
-    if game_manager(|g| g.is_time_stopped) == FALSE {
+    if game_manager(|g| g.is_time_stopped) == 0 {
         cur.phase_timer.tick();
     }
 }

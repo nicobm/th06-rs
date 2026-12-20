@@ -12,7 +12,10 @@ use super::anm_idx::{
     AnmFileIdx, AnmScriptBullet4, ANM_OFFSET_EFFECTS, ANM_SCRIPT_EFFECTS_SPELLCARD_BACKGROUND,
 };
 use super::effect::{Effect, EffectCallbackResult, EffectInfo};
-use super::shims::{anm_manager, game_manager, supervisor, StageNumber, SCRIPT_RUNNING};
+use super::shims::{StageNumber, SCRIPT_RUNNING};
+use crate::anm::anm_manager;
+use crate::system::game_manager::with_game_manager as game_manager;
+use crate::system::supervisor::with_supervisor as supervisor;
 
 use crate::core::RNG;
 
@@ -150,6 +153,21 @@ impl EffectManager {
     pub fn effect_mut(&mut self, handle: usize) -> Option<&mut Effect> {
         let idx = handle.checked_sub(1)?;
         self.effects.get_mut(idx)
+    }
+}
+
+/// C++-named helper retained for the translated combat modules.
+#[allow(non_snake_case)]
+impl EffectManager {
+    #[must_use]
+    pub fn SpawnParticles(
+        &mut self,
+        effect_id: i32,
+        pos: &D3DXVECTOR3,
+        count: i32,
+        tint: D3DCOLOR,
+    ) -> usize {
+        self.spawn_particles(effect_id, pos, count, tint)
     }
 }
 

@@ -926,6 +926,14 @@ impl AsciiManager {
     }
 }
 
+/// C++-named helper retained for the translated combat modules.
+#[allow(non_snake_case)]
+impl AsciiManager {
+    pub fn CreateScorePopup(&mut self, position: &D3DXVECTOR3, score: i32, color: D3DCOLOR) {
+        self.create_score_popup(position, score, color);
+    }
+}
+
 impl Default for AsciiManager {
     fn default() -> Self {
         Self::new()

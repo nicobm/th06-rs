@@ -9,10 +9,16 @@ use super::anm_idx::{
 };
 use super::anm_vm::AnmVm;
 use super::shims::{
-    anm_manager, ascii_manager, bullet_manager, game_manager, gui, player, sound_player,
-    supervisor, Difficulty, MAX_POWER, POWER_PER_LEVEL, SOUND_EXTEND, SOUND_ITEM_COLLECT,
-    SOUND_POWERUP,
+    Difficulty, MAX_POWER, POWER_PER_LEVEL, SOUND_EXTEND, SOUND_ITEM_COLLECT, SOUND_POWERUP,
 };
+use crate::anm::anm_manager;
+use crate::system::supervisor::with_supervisor as supervisor;
+use crate::combat::bullet::bullet_manager;
+use crate::player::player::with_player as player;
+use crate::sound::sound_player::with_sound_player as sound_player;
+use crate::system::game_manager::with_game_manager as game_manager;
+use crate::ui::ascii_manager::with_ascii_manager as ascii_manager;
+use crate::ui::gui::with_gui as gui;
 use crate::core::COLOR_WHITE;
 use crate::core::{COLOR_BABY_BLUE, COLOR_YELLOW};
 
@@ -182,7 +188,7 @@ impl ItemManager {
         let mut start = 0usize;
         let mut item_acquired: BOOL = FALSE;
         while let Some(pending) = self.on_update_range(start, &mut item_acquired) {
-            bullet_manager(|m| m.cancel_all_bullets());
+            bullet_manager(|m| m.CancelAllBullets());
             self.finish_after_cancel(&pending, &mut item_acquired);
             start = pending.resume_index;
         }
@@ -201,11 +207,11 @@ impl ItemManager {
                 let mut power_level = 0usize;
                 game_manager(|gm| {
                     gm.add_score(10);
-                    while gm.current_power >= G_POWER_UP_THRESHOLDS[power_level] {
+                    while i32::from(gm.current_power) >= G_POWER_UP_THRESHOLDS[power_level] {
                         power_level += 1;
                     }
                 });
-                gui(|g| g.redraw_frames.power_gauge = 2);
+                gui(|g| g.redraw_frames.set_power_gauge(2));
                 if power_level != prev_power_level {
                     ascii_manager(|m| {
                         m.create_power_up_popup(&pending.position, COLOR_BABY_BLUE)
@@ -220,11 +226,11 @@ impl ItemManager {
             }
             CancelKind::PowerBig { prev_power_level } => {
                 gui(|g| g.show_full_power_mode(0));
-                gui(|g| g.redraw_frames.power_gauge = 2);
+                gui(|g| g.redraw_frames.set_power_gauge(2));
                 let mut power_level = 0usize;
                 game_manager(|gm| {
                     gm.add_score(10);
-                    while gm.current_power >= G_POWER_UP_THRESHOLDS[power_level] {
+                    while i32::from(gm.current_power) >= G_POWER_UP_THRESHOLDS[power_level] {
                         power_level += 1;
                     }
                 });
@@ -246,13 +252,13 @@ impl ItemManager {
                     m.create_power_up_popup(&pending.position, COLOR_BABY_BLUE)
                 });
                 game_manager(|gm| {
-                    gm.current_power = MAX_POWER;
+                    gm.current_power = MAX_POWER as u16;
                     gm.add_score(1000);
                 });
                 ascii_manager(|m| {
                     m.create_score_popup(&pending.position, 1000, COLOR_WHITE)
                 });
-                gui(|g| g.redraw_frames.power_gauge = 2);
+                gui(|g| g.redraw_frames.set_power_gauge(2));
             }
         }
         self.items[pending.item_index].is_in_use = 0;
@@ -297,10 +303,10 @@ impl ItemManager {
                 }
             } else {
                 let magneted = cur.state == ItemState::Magneted as i8
-                    || (game_manager(|m| m.current_power) >= MAX_POWER
+                    || (i32::from(game_manager(|m| m.current_power)) >= MAX_POWER
                         && player(|p| p.position.y) < PIV_LINE as f32);
                 if magneted {
-                    let player_angle = player(|p| p.angle_to_player(&cur.position));
+                    let player_angle = player(|p| p.AngleToPlayer(&cur.position));
                     sincosmul(&mut cur.start_position_velocity, player_angle, 8.0);
                     cur.state = ItemState::Magneted as i8;
                 } else {
@@ -327,19 +333,23 @@ impl ItemManager {
             }
 
             // yolo:
-            if player(|p| p.calc_item_box_collision(&cur.position, &ITEM_HIT_SIZE)) != 0 {
+            if player(|p| p.CalcItemBoxCollision(&cur.position, &ITEM_HIT_SIZE)) != 0 {
                 let position = cur.position;
                 let item_type = cur.item_type;
                 let mut pending_kind: Option<CancelKind> = None;
                 game_manager(|gm| {
                     match item_type {
                         t if t == ItemType::PowerSmall as i8 => {
-                            if gm.current_power >= MAX_POWER {
+                            if i32::from(gm.current_power) >= MAX_POWER {
                                 gm.full_power_score_idx += 1;
-                                if gm.full_power_score_idx >= G_POWER_ITEM_SCORE.len() as i32 {
-                                    gm.full_power_score_idx = G_POWER_ITEM_SCORE.len() as i32 - 1;
+                                if i32::from(gm.full_power_score_idx)
+                                    >= G_POWER_ITEM_SCORE.len() as i32
+                                {
+                                    gm.full_power_score_idx =
+                                        (G_POWER_ITEM_SCORE.len() as i32 - 1) as i8;
                                 }
-                                let score = G_POWER_ITEM_SCORE[gm.full_power_score_idx as usize];
+                                let score =
+                                    G_POWER_ITEM_SCORE[gm.full_power_score_idx as u8 as usize];
                                 gm.add_score(score);
                                 ascii_manager(|m| {
                                     m.create_score_popup(
@@ -356,21 +366,25 @@ impl ItemManager {
                             } else {
                                 // `#pragma var_order(powerLevel, prevPowerLevel)`
                                 let mut power_level = 0usize;
-                                while gm.current_power >= G_POWER_UP_THRESHOLDS[power_level] {
+                                while i32::from(gm.current_power)
+                                    >= G_POWER_UP_THRESHOLDS[power_level]
+                                {
                                     power_level += 1;
                                 }
                                 let prev_power_level = power_level;
                                 gm.full_power_score_idx = 0;
                                 gm.current_power += 1;
-                                if gm.current_power >= MAX_POWER {
-                                    gm.current_power = MAX_POWER;
+                                if i32::from(gm.current_power) >= MAX_POWER {
+                                    gm.current_power = MAX_POWER as u16;
                                     pending_kind = Some(CancelKind::PowerSmall {
                                         prev_power_level,
                                     });
                                 } else {
                                     gm.add_score(10);
-                                    gui(|g| g.redraw_frames.power_gauge = 2);
-                                    while gm.current_power >= G_POWER_UP_THRESHOLDS[power_level] {
+                                    gui(|g| g.redraw_frames.set_power_gauge(2));
+                                    while i32::from(gm.current_power)
+                                        >= G_POWER_UP_THRESHOLDS[power_level]
+                                    {
                                         power_level += 1;
                                     }
                                     if power_level != prev_power_level {
@@ -424,9 +438,11 @@ impl ItemManager {
                                 )
                             });
                             gm.add_score(score);
-                            gm.point_items_collected_in_stage += 1;
-                            gm.point_items_collected += 1;
-                            gui(|g| g.redraw_frames.point_item_counter = 2);
+                            gm.point_items_collected_in_stage =
+                                gm.point_items_collected_in_stage.wrapping_add(1);
+                            gm.point_items_collected =
+                                gm.point_items_collected.wrapping_add(1);
+                            gui(|g| g.redraw_frames.set_point_item_counter(2));
                             if cur.position.y < PIV_LINE as f32 {
                                 gm.increase_subrank(30);
                             } else {
@@ -434,12 +450,16 @@ impl ItemManager {
                             }
                         }
                         t if t == ItemType::PowerBig as i8 => {
-                            if gm.current_power >= MAX_POWER {
-                                gm.full_power_score_idx += POWER_PER_LEVEL / 2;
-                                if gm.full_power_score_idx >= G_POWER_ITEM_SCORE.len() as i32 {
-                                    gm.full_power_score_idx = G_POWER_ITEM_SCORE.len() as i32 - 1;
+                            if i32::from(gm.current_power) >= MAX_POWER {
+                                gm.full_power_score_idx += (POWER_PER_LEVEL / 2) as i8;
+                                if i32::from(gm.full_power_score_idx)
+                                    >= G_POWER_ITEM_SCORE.len() as i32
+                                {
+                                    gm.full_power_score_idx =
+                                        (G_POWER_ITEM_SCORE.len() as i32 - 1) as i8;
                                 }
-                                let score = G_POWER_ITEM_SCORE[gm.full_power_score_idx as usize];
+                                let score =
+                                    G_POWER_ITEM_SCORE[gm.full_power_score_idx as u8 as usize];
                                 gm.add_score(score);
                                 ascii_manager(|m| {
                                     m.create_score_popup(
@@ -454,22 +474,26 @@ impl ItemManager {
                                 });
                             } else {
                                 let mut power_level = 0usize;
-                                while gm.current_power >= G_POWER_UP_THRESHOLDS[power_level] {
+                                while i32::from(gm.current_power)
+                                    >= G_POWER_UP_THRESHOLDS[power_level]
+                                {
                                     power_level += 1;
                                 }
                                 let prev_power_level = power_level;
                                 // BUG: fullPowerScoreIdx is not reset, unlike
                                 // for regular power items.
-                                gm.current_power += POWER_PER_LEVEL / 2;
-                                if gm.current_power >= MAX_POWER {
-                                    gm.current_power = MAX_POWER;
+                                gm.current_power += (POWER_PER_LEVEL / 2) as u16;
+                                if i32::from(gm.current_power) >= MAX_POWER {
+                                    gm.current_power = MAX_POWER as u16;
                                     pending_kind = Some(CancelKind::PowerBig {
                                         prev_power_level,
                                     });
                                 } else {
-                                    gui(|g| g.redraw_frames.power_gauge = 2);
+                                    gui(|g| g.redraw_frames.set_power_gauge(2));
                                     gm.add_score(10);
-                                    while gm.current_power >= G_POWER_UP_THRESHOLDS[power_level] {
+                                    while i32::from(gm.current_power)
+                                        >= G_POWER_UP_THRESHOLDS[power_level]
+                                    {
                                         power_level += 1;
                                     }
                                     if power_level != prev_power_level {
@@ -488,28 +512,28 @@ impl ItemManager {
                         t if t == ItemType::Bomb as i8 => {
                             if gm.bombs_remaining < 8 {
                                 gm.bombs_remaining += 1;
-                                gui(|g| g.redraw_frames.bomb_icons = 2);
+                                gui(|g| g.redraw_frames.set_bomb_icons(2));
                             }
                             gm.increase_subrank(5);
                         }
                         t if t == ItemType::Life as i8 => {
                             if gm.lives_remaining < 8 {
                                 gm.lives_remaining += 1;
-                                gui(|g| g.redraw_frames.life_icons = 2);
+                                gui(|g| g.redraw_frames.set_life_icons(2));
                             }
                             gm.increase_subrank(200);
                             sound_player(|m| m.play_sound_id(SOUND_EXTEND));
                         }
                         t if t == ItemType::FullPower as i8 => {
-                            if gm.current_power < MAX_POWER {
+                            if i32::from(gm.current_power) < MAX_POWER {
                                 pending_kind = Some(CancelKind::FullPower);
                             } else {
-                                gm.current_power = MAX_POWER;
+                                gm.current_power = MAX_POWER as u16;
                                 gm.add_score(1000);
                                 ascii_manager(|m| {
                                     m.create_score_popup(&cur.position, 1000, COLOR_WHITE)
                                 });
-                                gui(|g| g.redraw_frames.power_gauge = 2);
+                                gui(|g| g.redraw_frames.set_power_gauge(2));
                             }
                         }
                         t if t == ItemType::Star as i8 => {
@@ -593,6 +617,23 @@ impl ItemManager {
     }
 }
 
+/// C++-named helpers retained for the translated combat modules.
+#[allow(non_snake_case)]
+impl ItemManager {
+    pub fn SpawnItem(&mut self, position: &D3DXVECTOR3, item_type: i32, state: i32) {
+        self.spawn_item(position, item_type, state);
+    }
+    pub fn OnDraw(&mut self) {
+        self.on_draw();
+    }
+    pub fn MagnetAllItems(&mut self) {
+        self.magnet_all_items();
+    }
+    pub fn Reset(&mut self) {
+        *self = Self::default();
+    }
+}
+
 // `ItemManager g_ItemManager`
 thread_local! {
     pub static G_ITEM_MANAGER: std::cell::RefCell<ItemManager> =
@@ -613,7 +654,7 @@ pub fn on_update_global() {
     loop {
         let pending = item_manager(|m| m.on_update_range(start, &mut item_acquired));
         let Some(pending) = pending else { break };
-        bullet_manager(|m| m.cancel_all_bullets());
+        bullet_manager(|m| m.CancelAllBullets());
         item_manager(|m| m.finish_after_cancel(&pending, &mut item_acquired));
         start = pending.resume_index;
     }

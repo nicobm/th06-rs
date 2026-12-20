@@ -15,10 +15,12 @@ use crate::core::{
 };
 
 use super::shims::{
-    anm_manager, game_manager, supervisor, GAME_REGION_HEIGHT, GAME_REGION_POS_BOTTOM,
-    GAME_REGION_POS_RIGHT, GAME_REGION_POS_X, GAME_REGION_POS_Y, GAME_REGION_WIDTH,
-    GAME_WINDOW_HEIGHT, GAME_WINDOW_WIDTH,
+    supervisor, GAME_REGION_HEIGHT, GAME_REGION_POS_BOTTOM, GAME_REGION_POS_RIGHT,
+    GAME_REGION_POS_X, GAME_REGION_POS_Y, GAME_REGION_WIDTH, GAME_WINDOW_HEIGHT,
+    GAME_WINDOW_WIDTH,
 };
+use crate::anm::anm_manager;
+use crate::system::game_manager::with_game_manager as game_manager;
 
 /// `enum ScreenEffectType`
 #[repr(i32)]
