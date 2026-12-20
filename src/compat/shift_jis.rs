@@ -943,6 +943,24 @@ static CP932_TABLE: [u16; 60 * 188] = [
     0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000,
 ];
 
+/// Length in bytes of `text` once encoded as Windows-31J (Shift-JIS/CP932).
+///
+/// ASCII and half-width katakana are one byte; full-width characters are two.
+/// This mirrors the C++ `strlen` calls that operate on Shift-JIS byte strings
+/// (for example the spell-card name bar widths in `Gui.cpp`).
+#[must_use]
+pub fn shift_jis_byte_len(text: &str) -> usize {
+    text.chars()
+        .map(|c| {
+            if c.is_ascii() || ('\u{FF61}'..='\u{FF9F}').contains(&c) {
+                1
+            } else {
+                2
+            }
+        })
+        .sum()
+}
+
 /// Decodes Windows-31J (CP932 / Shift-JIS) bytes into a UTF-8 `String`.
 ///
 /// Unmapped or truncated byte sequences are replaced with `U+FFFD`.
@@ -1014,5 +1032,18 @@ mod tests {
     fn decodes_fullwidth_music_note_and_kanji() {
         assert_eq!(decode_shift_jis(&[0x81, 0xF4]), "♪");
         assert_eq!(decode_shift_jis(b"\x8d\x67\x96\x82\x8b\xbd"), "紅魔郷");
+    }
+
+    #[test]
+    fn shift_jis_byte_len_matches_cpp_strlen() {
+        assert_eq!(super::shift_jis_byte_len("Stage 1"), 7);
+        assert_eq!(super::shift_jis_byte_len("ｱｲｳ"), 3);
+        assert_eq!(super::shift_jis_byte_len("♪"), 2);
+        assert_eq!(super::shift_jis_byte_len("紅魔郷"), 6);
+        // Bomb names used by Gui::ShowBombNamePortrait.
+        assert_eq!(super::shift_jis_byte_len("霊符「夢想封印」"), 16);
+        assert_eq!(super::shift_jis_byte_len("夢符「封魔陣」"), 14);
+        assert_eq!(super::shift_jis_byte_len("魔符「スターダストレヴァリエ」"), 30);
+        assert_eq!(super::shift_jis_byte_len("恋符「マスタースパーク」"), 24);
     }
 }

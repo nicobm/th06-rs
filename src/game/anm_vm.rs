@@ -562,17 +562,7 @@ pub const DEFAULT_ANM_FONT_SIZE: i32 = 15;
 /// `ANM_TEXT_SIZE(text, fontSize)` — Shift-JIS byte columns * `(f32)(fontSize)`.
 #[must_use]
 pub fn anm_text_size(text: &str, font_size: f32) -> f32 {
-    let sjis_len: usize = text
-        .chars()
-        .map(|c| {
-            if c.is_ascii() || ('\u{FF61}'..='\u{FF9F}').contains(&c) {
-                1
-            } else {
-                2
-            }
-        })
-        .sum();
-    sjis_len as f32 * font_size
+    crate::compat::shift_jis_byte_len(text) as f32 * font_size
 }
 
 pub const NO_SPRITE: i32 = -1;

@@ -6,5 +6,5 @@ pub mod shift_jis;
 pub mod win32;
 
 pub use d3dx::*;
-pub use shift_jis::decode_shift_jis;
+pub use shift_jis::{decode_shift_jis, shift_jis_byte_len};
 pub use win32::*;

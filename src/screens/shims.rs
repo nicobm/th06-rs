@@ -353,16 +353,18 @@ impl FormatArg {
             Self::Str(bytes) => {
                 let end = bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len());
                 let raw = crate::compat::decode_shift_jis(&bytes[..end]);
-                let char_len = raw.chars().count();
-                if width > char_len {
+                // printf `%Ns` pads by byte count; the original strings are
+                // Shift-JIS, so count encoded bytes rather than UTF-8 chars.
+                let byte_len = crate::compat::shift_jis_byte_len(&raw);
+                if width > byte_len {
                     let mut s = String::with_capacity(width);
                     if left_align {
                         s.push_str(&raw);
-                        for _ in 0..(width - char_len) {
+                        for _ in 0..(width - byte_len) {
                             s.push(' ');
                         }
                     } else {
-                        for _ in 0..(width - char_len) {
+                        for _ in 0..(width - byte_len) {
                             s.push(' ');
                         }
                         s.push_str(&raw);
@@ -823,6 +825,19 @@ mod tests {
             ],
         );
         assert!(ascii.rendered[0].ends_with(" 7 1.23%       AB"));
+    }
+
+    #[test]
+    fn ascii_formatter_string_width_counts_shift_jis_bytes() {
+        let mut ascii = AsciiManagerShim::default();
+        let pos = D3DXVECTOR3::new(1.0, 2.0, 3.0);
+        ascii.add_format_text(
+            &pos,
+            "%8s",
+            &[FormatArg::Str(vec![0x8d, 0x67, 0x96, 0x82, 0x8b, 0xbd])],
+        );
+        // 紅魔郷 is 6 Shift-JIS bytes, so `%8s` pads with two spaces.
+        assert!(ascii.rendered[0].ends_with("  紅魔郷"));
     }
 
     #[test]

@@ -289,6 +289,13 @@ pub struct Gui {
 #[cfg(target_pointer_width = "32")]
 const _: () = assert!(size_of::<Gui>() == 0x2c);
 
+/// `strlen(name) * DEFAULT_ANM_FONT_SIZE / 2.0f + 16.0f` for Shift-JIS
+/// byte strings (`Gui::ShowBombNamePortrait` / `Gui::ShowSpellcard`).
+#[must_use]
+fn spell_name_bar_length(name: &str) -> f32 {
+    crate::compat::shift_jis_byte_len(name) as f32 * DEFAULT_ANM_FONT_SIZE as f32 / 2.0 + 16.0
+}
+
 impl Default for Gui {
     fn default() -> Self {
         Self::new()
@@ -412,8 +419,7 @@ impl Gui {
             bomb_name,
             &[],
         );
-        self.bomb_name_bar_length =
-            bomb_name.len() as f32 * DEFAULT_ANM_FONT_SIZE as f32 / 2.0 + 16.0;
+        self.bomb_name_bar_length = spell_name_bar_length(bomb_name);
         if crate::core::built_since(crate::core::BUILD_ORDER_102G) {
             with_supervisor(|s| s.force_redraw_frames = 3);
         }
@@ -445,8 +451,7 @@ impl Gui {
             spellcard_name,
             &[],
         );
-        self.spellcard_name_bar_length =
-            spellcard_name.len() as f32 * DEFAULT_ANM_FONT_SIZE as f32 / 2.0 + 16.0;
+        self.spellcard_name_bar_length = spell_name_bar_length(spellcard_name);
         sound_player().play_sound_id(SoundIdx::SoundSpellcard as i32);
     }
 
@@ -2204,6 +2209,13 @@ mod tests {
         assert_eq!(size_of::<GuiFormattedText>(), 0x20);
         assert_eq!(size_of::<GuiImpl>(), 0x2c44);
         assert_eq!(size_of::<Gui>(), 0x2c);
+    }
+
+    #[test]
+    fn spell_name_bar_length_uses_shift_jis_bytes() {
+        assert_eq!(spell_name_bar_length("霊符「夢想封印」"), 16.0 * 15.0 / 2.0 + 16.0);
+        assert_eq!(spell_name_bar_length("ABCD"), 4.0 * 15.0 / 2.0 + 16.0);
+        assert_eq!(spell_name_bar_length("ｱｲｳ"), 3.0 * 15.0 / 2.0 + 16.0);
     }
 
     #[test]
