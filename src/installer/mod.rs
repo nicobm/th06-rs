@@ -19,10 +19,6 @@ use crate::compat::decode_shift_jis;
 /// Embedded scalable SVG launcher icon installed to XDG user icons.
 const APP_ICON_SVG: &str = include_str!("../../assets/th06-rs.svg");
 
-/// Official SHA-256 of the Japanese `東方紅魔郷.exe` (version 1.02h).
-pub const EXPECTED_EXE_SHA256: &str =
-    "9f76483c46256804792399296619c1274363c31cd8f1775fafb55106fb852245";
-
 /// Canonical archive slots, installed names (`紅魔郷*.DAT`), and official v1.02h SHA-256 digests.
 pub const EXPECTED_DATS: &[(&str, &str, &str)] = &[
     (
@@ -391,7 +387,6 @@ struct RankedEntry {
 struct DiscoveredAssets {
     dats: BTreeMap<String, RankedEntry>,
     bgm: BTreeMap<String, EntryHandle>,
-    exe: Option<RankedEntry>,
     cfg: Option<EntryHandle>,
     score: Option<EntryHandle>,
 }
@@ -443,18 +438,6 @@ impl DiscoveredAssets {
 
         if lower.starts_with("th06_") && (lower.ends_with(".wav") || lower.ends_with(".pos")) {
             self.bgm.entry(lower).or_insert(handle);
-            return;
-        }
-
-        if lower == "東方紅魔郷.exe" || lower == "102h.exe" {
-            let rank = if lower == "東方紅魔郷.exe" { 2 } else { 1 };
-            if self.exe.as_ref().is_none_or(|cur| rank > cur.rank) {
-                self.exe = Some(RankedEntry {
-                    rank,
-                    display_name: base.to_owned(),
-                    handle,
-                });
-            }
             return;
         }
 
@@ -702,13 +685,13 @@ fn check_and_report(
                 let actual = backend.hash_handle(&entry.handle)?;
                 if actual == expected_sha {
                     println!(
-                        "  [OK]   {slot} ({} -> {canonical_name}) SHA-256 matches official 1.02h",
+                        "  ✅ {slot} ({} -> {canonical_name}) SHA-256 matches official 1.02h",
                         entry.display_name
                     );
                 } else {
                     all_official = false;
                     println!(
-                        "  [WARN] {slot} ({}) hash differs from clean Japanese 1.02h\n\
+                        "  ❌ {slot} ({}) hash differs from clean Japanese 1.02h\n\
                          \x20        got:      {actual}\n\
                          \x20        expected: {expected_sha}",
                         entry.display_name
@@ -717,27 +700,9 @@ fn check_and_report(
             }
             None => {
                 all_official = false;
-                println!("  [MISS] {slot} ({canonical_name}) NOT FOUND");
+                println!("  ❌ {slot} ({canonical_name}) NOT FOUND");
             }
         }
-    }
-
-    if let Some(exe) = &assets.exe {
-        let exe_hash = backend.hash_handle(&exe.handle)?;
-        if exe_hash == EXPECTED_EXE_SHA256 {
-            println!(
-                "  [OK]   {} SHA-256 matches GensokyoClub v1.02h",
-                exe.display_name
-            );
-        } else {
-            all_official = false;
-            println!(
-                "  [INFO] {} SHA-256 differs from GensokyoClub v1.02h ({exe_hash})",
-                exe.display_name
-            );
-        }
-    } else {
-        println!("  [INFO] 東方紅魔郷.exe not present (optional reference check skipped)");
     }
 
     let wav_count = assets
@@ -750,7 +715,13 @@ fn check_and_report(
         .keys()
         .filter(|name| name.ends_with(".pos"))
         .count();
-    println!("  [BGM]  found {wav_count} .wav track(s) and {pos_count} .pos loop file(s)");
+    let missing_wavs = (1..=17)
+        .filter(|idx| !assets.bgm.contains_key(&format!("th06_{idx:02}.wav")))
+        .count();
+    let bgm_mark = if missing_wavs == 0 { "✅" } else { "❌" };
+    println!(
+        "  {bgm_mark} BGM: found {wav_count} .wav track(s) and {pos_count} loose .pos loop file(s)"
+    );
 
     let missing = assets.missing_slots();
     if !missing.is_empty() {
