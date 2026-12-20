@@ -1679,10 +1679,11 @@ impl GuiImpl {
                             shims::TH_SONG_NAME,
                             &[FormatArg::Str(&song_name)],
                         );
-                        if crate::system::supervisor::play_midi_file(music_idx) != FALSE
-                            && let Some(song_path) = shims::stage_song_path(idx) {
-                                let _ = crate::system::supervisor::play_audio(&song_path);
-                            }
+                    }
+                    if crate::system::supervisor::play_midi_file(music_idx) != FALSE
+                        && let Some(song_path) = shims::stage_song_path(idx)
+                    {
+                        let _ = crate::system::supervisor::play_audio(&song_path);
                     }
                 }
                 Some(MsgOpcode::TextIntro) => {

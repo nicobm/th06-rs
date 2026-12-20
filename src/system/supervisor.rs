@@ -119,7 +119,7 @@ impl SupervisorState {
 }
 
 // Bit positions of `GameConfigOpts`; the original has twenty unnamed bits.
-const OPT_USE_SW_TEXTURE_BLENDING: u32 = 0;
+pub(super) const OPT_USE_SW_TEXTURE_BLENDING: u32 = 0;
 const OPT_DONT_USE_VERTEX_BUF: u32 = 1;
 const OPT_FORCE_16BIT_COLOR_MODE: u32 = 2;
 const OPT_CLEAR_BACKBUFFER_ON_REFRESH: u32 = 3;
@@ -767,10 +767,10 @@ impl Supervisor {
                         if is_config_corrupt(&self.cfg, data.len() as i32) {
                             self.cfg.set_defaults(fallback_music);
                             log(shims::ERR_CONFIG_CORRUPTED);
-                        } else {
-                            self.cfg.controller_mapping =
-                                super::controller::sanitize_mapping(self.cfg.controller_mapping);
                         }
+                        // Keep the loaded mapping verbatim for on-disk parity;
+                        // the Linux gamepad backend sanitizes legacy placeholder
+                        // mappings at input-poll time.
                     }
                 }
                 shims::set_controller_mapping(self.cfg.controller_mapping);

@@ -42,6 +42,24 @@ pub enum ItemState {
     SpawnedByPlayerDeath = 2,
 }
 
+/// Continuation data for item pickups whose C++ handler calls
+/// `CancelAllBullets` before finishing the pickup effects. The current item
+/// stays `is_in_use` during the call so cancel stars cannot reuse its slot.
+#[derive(Clone, Copy, Debug)]
+enum CancelKind {
+    PowerSmall { prev_power_level: usize },
+    PowerBig { prev_power_level: usize },
+    FullPower,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct PendingCancel {
+    resume_index: usize,
+    item_index: usize,
+    position: D3DXVECTOR3,
+    kind: CancelKind,
+}
+
 /// `struct Item` (0x144 bytes on the original 32-bit build).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
@@ -159,20 +177,93 @@ impl ItemManager {
     pub fn on_update(&mut self) {
         let mut start = 0usize;
         let mut item_acquired: BOOL = FALSE;
-        while let Some(resume_at) = self.on_update_range(start, &mut item_acquired) {
+        while let Some(pending) = self.on_update_range(start, &mut item_acquired) {
             bullet_manager(|m| m.cancel_all_bullets());
-            start = resume_at;
+            self.finish_after_cancel(&pending, &mut item_acquired);
+            start = pending.resume_index;
         }
         if item_acquired != 0 {
             sound_player(|m| m.play_sound_id(SOUND_ITEM_COLLECT));
         }
     }
 
-    /// Processes active items from `start_idx..MAX_ITEMS`. Returns `Some(i + 1)`
-    /// when item `i` triggered Full Power so the caller can drop any `RefCell`
-    /// borrow on `G_ITEM_MANAGER` before invoking `BulletManager::CancelAllBullets`
-    /// (which spawns `Star` cancel items back into `G_ITEM_MANAGER`).
-    fn on_update_range(&mut self, start_idx: usize, item_acquired: &mut BOOL) -> Option<usize> {
+    /// Completes the tail of a power pickup after `CancelAllBullets`, matching
+    /// the C++ order where the pickup effects follow the cancellation and the
+    /// item only becomes reusable afterwards.
+    fn finish_after_cancel(&mut self, pending: &PendingCancel, item_acquired: &mut BOOL) {
+        match pending.kind {
+            CancelKind::PowerSmall { prev_power_level } => {
+                gui(|g| g.show_full_power_mode(0));
+                let mut power_level = 0usize;
+                game_manager(|gm| {
+                    gm.add_score(10);
+                    while gm.current_power >= G_POWER_UP_THRESHOLDS[power_level] {
+                        power_level += 1;
+                    }
+                });
+                gui(|g| g.redraw_frames.power_gauge = 2);
+                if power_level != prev_power_level {
+                    ascii_manager(|m| {
+                        m.create_power_up_popup(&pending.position, COLOR_BABY_BLUE)
+                    });
+                    sound_player(|m| m.play_sound_id(SOUND_POWERUP));
+                } else {
+                    ascii_manager(|m| {
+                        m.create_score_popup(&pending.position, 10, COLOR_WHITE)
+                    });
+                }
+                game_manager(|gm| gm.increase_subrank(1));
+            }
+            CancelKind::PowerBig { prev_power_level } => {
+                gui(|g| g.show_full_power_mode(0));
+                gui(|g| g.redraw_frames.power_gauge = 2);
+                let mut power_level = 0usize;
+                game_manager(|gm| {
+                    gm.add_score(10);
+                    while gm.current_power >= G_POWER_UP_THRESHOLDS[power_level] {
+                        power_level += 1;
+                    }
+                });
+                if power_level != prev_power_level {
+                    ascii_manager(|m| {
+                        m.create_power_up_popup(&pending.position, COLOR_BABY_BLUE)
+                    });
+                    sound_player(|m| m.play_sound_id(SOUND_POWERUP));
+                } else {
+                    ascii_manager(|m| {
+                        m.create_score_popup(&pending.position, 10, COLOR_WHITE)
+                    });
+                }
+            }
+            CancelKind::FullPower => {
+                gui(|g| g.show_full_power_mode(0));
+                sound_player(|m| m.play_sound_id(SOUND_POWERUP));
+                ascii_manager(|m| {
+                    m.create_power_up_popup(&pending.position, COLOR_BABY_BLUE)
+                });
+                game_manager(|gm| {
+                    gm.current_power = MAX_POWER;
+                    gm.add_score(1000);
+                });
+                ascii_manager(|m| {
+                    m.create_score_popup(&pending.position, 1000, COLOR_WHITE)
+                });
+                gui(|g| g.redraw_frames.power_gauge = 2);
+            }
+        }
+        self.items[pending.item_index].is_in_use = 0;
+        *item_acquired = TRUE;
+    }
+
+    /// Processes active items from `start_idx..MAX_ITEMS`. Returns a
+    /// [`PendingCancel`] when the current item called `CancelAllBullets`, so
+    /// callers can drop any `RefCell` borrow on `G_ITEM_MANAGER` before
+    /// re-entering it through spawned Star items.
+    fn on_update_range(
+        &mut self,
+        start_idx: usize,
+        item_acquired: &mut BOOL,
+    ) -> Option<PendingCancel> {
         let game_speed = supervisor(|s| s.game_speed);
 
         if start_idx == 0 {
@@ -233,9 +324,11 @@ impl ItemManager {
 
             // yolo:
             if player(|p| p.calc_item_box_collision(&cur.position, &ITEM_HIT_SIZE)) != 0 {
-                let mut cancel_bullets = false;
+                let position = cur.position;
+                let item_type = cur.item_type;
+                let mut pending_kind: Option<CancelKind> = None;
                 game_manager(|gm| {
-                    match cur.item_type {
+                    match item_type {
                         t if t == ItemType::PowerSmall as i8 => {
                             if gm.current_power >= MAX_POWER {
                                 gm.full_power_score_idx += 1;
@@ -246,7 +339,7 @@ impl ItemManager {
                                 gm.add_score(score);
                                 ascii_manager(|m| {
                                     m.create_score_popup(
-                                        &cur.position,
+                                        &position,
                                         score,
                                         if score >= 12800 {
                                             COLOR_YELLOW
@@ -255,6 +348,7 @@ impl ItemManager {
                                         },
                                     )
                                 });
+                                gm.increase_subrank(1);
                             } else {
                                 // `#pragma var_order(powerLevel, prevPowerLevel)`
                                 let mut power_level = 0usize;
@@ -266,26 +360,28 @@ impl ItemManager {
                                 gm.current_power += 1;
                                 if gm.current_power >= MAX_POWER {
                                     gm.current_power = MAX_POWER;
-                                    cancel_bullets = true;
-                                    gui(|g| g.show_full_power_mode(0));
-                                }
-                                gm.add_score(10);
-                                gui(|g| g.redraw_frames.power_gauge = 2);
-                                while gm.current_power >= G_POWER_UP_THRESHOLDS[power_level] {
-                                    power_level += 1;
-                                }
-                                if power_level != prev_power_level {
-                                    ascii_manager(|m| {
-                                        m.create_power_up_popup(&cur.position, COLOR_BABY_BLUE)
+                                    pending_kind = Some(CancelKind::PowerSmall {
+                                        prev_power_level,
                                     });
-                                    sound_player(|m| m.play_sound_id(SOUND_POWERUP));
                                 } else {
-                                    ascii_manager(|m| {
-                                        m.create_score_popup(&cur.position, 10, COLOR_WHITE)
-                                    });
+                                    gm.add_score(10);
+                                    gui(|g| g.redraw_frames.power_gauge = 2);
+                                    while gm.current_power >= G_POWER_UP_THRESHOLDS[power_level] {
+                                        power_level += 1;
+                                    }
+                                    if power_level != prev_power_level {
+                                        ascii_manager(|m| {
+                                            m.create_power_up_popup(&position, COLOR_BABY_BLUE)
+                                        });
+                                        sound_player(|m| m.play_sound_id(SOUND_POWERUP));
+                                    } else {
+                                        ascii_manager(|m| {
+                                            m.create_score_popup(&position, 10, COLOR_WHITE)
+                                        });
+                                    }
+                                    gm.increase_subrank(1);
                                 }
                             }
-                            gm.increase_subrank(1);
                         }
                         t if t == ItemType::Point as i8 => {
                             let score = match gm.difficulty {
@@ -343,7 +439,7 @@ impl ItemManager {
                                 gm.add_score(score);
                                 ascii_manager(|m| {
                                     m.create_score_popup(
-                                        &cur.position,
+                                        &position,
                                         score,
                                         if score >= 12800 {
                                             COLOR_YELLOW
@@ -363,23 +459,25 @@ impl ItemManager {
                                 gm.current_power += POWER_PER_LEVEL / 2;
                                 if gm.current_power >= MAX_POWER {
                                     gm.current_power = MAX_POWER;
-                                    cancel_bullets = true;
-                                    gui(|g| g.show_full_power_mode(0));
-                                }
-                                gui(|g| g.redraw_frames.power_gauge = 2);
-                                gm.add_score(10);
-                                while gm.current_power >= G_POWER_UP_THRESHOLDS[power_level] {
-                                    power_level += 1;
-                                }
-                                if power_level != prev_power_level {
-                                    ascii_manager(|m| {
-                                        m.create_power_up_popup(&cur.position, COLOR_BABY_BLUE)
+                                    pending_kind = Some(CancelKind::PowerBig {
+                                        prev_power_level,
                                     });
-                                    sound_player(|m| m.play_sound_id(SOUND_POWERUP));
                                 } else {
-                                    ascii_manager(|m| {
-                                        m.create_score_popup(&cur.position, 10, COLOR_WHITE)
-                                    });
+                                    gui(|g| g.redraw_frames.power_gauge = 2);
+                                    gm.add_score(10);
+                                    while gm.current_power >= G_POWER_UP_THRESHOLDS[power_level] {
+                                        power_level += 1;
+                                    }
+                                    if power_level != prev_power_level {
+                                        ascii_manager(|m| {
+                                            m.create_power_up_popup(&position, COLOR_BABY_BLUE)
+                                        });
+                                        sound_player(|m| m.play_sound_id(SOUND_POWERUP));
+                                    } else {
+                                        ascii_manager(|m| {
+                                            m.create_score_popup(&position, 10, COLOR_WHITE)
+                                        });
+                                    }
                                 }
                             }
                         }
@@ -400,19 +498,15 @@ impl ItemManager {
                         }
                         t if t == ItemType::FullPower as i8 => {
                             if gm.current_power < MAX_POWER {
-                                cancel_bullets = true;
-                                gui(|g| g.show_full_power_mode(0));
-                                sound_player(|m| m.play_sound_id(SOUND_POWERUP));
+                                pending_kind = Some(CancelKind::FullPower);
+                            } else {
+                                gm.current_power = MAX_POWER;
+                                gm.add_score(1000);
                                 ascii_manager(|m| {
-                                    m.create_power_up_popup(&cur.position, COLOR_BABY_BLUE)
+                                    m.create_score_popup(&cur.position, 1000, COLOR_WHITE)
                                 });
+                                gui(|g| g.redraw_frames.power_gauge = 2);
                             }
-                            gm.current_power = MAX_POWER;
-                            gm.add_score(1000);
-                            ascii_manager(|m| {
-                                m.create_score_popup(&cur.position, 1000, COLOR_WHITE)
-                            });
-                            gui(|g| g.redraw_frames.power_gauge = 2);
                         }
                         t if t == ItemType::Star as i8 => {
                             let mut score = (gm.graze_in_stage / 3) * 10 + 500;
@@ -427,11 +521,16 @@ impl ItemManager {
                         _ => {}
                     }
                 });
+                if let Some(kind) = pending_kind {
+                    return Some(PendingCancel {
+                        resume_index: i + 1,
+                        item_index: i,
+                        position,
+                        kind,
+                    });
+                }
                 cur.is_in_use = 0;
                 *item_acquired = TRUE;
-                if cancel_bullets {
-                    return Some(i + 1);
-                }
                 continue;
             }
 
@@ -507,9 +606,12 @@ pub fn item_manager<R>(f: impl FnOnce(&mut ItemManager) -> R) -> R {
 pub fn on_update_global() {
     let mut start = 0usize;
     let mut item_acquired: BOOL = FALSE;
-    while let Some(resume_at) = item_manager(|m| m.on_update_range(start, &mut item_acquired)) {
+    loop {
+        let pending = item_manager(|m| m.on_update_range(start, &mut item_acquired));
+        let Some(pending) = pending else { break };
         bullet_manager(|m| m.cancel_all_bullets());
-        start = resume_at;
+        item_manager(|m| m.finish_after_cancel(&pending, &mut item_acquired));
+        start = pending.resume_index;
     }
     if item_acquired != 0 {
         sound_player(|m| m.play_sound_id(SOUND_ITEM_COLLECT));
@@ -648,6 +750,10 @@ mod tests {
                 ItemType::PowerSmall as i32,
                 ItemState::Falling as i32,
             );
+            // SpawnItem advanced nextIndex to 1; wrap it back to 0 so the
+            // cancel-star would reuse the collected slot if that slot were
+            // freed before CancelAllBullets (as the C++ ordering prevents).
+            mgr.next_index = 0;
         });
 
         // Previously panicked with RefCell BorrowMutError when CancelAllBullets
@@ -658,12 +764,11 @@ mod tests {
             crate::system::game_manager::with_game_manager(|gm| gm.current_power),
             MAX_POWER as u16
         );
-        let star_spawned = item_manager(|mgr| {
-            mgr.items
-                .iter()
-                .any(|it| it.is_in_use != 0 && it.item_type == ItemType::Star as i8)
+        item_manager(|mgr| {
+            assert_eq!(mgr.items[0].is_in_use, 0);
+            assert_eq!(mgr.items[1].is_in_use, 1);
+            assert_eq!(mgr.items[1].item_type, ItemType::Star as i8);
         });
-        assert!(star_spawned, "expected cancelled bullet to spawn a Star item");
     }
 
     #[cfg(target_pointer_width = "32")]

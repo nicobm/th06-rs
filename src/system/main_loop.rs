@@ -158,7 +158,7 @@ pub fn effective_game_speed(delta_ms: f64, frameskip_config: u8) -> f32 {
 /// `CheckForRunningGameInstance`.
 pub fn check_for_running_game_instance() -> crate::core::ZunResult {
     // TODO(port): mutex is a no-op shim; a null handle simulates failure.
-    let name = shims::to_c_string("東方紅魔郷 ～ the Embodiment of Scarlet Devil").unwrap_or_default();
+    let name = shims::to_c_string("Touhou Koumakyou App").unwrap_or_default();
     let mutex = shims::create_mutex(std::ptr::null(), TRUE, name.as_ptr());
     if mutex.is_null() {
         return crate::core::ZunResult::ZunError;
@@ -685,7 +685,8 @@ pub fn game_window_init_d3d_rendering() -> i32 {
             && s.d3d_caps.TextureOpCaps & shims::D3DTEXOPCAPS_ADD == 0
         {
             log(shims::ERR_NO_SUPPORT_FOR_D3DTEXOPCAPS_ADD);
-            s.cfg.opts.set(10, TRUE); // useSwTextureBlending
+            s.cfg.opts
+                .set(super::supervisor::OPT_USE_SW_TEXTURE_BLENDING, TRUE);
         }
         if s.should_run_at_60fps() != FALSE
             && s.d3d_caps.PresentationIntervals & shims::D3DPRESENT_INTERVAL_IMMEDIATE == 0
@@ -954,8 +955,6 @@ pub fn win_main(
         std::ptr::null_mut(),
         SPIF_SENDCHANGE,
     );
-
-    set_last_frame_time(shims::time_get_time() as f64);
 
     loop {
         game_window_create_game_window(h_instance);

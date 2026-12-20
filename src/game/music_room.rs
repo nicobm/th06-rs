@@ -131,13 +131,21 @@ pub fn check_input_enable(music_room: &mut MusicRoom) -> ZunResult {
 
 /// Shared implementation of the description refresh used by both
 /// `ProcessInput` and `MusicRoom_AddedCallback`.
-fn refresh_description_lines(music_room: &mut MusicRoom, descriptor: &TrackDescriptor) {
+///
+/// The C++ `AddedCallback` quirk tests line length on the selected track but
+/// copies bytes from `trackDescriptors[0]`; `ProcessInput` uses one track for
+/// both. Passing them separately preserves both paths.
+fn refresh_description_lines(
+    music_room: &mut MusicRoom,
+    length_descriptor: &TrackDescriptor,
+    source_descriptor: &TrackDescriptor,
+) {
     for i in 0..music_room.description_sprites.len() {
         let mut line_char_buffer = [0u8; LINE_BUFFER_LENGTH];
         let line = i / 2;
 
-        if i % 2 == 0 || descriptor.description_line_len(line) > DESCRIPTION_LINE_LENGTH {
-            let source = &descriptor.description[line];
+        if i % 2 == 0 || length_descriptor.description_line_len(line) > DESCRIPTION_LINE_LENGTH {
+            let source = &source_descriptor.description[line];
             let offset = (i % 2) * DESCRIPTION_LINE_LENGTH;
             let count = DESCRIPTION_LINE_LENGTH.min(LINE_BUFFER_LENGTH);
             for n in 0..count {
@@ -211,7 +219,7 @@ pub fn process_input(music_room: &mut MusicRoom) -> BOOL {
             .copied();
         if let Some(descriptor) = descriptor {
             supervisor(|s| s.play_audio(&descriptor.path));
-            refresh_description_lines(music_room, &descriptor);
+            refresh_description_lines(music_room, &descriptor, &descriptor);
         }
     }
 
@@ -477,12 +485,14 @@ pub fn music_room_added_callback(music_room: &mut MusicRoom) -> ZunResult {
         let sprite = AnmScriptText::MUSIC_ROOM_DESC + i as i32;
         anm_manager(|m| m.set_new_sprite(vm, sprite));
     }
-    if let Some(descriptor) = usize::try_from(music_room.selected_song_index)
+    let selected_idx = usize::try_from(music_room.selected_song_index)
         .ok()
         .filter(|&idx| idx < music_room.num_descriptors.max(0) as usize)
-        .and_then(|idx| descriptors.get(idx))
+        .unwrap_or(0);
+    if let (Some(length_descriptor), Some(source_descriptor)) =
+        (descriptors.get(selected_idx), descriptors.first())
     {
-        refresh_description_lines(music_room, descriptor);
+        refresh_description_lines(music_room, length_descriptor, source_descriptor);
     }
     music_room.track_descriptors = Some(descriptors);
 
