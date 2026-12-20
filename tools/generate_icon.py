@@ -81,8 +81,8 @@ def build_svg() -> str:
     bat_paths = "\n".join(bats)
     window_paths = "\n".join(windows)
 
-    return f'''<svg xmlns="http://www.w3.org/2000/svg" width="{W}" height="{H}" viewBox="0 0 {W} {H}" role="img" aria-label="TH06 — Touhou 06: the Embodiment of Scarlet Devil">
-  <title>TH06 — 東方紅魔郷 ～ the Embodiment of Scarlet Devil</title>
+    return f'''<svg xmlns="http://www.w3.org/2000/svg" width="{W}" height="{H}" viewBox="0 0 {W} {H}" role="img" aria-label="TH06 — Touhou 06: the Embodiment of Scarlet Devil.">
+  <title>TH06 — 東方紅魔郷 ～ the Embodiment of Scarlet Devil.</title>
   <defs>
     <linearGradient id="night" x1="0" y1="0" x2="0" y2="1">
       <stop offset="0" stop-color="#120a26"/>

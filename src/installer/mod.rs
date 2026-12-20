@@ -638,7 +638,7 @@ pub fn print_missing_assets_help() {
         .map(|p| p.display().to_string())
         .unwrap_or_else(|| "~/.local/share/th06-rs".to_owned());
     eprintln!(
-        "東方紅魔郷 ～ the Embodiment of Scarlet Devil (v1.02h) assets were not found.\n\
+        "東方紅魔郷 ～ the Embodiment of Scarlet Devil. (v1.02h) assets were not found.\n\
          \n\
          This repository contains NO game data. Provide your own legal Japanese v1.02h copy\n\
          (any folder layout containing the 6 .DAT archives + bgm/*.wav, or a .zip archive).\n\
@@ -664,7 +664,7 @@ pub fn print_missing_assets_help() {
 /// Prints general CLI usage.
 pub fn print_cli_help() {
     println!(
-        "th06-rs — Pure-Rust Wayland/Vulkan port of 東方紅魔郷 ～ the Embodiment of Scarlet Devil (v1.02h)\n\
+        "th06-rs — Pure-Rust Wayland/Vulkan port of 東方紅魔郷 ～ the Embodiment of Scarlet Devil. (v1.02h)\n\
          \n\
          USAGE:\n\
            th06 [--assets <DIR>]              Launch the game\n\
@@ -822,9 +822,9 @@ pub fn install_from_source(source: &Path) -> Result<(), String> {
     let desktop = format!(
         "[Desktop Entry]\n\
          Type=Application\n\
-         Name=東方紅魔郷 ～ the Embodiment of Scarlet Devil\n\
-         Name[ja]=東方紅魔郷 ～ the Embodiment of Scarlet Devil\n\
-         Comment=Pure-Rust Wayland/Vulkan port of 東方紅魔郷 ～ the Embodiment of Scarlet Devil\n\
+         Name=東方紅魔郷 ～ the Embodiment of Scarlet Devil.\n\
+         Name[ja]=東方紅魔郷 ～ the Embodiment of Scarlet Devil.\n\
+         Comment=Pure-Rust Wayland/Vulkan port of 東方紅魔郷 ～ the Embodiment of Scarlet Devil.\n\
          Exec={}\n\
          Path={}\n\
          Icon=th06-rs\n\
