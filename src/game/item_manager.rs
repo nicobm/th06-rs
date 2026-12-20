@@ -76,19 +76,23 @@ pub struct Item {
     pub state: i8,
 }
 
+impl Item {
+    pub const ZERO: Self = Self {
+        vm: AnmVm::ZERO,
+        position: D3DXVECTOR3::new(0.0, 0.0, 0.0),
+        start_position_velocity: D3DXVECTOR3::new(0.0, 0.0, 0.0),
+        target_position: D3DXVECTOR3::new(0.0, 0.0, 0.0),
+        timer: ZunTimer::ZERO,
+        item_type: 0,
+        is_in_use: 0,
+        is_indicator_hidden: 0,
+        state: 0,
+    };
+}
+
 impl Default for Item {
     fn default() -> Self {
-        Self {
-            vm: AnmVm::default(),
-            position: D3DXVECTOR3::default(),
-            start_position_velocity: D3DXVECTOR3::default(),
-            target_position: D3DXVECTOR3::default(),
-            timer: ZunTimer::default(),
-            item_type: ItemType::NoItem as i8,
-            is_in_use: 0,
-            is_indicator_hidden: 0,
-            state: ItemState::Falling as i8,
-        }
+        Self::ZERO
     }
 }
 
@@ -112,7 +116,7 @@ pub struct ItemManager {
 impl Default for ItemManager {
     fn default() -> Self {
         Self {
-            items: std::array::from_fn(|_| Item::default()),
+            items: [Item::ZERO; MAX_ITEMS + 1],
             next_index: 0,
             item_count: 0,
         }
