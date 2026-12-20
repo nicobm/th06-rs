@@ -976,9 +976,10 @@ impl BulletManager {
             };
             return idx + 1;
         }
-        // The original returns the slot past the end (a dummy pointer) when
-        // every slot is occupied. Rust's `last()` is the closest stand-in.
-        self.lasers.len()
+        // The original returns a pointer one past the end (a non-null dummy)
+        // when every slot is occupied. Handles are 1-based and 0 means null,
+        // so the dummy must not collide with the last valid handle.
+        self.lasers.len() + 1
     }
 
     /// `void BulletManager::DespawnBullets(BOOL spawnCancelItems)`.
@@ -1105,12 +1106,12 @@ impl BulletManager {
                         || flags & EX_BOUNCE_TBLR != 0
                         || flags & EX_BOUNCE_TLR != 0;
                     if !may_return && cur.out_of_bounds_time == 0 {
-                        *cur = Bullet::default();
+                        *cur = Bullet::ZERO; // C++ `ZERO_MEMORY(curBullet)`
                         continue;
                     } else {
                         cur.out_of_bounds_time += 1;
                         if cur.out_of_bounds_time >= 256 {
-                            *cur = Bullet::default();
+                            *cur = Bullet::ZERO; // C++ `ZERO_MEMORY(curBullet)`
                             continue;
                         }
                     }
@@ -1142,7 +1143,7 @@ impl BulletManager {
             } else if cur.state == BulletState::Despawning {
                 cur.pos += cur.velocity / 2.0 * game_speed();
                 if anm_manager(|mgr| mgr.RunAnm(&mut cur.despawn_effect)) != SCRIPT_RUNNING {
-                    *cur = Bullet::default();
+                    *cur = Bullet::ZERO; // C++ `ZERO_MEMORY(curBullet)`
                     continue;
                 }
             }
@@ -1531,7 +1532,7 @@ fn despawn_bullets_impl(
         }
         if spawn_cancel_items != FALSE {
             item_manager(|mgr| mgr.SpawnItem(&bullet.pos, ITEM_STAR, ITEM_STATE_MAGNETED));
-            *bullet = Bullet::default();
+            *bullet = Bullet::ZERO; // C++ `ZERO_MEMORY(bullet)`
         } else {
             bullet.state = BulletState::Despawning;
         }

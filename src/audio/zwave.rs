@@ -613,6 +613,8 @@ impl CSound {
         if count == 0 {
             return None;
         }
+        // C++ only inspects non-null slots (`if (m_apDSBuffer[i])`); a null
+        // slot is skipped, not selected as the first free slot.
         for (i, slot) in self.m_apDSBuffer.iter().enumerate() {
             if let Some(buffer) = slot.as_deref() {
                 let mut dwStatus = 0;
@@ -620,8 +622,6 @@ impl CSound {
                 if (dwStatus & DSBSTATUS_PLAYING) == 0 {
                     return Some(i);
                 }
-            } else {
-                return Some(i);
             }
         }
         Some((rand() as usize) % count)

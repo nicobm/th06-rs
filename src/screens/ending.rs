@@ -207,10 +207,13 @@ fn byte_at(data: &[u8], cursor: usize) -> u8 {
 }
 
 fn advance_while_line_end(ending: &mut Ending) {
-    while matches!(
-        byte_at(&ending.end_file_data, ending.end_file_data_ptr),
-        b'\n' | b'\r'
-    ) {
+    // C++ line-break loop in the text/end-of-file case also skips NULs.
+    while ending.end_file_data_ptr < ending.end_file_data.len()
+        && matches!(
+            byte_at(&ending.end_file_data, ending.end_file_data_ptr),
+            b'\n' | b'\r' | 0
+        )
+    {
         ending.end_file_data_ptr += 1;
     }
 }
