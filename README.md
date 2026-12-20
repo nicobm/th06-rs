@@ -214,13 +214,13 @@ Both ergonomic **WASD + JKLI** (Vim-style cluster) and classic Touhou bindings a
 | Shoot / Confirm | `J` | `Z`, `Space` |
 | Bomb / Cancel | `K` | `X` |
 | Focus (slow movement) | `L` | `Left Shift` / `Right Shift` |
-| Pause (in-game) | `Enter` | — |
+| Pause (in-game) | `Esc` | — |
 | Back / Cancel (menus) | `Esc` | `K`, `X` |
 | Fast-forward dialogue (Skip) | `I` | `Left Ctrl` / `Right Ctrl` |
 | Toggle Fullscreen | `F11` / `Alt+Enter` | — |
 | Instant Quit (when paused) | `Q` | — |
 
-**Plug-and-play Linux Gamepad / Joystick support (Xbox layout):** Connect any USB or Bluetooth gamepad (Xbox, PlayStation DualShock/DualSense, Switch Pro, 8BitDo, or generic HID joystick) at any time — before launch or mid-game — and it works immediately with zero configuration: Left Stick / D-Pad moves, `A`/`Cross` shoots & confirms, `B`/`Circle` bombs & cancels, `RB`/`R1` focuses (slow movement), `X`/`Square` fast-forwards dialogue, `Start`/`Menu (≡)` pauses, and `Select`/`View` goes back (`TH06_NO_GAMEPAD=1` disables polling if needed).
+**Plug-and-play Linux Gamepad / Joystick support (Xbox layout):** Connect any USB or Bluetooth gamepad (Xbox, PlayStation DualShock/DualSense, Switch Pro, 8BitDo, or generic HID joystick) at any time — before launch or mid-game — and it works immediately with zero configuration: Left Stick / D-Pad moves, `A`/`Cross` shoots & confirms, `B`/`Circle` bombs & cancels, `RB`/`R1` focuses (slow movement), `X`/`Square` fast-forwards dialogue, and `Start`/`Menu (≡)` pauses (`Select`/`View` is unassigned and does not pause; `TH06_NO_GAMEPAD=1` disables polling if needed).
 
 ---
 

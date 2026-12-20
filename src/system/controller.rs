@@ -512,8 +512,8 @@ impl DeviceState {
             // - B (`BTN_B`) = Bomb / Cancel
             // - RB (`BTN_TR`) = Focus (slow movement)
             // - X (`BTN_X`) = Skip dialogue
-            // - Start / Menu ≡ (`BTN_START`) = Pause
-            // - Select / View (`BTN_SELECT`) = Back / Menu
+            // - Start / Menu ≡ (`BTN_START`) = Pause (TH_BUTTON_MENU)
+            // - Select / View (`BTN_SELECT`) = unassigned (must not pause)
             // - Y (`BTN_Y`) & LB (`BTN_TL`) = unassigned (no overlap!)
             for &code in &self.pressed_btn_codes {
                 match code {
@@ -521,8 +521,8 @@ impl DeviceState {
                     BTN_B => bits |= button::TH_BUTTON_BOMB,
                     BTN_TR => bits |= button::TH_BUTTON_FOCUS,
                     BTN_X => bits |= button::TH_BUTTON_SKIP,
-                    BTN_START => bits |= button::TH_BUTTON_ENTER,
-                    BTN_SELECT => bits |= button::TH_BUTTON_MENU,
+                    BTN_START => bits |= button::TH_BUTTON_MENU,
+                    BTN_SELECT => {}
                     BTN_DPAD_UP => bits |= button::TH_BUTTON_UP,
                     BTN_DPAD_DOWN => bits |= button::TH_BUTTON_DOWN,
                     BTN_DPAD_LEFT => bits |= button::TH_BUTTON_LEFT,
@@ -568,11 +568,10 @@ impl DeviceState {
             if is_raw_pressed(mapping.skip_button) {
                 bits |= button::TH_BUTTON_SKIP;
             }
-            if is_raw_pressed(6) {
-                bits |= button::TH_BUTTON_MENU;
-            }
+            // Generic raw Start indices (xpad-style 7, SNES-style 9) pause;
+            // raw Select (6) is intentionally not treated as Menu/Pause.
             if is_raw_pressed(7) || is_raw_pressed(9) {
-                bits |= button::TH_BUTTON_ENTER;
+                bits |= button::TH_BUTTON_MENU;
             }
         }
 
@@ -1086,14 +1085,49 @@ mod tests {
             number: 5,
         });
 
-        // Start (7) -> Pause/Enter ONLY
+        // Start (7) -> Pause / Menu ONLY
         dev.apply_js_event(JsEvent {
             time: 20,
             value: 1,
             event_type: JS_EVENT_BUTTON,
             number: 7,
         });
-        assert_eq!(dev.to_input_bits(old_cfg, 600, 600), button::TH_BUTTON_ENTER);
+        assert_eq!(dev.to_input_bits(old_cfg, 600, 600), button::TH_BUTTON_MENU);
+        dev.apply_js_event(JsEvent {
+            time: 21,
+            value: 0,
+            event_type: JS_EVENT_BUTTON,
+            number: 7,
+        });
+
+        // Select / Back (6) must not trigger Pause/Menu.
+        dev.apply_js_event(JsEvent {
+            time: 22,
+            value: 1,
+            event_type: JS_EVENT_BUTTON,
+            number: 6,
+        });
+        assert_eq!(dev.to_input_bits(old_cfg, 600, 600), 0);
+
+        // Raw fallback mapping: Select (6) stays unassigned, Start (7/9) pauses.
+        let mut raw = DeviceState {
+            verified_gamepad: true,
+            ..DeviceState::default()
+        };
+        raw.raw_buttons[6] = 0x80;
+        assert_eq!(raw.to_input_bits(old_cfg, 600, 600), 0);
+        raw.raw_buttons[6] = 0;
+        raw.raw_buttons[7] = 0x80;
+        assert_eq!(
+            raw.to_input_bits(old_cfg, 600, 600),
+            button::TH_BUTTON_MENU
+        );
+        raw.raw_buttons[7] = 0;
+        raw.raw_buttons[9] = 0x80;
+        assert_eq!(
+            raw.to_input_bits(old_cfg, 600, 600),
+            button::TH_BUTTON_MENU
+        );
     }
 
     #[test]

@@ -2539,7 +2539,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn jkli_skip_uses_key_i_and_pause_uses_enter() {
+    fn jkli_skip_key_and_menu_bits() {
         assert_eq!(key_bit(KeyCode::KeyI), button::TH_BUTTON_SKIP);
         assert_eq!(key_bit(KeyCode::KeyU), 0);
         assert_eq!(primary_key_label(8), "I");
