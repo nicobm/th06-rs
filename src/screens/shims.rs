@@ -98,10 +98,10 @@ pub const SOUND_MENU_CANCEL: i32 = 11;
 pub const SOUND_MOVE_CURSOR: i32 = 12;
 /// TODO(port): from `SoundPlayer.hpp`.
 pub const SOUND_EXTEND: i32 = 28;
-/// TODO(port): from `i18n.tpl` (English build).
-pub const TH_TL_DAT_FILE: &str = "KOUMAKYO_TL.dat";
-/// TODO(port): from `i18n.tpl` (English build).
-pub const TH_ED_DAT_FILE: &str = "KOUMAKYO_ED.dat";
+/// `TH_JP_TL_DAT_FILE` from `i18n.tpl` (original Japanese build).
+pub const TH_TL_DAT_FILE: &str = "紅魔郷TL.dat";
+/// `TH_JP_ED_DAT_FILE` from `i18n.tpl` (original Japanese build).
+pub const TH_ED_DAT_FILE: &str = "紅魔郷ED.dat";
 
 // ---------------------------------------------------------------------------
 // Small renderer/audio/asset shims.
