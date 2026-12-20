@@ -2767,25 +2767,36 @@ impl AnmManager {
             Some(idx) => idx,
             None => return,
         };
-        if self.textures[index].is_none() {
+        let Some((tex_width, tex_height)) = self.textures[index]
+            .as_deref()
+            .map(|tex| (tex.width, tex.height))
+        else {
+            return;
+        };
+        if tex_width == 0 || tex_height == 0 {
             return;
         }
-        let back_buffer = match supervisor(|s| s.d3d_device.get_back_buffer()) {
-            Some(bb) => bb,
-            None => return,
-        };
-        // TODO(port): real texture GetSurfaceLevel and D3DXLoadSurfaceFromSurface.
-        let rect = crate::compat::RECT {
-            left: src_x as crate::compat::LONG,
-            top: src_y as crate::compat::LONG,
-            right: (src_x + width) as crate::compat::LONG,
-            bottom: (src_y + height) as crate::compat::LONG,
-        };
-        supervisor(|_s| {
-            let _ = (&back_buffer, rect);
-            // TODO(port): use the surface returned by GetSurfaceLevel and
-            // perform the real D3DXLoadSurfaceFromSurface copy.
-        });
+        // C++ uses the live backbuffer; the Vulkan port keeps the geometry of
+        // the last presented logical frame so it can be re-rendered and read
+        // back synchronously here.
+        #[cfg(feature = "vulkan")]
+        {
+            if let Some(pixels) = crate::platform::capture_backbuffer_rect(
+                src_x,
+                src_y,
+                width,
+                height,
+                tex_width,
+                tex_height,
+            ) && let Some(tex) = self.textures[index].as_deref_mut()
+                && pixels.len() == tex.data.len()
+            {
+                tex.data.copy_from_slice(&pixels);
+                tex.generation = next_texture_gen();
+            }
+        }
+        #[cfg(not(feature = "vulkan"))]
+        let _ = (src_x, src_y, width, height);
     }
 }
 

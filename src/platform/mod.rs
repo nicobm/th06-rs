@@ -619,6 +619,10 @@ struct RenderFrameState {
     z_write: bool,
     clear_color: Option<u32>,
     quads: Vec<DrawQuad>,
+    /// Geometry of the most recently presented logical frame, retained so a
+    /// late `CopyBackBufferToTexture` request can capture it.
+    last_frame_quads: Vec<DrawQuad>,
+    last_clear_color: Option<u32>,
 }
 
 impl Default for RenderFrameState {
@@ -633,6 +637,8 @@ impl Default for RenderFrameState {
             z_write: true,
             clear_color: None,
             quads: Vec::with_capacity(256),
+            last_frame_quads: Vec::new(),
+            last_clear_color: None,
         }
     }
 }
@@ -1354,10 +1360,102 @@ fn fs_textured(input: VertexOutput) -> @location(0) vec4f {
         buffer.unmap();
     }
 
-    fn encode_batches(
+    fn build_geometry(
+        &self,
+        quads: &[DrawQuad],
+        pillarboxed: bool,
+        clear_color: Option<u32>,
+        all_vertices: &mut Vec<GpuVertex>,
+        batches: &mut Vec<Batch>,
+    ) {
+        // When pillarboxed/letterboxed and a stage clears with a non-black fog
+        // color, fill only the 4:3 canvas so the sidebars stay pure black.
+        if pillarboxed
+            && let Some(color) = clear_color
+            && (color & 0x00ff_ffff) != 0
+        {
+            let rgba = decode_argb(color);
+            let mk = |x: f32, y: f32| GpuVertex {
+                clip_pos: [x, y, 1.0, 1.0],
+                uv: [0.5, 0.5],
+                color: rgba,
+                fog_color_op: [0.0, 0.0, 0.0, 0.0],
+                fog_factor: 1.0,
+                _pad: 0.0,
+            };
+            all_vertices.extend_from_slice(&[
+                mk(-1.0, 1.0),
+                mk(1.0, 1.0),
+                mk(-1.0, -1.0),
+                mk(-1.0, -1.0),
+                mk(1.0, 1.0),
+                mk(1.0, -1.0),
+            ]);
+            batches.push(Batch {
+                texture: TextureKey::SolidWhite,
+                pipeline: PipelineKey {
+                    additive: false,
+                    z_write: false,
+                    z_test: false,
+                },
+                is_3d: false,
+                clamp_uv: true,
+                viewport: [0.0, 0.0, LOGICAL_WIDTH, LOGICAL_HEIGHT, 0.0, 1.0],
+                first_vertex: 0,
+                vertex_count: 6,
+            });
+        }
+
+        for quad in quads {
+            let tex_key = if self.textures.contains_key(&quad.texture) {
+                quad.texture
+            } else {
+                TextureKey::SolidWhite
+            };
+            let first = all_vertices.len() as u32;
+            let v = &quad.vertices;
+            all_vertices.extend_from_slice(&[v[0], v[1], v[2], v[2], v[1], v[3]]);
+            let clamp_uv = !quad.is_3d
+                && quad.vertices.iter().all(|vert| {
+                    vert.uv[0] >= -0.001
+                        && vert.uv[0] <= 1.001
+                        && vert.uv[1] >= -0.001
+                        && vert.uv[1] <= 1.001
+                });
+
+            let can_merge = batches.last().is_some_and(|b| {
+                b.texture == tex_key
+                    && b.pipeline == quad.pipeline
+                    && b.is_3d == quad.is_3d
+                    && b.clamp_uv == clamp_uv
+                    && b.viewport == quad.viewport
+            });
+            if can_merge {
+                if let Some(last) = batches.last_mut() {
+                    last.vertex_count += 6;
+                }
+            } else {
+                batches.push(Batch {
+                    texture: tex_key,
+                    pipeline: quad.pipeline,
+                    is_3d: quad.is_3d,
+                    clamp_uv,
+                    viewport: quad.viewport,
+                    first_vertex: first,
+                    vertex_count: 6,
+                });
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn encode_batches_to(
         &self,
         encoder: &mut wgpu::CommandEncoder,
         target_view: &wgpu::TextureView,
+        depth_view: &wgpu::TextureView,
+        target_width: u32,
+        target_height: u32,
         clear: wgpu::Color,
         vertex_buffer: Option<&wgpu::Buffer>,
         batches: &[Batch],
@@ -1374,7 +1472,7 @@ fn fs_textured(input: VertexOutput) -> @location(0) vec4f {
                 },
             })],
             depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                view: &self.depth_view,
+                view: depth_view,
                 depth_ops: Some(wgpu::Operations {
                     load: wgpu::LoadOp::Clear(1.0),
                     store: wgpu::StoreOp::Store,
@@ -1391,11 +1489,11 @@ fn fs_textured(input: VertexOutput) -> @location(0) vec4f {
             // Preserve the original 4:3 aspect ratio with black pillarbox/letterbox
             // bars whenever the window or fullscreen monitor is wider/taller.
             let scale =
-                (self.width as f32 / LOGICAL_WIDTH).min(self.height as f32 / LOGICAL_HEIGHT);
+                (target_width as f32 / LOGICAL_WIDTH).min(target_height as f32 / LOGICAL_HEIGHT);
             let canvas_w = (LOGICAL_WIDTH * scale).round().max(1.0);
             let canvas_h = (LOGICAL_HEIGHT * scale).round().max(1.0);
-            let ox = ((self.width as f32 - canvas_w) * 0.5).floor().max(0.0);
-            let oy = ((self.height as f32 - canvas_h) * 0.5).floor().max(0.0);
+            let ox = ((target_width as f32 - canvas_w) * 0.5).floor().max(0.0);
+            let oy = ((target_height as f32 - canvas_h) * 0.5).floor().max(0.0);
             let mut current_pipeline: Option<PipelineKey> = None;
 
             for batch in batches {
@@ -1414,13 +1512,15 @@ fn fs_textured(input: VertexOutput) -> @location(0) vec4f {
                     pass.set_bind_group(0, bg, &[]);
                 }
                 let [vx, vy, vw, vh, min_z, max_z] = batch.viewport;
-                let sc_x = ((ox + vx * scale).round() as i64).clamp(0, self.width as i64) as u32;
-                let sc_y = ((oy + vy * scale).round() as i64).clamp(0, self.height as i64) as u32;
+                let sc_x =
+                    ((ox + vx * scale).round() as i64).clamp(0, target_width as i64) as u32;
+                let sc_y =
+                    ((oy + vy * scale).round() as i64).clamp(0, target_height as i64) as u32;
                 let sc_w = ((vw * scale).round() as i64)
-                    .clamp(1, (self.width as i64 - sc_x as i64).max(1))
+                    .clamp(1, (target_width as i64 - sc_x as i64).max(1))
                     as u32;
                 let sc_h = ((vh * scale).round() as i64)
-                    .clamp(1, (self.height as i64 - sc_y as i64).max(1))
+                    .clamp(1, (target_height as i64 - sc_y as i64).max(1))
                     as u32;
                 pass.set_scissor_rect(sc_x, sc_y, sc_w, sc_h);
 
@@ -1442,6 +1542,26 @@ fn fs_textured(input: VertexOutput) -> @location(0) vec4f {
                 );
             }
         }
+    }
+
+    fn encode_batches(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        target_view: &wgpu::TextureView,
+        clear: wgpu::Color,
+        vertex_buffer: Option<&wgpu::Buffer>,
+        batches: &[Batch],
+    ) {
+        self.encode_batches_to(
+            encoder,
+            target_view,
+            &self.depth_view,
+            self.width,
+            self.height,
+            clear,
+            vertex_buffer,
+            batches,
+        );
     }
 
     fn render_batched(&mut self, clear_color: Option<u32>, quads: &[DrawQuad]) {
@@ -1485,85 +1605,13 @@ fn fs_textured(input: VertexOutput) -> @location(0) vec4f {
         let mut batches = std::mem::take(&mut self.scratch_batches);
         all_vertices.clear();
         batches.clear();
-
-        // When pillarboxed/letterboxed and a stage clears with a non-black fog
-        // color, fill only the 4:3 canvas so the sidebars stay pure black.
-        if pillarboxed
-            && let Some(color) = clear_color
-            && (color & 0x00ff_ffff) != 0
-        {
-            let rgba = decode_argb(color);
-            let mk = |x: f32, y: f32| GpuVertex {
-                clip_pos: [x, y, 1.0, 1.0],
-                uv: [0.5, 0.5],
-                color: rgba,
-                fog_color_op: [0.0, 0.0, 0.0, 0.0],
-                fog_factor: 1.0,
-                _pad: 0.0,
-            };
-            all_vertices.extend_from_slice(&[
-                        mk(-1.0, 1.0),
-                        mk(1.0, 1.0),
-                        mk(-1.0, -1.0),
-                        mk(-1.0, -1.0),
-                        mk(1.0, 1.0),
-                        mk(1.0, -1.0),
-                    ]);
-                    batches.push(Batch {
-                        texture: TextureKey::SolidWhite,
-                        pipeline: PipelineKey {
-                            additive: false,
-                            z_write: false,
-                            z_test: false,
-                        },
-                        is_3d: false,
-                        clamp_uv: true,
-                        viewport: [0.0, 0.0, LOGICAL_WIDTH, LOGICAL_HEIGHT, 0.0, 1.0],
-                        first_vertex: 0,
-                        vertex_count: 6,
-                    });
-                }
-
-        for quad in quads {
-            let tex_key = if self.textures.contains_key(&quad.texture) {
-                quad.texture
-            } else {
-                TextureKey::SolidWhite
-            };
-            let first = all_vertices.len() as u32;
-            let v = &quad.vertices;
-            all_vertices.extend_from_slice(&[v[0], v[1], v[2], v[2], v[1], v[3]]);
-            let clamp_uv = !quad.is_3d
-                && quad.vertices.iter().all(|vert| {
-                    vert.uv[0] >= -0.001
-                        && vert.uv[0] <= 1.001
-                        && vert.uv[1] >= -0.001
-                        && vert.uv[1] <= 1.001
-                });
-
-            let can_merge = batches.last().is_some_and(|b| {
-                b.texture == tex_key
-                    && b.pipeline == quad.pipeline
-                    && b.is_3d == quad.is_3d
-                    && b.clamp_uv == clamp_uv
-                    && b.viewport == quad.viewport
-            });
-            if can_merge {
-                if let Some(last) = batches.last_mut() {
-                    last.vertex_count += 6;
-                }
-            } else {
-                batches.push(Batch {
-                    texture: tex_key,
-                    pipeline: quad.pipeline,
-                    is_3d: quad.is_3d,
-                    clamp_uv,
-                    viewport: quad.viewport,
-                    first_vertex: first,
-                    vertex_count: 6,
-                });
-            }
-        }
+        self.build_geometry(
+            quads,
+            pillarboxed,
+            clear_color,
+            &mut all_vertices,
+            &mut batches,
+        );
 
         if !all_vertices.is_empty() {
             let bytes = vertices_as_bytes(&all_vertices);
@@ -1639,6 +1687,172 @@ fn fs_textured(input: VertexOutput) -> @location(0) vec4f {
         {
             self.input.closing.store(true, Ordering::Relaxed);
         }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn capture_logical_frame(
+        &self,
+        quads: &[DrawQuad],
+        clear_color: Option<u32>,
+        src_x: i32,
+        src_y: i32,
+        width: i32,
+        height: i32,
+        dst_width: u32,
+        dst_height: u32,
+    ) -> Option<Vec<u8>> {
+        if dst_width == 0 || dst_height == 0 || width <= 0 || height <= 0 {
+            return None;
+        }
+        let frame_width = LOGICAL_WIDTH as u32;
+        let frame_height = LOGICAL_HEIGHT as u32;
+        let clear = clear_color.map_or(wgpu::Color::BLACK, |color| {
+            let [r, g, b, a] = decode_argb(color);
+            wgpu::Color {
+                r: f64::from(r),
+                g: f64::from(g),
+                b: f64::from(b),
+                a: f64::from(a),
+            }
+        });
+        let mut vertices = Vec::new();
+        let mut batches = Vec::new();
+        self.build_geometry(quads, false, clear_color, &mut vertices, &mut batches);
+        let vertex_buffer = if vertices.is_empty() {
+            None
+        } else {
+            Some(
+                self.device
+                    .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                        label: Some("th06-capture-vertices"),
+                        contents: &vertices_as_bytes(&vertices),
+                        usage: wgpu::BufferUsages::VERTEX,
+                    }),
+            )
+        };
+        let offscreen = self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("th06-backbuffer-capture"),
+            size: wgpu::Extent3d {
+                width: frame_width,
+                height: frame_height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            texture_binding_view_dimension: None,
+            format: self.surface_config.format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let view = offscreen.create_view(&wgpu::TextureViewDescriptor::default());
+        let depth = Self::create_depth_view(&self.device, frame_width, frame_height);
+        let row_bytes = frame_width * 4;
+        let bytes_per_row = row_bytes.div_ceil(256) * 256;
+        let size = bytes_per_row * frame_height;
+        let readback = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("th06-capture-readback"),
+            size: size as u64,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        self.encode_batches_to(
+            &mut encoder,
+            &view,
+            &depth,
+            frame_width,
+            frame_height,
+            clear,
+            vertex_buffer.as_ref(),
+            &batches,
+        );
+        encoder.copy_texture_to_buffer(
+            wgpu::TexelCopyTextureInfo {
+                texture: &offscreen,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::TexelCopyBufferInfo {
+                buffer: &readback,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(bytes_per_row),
+                    rows_per_image: Some(frame_height),
+                },
+            },
+            wgpu::Extent3d {
+                width: frame_width,
+                height: frame_height,
+                depth_or_array_layers: 1,
+            },
+        );
+        self.queue.submit(std::iter::once(encoder.finish()));
+        let (tx, rx) = std::sync::mpsc::channel();
+        readback
+            .slice(..)
+            .map_async(wgpu::MapMode::Read, move |result| {
+                let _ = tx.send(result);
+            });
+        let _ = self.device.poll(wgpu::PollType::Wait {
+            submission_index: None,
+            timeout: None,
+        });
+        rx.recv().ok().and_then(Result::ok)?;
+        let mapped = readback.slice(..).get_mapped_range().ok()?;
+        let mut frame = Vec::with_capacity((frame_width * frame_height * 4) as usize);
+        for row in 0..frame_height as usize {
+            let start = row * bytes_per_row as usize;
+            frame.extend_from_slice(&mapped[start..start + row_bytes as usize]);
+        }
+        drop(mapped);
+        readback.unmap();
+        if self.bgra {
+            for pixel in frame.as_chunks_mut::<4>().0 {
+                pixel.swap(0, 2);
+            }
+        }
+
+        let src_left = src_x.clamp(0, frame_width as i32);
+        let src_top = src_y.clamp(0, frame_height as i32);
+        let src_right = src_x.saturating_add(width).clamp(0, frame_width as i32);
+        let src_bottom = src_y.saturating_add(height).clamp(0, frame_height as i32);
+        let src_w = (src_right - src_left).max(0);
+        let src_h = (src_bottom - src_top).max(0);
+        if src_w == 0 || src_h == 0 {
+            return None;
+        }
+        let dst_w = dst_width as usize;
+        let dst_h = dst_height as usize;
+        let mut out = vec![0u8; dst_w * dst_h * 4];
+        if src_w as u32 == dst_width && src_h as u32 == dst_height {
+            let row_bytes_src = frame_width as usize * 4;
+            let src_row_bytes = src_w as usize * 4;
+            for dy in 0..dst_h {
+                let src_row = (src_top as usize + dy) * row_bytes_src + src_left as usize * 4;
+                let dst_row = dy * dst_w * 4;
+                out[dst_row..dst_row + src_row_bytes]
+                    .copy_from_slice(&frame[src_row..src_row + src_row_bytes]);
+            }
+        } else {
+            for dy in 0..dst_h {
+                let sy = src_top
+                    + ((dy as f32 + 0.5) * src_h as f32 / dst_h as f32).floor() as i32;
+                let sy = sy.clamp(src_top, src_bottom - 1) as usize;
+                for dx in 0..dst_w {
+                    let sx = src_left
+                        + ((dx as f32 + 0.5) * src_w as f32 / dst_w as f32).floor() as i32;
+                    let sx = sx.clamp(src_left, src_right - 1) as usize;
+                    let src = (sy * frame_width as usize + sx) * 4;
+                    let dst = (dy * dst_w + dx) * 4;
+                    out[dst..dst + 4].copy_from_slice(&frame[src..src + 4]);
+                }
+            }
+        }
+        Some(out)
     }
 
     fn draw_legacy_textured(
@@ -1913,6 +2127,42 @@ pub fn end_frame() {
     if let Some(backend) = guard.as_mut() {
         backend.render_batched(clear_color, &quads);
     }
+    FRAME_STATE.with(|cell| {
+        let mut state = cell.borrow_mut();
+        state.last_frame_quads = quads;
+        state.last_clear_color = clear_color;
+    });
+}
+
+/// Captures `src_x,src_y,width,height` from the most recently presented
+/// 640x480 logical frame, resampled to `dst_width x dst_height` RGBA8.
+/// Used by `AnmManager::CopyBackBufferToTexture` for the pause/retry
+/// background snapshot.
+#[must_use]
+pub fn capture_backbuffer_rect(
+    src_x: i32,
+    src_y: i32,
+    width: i32,
+    height: i32,
+    dst_width: u32,
+    dst_height: u32,
+) -> Option<Vec<u8>> {
+    let (quads, clear_color) = FRAME_STATE.with(|cell| {
+        let state = cell.borrow();
+        (state.last_frame_quads.clone(), state.last_clear_color)
+    });
+    let guard = backend()?;
+    let backend = guard.as_ref()?;
+    backend.capture_logical_frame(
+        &quads,
+        clear_color,
+        src_x,
+        src_y,
+        width,
+        height,
+        dst_width,
+        dst_height,
+    )
 }
 
 pub fn clear(flags: u32, color: u32) {

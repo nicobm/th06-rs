@@ -471,6 +471,14 @@ pub fn supervisor<R>(f: impl FnOnce(&mut SupervisorShim) -> R) -> R {
         real.viewport = s.viewport;
         real.game_speed = s.game_speed;
         real.cur_state = s.cur_state;
+        real.cfg.opts.set(
+            crate::system::supervisor::OPT_DISABLE_DEPTH_TEST,
+            s.depth_test_disabled,
+        );
+        real.cfg.opts.set(
+            crate::system::supervisor::OPT_DISABLE_COLOR_COMPOSITING,
+            s.color_compositing_disabled,
+        );
     });
     res
 }
