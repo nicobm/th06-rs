@@ -240,7 +240,7 @@ cargo fmt --check
 cargo clippy --all-targets -- -D warnings
 cargo clippy --no-default-features --all-targets -- -D warnings
 cargo audit
-cargo test                 # 255 unit tests + 7 byte-exact tests
+cargo test                 # 256 unit tests + 7 byte-exact tests
 cargo build --examples     # helper utilities in tools/
 ```
 

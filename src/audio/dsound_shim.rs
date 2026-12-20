@@ -174,6 +174,8 @@ pub struct MMCKINFO {
 
 /// `MMIOINFO`: only `wErrorRet`, `pchNext` and `pchEndRead` are used by th06,
 /// but the surrounding fields are kept so the structure stays FFI-shaped.
+/// Cursor state is encoded in the Win32 `pchBuffer`/`pchNext`/`pchEndRead`
+/// pointer fields rather than extra Rust-only fields.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
 pub struct MMIOINFO {
@@ -182,19 +184,40 @@ pub struct MMIOINFO {
     pub pIOProc: *mut c_void,
     pub wErrorRet: MMRESULT,
     pub htask: HANDLE,
-    pub cchBuffer: LONG,
+    pub cchBuffer: i32,
     pub pchBuffer: HPSTR,
     pub pchNext: HPSTR,
     pub pchEndRead: HPSTR,
     pub pchEndWrite: HPSTR,
-    pub lBufOffset: LONG,
-    pub lDiskOffset: LONG,
+    pub lBufOffset: i32,
+    pub lDiskOffset: i32,
     pub adwInfo: [DWORD; 3],
     pub dwReserved1: DWORD,
     pub dwReserved2: DWORD,
     pub hmmio: HMMIO,
-    pub pos: usize,
-    pub end: usize,
+}
+
+impl MMIOINFO {
+    /// Current byte offset within the buffered image.
+    #[must_use]
+    pub fn current_pos(&self) -> usize {
+        (self.pchNext as usize).saturating_sub(self.pchBuffer as usize)
+    }
+
+    /// End byte offset of the buffered image.
+    #[must_use]
+    pub fn end_pos(&self) -> usize {
+        (self.pchEndRead as usize).saturating_sub(self.pchBuffer as usize)
+    }
+
+    #[must_use]
+    pub fn at_end(&self) -> bool {
+        self.current_pos() >= self.end_pos()
+    }
+
+    pub fn advance_pos(&mut self, bytes: usize) {
+        self.pchNext = (self.pchNext as usize).wrapping_add(bytes) as HPSTR;
+    }
 }
 
 const _: () = assert!(std::mem::size_of::<WAVEFORMAT>() == 14);
@@ -354,18 +377,28 @@ pub fn mmio_ascend(file: &mut MmioFile, ckinfo: &mut MMCKINFO, _flags: UINT) -> 
 
 pub fn mmio_get_info(file: &mut MmioFile, info: &mut MMIOINFO, _flags: UINT) -> MMRESULT {
     let hmmio = file as *mut MmioFile;
-    info.cchBuffer = file.data.len() as LONG;
-    info.pos = file.pos;
-    info.end = file.data.len();
+    let base = file.data.as_ptr();
+    let len = file.data.len();
+    info.cchBuffer = len as i32;
+    info.pchBuffer = base as HPSTR;
+    info.pchNext = base.wrapping_add(file.pos.min(len)) as HPSTR;
+    info.pchEndRead = base.wrapping_add(len) as HPSTR;
+    info.pchEndWrite = info.pchEndRead;
     info.hmmio = hmmio;
     0
 }
 
 pub fn mmio_set_info(file: &mut MmioFile, info: &MMIOINFO, _flags: UINT) -> MMRESULT {
-    if info.pos > file.data.len() {
+    let base = info.pchBuffer as usize;
+    let next = info.pchNext as usize;
+    if next < base {
         return MMIOERR_CANNOTSEEK;
     }
-    file.pos = info.pos;
+    let used = next - base;
+    if used > file.data.len() {
+        return MMIOERR_CANNOTSEEK;
+    }
+    file.pos = used;
     0
 }
 
@@ -508,3 +541,36 @@ impl DirectSoundNotify {
 }
 
 pub struct DirectSound3DBuffer;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mmio_info_tracks_cursor_through_win32_pointer_fields() {
+        let mut file = MmioFile {
+            data: vec![10, 20, 30, 40],
+            pos: 1,
+            error: 0,
+        };
+        let mut info = MMIOINFO::default();
+        assert_eq!(mmio_get_info(&mut file, &mut info, 0), 0);
+        assert_eq!(info.cchBuffer, 4);
+        assert_eq!(info.current_pos(), 1);
+        assert_eq!(info.end_pos(), 4);
+        assert!(!info.at_end());
+        info.advance_pos(2);
+        assert_eq!(info.current_pos(), 3);
+        assert_eq!(mmio_set_info(&mut file, &info, 0), 0);
+        assert_eq!(file.pos, 3);
+        info.advance_pos(1);
+        assert!(info.at_end());
+        info.advance_pos(1);
+        assert_eq!(
+            mmio_set_info(&mut file, &info, 0),
+            MMIOERR_CANNOTSEEK
+        );
+        #[cfg(target_pointer_width = "32")]
+        assert_eq!(std::mem::size_of::<MMIOINFO>(), 0x48);
+    }
+}

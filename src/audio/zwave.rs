@@ -1247,19 +1247,19 @@ impl CWaveFile {
                         return E_FAIL;
                     }
                     for _ in 0..self.m_loopStartPoint {
-                        if mmioinfoIn.pos == mmioinfoIn.end {
+                        if mmioinfoIn.at_end() {
                             if mmio_advance(hmmio, &mut mmioinfoIn, 0) != 0 {
                                 crate::debug_print!(
                                     "error : mmioAdvance in CWaveFile::ResetFile\n"
                                 );
                                 return E_FAIL;
                             }
-                            if mmioinfoIn.pos == mmioinfoIn.end {
+                            if mmioinfoIn.at_end() {
                                 crate::debug_print!("error : mmioinfoIn.pchNext == mmioinfoIn.pchEndRead in CWaveFile::ResetFile\n");
                                 return E_FAIL;
                             }
                         }
-                        mmioinfoIn.pos += 1;
+                        mmioinfoIn.advance_pos(1);
                     }
                     self.m_ck.cksize = self
                         .m_ck
@@ -1305,19 +1305,20 @@ impl CWaveFile {
         self.m_ck.cksize -= cbDataIn;
 
         for dst in &mut buffer[..cbDataIn as usize] {
-            if mmioinfoIn.pos == mmioinfoIn.end {
+            if mmioinfoIn.at_end() {
                 if mmio_advance(hmmio, &mut mmioinfoIn, MMIO_READ) != 0 {
                     crate::debug_print!("error :\t{}:{}\n", file!(), line!());
                     return dxtrace_err("mmioAdvance", E_FAIL);
                 }
-                if mmioinfoIn.pos == mmioinfoIn.end {
+                if mmioinfoIn.at_end() {
                     crate::debug_print!("error :\t{}:{}\n", file!(), line!());
                     return dxtrace_err("mmioinfoIn.pchNext", E_FAIL);
                 }
             }
 
-            *dst = hmmio.data[mmioinfoIn.pos];
-            mmioinfoIn.pos += 1;
+            let pos = mmioinfoIn.current_pos();
+            *dst = hmmio.data[pos];
+            mmioinfoIn.advance_pos(1);
         }
 
         if mmio_set_info(hmmio, &mmioinfoIn, 0) != 0 {
