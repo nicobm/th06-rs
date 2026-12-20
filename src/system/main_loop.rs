@@ -480,15 +480,28 @@ fn create_shim_device() -> Option<Box<D3dDeviceShim>> {
     Some(Box::new(D3dDeviceShim::default()))
 }
 
+/// `(style, x, y)` passed to `CreateWindow` for windowed/fullscreen modes.
+#[must_use]
+pub fn game_window_placement(windowed: bool) -> (DWORD, i32, i32) {
+    if windowed {
+        (
+            WS_VISIBLE | WS_MINIMIZEBOX | WS_SYSMENU,
+            CW_USEDEFAULT,
+            CW_USEDEFAULT,
+        )
+    } else {
+        (WS_OVERLAPPEDWINDOW, 0, 0)
+    }
+}
+
 /// `GameWindow_CreateGameWindow`.
 pub fn game_window_create_game_window(h_instance: HINSTANCE) {
     with_game_window(|window| {
         window.is_app_active = FALSE;
         window.show_cursor = FALSE;
     });
-    let _ = shims::register_class(std::ptr::null());
-
-    let (width, height) = if !windowed() {
+    let is_windowed = windowed();
+    let (width, height) = if !is_windowed {
         (GAME_WINDOW_WIDTH, GAME_WINDOW_HEIGHT)
     } else {
         (
@@ -513,16 +526,26 @@ pub fn game_window_create_game_window(h_instance: HINSTANCE) {
     }
     let class = shims::to_c_string("BASE").unwrap_or_default();
     let title = shims::to_c_string(super::shims::WINDOW_TITLE).unwrap_or_default();
+    let wnd_class = shims::WndClass {
+        style: 0,
+        lpfnWndProc: game_window_window_proc as *const () as usize,
+        cbClsExtra: 0,
+        cbWndExtra: 0,
+        hInstance: h_instance,
+        hIcon: std::ptr::null_mut(),
+        hCursor: shims::load_cursor(std::ptr::null_mut(), IDC_ARROW),
+        hbrBackground: shims::get_stock_object(WHITE_BRUSH),
+        lpszMenuName: std::ptr::null(),
+        lpszClassName: class.as_ptr(),
+    };
+    let _ = shims::register_class(&wnd_class);
+    let (style, x, y) = game_window_placement(is_windowed);
     let hwnd = shims::create_window(
         class.as_ptr(),
         title.as_ptr(),
-        if windowed() {
-            WS_VISIBLE | WS_MINIMIZEBOX | WS_SYSMENU
-        } else {
-            WS_OVERLAPPEDWINDOW
-        },
-        0,
-        0,
+        style,
+        x,
+        y,
         width,
         height,
         std::ptr::null_mut(),
@@ -1097,6 +1120,15 @@ mod tests {
         assert!(
             offset_of!(GameWindow, cur_frame_ticks) < offset_of!(GameWindow, screen_save_active)
         );
+        assert_eq!(
+            game_window_placement(true),
+            (
+                WS_VISIBLE | WS_MINIMIZEBOX | WS_SYSMENU,
+                CW_USEDEFAULT,
+                CW_USEDEFAULT
+            )
+        );
+        assert_eq!(game_window_placement(false), (WS_OVERLAPPEDWINDOW, 0, 0));
     }
 
     #[test]

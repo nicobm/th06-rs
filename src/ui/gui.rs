@@ -1996,6 +1996,34 @@ pub extern "C" fn Gui_OnDraw(_arg: *mut c_void) -> ChainCallbackResult {
         let bonus = gui.imp().bonus_score;
         let full_power = gui.imp().full_power_mode;
         let spell_card = gui.imp().spell_card_bonus;
+        // C++ mutates `spellCardBonus.pos` in place during the draw: first
+        // the title line, then +16 on y and the centered bonus string x.
+        let (spell_title_pos, spell_bonus_text, spell_bonus_pos) =
+            if spell_card.is_shown != FALSE {
+                let title_pos = D3DXVECTOR3::new(
+                    (shims::GAME_REGION_WIDTH - anm_text_size("Spell Card Bonus!", 16.0))
+                        / 2.0
+                        + shims::GAME_REGION_POS_X,
+                    shims::GAME_REGION_POS_Y + 64.0,
+                    0.0,
+                );
+                let bonus_str =
+                    shims::format_text("+%d", &[FormatArg::from(spell_card.fmt_arg)]);
+                let bonus_pos = D3DXVECTOR3::new(
+                    (shims::GAME_REGION_WIDTH - anm_text_size(&bonus_str, 32.0)) / 2.0
+                        + shims::GAME_REGION_POS_X,
+                    title_pos.y + 16.0,
+                    0.0,
+                );
+                let card = &mut gui.imp().spell_card_bonus;
+                card.pos.x = title_pos.x;
+                card.pos.y = title_pos.y;
+                card.pos.y += 16.0;
+                card.pos.x = bonus_pos.x;
+                (Some(title_pos), Some(bonus_str), Some(bonus_pos))
+            } else {
+                (None, None, None)
+            };
         with_ascii_manager(|am| {
             am.set_is_gui_mode(TRUE);
             if bonus.is_shown != FALSE {
@@ -2012,20 +2040,14 @@ pub extern "C" fn Gui_OnDraw(_arg: *mut c_void) -> ChainCallbackResult {
                 );
                 am.set_color(COLOR_WHITE);
             }
-            if spell_card.is_shown != FALSE {
+            if let (Some(title_pos), Some(bonus_str), Some(bonus_pos)) =
+                (&spell_title_pos, &spell_bonus_text, &spell_bonus_pos)
+            {
                 am.set_color(COLOR_RED);
-                let mut pos = spell_card.pos;
-                pos.x = (shims::GAME_REGION_WIDTH - anm_text_size("Spell Card Bonus!", 16.0)) / 2.0
-                    + shims::GAME_REGION_POS_X;
-                pos.y = shims::GAME_REGION_POS_Y + 64.0;
-                am.add_format_text(&pos, "Spell Card Bonus!", &[]);
-                pos.y += 16.0;
-                let bonus_str = shims::format_text("+%d", &[FormatArg::from(spell_card.fmt_arg)]);
-                pos.x = (shims::GAME_REGION_WIDTH - anm_text_size(&bonus_str, 32.0)) / 2.0
-                    + shims::GAME_REGION_POS_X;
+                am.add_format_text(title_pos, "Spell Card Bonus!", &[]);
                 am.set_scale(2.0, 2.0);
                 am.set_color(COLOR_LIGHT_RED);
-                am.add_string(&pos, &bonus_str);
+                am.add_string(bonus_pos, bonus_str);
                 am.set_scale(1.0, 1.0);
                 am.set_color(COLOR_WHITE);
             }

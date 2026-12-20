@@ -606,6 +606,8 @@ impl D3dInterfaceShim {
 pub const DIRECTINPUT_VERSION: DWORD = 0x0800;
 pub const GUID_SYS_KEYBOARD: u32 = 0;
 pub const DIPROP_RANGE: u32 = 4;
+/// `sizeof(DIPROPHEADER)` (`dwSize`, `dwHeaderSize`, `dwObj`, `dwHow`).
+pub const DIPROPHEADER_SIZE: DWORD = 16;
 pub const DIPH_BYID: DWORD = 2;
 pub const DI8DEVCLASS_GAMECTRL: u32 = 4;
 pub const DIEDFL_ATTACHEDONLY: DWORD = 1;
@@ -657,6 +659,22 @@ pub struct DipropRange {
     pub dwHow: DWORD,
     pub lMin: i32,
     pub lMax: i32,
+}
+
+impl DipropRange {
+    /// `DIPROPRANGE` for an axis object, as filled by
+    /// `EnumGameControllerObjectsCallback` (`-1000..1000`).
+    #[must_use]
+    pub fn for_axis(object_type: DWORD) -> Self {
+        Self {
+            dwSize: std::mem::size_of::<Self>() as DWORD,
+            dwHeaderSize: DIPROPHEADER_SIZE,
+            dwObj: object_type,
+            dwHow: DIPH_BYID,
+            lMin: -1000,
+            lMax: 1000,
+        }
+    }
 }
 
 /// TODO(port): `IDirectInput8`.
@@ -920,9 +938,29 @@ pub fn load_cursor(_instance: HINSTANCE, _name: usize) -> HANDLE {
 pub fn get_stock_object(_object: i32) -> HANDLE {
     std::ptr::null_mut()
 }
+/// `WNDCLASS` field order (0x28 bytes on 32-bit Win32).
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+#[expect(non_snake_case, reason = "Win32 SDK field names are kept verbatim")]
+pub struct WndClass {
+    pub style: UINT,
+    pub lpfnWndProc: usize,
+    pub cbClsExtra: i32,
+    pub cbWndExtra: i32,
+    pub hInstance: HINSTANCE,
+    pub hIcon: HANDLE,
+    pub hCursor: HANDLE,
+    pub hbrBackground: HANDLE,
+    pub lpszMenuName: *const c_char,
+    pub lpszClassName: *const c_char,
+}
+
+#[cfg(target_pointer_width = "32")]
+const _: () = assert!(std::mem::size_of::<WndClass>() == 0x28);
+
 /// TODO(port): `RegisterClass`.
 #[must_use]
-pub fn register_class(_class: *const c_void) -> u16 {
+pub fn register_class(_class: *const WndClass) -> u16 {
     0
 }
 /// TODO(port): `CreateWindow`; returns a stable dummy handle.
@@ -1461,6 +1499,13 @@ mod tests {
         assert_eq!(DIDFT_ALL, 0);
         assert_eq!(DI8DEVCLASS_GAMECTRL, 4);
         assert_eq!(DIPROP_RANGE, 4);
+        assert_eq!(DIPROPHEADER_SIZE, 16);
+        let range = DipropRange::for_axis(0x0000_0101);
+        assert_eq!(range.dwSize, std::mem::size_of::<DipropRange>() as DWORD);
+        assert_eq!(range.dwHeaderSize, 16);
+        assert_eq!(range.dwObj, 0x0000_0101);
+        assert_eq!(range.dwHow, DIPH_BYID);
+        assert_eq!((range.lMin, range.lMax), (-1000, 1000));
         assert_eq!(crate::compat::SPI_GETSCREENSAVEACTIVE, 0x10);
         assert_eq!(crate::compat::SPI_GETLOWPOWERACTIVE, 0x53);
         assert_eq!(crate::compat::SPI_GETPOWEROFFACTIVE, 0x54);

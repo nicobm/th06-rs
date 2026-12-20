@@ -1445,14 +1445,7 @@ fn enum_game_controller_objects_callback(object_type: DWORD, context: *mut c_voi
     if object_type & shims::DIDFT_AXIS == 0 {
         return TRUE;
     }
-    let range = DipropRange {
-        dwSize: std::mem::size_of::<DipropRange>() as DWORD,
-        dwHeaderSize: 8,
-        dwObj: object_type,
-        dwHow: shims::DIPH_BYID,
-        lMin: -1000,
-        lMax: 1000,
-    };
+    let range = DipropRange::for_axis(object_type);
     // TODO(port): DirectInput is a no-op shim, so SetProperty cannot fail.
     let _ = range;
     TRUE
