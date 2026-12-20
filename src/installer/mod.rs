@@ -851,7 +851,8 @@ pub fn install_from_source(source: &Path) -> Result<(), String> {
     let desktop = format!(
         "[Desktop Entry]\n\
          Type=Application\n\
-         Name=Touhou 06: Embodiment of Scarlet Devil (th06-rs)\n\
+         Name=Touhou 06 ~ the Embodiment of Scarlet Devil\n\
+         Name[ja]=東方紅魔郷 ～ the Embodiment of Scarlet Devil\n\
          Comment=Pure-Rust Wayland/Vulkan port of Touhou Koumakyou 1.02h\n\
          Exec={}\n\
          Path={}\n\

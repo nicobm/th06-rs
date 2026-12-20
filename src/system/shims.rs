@@ -42,8 +42,8 @@ pub const CONFIG_FILE: &str = "東方紅魔郷.cfg";
 pub const WINDOW_TITLE: &str = "東方紅魔郷　〜 the Embodiment of Scarlet Devil";
 /// Default Wayland window size for the Rust port (the original D3D backbuffer
 /// is 640x480 and is scaled to fill this window).
-pub const WAYLAND_WINDOW_WIDTH: u32 = 800;
-pub const WAYLAND_WINDOW_HEIGHT: u32 = 600;
+pub const WAYLAND_WINDOW_WIDTH: u32 = 1024;
+pub const WAYLAND_WINDOW_HEIGHT: u32 = 768;
 pub const IN_DAT_FILE: &str = "紅魔郷IN.dat";
 pub const MD_DAT_FILE: &str = "紅魔郷MD.dat";
 pub const ST_DAT_FILE: &str = "紅魔郷ST.dat";
