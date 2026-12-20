@@ -1073,20 +1073,29 @@ impl AnmManager {
             return ZunResult::ZunError;
         }
         supervisor(|s| s.d3d_device.create_texture_calls += 1);
-        if let Some((alpha_w, alpha_h, alpha_pixels)) = decode_image_rgba(&data) {
-            let copy_w = (dst.width.min(alpha_w)) as usize;
-            let copy_h = (dst.height.min(alpha_h)) as usize;
-            for y in 0..copy_h {
-                for x in 0..copy_w {
-                    let dst_idx = (y * dst.width as usize + x) * 4;
-                    let src_idx = (y * alpha_w as usize + x) * 4;
-                    if dst_idx + 3 < dst.data.len() && src_idx + 2 < alpha_pixels.len() {
-                        dst.data[dst_idx + 3] = alpha_pixels[src_idx + 2];
-                    }
+        let Some((alpha_w, alpha_h, alpha_pixels)) = decode_image_rgba(&data) else {
+            return ZunResult::ZunError;
+        };
+        let copy_w = (dst.width.min(alpha_w)) as usize;
+        let copy_h = (dst.height.min(alpha_h)) as usize;
+        for y in 0..copy_h {
+            for x in 0..copy_w {
+                let dst_idx = (y * dst.width as usize + x) * 4;
+                let src_idx = (y * alpha_w as usize + x) * 4;
+                if dst_idx + 3 < dst.data.len() && src_idx + 2 < alpha_pixels.len() {
+                    // The C++ copies the source's blue channel into the
+                    // destination alpha field, narrowed to that format's
+                    // alpha width.
+                    let blue = alpha_pixels[src_idx + 2];
+                    dst.data[dst_idx + 3] = match format {
+                        D3DFMT_A1R5G5B5 => u8::from(blue & 0x80 != 0) * 0xff,
+                        D3DFMT_A4R4G4B4 => (blue & 0xf0) | (blue >> 4),
+                        _ => blue,
+                    };
                 }
             }
-            dst.generation = next_texture_gen();
         }
+        dst.generation = next_texture_gen();
         ZunResult::ZunSuccess
     }
 
@@ -2168,11 +2177,12 @@ impl AnmManager {
                     vm.scale_x *= -1.0;
                 }
                 AnmOpcode::AnmOpcodePositionMode => {
-                    let mode =
-                        match crate::game::AnmPositionMode::try_from_raw(self.arg_u32(cur, 0)) {
-                            Some(mode) => mode,
-                            None => crate::game::AnmPositionMode::AnmPositionModeUsePosition,
-                        };
+                    let mode = match crate::game::AnmPositionMode::try_from_raw(
+                        self.arg_u32(cur, 0) & 1,
+                    ) {
+                        Some(mode) => mode,
+                        None => crate::game::AnmPositionMode::AnmPositionModeUsePosition,
+                    };
                     vm.flags.set_position_mode(mode);
                 }
                 AnmOpcode::AnmOpcodeScaleFlipY => {
@@ -2270,7 +2280,8 @@ impl AnmManager {
                     continue;
                 }
                 AnmOpcode::AnmOpcodeAnmFlagVisible => {
-                    vm.flags.set_is_visible(self.arg_i32(cur, 0) != 0);
+                    // C++ assigns the i32 to a 1-bit bitfield.
+                    vm.flags.set_is_visible((self.arg_i32(cur, 0) & 1) != 0);
                 }
                 AnmOpcode::AnmOpcodeAnchorTopLeft => {
                     vm.flags.set_anchor(AnmVmAnchor::AnmVmAnchorTopLeft);
@@ -2295,7 +2306,8 @@ impl AnmManager {
                     }
                 }
                 AnmOpcode::AnmOpcodeFlagDisableZWrite => {
-                    vm.flags.set_z_write_disable(self.arg_i32(cur, 0) != 0);
+                    // C++ assigns the i32 to a 1-bit bitfield.
+                    vm.flags.set_z_write_disable((self.arg_i32(cur, 0) & 1) != 0);
                 }
                 AnmOpcode::AnmOpcodeNop | AnmOpcode::AnmOpcodeInterruptLabel => {}
             }
@@ -2833,15 +2845,14 @@ fn text_font_width(vm: &AnmVm) -> i32 {
 
 /// `bounds.left + textureWidth - ANM_TEXT_SIZE(text, fontWidth + 1) / 2.0f`
 fn right_text_start_x(left: f32, width: i32, text: &str, font_width: i32) -> i32 {
-    ((left + width as f32 - crate::game::anm_text_size(text, font_width as f32 + 1.0) / 2.0) as i32)
-        .max(left as i32)
+    (left + width as f32 - crate::game::anm_text_size(text, font_width as f32 + 1.0) / 2.0)
+        as i32
 }
 
 /// `bounds.left + textureWidth / 2.0f - ANM_TEXT_SIZE(text, fontWidth + 1) / 4.0f`
 fn center_text_start_x(left: f32, width: i32, text: &str, font_width: i32) -> i32 {
-    ((left + width as f32 / 2.0 - crate::game::anm_text_size(text, font_width as f32 + 1.0) / 4.0)
-        as i32)
-        .max(left as i32)
+    (left + width as f32 / 2.0 - crate::game::anm_text_size(text, font_width as f32 + 1.0) / 4.0)
+        as i32
 }
 
 impl Default for AnmManager {
@@ -2867,6 +2878,11 @@ mod tests {
         assert_eq!(texture_format_d3d8_mapping(0), D3DFMT_UNKNOWN);
         assert_eq!(texture_format_d3d8_mapping(1), D3DFMT_A8R8G8B8);
         assert_eq!(texture_format_d3d8_mapping(5), D3DFMT_A4R4G4B4);
+        assert_eq!(D3DFMT_A8R8G8B8, 21);
+        assert_eq!(D3DFMT_A1R5G5B5, 25);
+        assert_eq!(D3DFMT_A4R4G4B4, 26);
+        assert_eq!(D3DFMT_R5G6B5, 23);
+        assert_eq!(D3DFMT_R8G8B8, 20);
     }
 
     #[test]
@@ -2996,6 +3012,15 @@ mod tests {
             center_text_start_x(0.0, 100, "abc", 10),
             (50.0 - 33.0 / 4.0) as i32
         );
+        // Long text is not clamped to the sprite's left edge.
+        assert_eq!(
+            right_text_start_x(0.0, 10, "abcdefghij", 10),
+            10 - (110.0 / 2.0) as i32
+        );
+        assert_eq!(
+            center_text_start_x(0.0, 10, "abcdefghij", 10),
+            5 - (110.0 / 4.0) as i32
+        );
     }
 
     #[test]
@@ -3066,6 +3091,38 @@ mod tests {
         assert_eq!(vm.scale_y, 3.0);
         assert_eq!(crate::core::alpha(vm.color), 0x80);
         assert_eq!(vm.current_instruction, 0);
+    }
+
+    #[test]
+    fn run_anm_truncates_arguments_to_flag_bitfields() {
+        let mut script = AlignedScript([0u8; 64]);
+        let mut off = 0;
+        write_instr(&mut script.0, off, 0, AnmOpcode::AnmOpcodePositionMode, &[3, 0, 0, 0]);
+        off += 8;
+        write_instr(&mut script.0, off, 0, AnmOpcode::AnmOpcodeAnmFlagVisible, &[2, 0, 0, 0]);
+        off += 8;
+        write_instr(
+            &mut script.0,
+            off,
+            0,
+            AnmOpcode::AnmOpcodeFlagDisableZWrite,
+            &[3, 0, 0, 0],
+        );
+        off += 8;
+        write_instr(&mut script.0, off, 0, AnmOpcode::AnmOpcodeAnmStatic, &[]);
+
+        let mut mgr = AnmManager::new();
+        mgr.anm_files[0] = Some(script.0.to_vec());
+        let mut vm = AnmVm::new();
+        vm.script = encode_instr_ref(0, 0);
+        vm.current_instruction = vm.script;
+        assert_eq!(mgr.run_anm(&mut vm), SCRIPT_STOPPED);
+        assert_eq!(
+            vm.flags.position_mode(),
+            crate::game::AnmPositionMode::AnmPositionModeUseOffset
+        );
+        assert!(!vm.flags.is_visible());
+        assert!(vm.flags.z_write_disable());
     }
 
     #[test]

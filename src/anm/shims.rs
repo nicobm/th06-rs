@@ -18,11 +18,11 @@ use crate::core::Float2;
 // ---------------------------------------------------------------------------
 
 pub const D3DFMT_UNKNOWN: u32 = 0;
-pub const D3DFMT_A8R8G8B8: u32 = 22;
-pub const D3DFMT_A1R5G5B5: u32 = 2;
+pub const D3DFMT_A8R8G8B8: u32 = 21;
+pub const D3DFMT_A1R5G5B5: u32 = 25;
 pub const D3DFMT_R5G6B5: u32 = 23;
 pub const D3DFMT_R8G8B8: u32 = 20;
-pub const D3DFMT_A4R4G4B4: u32 = 3;
+pub const D3DFMT_A4R4G4B4: u32 = 26;
 
 pub const D3DPOOL_MANAGED: u32 = 1;
 pub const D3DPOOL_SYSTEMMEM: u32 = 2;

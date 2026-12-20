@@ -894,7 +894,11 @@ pub fn register_chain(stg_enm1: Option<&str>, stg_enm2: Option<&str>) -> ZunResu
 
     let draw_ptr = func_chain().create_elem_with(on_draw, std::ptr::null_mut(), None, None);
     ENEMY_DRAW_HANDLE.with(|c| c.set(draw_ptr));
-    func_chain().add_to_draw_chain(draw_ptr, TH_CHAIN_PRIO_DRAW_ENEMYMANAGER);
+    if func_chain().add_to_draw_chain(draw_ptr, TH_CHAIN_PRIO_DRAW_ENEMYMANAGER)
+        != ZunResult::ZunSuccess
+    {
+        return ZunResult::ZunError;
+    }
     ZunResult::ZunSuccess
 }
 
