@@ -1461,6 +1461,12 @@ mod tests {
         assert_eq!(DIDFT_ALL, 0);
         assert_eq!(DI8DEVCLASS_GAMECTRL, 4);
         assert_eq!(DIPROP_RANGE, 4);
+        assert_eq!(crate::compat::SPI_GETSCREENSAVEACTIVE, 0x10);
+        assert_eq!(crate::compat::SPI_GETLOWPOWERACTIVE, 0x53);
+        assert_eq!(crate::compat::SPI_GETPOWEROFFACTIVE, 0x54);
+        assert_eq!(crate::compat::SPI_SETSCREENSAVEACTIVE, 0x11);
+        assert_eq!(crate::compat::SPI_SETLOWPOWERACTIVE, 0x55);
+        assert_eq!(crate::compat::SPI_SETPOWEROFFACTIVE, 0x56);
         assert_eq!(std::mem::offset_of!(DipropRange, dwObj), 8);
         assert_eq!(std::mem::offset_of!(DipropRange, dwHow), 12);
         const _: () = assert!(D3D_OK == 0);
