@@ -367,7 +367,13 @@ extern "C" fn added_callback_playback(_arg: *mut c_void) -> ZunResult {
     with_replay_state(|state| {
         state.manager.frame_num = 0;
         if !state.has_data {
-            let bytes = match crate::core::file_system::open_path(&state.replay_path, 1) {
+            // C++ `OpenPath(mgr->replayPath, !g_GameManager.demoMode)`: demo
+            // replays live inside the PBG3 archives, user replays on disk.
+            let is_external = crate::system::game_manager::with_game_manager(|g| g.demo_mode == 0);
+            let bytes = match crate::core::file_system::open_path(
+                &state.replay_path,
+                if is_external { 1 } else { 0 },
+            ) {
                 Some(bytes) => bytes,
                 None => return ZunResult::ZunError,
             };
@@ -580,10 +586,10 @@ pub fn save_replay(replay_path: &str, replay_name: &[u8]) {
                 header.slowdown_rate_2 = header.slowdown_rate + 1.12;
                 header.slowdown_rate_3 = header.slowdown_rate + 2.34;
 
-                // C++ `strcpy(replayCopy.name, replayName)`: replace the field
-                // with the NUL-terminated name (max 8 characters + NUL).
+                // C++ `strcpy(replayCopy.name, replayName)`: write the name
+                // and its NUL terminator, leaving bytes after the terminator
+                // from the recorded `"NO N"` initial name untouched.
                 header.date = crate::screens::shims::format_date().map(|c| c as u8);
-                header.name = [0u8; 9];
                 let c_len = replay_name
                     .iter()
                     .position(|&b| b == 0)
@@ -591,6 +597,7 @@ pub fn save_replay(replay_path: &str, replay_name: &[u8]) {
                 let name_bytes = &replay_name[..c_len];
                 let copy_len = name_bytes.len().min(header.name.len() - 1);
                 header.name[..copy_len].copy_from_slice(&name_bytes[..copy_len]);
+                header.name[copy_len] = 0;
                 crate::core::with_rng(|rng| {
                     header.key = (rng.get_random_u16_in_range(128) as i8).wrapping_add(64) as u8;
                     header.rng_value_3 = rng.get_random_u16_in_range(256) as u8;

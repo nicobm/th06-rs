@@ -860,7 +860,7 @@ fn build_score_file(result: &ResultScreen) -> Option<Vec<u8>> {
     file.extend_from_slice(&dat.csum.to_le_bytes());
     file.extend_from_slice(&dat.unk_8.to_le_bytes());
     file.push(dat.unk_9);
-    file.push(0);
+    file.push(dat.alignment_padding[0]);
     file.extend_from_slice(&dat.data_offset.to_le_bytes());
     file.extend_from_slice(&[0u8; 4]); // scores pointer slot
     file.extend_from_slice(&0u32.to_le_bytes()); // file_len slot

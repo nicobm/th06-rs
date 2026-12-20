@@ -885,10 +885,11 @@ fn shims_c_string(buffer: [c_char; 256]) -> String {
         .iter()
         .position(|&byte| byte == 0)
         .unwrap_or(buffer.len());
-    buffer[..len]
-        .iter()
-        .map(|&byte| byte as u8 as char)
-        .collect()
+    let bytes: Vec<u8> = buffer[..len].iter().map(|&byte| byte as u8).collect();
+    // `set_replay_path` stores UTF-8 path bytes; decode them back directly
+    // instead of Latin-1 re-encoding every byte (which corrupted non-ASCII
+    // user replay names).
+    String::from_utf8_lossy(&bytes).into_owned()
 }
 
 /// `GameManager_DeletedCallback`.

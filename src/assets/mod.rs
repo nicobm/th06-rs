@@ -13,6 +13,9 @@ use crate::pbg3::Pbg3Archive;
 
 pub const ARCHIVES: &[&str] = &["IN.DAT", "MD.DAT", "ST.DAT", "CM.DAT", "ED.DAT", "TL.DAT"];
 pub const ARCHIVE_SLOTS: &[&str] = &["IN", "MD", "ST", "CM", "ED", "TL"];
+/// `Supervisor.hpp` slot order (`IN, MD, ST, TL, CM, ED`), used for the
+/// original `pbg3Archives[]` lookup order in `FileSystem::OpenPath`.
+pub const ARCHIVE_SEARCH_SLOTS: &[&str] = &["IN", "MD", "ST", "TL", "CM", "ED"];
 
 /// Names used by the port mapped to the alias used on ASCII CD layouts.
 const NAME_ALIASES: &[(&str, &str)] = &[
@@ -116,7 +119,7 @@ impl AssetIndex {
     pub fn load(&mut self, root: &Path) {
         self.root = root.to_path_buf();
         self.archives.clear();
-        for slot in ARCHIVE_SLOTS {
+        for slot in ARCHIVE_SEARCH_SLOTS {
             let Some(path) = find_dat_in_dir(root, slot) else {
                 continue;
             };
@@ -167,13 +170,11 @@ impl AssetIndex {
         stripped.rsplit('/').next().unwrap_or(stripped)
     }
 
-    /// Returns the bytes for `path`, loose file first, then PBG3 archives.
+    /// Returns the bytes for `path`: PBG3 archives first (in the original
+    /// slot search order), then a loose file fallback kept for extracted
+    /// Linux installs.
     #[must_use]
     pub fn open(&mut self, path: &str) -> Option<Vec<u8>> {
-        if let Ok(bytes) = std::fs::read(self.loose_path(path)) {
-            return Some(bytes);
-        }
-
         let key = Self::archive_key(path);
         for (_, archive) in &mut self.archives {
             let idx = archive.FindEntry(key);
@@ -187,6 +188,10 @@ impl AssetIndex {
             if let Some(bytes) = archive.ReadDecompressEntry(idx as u32, key) {
                 return Some(bytes);
             }
+        }
+
+        if let Ok(bytes) = std::fs::read(self.loose_path(path)) {
+            return Some(bytes);
         }
         None
     }

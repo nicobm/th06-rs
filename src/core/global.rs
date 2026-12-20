@@ -252,15 +252,145 @@ impl GameErrorContext {
 }
 
 fn format_log_message(fmt: &str, args: &[&dyn std::fmt::Display]) -> String {
-    let mut text = fmt.to_owned();
-    for arg in args {
-        if let Some(pos) = text.find("%s") {
-            text.replace_range(pos..pos + 2, &arg.to_string());
-        } else if let Some(pos) = text.find("%d") {
-            text.replace_range(pos..pos + 2, &arg.to_string());
+    let bytes = fmt.as_bytes();
+    let mut out = String::new();
+    let mut arg_idx = 0usize;
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if bytes[i] != b'%' {
+            let Some(ch) = fmt[i..].chars().next() else {
+                break;
+            };
+            out.push(ch);
+            i += ch.len_utf8();
+            continue;
+        }
+        let start = i;
+        i += 1;
+        if i < bytes.len() && bytes[i] == b'%' {
+            out.push('%');
+            i += 1;
+            continue;
+        }
+        let mut left_align = false;
+        let mut zero_pad = false;
+        while i < bytes.len() {
+            match bytes[i] {
+                b'-' => left_align = true,
+                b'0' => zero_pad = true,
+                b'+' | b' ' => {}
+                _ => break,
+            }
+            i += 1;
+        }
+        let width_start = i;
+        while i < bytes.len() && bytes[i].is_ascii_digit() {
+            i += 1;
+        }
+        let width: usize = fmt[width_start..i].parse().unwrap_or(0);
+        let mut precision = None;
+        if i < bytes.len() && bytes[i] == b'.' {
+            i += 1;
+            let precision_start = i;
+            while i < bytes.len() && bytes[i].is_ascii_digit() {
+                i += 1;
+            }
+            precision = Some(if i > precision_start {
+                fmt[precision_start..i].parse().unwrap_or(0)
+            } else {
+                0
+            });
+        }
+        if i >= bytes.len() {
+            out.push_str(&fmt[start..]);
+            break;
+        }
+        let conv = bytes[i];
+        i += 1;
+        if conv == b'%' {
+            out.push('%');
+            continue;
+        }
+        let Some(arg) = args.get(arg_idx) else {
+            out.push_str(&fmt[start..i]);
+            continue;
+        };
+        arg_idx += 1;
+        let raw = arg.to_string();
+        match conv {
+            b's' => {
+                let limited = if let Some(limit) = precision {
+                    let mut end = raw.len();
+                    let mut count = 0usize;
+                    for (idx, ch) in raw.char_indices() {
+                        let next = count + ch.len_utf8();
+                        if next > limit {
+                            end = idx;
+                            break;
+                        }
+                        count = next;
+                    }
+                    &raw[..end]
+                } else {
+                    raw.as_str()
+                };
+                let len = limited.chars().count();
+                let pad = width.saturating_sub(len);
+                if left_align {
+                    out.push_str(limited);
+                    for _ in 0..pad {
+                        out.push(' ');
+                    }
+                } else {
+                    for _ in 0..pad {
+                        out.push(' ');
+                    }
+                    out.push_str(limited);
+                }
+            }
+            b'd' | b'i' | b'u' => {
+                let value = if conv == b'u' {
+                    raw.parse::<u64>().map(|v| v.to_string())
+                } else {
+                    raw.parse::<i64>().map(|v| v.to_string())
+                }
+                .unwrap_or_else(|_| raw.clone());
+                let (sign, digits) = value
+                    .strip_prefix('-')
+                    .map_or(("", value.as_str()), |rest| ("-", rest));
+                let leading_zeros = precision.unwrap_or(0).saturating_sub(digits.len());
+                let content_len = sign.len() + leading_zeros + digits.len();
+                let pad = width.saturating_sub(content_len);
+                if left_align {
+                    out.push_str(sign);
+                    for _ in 0..leading_zeros {
+                        out.push('0');
+                    }
+                    out.push_str(digits);
+                    for _ in 0..pad {
+                        out.push(' ');
+                    }
+                } else if zero_pad && precision.is_none() {
+                    out.push_str(sign);
+                    for _ in 0..pad {
+                        out.push('0');
+                    }
+                    out.push_str(digits);
+                } else {
+                    for _ in 0..pad {
+                        out.push(' ');
+                    }
+                    out.push_str(sign);
+                    for _ in 0..leading_zeros {
+                        out.push('0');
+                    }
+                    out.push_str(digits);
+                }
+            }
+            _ => out.push_str(&fmt[start..i]),
         }
     }
-    text
+    out
 }
 
 thread_local! {
@@ -309,6 +439,9 @@ mod tests {
         ctx.reset_context();
         ctx.log_fmt_str("value %s / %d\n", &[&"x", &7]);
         assert_eq!(ctx.buffer, b"value x / 7\n");
+        ctx.reset_context();
+        ctx.log_fmt_str("%04d %-3s %%\n", &[&-7, &"xy"]);
+        assert_eq!(ctx.buffer, b"-007 xy  %\n");
 
         ctx.reset_context();
         ctx.log(&"a".repeat(GAME_ERROR_BUFFER_SIZE));
