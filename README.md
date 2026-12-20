@@ -2,7 +2,7 @@
 
 **Game is 100% playable!**
 
-A **100% pure-Rust translation** of [GensokyoClub/th06](https://github.com/GensokyoClub/th06)'s **100% byte-matching C++ decompilation** of **東方紅魔郷 ～ the Embodiment of Scarlet Devil.** (version 1.02h) for 64-bit Linux. It runs natively on Wayland with Vulkan (and automatic OpenGL / Mesa Zink fallback) and a 100% pure-Rust `oxisound-pulse` audio mixer (native PulseAudio/PipeWire socket protocol), with no SDL, no X11, no C/C++ game code, no network, and no `-devel` build packages required.
+A **100% pure-Rust translation** of [GensokyoClub/th06](https://github.com/GensokyoClub/th06)'s **100% byte-matching C++ decompilation** of **東方紅魔郷 ～ the Embodiment of Scarlet Devil.** (version 1.02h) for 64-bit Linux. It runs natively on Wayland with Vulkan (and automatic OpenGL / Mesa Zink fallback), compiles keyboard layouts with pure-Rust `xkbcommon-rs` (no `libxkbcommon`), and mixes audio with a 100% pure-Rust `oxisound-pulse` backend (native PulseAudio/PipeWire socket protocol), with no SDL, no X11, no C/C++ game code, no network, and no `-devel` build packages required.
 
 `th06-rs` is **100% safe Rust** across the entire crate — enforced at compile time via `#![forbid(unsafe_code)]` and `#![deny(clippy::unwrap_used, clippy::panic)]` (plus `[lints]` in `Cargo.toml`), verified warning-free under `cargo clippy --all-targets -- -D warnings` and audited with `cargo audit` (0 security vulnerabilities) — covering graphics, window decorations, audio, compression, image decoding, font rendering, plug-and-play gamepads, and all engine subsystems using pure-Rust libraries while preserving exact C++ gameplay behavior and byte-exact 2002 on-disk formats.
 
@@ -52,7 +52,7 @@ It preserves:
 ## 2. Technologies Used
 
 - **Language:** 100% pure Rust (Edition 2024), including all developer and verification tools in [`tools/`](tools/).
-- **Windowing & Input:** `winit` (Wayland-only via `wayland-dlopen` and `wayland-csd-adwaita`).
+- **Windowing & Input:** `winit` (Wayland-only via `wayland-dlopen` and `wayland-csd-adwaita`), with a pure-Rust `xkbcommon-rs` shim replacing the C `libxkbcommon` loader.
 - **Graphics:** `wgpu` defaulting to Vulkan (`wgpu::Backends::VULKAN`) with automatic fallback to OpenGL / Mesa Zink (`wgpu::Backends::GL`).
 - **Audio:** Non-blocking **100% pure-Rust** stereo mixer backed by [`oxisound`](https://crates.io/crates/oxisound) (`oxisound-pulse`), speaking the native PulseAudio/PipeWire IPC protocol directly over Unix sockets with zero C audio libraries (`no alsa-lib`, `no libpulse`, `no cpal`), supporting WAV BGM tracks (with `.pos` loop points and fade-outs) and polyphonic sound effects.
 - **Text & Compression:** `ab_glyph` for optional Japanese TrueType fonts with a built-in 5×7 ASCII bitmap fallback, and `flate2` (`rust_backend`) / `png` / `jpeg-decoder` for assets and frame dumps.
@@ -125,14 +125,13 @@ Both Kanji (`紅魔郷IN.DAT`) and clean ASCII (`IN.DAT`) names are accepted aut
 
 ### What Each Package Does (in plain language)
 
-Cargo manages all Rust libraries automatically, and **`th06-rs` requires zero C/C++ `-devel` packages (`alsa-lib-devel`, `libasound2-dev`, `pkg-config`, SDL, X11 headers)** to compile.
+Cargo manages all Rust libraries automatically, and **`th06-rs` requires zero C/C++ `-devel` packages (`alsa-lib-devel`, `libasound2-dev`, `pkg-config`, SDL, X11 headers)** to compile. Audio (PulseAudio/PipeWire protocol), XKB keyboard layouts, PNG/JPEG, font rasterisation, compression, and installation are all pure Rust; only the Wayland client library and GPU drivers are loaded dynamically at runtime.
 
 | Package | Needed For | What It Does |
 | :--- | :--- | :--- |
 | **`cargo` / `rust`** | Build & install | The Rust compiler and package manager — downloads the pure-Rust crates and compiles `th06`. |
 | **`gcc`** *(+ `musl-dev` on Alpine)* | Build & install | Provides the standard system linker (`cc`/`ld`) that Cargo uses to produce the final Linux binary. No C/C++ game code is compiled. |
 | **`wayland-libs`** (`libwayland-client0` / `wayland`) | Running the game | Lets `th06` open and display a native Wayland window (loaded dynamically at runtime). |
-| **`libxkbcommon`** (`libxkbcommon0`) | Running the game | Translates keyboard layouts and key presses on Wayland. |
 | **`mesa-vulkan-drivers`** (`vulkan-icd-loader` / `vulkan-loader`) | Running the game | GPU driver library used to render graphics with Vulkan (falls back to OpenGL / Mesa Zink automatically). |
 | **Japanese fonts** *(optional)* | Running the game | Renders Japanese dialogue, spellcard names, and Kanji window titles cleanly (`DroidSansFallback` / `Noto Sans CJK`). |
 
@@ -140,11 +139,11 @@ Cargo manages all Rust libraries automatically, and **`th06-rs` requires zero C/
 
 | Distribution | Build & Install Packages | Runtime & Optional Japanese Fonts |
 | :--- | :--- | :--- |
-| **Fedora / Workstation / Silverblue** | `cargo` `gcc` | `wayland-libs` `libxkbcommon` `mesa-vulkan-drivers` `google-droid-sans-fonts` |
-| **Debian / Ubuntu** | `cargo` `gcc` | `libwayland-client0` `libxkbcommon0` `mesa-vulkan-drivers` `fonts-droid-fallback` |
-| **Arch Linux** | `rust` `gcc` | `wayland` `libxkbcommon` `vulkan-icd-loader` `noto-fonts-cjk` |
-| **Void Linux** | `rust` `gcc` | `wayland` `libxkbcommon` |
-| **Alpine Linux (`musl`)** | `rust` `cargo` `gcc` `musl-dev` | `libxkbcommon` `wayland-libs-client` `vulkan-loader` `mesa-vulkan-dri3` |
+| **Fedora / Workstation / Silverblue** | `cargo` `gcc` | `wayland-libs` `mesa-vulkan-drivers` `google-droid-sans-fonts` |
+| **Debian / Ubuntu** | `cargo` `gcc` | `libwayland-client0` `mesa-vulkan-drivers` `fonts-droid-fallback` |
+| **Arch Linux** | `rust` `gcc` | `wayland` `vulkan-icd-loader` `noto-fonts-cjk` |
+| **Void Linux** | `rust` `gcc` | `wayland` |
+| **Alpine Linux (`musl`)** | `rust` `cargo` `gcc` `musl-dev` | `wayland-libs-client` `vulkan-loader` `mesa-vulkan-dri3` |
 
 ### Building Cleanly with Distrobox or Fedora `toolbox` (Optional)
 
@@ -259,7 +258,7 @@ cargo run --example verify_gameplay -- "/path/to/touhou6_folder"
   ```bash
   RUSTFLAGS="-C target-feature=-crt-static" cargo build --release --bin th06
   ```
-- **Missing Wayland or XKB libraries in minimal containers:** On Fedora Silverblue, exit `toolbox` and launch `~/.local/bin/th06` directly on the host, or install `libxkbcommon` inside the container. (Audio uses pure-Rust `oxisound-pulse` directly over the host's PipeWire/PulseAudio socket.)
+- **Missing Wayland client library in minimal containers:** On Fedora Silverblue, exit `toolbox` and launch `~/.local/bin/th06` directly on the host, or install the `libwayland-client` package inside the container. (XKB keyboard layouts are handled by the built-in pure-Rust `xkbcommon-rs` shim, and audio uses pure-Rust `oxisound-pulse` directly over the host's PipeWire/PulseAudio socket.)
 - **Vulkan driver issues:** Force the OpenGL / Mesa Zink backend with `TH06_BACKEND=gl th06`.
 - **Running `th06` without assets:** The binary prints terminal instructions explaining which v1.02h assets are required and how to pass them via `install` or `--assets`.
 

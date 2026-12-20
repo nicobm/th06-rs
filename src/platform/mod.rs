@@ -1,6 +1,7 @@
 //! Native platform backend: Wayland window/input via `winit`, Vulkan rendering
 //! via `wgpu` with an OpenGL (Mesa Zink) fallback. No SDL, no X11, no native
-//! build toolchain.
+//! build toolchain. Keyboard layouts are compiled by pure-Rust `xkbcommon-rs`
+//! through the local `xkbcommon-dl` shim (no `libxkbcommon` runtime).
 //!
 //! Everything here is feature-gated (`vulkan`). With `--no-default-features`
 //! the crate stays headless and its tests need no display or GPU.
@@ -438,80 +439,6 @@ fn script_key_bits(frame: u32) -> u16 {
         .fold(0u16, |acc, &(_, _, bit)| acc | bit)
 }
 
-fn has_xkbcommon_lib() -> bool {
-    if let Ok(out) = std::process::Command::new("ldconfig").arg("-p").output()
-        && out.status.success()
-    {
-        let text = String::from_utf8_lossy(&out.stdout);
-        if text.contains("libxkbcommon.so.0") || text.contains("libxkbcommon.so") {
-            return true;
-        }
-    }
-    let mut dirs: Vec<std::path::PathBuf> = vec![
-        "/usr/lib".into(),
-        "/usr/lib64".into(),
-        "/lib".into(),
-        "/lib64".into(),
-        "/usr/lib/x86_64-linux-gnu".into(),
-        "/usr/lib/aarch64-linux-gnu".into(),
-    ];
-    if let Ok(ld_path) = std::env::var("LD_LIBRARY_PATH") {
-        for p in std::env::split_paths(&ld_path) {
-            dirs.push(p);
-        }
-    }
-    dirs.iter().any(|dir| {
-        dir.join("libxkbcommon.so.0").exists() || dir.join("libxkbcommon.so").exists()
-    })
-}
-
-fn check_wayland_runtime_deps() -> Result<(), String> {
-    // Probe `libxkbcommon.so.0` before starting `winit` so missing XKB fails
-    // with a friendly distro install hint instead of an `XKBNotFound` panic.
-    if has_xkbcommon_lib() {
-        return Ok(());
-    }
-    let hint = detect_xkb_install_hint();
-    let toolbox_note = if std::path::Path::new("/run/.toolboxenv").exists()
-        || std::path::Path::new("/run/.containerenv").exists()
-    {
-        "\nNote: you are running inside a container/toolbox. Exit toolbox and run `~/.local/bin/th06` (or the app menu launcher) directly on your host desktop, or install `libxkbcommon` inside toolbox."
-    } else {
-        ""
-    };
-    Err(format!(
-        "Missing required Wayland keyboard library `libxkbcommon.so.0` (XKBNotFound).\nInstall it with: {hint}{toolbox_note}"
-    ))
-}
-
-fn detect_xkb_install_hint() -> &'static str {
-    let lower = std::fs::read_to_string("/etc/os-release")
-        .unwrap_or_default()
-        .to_ascii_lowercase();
-    if lower.contains("id=fedora")
-        || lower.contains("id_like=fedora")
-        || lower.contains("silverblue")
-    {
-        "sudo dnf install libxkbcommon"
-    } else if lower.contains("id=void") || lower.contains("void linux") {
-        "sudo xbps-install libxkbcommon"
-    } else if lower.contains("id=debian")
-        || lower.contains("id=ubuntu")
-        || lower.contains("id_like=debian")
-        || lower.contains("id_like=ubuntu")
-    {
-        "sudo apt install libxkbcommon0"
-    } else if lower.contains("id=arch") || lower.contains("id_like=arch") {
-        "sudo pacman -S libxkbcommon"
-    } else if lower.contains("opensuse") || lower.contains("suse") {
-        "sudo zypper install libxkbcommon0"
-    } else if lower.contains("id=alpine") {
-        "sudo apk add libxkbcommon"
-    } else {
-        "your distribution's `libxkbcommon` package"
-    }
-}
-
 #[expect(
     deprecated,
     reason = "the window must exist before the event loop starts so wgpu can bind its surface"
@@ -936,7 +863,6 @@ fn fs_textured(input: VertexOutput) -> @location(0) vec4f {
     }
 
     fn new(width: u32, height: u32, title: &str) -> Result<Self, String> {
-        check_wayland_runtime_deps()?;
         let owned_title = title.to_owned();
         let (tx, rx) = std::sync::mpsc::channel::<Result<Self, String>>();
 

@@ -1,0 +1,22 @@
+[package]
+name = "xkbcommon-dl"
+version = "0.4.2"
+edition = "2024"
+license = "MIT"
+description = "Pure-Rust xkbcommon-dl compatible shim backed by xkbcommon-rs"
+publish = false
+
+[features]
+default = []
+# The project is Wayland-only; accept the feature so dependency resolution
+# matches winit's manifest, but there is no X11 backend to expose.
+x11 = []
+
+[dependencies]
+bitflags = "2"
+xkbcommon-rs = { version = "0.1.2", features = ["client", "server"] }
+xkeysym = "0.2.1"
+
+[lints.clippy]
+unwrap_used = "deny"
+panic = "deny"
