@@ -1395,8 +1395,7 @@ fn refresh_rate_calculation(menu: &mut MainMenu) {
         menu.last_frame_time = time;
         menu.frame_count_for_refresh_rate_calc = 0;
     } else if delta_time >= 500 {
-        let delta_ms = delta_time as f32 / 1000.0;
-        let frames = menu.frame_count_for_refresh_rate_calc as f32 * 1000.0 / delta_ms;
+        let frames = refresh_rate_sample(menu.frame_count_for_refresh_rate_calc, delta_time);
         if frames >= 57.0 {
             menu.time_related_arr[menu.time_related_arr_size as usize] = frames;
             menu.time_related_arr_size += 1;
@@ -1404,6 +1403,12 @@ fn refresh_rate_calculation(menu: &mut MainMenu) {
         menu.last_frame_time = time;
         menu.frame_count_for_refresh_rate_calc = 0;
     }
+}
+
+/// `deltaTimeAsFrames` from `MainMenu_OnUpdate`: frames counted over
+/// `delta_time` milliseconds, converted to frames per second.
+fn refresh_rate_sample(frame_count: i32, delta_time: i32) -> f32 {
+    frame_count as f32 * 1000.0 / delta_time as f32
 }
 
 thread_local! {
@@ -2626,6 +2631,14 @@ mod tests {
         assert_eq!(refresh_rate_from_average(68.0), 60.0 / 70.0);
         assert_eq!(refresh_rate_from_average(67.9), 1.0);
         assert_eq!(refresh_rate_from_average(60.0), 1.0);
+    }
+
+    #[test]
+    fn refresh_rate_sample_uses_milliseconds() {
+        // 30 frames in 500 ms is 60 FPS, matching the C++ formula.
+        assert_eq!(refresh_rate_sample(30, 500), 60.0);
+        assert_eq!(refresh_rate_sample(31, 500), 62.0);
+        assert_eq!(refresh_rate_sample(62, 500), 124.0);
     }
 
     #[test]
