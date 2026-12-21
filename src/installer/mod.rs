@@ -1,8 +1,9 @@
-//! Pure-Rust Touhou 06 asset verifier and rootless Linux user installer.
+//! Pure-Rust 東方紅魔郷　～ the Embodiment of Scarlet Devil. asset verifier and
+//! rootless Linux user installer.
 //!
 //! Discovers game archives from either a directory tree of arbitrary nesting or
 //! a `.zip` archive (Stored + Deflate via `flate2`), validates SHA-256 digests
-//! against the official Touhou Koumakyou v1.02h Japanese release, and installs
+//! against the official Japanese v1.02h release, and installs
 //! the binary + assets + `.desktop` entry into the user's XDG/local folders
 //! without requiring root privileges.
 
@@ -15,6 +16,7 @@ use flate2::read::DeflateDecoder;
 
 use crate::assets::{default_user_data_dir, ARCHIVE_SLOTS};
 use crate::compat::decode_shift_jis;
+use crate::GAME_TITLE;
 
 /// Embedded scalable SVG launcher icon installed to XDG user icons.
 const APP_ICON_SVG: &str = include_str!("../../assets/th06-rs.svg");
@@ -632,13 +634,14 @@ fn dir_in_path(dir: &Path) -> bool {
 // Public CLI Commands
 // ---------------------------------------------------------------------------
 
-/// Prints clear instructions when `th06` cannot find Touhou 06 game assets.
+/// Prints clear instructions when `th06` cannot find the game assets.
 pub fn print_missing_assets_help() {
     let data_hint = default_user_data_dir()
         .map(|p| p.display().to_string())
         .unwrap_or_else(|| "~/.local/share/th06-rs".to_owned());
+    let title = GAME_TITLE;
     eprintln!(
-        "東方紅魔郷 ～ the Embodiment of Scarlet Devil. (v1.02h) assets were not found.\n\
+        "v1.02h assets for {title} were not found.\n\
          \n\
          This repository contains NO game data. Provide your own legal Japanese v1.02h copy\n\
          (any folder layout containing the 6 .DAT archives + bgm/*.wav, or a .zip archive).\n\
@@ -663,8 +666,9 @@ pub fn print_missing_assets_help() {
 
 /// Prints general CLI usage.
 pub fn print_cli_help() {
+    let title = GAME_TITLE;
     println!(
-        "th06-rs — Pure-Rust Wayland/Vulkan port of 東方紅魔郷 ～ the Embodiment of Scarlet Devil. (v1.02h)\n\
+        "th06-rs — Pure-Rust Wayland/Vulkan port of {title} (original v1.02h)\n\
          \n\
          USAGE:\n\
            th06 [--assets <DIR>]              Launch the game\n\
@@ -733,9 +737,9 @@ fn check_and_report(
     Ok(all_official)
 }
 
-/// Scans a directory (any nesting) or `.zip` archive and verifies the Touhou 06 assets.
+/// Scans a directory (any nesting) or `.zip` archive and verifies the game assets.
 pub fn verify_source(source: &Path) -> Result<(), String> {
-    println!("Verifying Touhou 06 assets in {} ...", source.display());
+    println!("Verifying assets for {} in {} ...", GAME_TITLE, source.display());
     let (assets, mut backend) = SourceBackend::open(source)?;
     let clean = check_and_report(&assets, &mut backend)?;
     if clean {
@@ -746,7 +750,7 @@ pub fn verify_source(source: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// Verifies and installs Touhou 06 assets, the `th06` binary, and a `.desktop`
+/// Verifies and installs the game assets, the `th06` binary, and a `.desktop`
 /// launcher under `~/.local` without root privileges.
 pub fn install_from_source(source: &Path) -> Result<(), String> {
     println!("Scanning {} ...", source.display());
@@ -819,12 +823,13 @@ pub fn install_from_source(source: &Path) -> Result<(), String> {
         fs::create_dir_all(apps_parent)
             .map_err(|e| format!("failed to create {}: {e}", apps_parent.display()))?;
     }
+    let title = GAME_TITLE;
     let desktop = format!(
         "[Desktop Entry]\n\
          Type=Application\n\
-         Name=東方紅魔郷 ～ the Embodiment of Scarlet Devil.\n\
-         Name[ja]=東方紅魔郷 ～ the Embodiment of Scarlet Devil.\n\
-         Comment=Pure-Rust Wayland/Vulkan port of 東方紅魔郷 ～ the Embodiment of Scarlet Devil.\n\
+         Name={title}\n\
+         Name[ja]={title}\n\
+         Comment=Pure-Rust Wayland/Vulkan port of {title}\n\
          Exec={}\n\
          Path={}\n\
          Icon=th06-rs\n\
@@ -1018,7 +1023,7 @@ mod tests {
         let trimmed = APP_ICON_SVG.trim();
         assert!(trimmed.starts_with("<svg"));
         assert!(trimmed.ends_with("</svg>"));
-        assert!(trimmed.contains("TH06"));
+        assert!(trimmed.contains(GAME_TITLE));
 
         let paths = user_install_paths().expect("resolve user install paths");
         let icon_str = paths.icon_path.to_string_lossy().replace('\\', "/");

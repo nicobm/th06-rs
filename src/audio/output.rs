@@ -13,13 +13,23 @@
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
-use oxisound::{OxiSoundError, StreamConfig};
+use oxisound::{OutputStream, OxiSoundError, StreamConfig};
+use oxisound_pulse::{PulseDevice, PulseDeviceRole};
 
 const MAX_SFX_SLOTS: usize = 32;
 const MAX_ACTIVE_SFX_VOICES: usize = 32;
 const MIXER_SAMPLE_RATE: u32 = 44_100;
 const CHUNK_FRAMES: usize = 512;
 const STREAM_BUFFER_SECS: f32 = 0.08;
+
+/// Opens the default PulseAudio/PipeWire sink with the game's visible title as
+/// both the client `application.name` and stream `node.name`.
+fn open_output_stream(
+    config: StreamConfig,
+) -> Result<oxisound_pulse::PulseOutputStream, OxiSoundError> {
+    let device = PulseDevice::open_default(PulseDeviceRole::Sink, crate::GAME_TITLE)?;
+    device.open_output_concrete(config)
+}
 
 /// Plays interleaved 16-bit PCM via pure-Rust `oxisound-pulse` and waits for
 /// playback to finish.
@@ -33,7 +43,7 @@ pub fn play_pcm_i16(samples: &[i16], sample_rate: u32, channels: u16) -> Result<
         .buffer_capacity_secs(0.5)
         .build();
     let mut stream =
-        oxisound::pulse_output(config).map_err(|e| format!("oxisound-pulse open failed: {e}"))?;
+        open_output_stream(config).map_err(|e| format!("oxisound-pulse open failed: {e}"))?;
     let floats: Vec<f32> = samples.iter().map(|&s| f32::from(s) / 32768.0).collect();
     let chunk_samples = CHUNK_FRAMES * usize::from(channels);
     for chunk in floats.chunks(chunk_samples) {
@@ -284,7 +294,7 @@ fn start_audio_thread(mixer: Arc<Mutex<MixerState>>) {
         .buffer_size(CHUNK_FRAMES as u32)
         .buffer_capacity_secs(STREAM_BUFFER_SECS)
         .build();
-    let Ok(mut stream) = oxisound::pulse_output(config) else {
+    let Ok(mut stream) = open_output_stream(config) else {
         return;
     };
     let _ = std::thread::Builder::new()

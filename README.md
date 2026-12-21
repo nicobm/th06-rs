@@ -2,11 +2,11 @@
 
 **Game is 100% playable!**
 
-A **100% pure-Rust translation** of [GensokyoClub/th06](https://github.com/GensokyoClub/th06)'s **100% byte-matching C++ decompilation** of **東方紅魔郷 ～ the Embodiment of Scarlet Devil.** (version 1.02h) for 64-bit Linux. It runs natively on Wayland with Vulkan (and automatic OpenGL / Mesa Zink fallback), compiles keyboard layouts with pure-Rust `xkbcommon-rs` (no `libxkbcommon`), and mixes audio with a 100% pure-Rust `oxisound-pulse` backend (native PulseAudio/PipeWire socket protocol), with no SDL, no X11, no C/C++ game code, no network, and no `-devel` build packages required.
+A **100% pure-Rust translation** of [GensokyoClub/th06](https://github.com/GensokyoClub/th06)'s **100% byte-matching C++ decompilation** of **東方紅魔郷　～ the Embodiment of Scarlet Devil.** (version 1.02h) for 64-bit Linux. It runs natively on Wayland with Vulkan (and automatic OpenGL / Mesa Zink fallback), compiles keyboard layouts with pure-Rust `xkbcommon-rs` (no `libxkbcommon`), and mixes audio with a 100% pure-Rust `oxisound-pulse` backend (native PulseAudio/PipeWire socket protocol), with no SDL, no X11, no C/C++ game code, no network, and no `-devel` build packages required.
 
 `th06-rs` is **100% safe Rust** across the entire crate — enforced at compile time via `#![forbid(unsafe_code)]` and `#![deny(clippy::unwrap_used, clippy::panic)]` (plus `[lints]` in `Cargo.toml`), verified warning-free under `cargo clippy --all-targets -- -D warnings` and audited with `cargo audit` (0 security vulnerabilities) — covering graphics, window decorations, audio, compression, image decoding, font rendering, plug-and-play gamepads, and all engine subsystems using pure-Rust libraries while preserving exact C++ gameplay behavior and byte-exact 2002 on-disk formats.
 
-> **Important:** This repository contains **no game data or copyrighted assets**. You must legally own a copy of *東方紅魔郷 ～ the Embodiment of Scarlet Devil.* (v1.02h, original Japanese edition) by Team Shanghai Alice and supply your own game files.
+> **Important:** This repository contains **no game data or copyrighted assets**. You must legally own a copy of *東方紅魔郷　～ the Embodiment of Scarlet Devil.* (v1.02h, original Japanese edition) by Team Shanghai Alice and supply your own game files.
 
 ## How to build
 
@@ -17,8 +17,8 @@ cargo build --release --bin th06
 Verify your game assets and install the binary, desktop entry, and icon into `~/.local` (no `sudo` required):
 
 ```bash
-cargo run --release -- verify "/path/to/Touhou 6 - The Embodiment of Scarlet Devil.zip"
-cargo run --release -- install "/path/to/Touhou 6 - The Embodiment of Scarlet Devil.zip"
+cargo run --release -- verify "/path/to/touhou6_assets.zip"
+cargo run --release -- install "/path/to/touhou6_assets.zip"
 th06
 ```
 
@@ -94,7 +94,7 @@ th06-rs/
 
 ## 4. Required Game Assets (v1.02h Japanese)
 
-The authentic v1.02h release of Touhou 06 is **100% in Japanese** (encoded in Shift-JIS). No official English translation ever existed; English versions circulate only as community fan patches (`th06e_*` or `thpatch`/`thcrap`).
+The authentic v1.02h Japanese release is **100% in Japanese** (encoded in Shift-JIS). No official English translation ever existed; English versions circulate only as community fan patches (`th06e_*` or `thpatch`/`thcrap`).
 
 Compare your files against the official **SHA-256** checksums of the six original Japanese `.DAT` archives (matching [GensokyoClub/th06](https://github.com/GensokyoClub/th06)):
 
@@ -121,7 +121,7 @@ Both Kanji (`紅魔郷IN.DAT`) and clean ASCII (`IN.DAT`) names are accepted aut
 - **OS:** Any 64-bit (`x86_64`) Linux distribution (Fedora, Debian, Ubuntu, Arch, Void, Alpine, openSUSE, NixOS, SteamOS, etc.).
 - **Display & Graphics:** A Wayland desktop session with a Vulkan-capable GPU driver (or OpenGL / Mesa Zink fallback via `TH06_BACKEND=gl`).
 - **Audio:** PipeWire or PulseAudio (standard on modern Linux desktops; optional via `TH06_NO_AUDIO=1`).
-- **Game Data:** Your own legal copy of *Touhou 06 v1.02h* (see [Section 4](#4-required-game-assets-v102h-japanese)).
+- **Game Data:** Your own legal copy of *東方紅魔郷　～ the Embodiment of Scarlet Devil.* (v1.02h; see [Section 4](#4-required-game-assets-v102h-japanese)).
 
 ### What Each Package Does (in plain language)
 
@@ -154,7 +154,7 @@ You do **not** need to install `cargo` or `gcc` directly onto your host system (
   distrobox create -n th06-build --image fedora:latest
   distrobox enter th06-build
   sudo dnf install -y cargo gcc
-  cargo run --release -- install "/path/to/Touhou 6 - The Embodiment of Scarlet Devil.zip"
+  cargo run --release -- install "/path/to/touhou6_assets.zip"
   exit
   # Now run natively on your host:
   th06
@@ -164,7 +164,7 @@ You do **not** need to install `cargo` or `gcc` directly onto your host system (
   toolbox create
   toolbox enter
   sudo dnf install -y cargo gcc
-  cargo run --release -- install "/path/to/Touhou 6 - The Embodiment of Scarlet Devil.zip"
+  cargo run --release -- install "/path/to/touhou6_assets.zip"
   exit
   # Now run natively on your host:
   th06
@@ -239,7 +239,7 @@ cargo fmt --check
 cargo clippy --all-targets -- -D warnings
 cargo clippy --no-default-features --all-targets -- -D warnings
 cargo audit
-cargo test                 # 264 unit tests + 7 byte-exact tests
+cargo test                 # 265 unit tests + 7 byte-exact tests
 cargo build --examples     # helper utilities in tools/
 ```
 
@@ -272,5 +272,5 @@ Released under the **MIT License** ([`LICENSE`](LICENSE)), based on [GensokyoClu
 
 ## 10. Credits and Acknowledgments
 
-- **[GensokyoClub/th06](https://github.com/GensokyoClub/th06)** for the 100% byte-matching C++ decompilation of Touhou 06.
-- **Team Shanghai Alice (ZUN)** for *東方紅魔郷 ～ the Embodiment of Scarlet Devil.*
+- **[GensokyoClub/th06](https://github.com/GensokyoClub/th06)** for the 100% byte-matching C++ decompilation of 東方紅魔郷　～ the Embodiment of Scarlet Devil.
+- **Team Shanghai Alice (ZUN)** for *東方紅魔郷　～ the Embodiment of Scarlet Devil.*

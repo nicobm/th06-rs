@@ -2595,9 +2595,9 @@ mod tests {
 
     #[test]
     fn csd_font_supports_th06_window_title() {
-        let title = crate::system::shims::WINDOW_TITLE;
+        let title = crate::GAME_TITLE;
         let font_path = find_cjk_latin_font(title)
-            .expect("expected a system CJK+Latin font supporting th06 WINDOW_TITLE");
+            .expect("expected a system CJK+Latin font supporting th06 GAME_TITLE");
         assert!(
             font_supports_title(&font_path, title),
             "selected font {} does not support full title",
@@ -2607,13 +2607,13 @@ mod tests {
 
     #[test]
     fn csd_font_noto_cjk_vf_renders_kanji_and_latin() {
-        let title = crate::system::shims::WINDOW_TITLE;
+        let title = crate::GAME_TITLE;
         let noto_vf =
             std::path::Path::new("/usr/share/fonts/google-noto-sans-cjk-vf-fonts/NotoSansCJK-VF.ttc");
         if noto_vf.is_file() {
             assert!(
                 font_supports_title(noto_vf, title),
-                "NotoSansCJK-VF.ttc should support all characters in WINDOW_TITLE"
+                "NotoSansCJK-VF.ttc should support all characters in GAME_TITLE"
             );
         }
         let adwaita = std::path::Path::new("/usr/share/fonts/adwaita-sans-fonts/AdwaitaSans-Regular.ttf");
@@ -2627,7 +2627,7 @@ mod tests {
 
     #[test]
     fn csd_fontconfig_override_resolves_cjk_font() {
-        let title = crate::system::shims::WINDOW_TITLE;
+        let title = crate::GAME_TITLE;
         let font_path = find_cjk_latin_font(title).expect("expected system CJK font");
         let base = std::env::temp_dir().join(format!("th06-csd-font-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);

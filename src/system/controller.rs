@@ -507,7 +507,7 @@ impl DeviceState {
             self.button_map.contains(&BTN_A) || self.evdev_button_indices.contains_key(&BTN_A);
 
         if has_semantic_gamepad {
-            // Exact Xbox layout (matching the modern Touhou 06 Steam remaster):
+            // Exact Xbox layout (matching the modern Steam remaster):
             // - A (`BTN_A`) = Shoot / Confirm
             // - B (`BTN_B`) = Bomb / Cancel
             // - RB (`BTN_TR`) = Focus (slow movement)

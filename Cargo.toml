@@ -3,7 +3,7 @@ name = "th06"
 version = "0.1.0"
 edition = "2024"
 license = "MIT"
-description = "Rust translation of the th06 (東方紅魔郷 ～ the Embodiment of Scarlet Devil.) decompilation"
+description = "Rust translation of the th06 (東方紅魔郷　～ the Embodiment of Scarlet Devil.) decompilation"
 
 [lib]
 path = "src/lib.rs"
@@ -63,7 +63,8 @@ pollster = { version = "0.4.0", optional = true }
 png = "0.18.1"
 jpeg-decoder = { version = "0.3.2", default-features = false }
 ab_glyph = "0.2.32"
-oxisound = { version = "0.2.1", default-features = false, features = ["pulse"] }
+oxisound = { version = "0.2.1", default-features = false }
+oxisound-pulse = "0.2.1"
 flate2 = { version = "1.1.11", default-features = false, features = ["rust_backend"] }
 
 [lints.rust]

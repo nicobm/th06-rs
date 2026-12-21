@@ -39,7 +39,8 @@ pub const fn empty_chain_elem() -> ChainElem {
 // ---------------------------------------------------------------------------
 
 pub const CONFIG_FILE: &str = "東方紅魔郷.cfg";
-pub const WINDOW_TITLE: &str = "東方紅魔郷 ～ the Embodiment of Scarlet Devil.";
+/// Backwards-compatible alias for the canonical visible game title.
+pub const WINDOW_TITLE: &str = crate::GAME_TITLE;
 /// Default Wayland window size for the Rust port (the original D3D backbuffer
 /// is 640x480 and is scaled to fill this window).
 pub const WAYLAND_WINDOW_WIDTH: u32 = 1024;
@@ -1470,6 +1471,21 @@ pub fn set_controller_mapping(mapping: crate::core::ControllerMapping) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn canonical_game_title_matches_required_unicode() {
+        let title = crate::GAME_TITLE;
+        assert_eq!(
+            title,
+            "東方紅魔郷\u{3000}～ the Embodiment of Scarlet Devil."
+        );
+        let chars: Vec<char> = title.chars().collect();
+        assert_eq!(chars[5], '\u{3000}');
+        assert_eq!(chars[6], '\u{FF5E}');
+        assert_eq!(chars[7], ' ');
+        assert!(title.ends_with('.'));
+        assert_eq!(WINDOW_TITLE, title);
+    }
 
     #[test]
     fn d3d_constants_and_layouts() {

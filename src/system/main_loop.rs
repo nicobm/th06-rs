@@ -524,7 +524,7 @@ pub fn game_window_create_game_window(h_instance: HINSTANCE) {
     if let Err(error) = crate::platform::init(
         super::shims::WAYLAND_WINDOW_WIDTH,
         super::shims::WAYLAND_WINDOW_HEIGHT,
-        super::shims::WINDOW_TITLE,
+        crate::GAME_TITLE,
     ) {
         crate::debug_print!("Wayland/Vulkan init failed: {error}");
     }
@@ -534,7 +534,7 @@ pub fn game_window_create_game_window(h_instance: HINSTANCE) {
         with_game_window(|window| window.is_app_active = TRUE);
     }
     let class = shims::to_c_string("BASE").unwrap_or_default();
-    let title = shims::to_c_string(super::shims::WINDOW_TITLE).unwrap_or_default();
+    let title = shims::to_c_string(crate::GAME_TITLE).unwrap_or_default();
     let wnd_class = shims::WndClass {
         style: 0,
         lpfnWndProc: game_window_window_proc as *const () as usize,

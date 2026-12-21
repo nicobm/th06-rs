@@ -1,5 +1,5 @@
 //! End-to-end live Wayland/Vulkan (+ OpenGL/Mesa Zink fallback) verification
-//! for th06-rs using real Touhou 06 assets.
+//! for th06-rs using real 東方紅魔郷　～ the Embodiment of Scarlet Devil. assets.
 //!
 //! Usage:
 //!     cargo run --example verify_gameplay -- /path/to/touhou6_folder

@@ -46,7 +46,7 @@ fn reexec_with_csd_fontconfig() {
         return;
     }
     let Some(conf_path) =
-        th06::platform::prepare_wayland_csd_font_config(th06::system::shims::WINDOW_TITLE)
+        th06::platform::prepare_wayland_csd_font_config(th06::GAME_TITLE)
     else {
         return;
     };
