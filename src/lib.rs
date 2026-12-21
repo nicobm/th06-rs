@@ -11,7 +11,7 @@
 
 /// Canonical visible game title: kanji title, U+3000 full-width space,
 /// U+FF5E fullwidth tilde, ASCII space, official English subtitle and period.
-pub const GAME_TITLE: &str = "東方紅魔郷\u{3000}～ the Embodiment of Scarlet Devil.";
+pub const GAME_TITLE: &str = "東方紅魔郷　～ the Embodiment of Scarlet Devil.";
 
 pub mod anm;
 pub mod assets;

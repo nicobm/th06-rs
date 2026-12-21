@@ -1477,10 +1477,10 @@ mod tests {
         let title = crate::GAME_TITLE;
         assert_eq!(
             title,
-            "東方紅魔郷\u{3000}～ the Embodiment of Scarlet Devil."
+            "東方紅魔郷　～ the Embodiment of Scarlet Devil."
         );
         let chars: Vec<char> = title.chars().collect();
-        assert_eq!(chars[5], '\u{3000}');
+        assert_eq!(chars[5], '　');
         assert_eq!(chars[6], '\u{FF5E}');
         assert_eq!(chars[7], ' ');
         assert!(title.ends_with('.'));
