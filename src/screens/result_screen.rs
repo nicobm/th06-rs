@@ -2400,8 +2400,12 @@ fn added(result: &mut ResultScreen) -> ZunResult {
         with_game_manager(|gm| {
             let current = gm.current_shottype();
             let stage = (gm.current_stage - 1).clamp(0, PSCR_NUM_STAGES as i32 - 1) as usize;
-            if gm.pscr[current as usize][stage][gm.difficulty as usize].score < gm.score as i32 {
-                gm.pscr[current as usize][stage][gm.difficulty as usize].score = gm.score as i32;
+            let score = gm.pscr[current as usize][stage][gm.difficulty as usize].score;
+            // C++ compares `i32` against `u32`, promoting the signed score to
+            // unsigned before the comparison.
+            if (score as u32) < gm.score {
+                gm.pscr[current as usize][stage][gm.difficulty as usize].score =
+                    gm.score as i32;
             }
         });
     }

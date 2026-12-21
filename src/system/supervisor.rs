@@ -100,20 +100,28 @@ pub enum SupervisorState {
 
 impl SupervisorState {
     #[must_use]
-    pub const fn from_raw(value: i32) -> Self {
+    pub const fn try_from_raw(value: i32) -> Option<Self> {
         match value {
-            0 => Self::Init,
-            1 => Self::MainMenu,
-            2 => Self::GameManager,
-            3 => Self::NextStage,
-            4 => Self::ExitSuccess,
-            5 => Self::ExitError,
-            6 => Self::ResultScreen,
-            7 => Self::ResultScreenFromGame,
-            8 => Self::MainMenuReplay,
-            9 => Self::MusicRoom,
-            10 => Self::Ending,
-            _ => Self::Init,
+            0 => Some(Self::Init),
+            1 => Some(Self::MainMenu),
+            2 => Some(Self::GameManager),
+            3 => Some(Self::NextStage),
+            4 => Some(Self::ExitSuccess),
+            5 => Some(Self::ExitError),
+            6 => Some(Self::ResultScreen),
+            7 => Some(Self::ResultScreenFromGame),
+            8 => Some(Self::MainMenuReplay),
+            9 => Some(Self::MusicRoom),
+            10 => Some(Self::Ending),
+            _ => None,
+        }
+    }
+
+    #[must_use]
+    pub const fn from_raw(value: i32) -> Self {
+        match Self::try_from_raw(value) {
+            Some(state) => state,
+            None => Self::Init,
         }
     }
 }
@@ -210,6 +218,9 @@ const _: () = assert!(std::mem::size_of::<GameConfigOpts>() == 0x4);
 #[derive(Clone, Copy, Debug)]
 pub struct GameConfiguration {
     pub controller_mapping: ControllerMapping,
+    /// Two implicit alignment bytes between `controllerMapping` and `version`.
+    /// The C++ struct assignment copies them verbatim, so preserve them here.
+    pub alignment_padding: [u8; 2],
     pub version: i32,
     pub life_count: u8,
     pub bomb_count: u8,
@@ -244,6 +255,7 @@ impl GameConfiguration {
                 right_button: 0,
                 skip_button: 0,
             },
+            alignment_padding: [0; 2],
             version: 0,
             life_count: 0,
             bomb_count: 0,
@@ -282,7 +294,7 @@ impl GameConfiguration {
                 right_button: i16_at(0x0e),
                 skip_button: i16_at(0x10),
             },
-            // 0x12..0x14: 2-byte alignment padding before `version`.
+            alignment_padding: [data[0x12], data[0x13]],
             version: u32_at(0x14) as i32,
             life_count: data[0x18],
             bomb_count: data[0x19],
@@ -320,6 +332,7 @@ impl GameConfiguration {
         write_i16(&mut out, 0x0c, self.controller_mapping.left_button);
         write_i16(&mut out, 0x0e, self.controller_mapping.right_button);
         write_i16(&mut out, 0x10, self.controller_mapping.skip_button);
+        out[0x12..0x14].copy_from_slice(&self.alignment_padding);
         write_u32(&mut out, 0x14, self.version as u32);
         out[0x18] = self.life_count;
         out[0x19] = self.bomb_count;
@@ -745,27 +758,19 @@ impl Supervisor {
         self.cfg = GameConfiguration::zeroed();
         self.cfg.opts.set(OPT_USE_SW_TEXTURE_BLENDING, TRUE);
 
-        let has_wav = crate::assets::resolve_path("bgm/th06_01.wav").is_some();
-        let fallback_music = if has_wav {
-            MusicMode::Wav
-        } else {
-            debug_print_str(shims::ERR_NO_WAVE_FILE);
-            MusicMode::Midi
-        };
-
         let bytes = file_system::open_path(path, TRUE);
         match bytes {
             Some(data) => {
                 set_read_file_size(data.len() as i32);
                 match GameConfiguration::from_bytes(&data) {
                     None => {
-                        self.cfg.set_defaults(fallback_music);
+                        self.cfg.set_defaults(default_music_mode());
                         log(shims::ERR_CONFIG_CORRUPTED);
                     }
                     Some(parsed) => {
                         self.cfg = parsed;
                         if is_config_corrupt(&self.cfg, data.len() as i32) {
-                            self.cfg.set_defaults(fallback_music);
+                            self.cfg.set_defaults(default_music_mode());
                             log(shims::ERR_CONFIG_CORRUPTED);
                         }
                         // Keep the loaded mapping verbatim for on-disk parity;
@@ -777,7 +782,7 @@ impl Supervisor {
             }
             None => {
                 set_read_file_size(0);
-                self.cfg.set_defaults(fallback_music);
+                self.cfg.set_defaults(default_music_mode());
                 log(shims::ERR_CONFIG_NOT_FOUND);
             }
         }
@@ -1186,6 +1191,17 @@ fn update_input_state() {
     set_count_frames_inputs_were_held(state.held_count);
 }
 
+/// The values used when a config file is missing or corrupt and the game has
+/// to probe for the stage-1 WAV track before selecting the fallback music mode.
+fn default_music_mode() -> MusicMode {
+    if crate::assets::resolve_path("bgm/th06_01.wav").is_some() {
+        MusicMode::Wav
+    } else {
+        debug_print_str(shims::ERR_NO_WAVE_FILE);
+        MusicMode::Midi
+    }
+}
+
 /// `Supervisor_OnUpdate` — the global state machine.
 pub extern "C" fn supervisor_on_update(arg: *mut c_void) -> ChainCallbackResult {
     if arg.is_null() {
@@ -1196,19 +1212,18 @@ pub extern "C" fn supervisor_on_update(arg: *mut c_void) -> ChainCallbackResult 
     let transition = with_supervisor(|s| {
         if s.wanted_state != s.cur_state {
             s.prev_state = s.wanted_state;
-            Some((
-                SupervisorState::from_raw(s.wanted_state),
-                SupervisorState::from_raw(s.cur_state),
-            ))
+            Some((s.wanted_state, s.cur_state))
         } else {
             None
         }
     });
 
-    if let Some((wanted, current)) = transition {
+    if let Some((wanted_raw, current_raw)) = transition {
+        let wanted = SupervisorState::try_from_raw(wanted_raw);
+        let current = SupervisorState::from_raw(current_raw);
         let early = match wanted {
-            SupervisorState::Init => reinit_main_menu(false),
-            SupervisorState::MainMenu => match current {
+            Some(SupervisorState::Init) => reinit_main_menu(false),
+            Some(SupervisorState::MainMenu) => match current {
                 SupervisorState::ExitSuccess => Some(ChainCallbackResult::ExitGameSuccess),
                 SupervisorState::GameManager => {
                     if game_manager_register_chain().is_error() {
@@ -1242,7 +1257,7 @@ pub extern "C" fn supervisor_on_update(arg: *mut c_void) -> ChainCallbackResult 
                 }
                 _ => None,
             },
-            SupervisorState::ResultScreen => match current {
+            Some(SupervisorState::ResultScreen) => match current {
                 SupervisorState::ExitSuccess => Some(ChainCallbackResult::ExitGameSuccess),
                 SupervisorState::MainMenu => {
                     with_supervisor(|s| s.cur_state = SupervisorState::Init as i32);
@@ -1250,7 +1265,7 @@ pub extern "C" fn supervisor_on_update(arg: *mut c_void) -> ChainCallbackResult 
                 }
                 _ => None,
             },
-            SupervisorState::GameManager => match current {
+            Some(SupervisorState::GameManager) => match current {
                 SupervisorState::ExitSuccess => Some(ChainCallbackResult::ExitGameSuccess),
                 SupervisorState::MainMenu => return_to_menu_from_game(),
                 SupervisorState::ResultScreenFromGame => {
@@ -1298,7 +1313,7 @@ pub extern "C" fn supervisor_on_update(arg: *mut c_void) -> ChainCallbackResult 
                 }
                 _ => None,
             },
-            SupervisorState::ResultScreenFromGame => match current {
+            Some(SupervisorState::ResultScreenFromGame) => match current {
                 SupervisorState::ExitSuccess => {
                     shims::save_replay("", b"");
                     Some(ChainCallbackResult::ExitGameSuccess)
@@ -1310,7 +1325,7 @@ pub extern "C" fn supervisor_on_update(arg: *mut c_void) -> ChainCallbackResult 
                 }
                 _ => None,
             },
-            SupervisorState::MusicRoom => match current {
+            Some(SupervisorState::MusicRoom) => match current {
                 SupervisorState::ExitSuccess => Some(ChainCallbackResult::ExitGameSuccess),
                 SupervisorState::MainMenu => {
                     with_supervisor(|s| s.cur_state = SupervisorState::Init as i32);
@@ -1318,7 +1333,7 @@ pub extern "C" fn supervisor_on_update(arg: *mut c_void) -> ChainCallbackResult 
                 }
                 _ => None,
             },
-            SupervisorState::Ending => match current {
+            Some(SupervisorState::Ending) => match current {
                 SupervisorState::ExitSuccess => Some(ChainCallbackResult::ExitGameSuccess),
                 SupervisorState::MainMenu => {
                     with_supervisor(|s| s.cur_state = SupervisorState::Init as i32);
@@ -1333,7 +1348,13 @@ pub extern "C" fn supervisor_on_update(arg: *mut c_void) -> ChainCallbackResult 
                 }
                 _ => None,
             },
-            _ => None,
+            Some(
+                SupervisorState::NextStage
+                | SupervisorState::ExitSuccess
+                | SupervisorState::ExitError
+                | SupervisorState::MainMenuReplay,
+            )
+            | None => None,
         };
         if let Some(result) = early {
             return result;
@@ -1731,7 +1752,28 @@ mod tests {
             SupervisorState::MainMenuReplay
         );
         assert_eq!(SupervisorState::from_raw(-1), SupervisorState::Init);
+        assert_eq!(SupervisorState::try_from_raw(-1), None);
+        assert_eq!(SupervisorState::try_from_raw(11), None);
+        assert_eq!(
+            SupervisorState::try_from_raw(7),
+            Some(SupervisorState::ResultScreenFromGame)
+        );
         assert_eq!(MusicMode::from_raw(99), MusicMode::Off);
+    }
+
+    #[test]
+    fn config_roundtrip_preserves_alignment_padding() {
+        let mut cfg = GameConfiguration::zeroed();
+        cfg.alignment_padding = [0x12, 0x34];
+        cfg.life_count = 3;
+        cfg.opts.set(OPT_USE_SW_TEXTURE_BLENDING, TRUE);
+        let bytes = cfg.to_bytes();
+        assert_eq!(&bytes[0x12..0x14], &[0x12, 0x34]);
+        let parsed = GameConfiguration::from_bytes(&bytes).expect("full config");
+        assert_eq!(parsed.alignment_padding, [0x12, 0x34]);
+        assert_eq!(parsed.life_count, 3);
+        assert_eq!(parsed.opts, cfg.opts);
+        assert_eq!(parsed.to_bytes(), bytes);
     }
 
     #[test]
