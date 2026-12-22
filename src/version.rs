@@ -17,6 +17,8 @@ pub fn label() -> String {
 mod tests {
     use super::*;
 
+    const VERSION_FILE: &str = include_str!("../VERSION");
+
     #[test]
     fn version_label_contains_package_and_build_identity() {
         let text = label();
@@ -24,5 +26,10 @@ mod tests {
         assert!(text.starts_with("th06 "));
         assert!(text.contains(" (commit "));
         assert!(text.ends_with(')'));
+    }
+
+    #[test]
+    fn version_file_matches_package_version() {
+        assert_eq!(VERSION_FILE.trim(), VERSION);
     }
 }
