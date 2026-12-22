@@ -361,7 +361,7 @@ fn parse_module_index(path: &Path) -> Result<ModuleIndex> {
 
 fn explicit_module_alias(name: &str) -> Option<&'static str> {
     match name {
-        "th06::AnmVmBase::Initialize" => Some("AnmManager"),
+        "th06::AnmVmBase::Initialize" => Some("SpriteEngine"),
         "th06::Ending_RegisterChain" => Some("Ending"),
         "th06::UpdateSpellEffects" => Some("EnemyManager"),
         "th06::BulletBase::BulletBase" => Some("BulletManager"),

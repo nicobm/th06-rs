@@ -7,7 +7,7 @@
 #![allow(non_snake_case)]
 
 use crate::compat::{BOOL, D3DCOLOR, D3DXVECTOR3, FALSE, TRUE};
-use crate::core::{FloatRect, ZunTimer, ZUN_PI};
+use crate::core::{FloatRect, Timer, ZUN_PI};
 use crate::game::{is_valid_script_id, AnmVm, NO_SCRIPT};
 
 use crate::enemyscript::ExInsn;
@@ -15,7 +15,7 @@ use crate::combat::shims::*;
 use crate::enemy_manager::{self, enemy_manager};
 use crate::{bullet, enemyscript as ecl_manager};
 
-/// `NO_SUB` / `IS_VALID_SUB_ID` from `EclManager.hpp`.
+/// `NO_SUB` / `IS_VALID_SUB_ID` from `enemyscript.h`.
 pub const NO_SUB: i32 = -1;
 #[must_use]
 pub const fn IS_VALID_SUB_ID(sub: i32) -> bool {
@@ -171,7 +171,7 @@ pub type ExInsnFn = extern "C" fn(*mut Enemy, usize);
 #[derive(Clone, Copy, Debug)]
 pub struct EclContext {
     pub current_instr: usize,
-    pub time: ZunTimer,
+    pub time: Timer,
     pub func_set_func: ExInsn,
     pub int0: i32,
     pub int1: i32,
@@ -194,7 +194,7 @@ pub struct EclContext {
 impl EclContext {
     pub const ZERO: Self = Self {
         current_instr: 0,
-        time: ZunTimer { previous: 0, sub_frame: 0.0, current: 0 },
+        time: Timer { previous: 0, sub_frame: 0.0, current: 0 },
         func_set_func: None,
         int0: 0,
         int1: 0,
@@ -460,7 +460,7 @@ pub struct Enemy {
     pub shoot_offset: D3DXVECTOR3,
     pub move_interp_offset: D3DXVECTOR3,
     pub move_interp_initial_pos: D3DXVECTOR3,
-    pub move_interp_time: ZunTimer,
+    pub move_interp_time: Timer,
     pub move_interp_duration: i32,
     pub bullet_rank_speed_low: f32,
     pub bullet_rank_speed_high: f32,
@@ -471,11 +471,11 @@ pub struct Enemy {
     pub life: i32,
     pub max_life: i32,
     pub score: i32,
-    pub phase_timer: ZunTimer,
+    pub phase_timer: Timer,
     pub color: D3DCOLOR,
     pub bullet_props: EnemyShooter,
     pub shoot_interval: i32,
-    pub shoot_interval_timer: ZunTimer,
+    pub shoot_interval_timer: Timer,
     pub laser_props: EnemyShooter,
     pub lasers: [usize; MAX_LASERS_PER_ENEMY],
     pub laser_store: i32,
@@ -486,7 +486,7 @@ pub struct Enemy {
     pub boss_id: u8,
     pub hit_effect_delay: u8,
     pub alignment_padding: [u8; 2],
-    pub transform_timer: ZunTimer,
+    pub transform_timer: Timer,
     pub flags: EnemyFlags,
     pub anm_pose_current: u8,
     pub anm_pose_default: i16,
@@ -503,7 +503,7 @@ pub struct Enemy {
     pub timer_callback_threshold: i32,
     pub timer_callback_sub: i32,
     pub bat_wing_effect_angle: f32,
-    pub bat_wing_effect_timer: ZunTimer,
+    pub bat_wing_effect_timer: Timer,
 }
 
 #[cfg(target_pointer_width = "32")]
@@ -536,7 +536,7 @@ impl Enemy {
         shoot_offset: D3DXVECTOR3::new(0.0, 0.0, 0.0),
         move_interp_offset: D3DXVECTOR3::new(0.0, 0.0, 0.0),
         move_interp_initial_pos: D3DXVECTOR3::new(0.0, 0.0, 0.0),
-        move_interp_time: ZunTimer { previous: 0, sub_frame: 0.0, current: 0 },
+        move_interp_time: Timer { previous: 0, sub_frame: 0.0, current: 0 },
         move_interp_duration: 0,
         bullet_rank_speed_low: 0.0,
         bullet_rank_speed_high: 0.0,
@@ -547,11 +547,11 @@ impl Enemy {
         life: 0,
         max_life: 0,
         score: 0,
-        phase_timer: ZunTimer { previous: 0, sub_frame: 0.0, current: 0 },
+        phase_timer: Timer { previous: 0, sub_frame: 0.0, current: 0 },
         color: 0,
         bullet_props: EnemyShooter::ZERO,
         shoot_interval: 0,
-        shoot_interval_timer: ZunTimer { previous: 0, sub_frame: 0.0, current: 0 },
+        shoot_interval_timer: Timer { previous: 0, sub_frame: 0.0, current: 0 },
         laser_props: EnemyShooter::ZERO,
         lasers: [0; MAX_LASERS_PER_ENEMY],
         laser_store: 0,
@@ -562,7 +562,7 @@ impl Enemy {
         boss_id: 0,
         hit_effect_delay: 0,
         alignment_padding: [0; 2],
-        transform_timer: ZunTimer { previous: 0, sub_frame: 0.0, current: 0 },
+        transform_timer: Timer { previous: 0, sub_frame: 0.0, current: 0 },
         flags: EnemyFlags { bits: [0; 3] },
         anm_pose_current: 0,
         anm_pose_default: 0,
@@ -579,7 +579,7 @@ impl Enemy {
         timer_callback_threshold: 0,
         timer_callback_sub: 0,
         bat_wing_effect_angle: 0.0,
-        bat_wing_effect_timer: ZunTimer { previous: 0, sub_frame: 0.0, current: 0 },
+        bat_wing_effect_timer: Timer { previous: 0, sub_frame: 0.0, current: 0 },
     };
 }
 
@@ -658,7 +658,7 @@ impl Enemy {
     pub fn CheckTimerCallback(&mut self) -> BOOL {
         if self.flags.is_boss() {
             gui(|g| {
-                g.SetSpellcardSeconds(
+                g.SetBossTimer(
                     (self.timer_callback_threshold - self.phase_timer.current) / 60,
                 )
             });
@@ -671,8 +671,8 @@ impl Enemy {
             ecl_manager::set_context_sub(self, self.timer_callback_sub as i16);
             self.timer_callback_threshold = -1;
             self.timer_callback_sub = self.death_callback_sub;
-            // C++ `phaseTimer = 0` uses `ZunTimer::SetCurrent(0)`.
-            self.phase_timer.set_current(0);
+            // C++ `phaseTimer = 0` uses `Timer::SetCurrent(0)`.
+            self.phase_timer.set(0);
             if !self.flags.is_timeout_spell() {
                 enemy_manager(|mgr| {
                     mgr.spellcard.is_capturing = FALSE;
@@ -680,7 +680,7 @@ impl Enemy {
                         mgr.spellcard.ticks_active += 1;
                     }
                 });
-                bullet::despawn_bullets(FALSE);
+                bullet::bullet_manager(|mgr| mgr.ClearAll(FALSE));
             }
             enemy_manager::kill_nonboss_enemies(self);
             self.ResetRank();
@@ -698,7 +698,7 @@ impl Enemy {
             self.flags.set_is_interactable(false);
         }
         if self.flags.is_boss() {
-            gui(|g| g.SetBossPresent(FALSE));
+            gui(|g| g.boss_present = false);
         }
         if self.spell_effect_count != 0 {
             ReleaseEnemyEffects(self);
@@ -757,25 +757,6 @@ pub const UNUSED_SHOOTER: EnemyShooter = EnemyShooter {
     flags: 0,
     shoot_sfx: 0,
 };
-
-/// Gensokyo-era enemy callback names kept as compatibility aliases.
-impl Enemy {
-    pub fn HandleLifeCallback(&mut self) -> BOOL {
-        self.CheckLifeCallback()
-    }
-
-    pub fn HandleTimerCallback(&mut self) -> BOOL {
-        self.CheckTimerCallback()
-    }
-}
-
-pub fn ResetSpellEffects(enemy: &mut Enemy) {
-    ReleaseEnemyEffects(enemy);
-}
-
-pub fn update_spell_effects(enemy: &mut Enemy) {
-    MoveEnemyEffects(enemy);
-}
 
 #[cfg(test)]
 mod tests {

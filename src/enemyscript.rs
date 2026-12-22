@@ -974,7 +974,7 @@ pub fn ResolveOperand<'a>(
         }
         x if x == EclVarId::PlayerAngle as i32 => {
             set_type(&mut value_type, EclValueType::Readonly);
-            EclVarRef::LiteralFloat(player(|p| p.AngleToPlayer(&enemy.position)))
+            EclVarRef::LiteralFloat(player(|p| p.AngleTo(&enemy.position)))
         }
         x if x == EclVarId::EnemyTimer as i32 => {
             set_type(&mut value_type, EclValueType::Int);
@@ -1309,7 +1309,7 @@ impl EnemyScripts {
                     .unwrap_or(0)
             });
         }
-        ctx.time.set_current(0);
+        ctx.time.set(0);
         ctx.sub_id = sub_id as u16;
     }
 
@@ -1322,7 +1322,7 @@ impl EnemyScripts {
     pub fn DebugWatch(&mut self, _value: i32) {}
 }
 
-/// Helper used by [`Enemy::HandleLifeCallback`] and friends.
+/// Helper used by [`Enemy::CheckLifeCallback`] and friends.
 pub fn set_context_sub(enemy: &mut Enemy, sub_id: i16) {
     ecl_manager(|mgr| mgr.StartSub(&mut enemy.current_context, sub_id));
 }
@@ -1342,7 +1342,7 @@ fn ScriptMoveAngle(enemy: &mut Enemy, instr: usize) {
     enemy.move_interp_duration = arg_i32(instr, 0);
     enemy
         .move_interp_time
-        .set_current(enemy.move_interp_duration);
+        .set(enemy.move_interp_duration);
     enemy.flags.set_movement_mode(EnemyMoveMode::Interp);
 }
 
@@ -1357,7 +1357,7 @@ fn ScriptMovePos(enemy: &mut Enemy, instr: usize) {
     enemy.move_interp_duration = arg_i32(instr, 0);
     enemy
         .move_interp_time
-        .set_current(enemy.move_interp_duration);
+        .set(enemy.move_interp_duration);
     enemy.flags.set_movement_mode(EnemyMoveMode::Interp);
     enemy.axis_speed = D3DXVECTOR3::new(0.0, 0.0, 0.0);
 }
@@ -1372,7 +1372,7 @@ fn ScriptMoveTime(enemy: &mut Enemy, instr: usize) {
     enemy.move_interp_duration = arg_i32(instr, 0);
     enemy
         .move_interp_time
-        .set_current(enemy.move_interp_duration);
+        .set(enemy.move_interp_duration);
     enemy.flags.set_movement_mode(EnemyMoveMode::Interp);
 }
 
@@ -1648,7 +1648,7 @@ pub fn run_ecl(enemy: &mut Enemy) -> ZunResult {
                     }
                     Some(EclOpcode::MoveTowardsPlayer) => {
                         let v = arg_struct::<crate::core::Float3>(cur, 0);
-                        enemy.angle = player(|p| p.AngleToPlayer(&enemy.position)) + v.x;
+                        enemy.angle = player(|p| p.AngleTo(&enemy.position)) + v.x;
                         enemy.speed = ResolveFloatOperand(enemy, v.y, None).as_f32();
                         enemy.flags.set_movement_mode(EnemyMoveMode::Velocity);
                     }
@@ -1830,7 +1830,7 @@ pub fn run_ecl(enemy: &mut Enemy) -> ZunResult {
                         shooter.flags = args.flags as u32;
                         shooter.color = color;
                         if !shooting_disabled {
-                            bullet::spawn_bullet_pattern(shooter);
+                            bullet::bullet_manager(|mgr| mgr.FirePattern(shooter));
                         }
                     }
                     Some(EclOpcode::BulletEffects) => {
@@ -1854,7 +1854,7 @@ pub fn run_ecl(enemy: &mut Enemy) -> ZunResult {
                         enemy.shoot_interval += game_manager(|g| {
                             g.RankLerpInt(enemy.shoot_interval / 5, -enemy.shoot_interval / 5)
                         });
-                        enemy.shoot_interval_timer.set_current(0);
+                        enemy.shoot_interval_timer.set(0);
                     }
                     Some(EclOpcode::ShootIntervalDelayed) => {
                         enemy.shoot_interval = arg_i32(cur, 0);
@@ -1864,7 +1864,7 @@ pub fn run_ecl(enemy: &mut Enemy) -> ZunResult {
                         if enemy.shoot_interval != 0 {
                             enemy
                                 .shoot_interval_timer
-                                .set_current(with_rng(|rng| {
+                                .set(with_rng(|rng| {
                                     rng.get_random_u32_in_range(enemy.shoot_interval as u32)
                                 }) as i32);
                         }
@@ -1873,7 +1873,7 @@ pub fn run_ecl(enemy: &mut Enemy) -> ZunResult {
                     Some(EclOpcode::ShootEnable) => enemy.flags.set_shooting_disabled(false),
                     Some(EclOpcode::ShootNow) => {
                         enemy.bullet_props.position = enemy.position + enemy.shoot_offset;
-                        bullet::spawn_bullet_pattern(&enemy.bullet_props);
+                        bullet::bullet_manager(|mgr| mgr.FirePattern(&enemy.bullet_props));
                     }
                     Some(EclOpcode::ShootOffset) => {
                         let x = ResolveFloatOperand(enemy, arg_f32(cur, 0), None).as_f32();
@@ -1910,7 +1910,7 @@ pub fn run_ecl(enemy: &mut Enemy) -> ZunResult {
                         } else {
                             1
                         };
-                        let laser = bullet::spawn_laser_pattern(shooter);
+                        let laser = bullet::bullet_manager(|mgr| mgr.SpawnLaser(shooter));
                         if let Some(slot) = enemy.lasers.get_mut(enemy.laser_store as usize) {
                             *slot = laser;
                         }
@@ -1929,7 +1929,7 @@ pub fn run_ecl(enemy: &mut Enemy) -> ZunResult {
                         let id = arg_i32(cur, 0) as usize;
                         if let Some(&handle) = enemy.lasers.get(id)
                             && let Some(pos) = bullet::with_laser(handle, |laser| laser.pos) {
-                                let angle = player(|p| p.AngleToPlayer(&pos))
+                                let angle = player(|p| p.AngleTo(&pos))
                                     + ResolveFloatOperand(enemy, arg_f32(cur, 1), None).as_f32();
                                 bullet::with_laser(handle, |laser| laser.angle = angle);
                             }
@@ -1961,7 +1961,7 @@ pub fn run_ecl(enemy: &mut Enemy) -> ZunResult {
                                     && laser.state < crate::combat::bullet::LaserState::Despawning
                                 {
                                     laser.state = crate::combat::bullet::LaserState::Despawning;
-                                    laser.timer.set_current(0);
+                                    laser.timer.set(0);
                                 }
                             });
                         }
@@ -1980,13 +1980,13 @@ pub fn run_ecl(enemy: &mut Enemy) -> ZunResult {
                                 });
                             }
                             gui(|g| {
-                                g.SetBossPresent(TRUE);
+                                g.boss_present = true;
                                 g.boss_health_bar_value = 1.0;
                             });
                             enemy.flags.set_is_boss(true);
                             enemy.boss_id = id as u8;
                         } else {
-                            gui(|g| g.SetBossPresent(FALSE));
+                            gui(|g| g.boss_present = false);
                             enemy_manager(|mgr| {
                                 let id = enemy.boss_id as usize;
                                 if id < mgr.bosses.len() {
@@ -2031,7 +2031,7 @@ pub fn run_ecl(enemy: &mut Enemy) -> ZunResult {
                             .set_is_damageable((arg_i32(cur, 0) & 1) != 0);
                     }
                     Some(EclOpcode::EffectSound) => {
-                        sound_player(|s| s.PlaySoundId(arg_i32(cur, 0), 0))
+                        sound_player(|s| s.QueueSound(arg_i32(cur, 0), 0))
                     }
                     Some(EclOpcode::EnemyFlagsDeath) => {
                         enemy
@@ -2062,7 +2062,8 @@ pub fn run_ecl(enemy: &mut Enemy) -> ZunResult {
                             .copied()
                             .take_while(|b| *b != 0)
                             .collect();
-                        gui(|g| g.ShowSpellcard(sprite, &cstr));
+                        let spellcard_name = crate::compat::decode_shift_jis(&cstr);
+                        gui(|g| g.ShowSpellCardName(sprite, &spellcard_name));
                         let id = name.spellcard_id as usize;
                         let score = SPELLCARD_SCORE.get(id).copied().unwrap_or(0);
                         enemy_manager(|mgr| {
@@ -2071,7 +2072,7 @@ pub fn run_ecl(enemy: &mut Enemy) -> ZunResult {
                             mgr.spellcard.id = name.spellcard_id as u32;
                             mgr.spellcard.capture_score = score;
                         });
-                        bullet::cancel_all_bullets();
+                        bullet::bullet_manager(|mgr| mgr.ClearAllToItems());
                         stage(|s| {
                             s.spellcard_state = SPELL_STATE_FADING_IN;
                             s.spellcard_ticks = 0;
@@ -2111,9 +2112,9 @@ pub fn run_ecl(enemy: &mut Enemy) -> ZunResult {
                     Some(EclOpcode::SpellcardEnd) => {
                         let was_active = enemy_manager(|mgr| mgr.spellcard.ticks_active);
                         if was_active != 0 {
-                            gui(|g| g.EndEnemySpellcard());
+                            gui(|g| g.EndSpellCardName());
                             if was_active == 1 {
-                                bullet::despawn_bullets_for_score(12800, BULLET_CANCEL);
+                                bullet::bullet_manager(|mgr| mgr.ClearAllWithBonus(12800, BULLET_CANCEL));
                                 let (capturing, id, capture_score) = enemy_manager(|mgr| {
                                     (
                                         mgr.spellcard.is_capturing,
@@ -2127,10 +2128,10 @@ pub fn run_ecl(enemy: &mut Enemy) -> ZunResult {
                                     } else {
                                         capture_score / 10
                                     };
-                                    let seconds = gui(|g| g.SpellcardSecondsRemaining());
+                                    let seconds = gui(|g| g.GetBossTimer());
                                     let bonus = capture_score + capture_score * seconds / 10;
                                     let _ = score;
-                                    gui(|g| g.ShowSpellcardBonus(bonus));
+                                    gui(|g| g.ShowSpellCardBonus(bonus));
                                     game_manager(|g| {
                                         g.AddScore(bonus);
                                         g.spellcards_captured += 1;
@@ -2156,7 +2157,7 @@ pub fn run_ecl(enemy: &mut Enemy) -> ZunResult {
                         stage(|s| s.spellcard_state = SPELL_STATE_NOT_ACTIVE);
                     }
                     Some(EclOpcode::PhaseTimerSet) => {
-                        enemy.phase_timer.set_current(arg_i32(cur, 0))
+                        enemy.phase_timer.set(arg_i32(cur, 0))
                     }
                     Some(EclOpcode::LifeCallbackThreshold) => {
                         enemy.life_callback_threshold = arg_i32(cur, 0)
@@ -2164,7 +2165,7 @@ pub fn run_ecl(enemy: &mut Enemy) -> ZunResult {
                     Some(EclOpcode::LifeCallbackSub) => enemy.life_callback_sub = arg_i32(cur, 0),
                     Some(EclOpcode::TimerCallbackThreshold) => {
                         enemy.timer_callback_threshold = arg_i32(cur, 0);
-                        enemy.phase_timer.set_current(0);
+                        enemy.phase_timer.set(0);
                     }
                     Some(EclOpcode::TimerCallbackSub) => enemy.timer_callback_sub = arg_i32(cur, 0),
                     Some(EclOpcode::EnemyFlagInteractable) => {
@@ -2222,7 +2223,7 @@ pub fn run_ecl(enemy: &mut Enemy) -> ZunResult {
                     }
                     Some(EclOpcode::EclTimeAdd) => {
                         let add = ResolveOperand(enemy, arg_i32(cur, 0), None).as_i32();
-                        enemy.current_context.time.increment(add);
+                        enemy.current_context.time.add(add);
                     }
                     Some(EclOpcode::DropItemId) => {
                         item_manager(|mgr| {
@@ -2231,7 +2232,7 @@ pub fn run_ecl(enemy: &mut Enemy) -> ZunResult {
                     }
                     Some(EclOpcode::StdUnpause) => stage(|s| s.unpause_flag = 1),
                     Some(EclOpcode::BossSetLifeCount) => {
-                        gui(|g| g.SetLives(arg_i32(cur, 0)));
+                        gui(|g| g.SetBossLives(arg_i32(cur, 0)));
                         game_manager(|g| g.gameplay_ticks += 1800);
                     }
                     Some(EclOpcode::EnemyCreate) => {
@@ -2240,7 +2241,7 @@ pub fn run_ecl(enemy: &mut Enemy) -> ZunResult {
                         args.pos.y = ResolveFloatOperand(enemy, args.pos.y, None).as_f32();
                         args.pos.z = ResolveFloatOperand(enemy, args.pos.z, None).as_f32();
                         enemy_manager::sync_checked_out_enemy(enemy);
-                        let _ = enemy_manager::spawn_enemy(
+                        let _ = enemy_manager::Spawn(
                             args.sub_id,
                             &args.pos,
                             args.life,
@@ -2261,7 +2262,7 @@ pub fn run_ecl(enemy: &mut Enemy) -> ZunResult {
                             enemy.vms[idx].pending_interrupt = arg_i32(cur, 1) as i16;
                         }
                     }
-                    Some(EclOpcode::BulletCancel) => bullet::cancel_all_bullets(),
+                    Some(EclOpcode::BulletCancel) => bullet::bullet_manager(|mgr| mgr.ClearAllToItems()),
                     Some(EclOpcode::BulletSound) => {
                         let sfx = arg_i32(cur, 0);
                         if IS_VALID_SFX(sfx) {
@@ -2291,7 +2292,7 @@ pub fn run_ecl(enemy: &mut Enemy) -> ZunResult {
                     }
                     Some(EclOpcode::PhaseAdvance) => {
                         enemy.timer_callback_sub = enemy.death_callback_sub;
-                        enemy.phase_timer.set_current(0);
+                        enemy.phase_timer.set(0);
                     }
                     Some(EclOpcode::SpellcardFlagTimeout) => {
                         enemy
@@ -2339,9 +2340,9 @@ pub fn run_ecl(enemy: &mut Enemy) -> ZunResult {
                 enemy.axis_speed.z = 0.0;
             }
             EnemyMoveMode::Interp => {
-                enemy.move_interp_time.decrement(1);
+                enemy.move_interp_time.sub(1);
                 let mut interp_val =
-                    enemy.move_interp_time.value_f32() / enemy.move_interp_duration as f32;
+                    enemy.move_interp_time.as_float() / enemy.move_interp_duration as f32;
                 if interp_val >= 1.0 {
                     interp_val = 1.0;
                 }
@@ -2375,8 +2376,8 @@ pub fn run_ecl(enemy: &mut Enemy) -> ZunResult {
                 enemy.shoot_interval_timer.tick();
                 if enemy.shoot_interval_timer.current >= enemy.shoot_interval {
                     enemy.bullet_props.position = enemy.position + enemy.shoot_offset;
-                    bullet::spawn_bullet_pattern(&enemy.bullet_props);
-                    enemy.shoot_interval_timer.set_current(0);
+                    bullet::bullet_manager(|mgr| mgr.FirePattern(&enemy.bullet_props));
+                    enemy.shoot_interval_timer.set(0);
                 }
             }
             update_pose(enemy);
@@ -2463,44 +2464,6 @@ fn update_pose(enemy: &mut Enemy) {
     };
     anm_manager(|mgr| mgr.SetScript(&mut enemy.primary_vm, script as i32 + 0x100));
     enemy.anm_pose_current = new_pose as u8;
-}
-
-/// Gensokyo-era names for the Cirno `EnemyScripts` type and methods.
-pub type EclManager = EnemyScripts;
-pub type EclManagerExtraData = EnemyScriptsStar;
-
-impl EnemyScripts {
-    pub fn Unload(&mut self) {
-        self.Release();
-    }
-
-    pub fn SetContextSub(&self, ctx: &mut crate::enemy::EclContext, sub_id: i16) {
-        self.StartSub(ctx, sub_id);
-    }
-
-    pub fn RunEcl(&mut self, enemy: &mut Enemy) -> ZunResult {
-        self.RunEnemy(enemy)
-    }
-}
-
-pub fn EclGetVar<'a>(
-    enemy: &'a mut Enemy,
-    id: i32,
-    value_type: Option<&mut EclValueType>,
-) -> EclVarRef<'a> {
-    ResolveOperand(enemy, id, value_type)
-}
-
-pub fn EclGetVarFloat<'a>(
-    enemy: &'a mut Enemy,
-    value: f32,
-    value_type: Option<&mut EclValueType>,
-) -> EclVarRef<'a> {
-    ResolveFloatOperand(enemy, value, value_type)
-}
-
-pub fn EclSetVar(enemy: &mut Enemy, out_id: i32, value: EclVarRef<'_>) {
-    ScriptSet(enemy, out_id, value);
 }
 
 #[cfg(test)]
@@ -2613,7 +2576,7 @@ mod tests {
         enemy.flags.set_is_slot_occupied(true);
         enemy.life = 100;
         enemy.current_context.current_instr = sub_off as usize;
-        enemy.current_context.time.set_current(0);
+        enemy.current_context.time.set(0);
 
         assert_eq!(run_ecl(&mut enemy), ZunResult::ZunSuccess);
         assert_eq!(enemy.life, 0);
@@ -2668,7 +2631,7 @@ mod tests {
 
         let mut enemy = Enemy::default();
         enemy.current_context.current_instr = sub_off as usize;
-        enemy.current_context.time.set_current(0);
+        enemy.current_context.time.set(0);
 
         // Previously panicked at src/combat/shims.rs:535 (`RefCell already borrowed`)
         // because SpellcardEnd called `current_shottype()` inside `game_manager(|g| ...)`.

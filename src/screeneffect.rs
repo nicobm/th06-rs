@@ -12,7 +12,7 @@ use std::ptr;
 use crate::compat::{c_void, failed, D3DCOLOR, D3DXVECTOR3, FALSE};
 use crate::core::{
     color_rgb, color_set_unmasked, func_chain, ramp_down, ramp_up, ChainCallbackResult, ChainElem,
-    FloatRect, ZunResult, ZunTimer, TH_CHAIN_PRIO_CALC_SCREENEFFECT,
+    FloatRect, ZunResult, Timer, TH_CHAIN_PRIO_CALC_SCREENEFFECT,
     TH_CHAIN_PRIO_DRAW_SCREENEFFECT,
 };
 
@@ -50,7 +50,7 @@ pub struct ScreenEffect {
     /// `effectParam2`: the shakiness multiplier over time.
     pub shakiness_param: i32,
     pub unused_param: i32,
-    pub timer: ZunTimer,
+    pub timer: Timer,
 }
 
 impl Default for ScreenEffect {
@@ -65,7 +65,7 @@ impl Default for ScreenEffect {
             generic_param: 0,
             shakiness_param: 0,
             unused_param: 0,
-            timer: ZunTimer::ZERO,
+            timer: Timer::ZERO,
         }
     }
 }
@@ -103,7 +103,7 @@ const D3DFVF_XYZRHW: u32 = 0x0000_0004;
 const D3DFVF_DIFFUSE: u32 = 0x0000_0040;
 const D3DPT_TRIANGLESTRIP: u32 = 5;
 
-/// `struct VertexDiffuseXyzrwh` from `AnmManager.hpp` (0x14 bytes).
+/// `struct VertexDiffuseXyzrwh` from `SpriteEngine.hpp` (0x14 bytes).
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct VertexDiffuseXyzrwh {
@@ -152,7 +152,7 @@ pub fn ClearViewport(color: D3DCOLOR) {
 pub fn OnUpdateFadeIn(effect: &mut ScreenEffect) -> ChainCallbackResult {
     if effect.duration != 0 {
         effect.fade_alpha =
-            ramp_down(255.0, effect.timer.value_f32(), effect.duration as f32) as i32;
+            ramp_down(255.0, effect.timer.as_float(), effect.duration as f32) as i32;
         if effect.fade_alpha < 0 {
             effect.fade_alpha = 0;
         }
@@ -209,12 +209,12 @@ pub fn DrawColorRect(rect: &FloatRect, rect_color: D3DCOLOR) {
     });
 
     anm_manager(|anm| {
-        anm.clear_vertex_shader();
-        anm.clear_sprite();
-        anm.clear_texture();
-        anm.clear_color_op();
-        anm.clear_blend_mode();
-        anm.clear_z_write();
+        anm.ClearVertexFormat();
+        anm.ClearSpriteData();
+        anm.ClearTexture();
+        anm.ClearColorOp();
+        anm.ClearBlendMode();
+        anm.ClearZWrite();
     });
 
     supervisor(|sup| {
@@ -237,7 +237,7 @@ pub fn DrawColorRect(rect: &FloatRect, rect_color: D3DCOLOR) {
 #[must_use]
 pub fn OnUpdateFadeOut(effect: &mut ScreenEffect) -> ChainCallbackResult {
     if effect.duration != 0 {
-        effect.fade_alpha = ramp_up(255.0, effect.timer.value_f32(), effect.duration as f32) as i32;
+        effect.fade_alpha = ramp_up(255.0, effect.timer.as_float(), effect.duration as f32) as i32;
         if effect.fade_alpha < 0 {
             effect.fade_alpha = 0;
         }
@@ -348,7 +348,7 @@ pub fn OnUpdateShake(effect: &mut ScreenEffect) -> ChainCallbackResult {
     }
 
     let screen_offset = shake_screen_offset(
-        effect.timer.value_f32(),
+        effect.timer.as_float(),
         effect.duration,
         effect.generic_param,
         effect.shakiness_param,
@@ -404,8 +404,8 @@ extern "C" fn screen_effect_shake_screen_chain(arg: *mut c_void) -> ChainCallbac
 impl ScreenEffect {
     #[must_use]
     pub fn AddedCallback(effect: &mut ScreenEffect) -> ZunResult {
-        // `effect->timer = 0` invokes `ZunTimer::SetCurrent(0)`.
-        effect.timer.set_current(0);
+        // `effect->timer = 0` invokes `Timer::SetCurrent(0)`.
+        effect.timer.set(0);
         ZunResult::ZunSuccess
     }
 
@@ -421,7 +421,7 @@ impl ScreenEffect {
         });
         if let Some(effect) = taken
             && !effect.draw_chain.is_null() {
-                func_chain().cut(effect.draw_chain);
+                func_chain().remove(effect.draw_chain);
             }
         ZunResult::ZunSuccess
     }
@@ -531,64 +531,6 @@ pub fn screen_effect_fade_in(duration: u32, color: D3DCOLOR) -> usize {
         color_rgb(color),
         0,
         0,
-    )
-}
-
-/// Gensokyo-era function names kept as compatibility aliases.
-pub fn screen_effect_clear(color: D3DCOLOR) {
-    ClearScreen(color);
-}
-
-pub fn screen_effect_set_viewport(color: D3DCOLOR) {
-    ClearViewport(color);
-}
-
-pub fn screen_effect_draw_rect(rect: &FloatRect, rect_color: D3DCOLOR) {
-    DrawColorRect(rect, rect_color);
-}
-
-pub fn screen_effect_calc_fade_in(effect: &mut ScreenEffect) -> ChainCallbackResult {
-    OnUpdateFadeIn(effect)
-}
-
-pub fn screen_effect_calc_fade_out(effect: &mut ScreenEffect) -> ChainCallbackResult {
-    OnUpdateFadeOut(effect)
-}
-
-pub fn screen_effect_draw_fade_in(effect: &mut ScreenEffect) -> ChainCallbackResult {
-    OnDrawScreen(effect)
-}
-
-pub fn screen_effect_draw_fade_out(effect: &mut ScreenEffect) -> ChainCallbackResult {
-    OnDrawPlayArea(effect)
-}
-
-pub fn screen_effect_shake_screen(effect: &mut ScreenEffect) -> ChainCallbackResult {
-    OnUpdateShake(effect)
-}
-
-pub fn screen_effect_added_callback(effect: &mut ScreenEffect) -> ZunResult {
-    ScreenEffect::AddedCallback(effect)
-}
-
-pub fn screen_effect_deleted_callback(slot_handle: usize) -> ZunResult {
-    ScreenEffect::DeletedCallback(slot_handle)
-}
-
-#[must_use]
-pub fn screen_effect_register_chain(
-    type_: i32,
-    duration: u32,
-    effect_param1: u32,
-    effect_param2: u32,
-    unused_effect_param: u32,
-) -> usize {
-    StartEffect(
-        type_,
-        duration,
-        effect_param1,
-        effect_param2,
-        unused_effect_param,
     )
 }
 

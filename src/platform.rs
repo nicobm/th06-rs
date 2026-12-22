@@ -2160,7 +2160,7 @@ pub fn end_frame() {
 
 /// Captures `src_x,src_y,width,height` from the most recently presented
 /// 640x480 logical frame, resampled to `dst_width x dst_height` RGBA8.
-/// Used by `AnmManager::CopyBackBufferToTexture` for the pause/retry
+/// Used by `SpriteEngine::CopyBackBufferToTexture` for the pause/retry
 /// background snapshot.
 #[must_use]
 pub fn capture_backbuffer_rect(

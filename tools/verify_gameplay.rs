@@ -11,8 +11,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
 use th06::core::ZunResult;
-use th06::replay::{ReplayFileHeader, validate_replay_data};
-use th06::resultscreen::{ResultScreen, Th6k, open_score, write_score};
+use th06::replay::{ReplayFileHeader, ValidateReplay};
+use th06::resultscreen::{ResultScreen, Th6k, LoadScoreDat, SaveScoreDat};
 use th06::system::game_manager::with_game_manager;
 
 fn repo_root() -> PathBuf {
@@ -249,7 +249,7 @@ fn write_unlocked_score_dat(sandbox: &Path) {
     let old_dir = env::current_dir().expect("current dir");
     env::set_current_dir(sandbox).expect("enter sandbox dir");
     let mut screen = ResultScreen::new();
-    screen.score_dat = Some(open_score("__missing_score__.dat"));
+    screen.score_dat = Some(LoadScoreDat("__missing_score__.dat"));
     screen.file_header = Th6k::new();
     with_game_manager(|gm| {
         for clrd in &mut gm.clrd {
@@ -260,7 +260,7 @@ fn write_unlocked_score_dat(sandbox: &Path) {
             }
         }
     });
-    write_score(&screen);
+    SaveScoreDat(&screen);
     env::set_current_dir(old_dir).expect("restore working dir");
     let path = sandbox.join("score.dat");
     let bytes = fs::read(&path).expect("read generated score.dat");
@@ -314,7 +314,7 @@ fn assert_valid_saved_replay(path: &Path) -> ReplayFileHeader {
         "saved replay is shorter than the header"
     );
     assert_eq!(
-        validate_replay_data(&mut bytes),
+        ValidateReplay(&mut bytes),
         ZunResult::ZunSuccess,
         "saved replay failed validation"
     );
@@ -739,13 +739,13 @@ fn main() -> ExitCode {
         "result name-entry did not persist score.dat"
     );
     let saved_score_path_str = saved_score_path.to_string_lossy().into_owned();
-    let score_dat = open_score(&saved_score_path_str);
+    let score_dat = LoadScoreDat(&saved_score_path_str);
     assert!(
         score_dat.file_len > th06::resultscreen::SCORE_DAT_HEADER_SIZE,
         "saved score.dat has no records"
     );
     assert_score_dat_contains_name(&saved_score_path, b"AAAAAAAA");
-    let saved_high_score = th06::resultscreen::get_high_score(&score_dat, None, 0, 1);
+    let saved_high_score = th06::resultscreen::LoadHighScores(&score_dat, None, 0, 1);
     println!("  saved high score (ReimuA Normal): {saved_high_score}");
 
     // --- Replay record/save and playback from the replay browser ---

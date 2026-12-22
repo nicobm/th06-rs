@@ -6,22 +6,22 @@
 
 use crate::compat::PBG3_MAGIC;
 use crate::compat::{BOOL, FALSE, TRUE};
-use crate::bitstream::IPbg3ReaderOps;
+use crate::bitstream::BitStreamOps;
 use crate::archive::ipbg3_writer::IPbg3WriterOps;
 use crate::archive::lzss_tree::{
     LzssTree, LZSS_BREAKEVEN, LZSS_DICTPOS_MOD, LZSS_LENGTH_BITS, LZSS_LOOKAHEAD_MAX,
     LZSS_OFFSET_BITS,
 };
 use crate::archive::pbg3_writer::Pbg3Writer;
-use crate::archive::{Pbg3Entry, PBG_EOF};
+use crate::archive::{DatArchiveEntry, PBG_EOF};
 use std::collections::VecDeque;
 
-/// `LzEncodeQueue`: a FIFO of `Pbg3Entry`. The C++ hand-rolled singly-linked
+/// `LzEncodeQueue`: a FIFO of `DatArchiveEntry`. The C++ hand-rolled singly-linked
 /// list is a `VecDeque`; `Push`/`Pop` keep their original names and contract
 /// (`Pop` on an empty queue leaves `entry` untouched).
 #[derive(Default)]
 pub struct LzEncodeQueue {
-    nodes: VecDeque<Pbg3Entry>,
+    nodes: VecDeque<DatArchiveEntry>,
 }
 
 impl LzEncodeQueue {
@@ -32,11 +32,11 @@ impl LzEncodeQueue {
         }
     }
 
-    pub fn Push(&mut self, entry: &Pbg3Entry) {
+    pub fn Push(&mut self, entry: &DatArchiveEntry) {
         self.nodes.push_back(*entry);
     }
 
-    pub fn Pop(&mut self, entry: &mut Pbg3Entry) {
+    pub fn Pop(&mut self, entry: &mut DatArchiveEntry) {
         if let Some(front) = self.nodes.pop_front() {
             *entry = front;
         }
@@ -109,7 +109,7 @@ impl LzEncode {
         };
         writer.SeekToNextByte();
         let tableOffset = writer.fileAbstraction.Tell();
-        let mut entry = Pbg3Entry::default();
+        let mut entry = DatArchiveEntry::default();
         for _ in 0..self.entryCount {
             entries.Pop(&mut entry);
             writer.WriteVarInt(entry.lastWriteTime.dwHighDateTime);
@@ -130,12 +130,12 @@ impl LzEncode {
         TRUE
     }
 
-    pub fn Encode(&mut self, input_reader: &mut dyn IPbg3ReaderOps, name: &str) -> BOOL {
+    pub fn Encode(&mut self, input_reader: &mut dyn BitStreamOps, name: &str) -> BOOL {
         let (Some(writer), Some(entries)) = (self.writer.as_mut(), self.entries.as_mut()) else {
             return FALSE;
         };
 
-        let mut entry = Pbg3Entry {
+        let mut entry = DatArchiveEntry {
             dataOffset: writer.fileAbstraction.Tell(),
             ..Default::default()
         };
@@ -224,7 +224,7 @@ impl Drop for LzEncode {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::archive::{MemoryPbg3Reader, Pbg3Archive};
+    use crate::archive::{MemoryPbg3Reader, DatArchive};
     use std::sync::atomic::{AtomicU32, Ordering};
 
     static NEXT_FILE: AtomicU32 = AtomicU32::new(0);
@@ -232,17 +232,17 @@ mod tests {
     #[test]
     fn queue_is_fifo() {
         let mut queue = LzEncodeQueue::new();
-        let a = Pbg3Entry {
+        let a = DatArchiveEntry {
             checksum: 1,
             ..Default::default()
         };
-        let b = Pbg3Entry {
+        let b = DatArchiveEntry {
             checksum: 2,
             ..Default::default()
         };
         queue.Push(&a);
         queue.Push(&b);
-        let mut out = Pbg3Entry::default();
+        let mut out = DatArchiveEntry::default();
         queue.Pop(&mut out);
         assert_eq!(out.checksum, 1);
         queue.Pop(&mut out);
@@ -273,7 +273,7 @@ mod tests {
         assert_eq!(encoder.Encode(&mut input, name), TRUE);
         assert_eq!(encoder.Close(), TRUE);
 
-        let mut archive = Pbg3Archive::new();
+        let mut archive = DatArchive::new();
         assert_eq!(archive.Load(&path_str), TRUE);
         assert_eq!(archive.GetNumFiles(), 1);
         assert_eq!(archive.GetFileID(0).map(|id| id.to_bytes()), Some(name.as_bytes()));

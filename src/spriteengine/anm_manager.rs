@@ -234,9 +234,6 @@ pub struct SpriteEngine {
     pub back_buffer_copy_height: i32,
 }
 
-/// Gensokyo-era alias kept while call sites migrate to `SpriteEngine`.
-pub type AnmManager = SpriteEngine;
-
 /// The C++ `u8` state fields hold sign-extended enum values (e.g. `-1` for
 /// "not set"). This reproduces the original truncation/sign-extension.
 #[must_use]
@@ -682,7 +679,7 @@ fn move_position_interp_common(mgr: &SpriteEngine, vm: &mut AnmVm, cur: usize) {
     vm.pos_interp_final =
         D3DXVECTOR3::new(mgr.arg_f32(cur, 0), mgr.arg_f32(cur, 1), mgr.arg_f32(cur, 2));
     vm.pos_interp_duration = mgr.arg_i32(cur, 3) as i16;
-    vm.pos_interp_time.set_current(0);
+    vm.pos_interp_time.set(0);
 }
 
 /// Result of the interrupt scanner: `true` means "continue the parser loop",
@@ -709,7 +706,7 @@ fn scan_interrupt(mgr: &SpriteEngine, vm: &mut AnmVm) -> bool {
     if mgr.raw_opcode(cur) != Some(AnmOpcode::AnmOpcodeInterruptLabel as u8) {
         if next_instr == 0 {
             // Prevent time advancing when returning, as in the original.
-            vm.script_time.decrement(1);
+            vm.script_time.sub(1);
             return false;
         }
         cur = next_instr;
@@ -717,7 +714,7 @@ fn scan_interrupt(mgr: &SpriteEngine, vm: &mut AnmVm) -> bool {
     cur = mgr.next_instruction(cur);
     vm.current_instruction = cur;
     if let Some(time) = mgr.raw_time(cur) {
-        vm.script_time.set_current(time);
+        vm.script_time.set(time);
     }
     vm.flags.set_is_visible(true);
     true
@@ -785,7 +782,7 @@ impl SpriteEngine {
         self.texture_files.fill(None);
         self.vertex_buffer = None;
         for slot in 0..MAX_ANM_FILES {
-            self.unload_anm(slot as i32);
+            self.ReleaseAnm(slot as i32);
         }
     }
 
@@ -805,17 +802,17 @@ impl SpriteEngine {
                 self.back_buffer_copy_width,
                 self.back_buffer_copy_height,
             );
-            self.copy_back_buffer_to_texture(id, x, y, w, h);
+            self.CopyBackBufferToTexture(id, x, y, w, h);
             self.back_buffer_copy_texture_id = NO_TEXTURE;
         }
     }
 
     pub fn set_new_sprite(&mut self, vm: &mut AnmVm, sprite_id: i32) {
         vm.initialize();
-        let _ = self.set_sprite(vm, sprite_id);
+        let _ = self.SetSprite(vm, sprite_id);
     }
 
-    pub fn set_script(&mut self, vm: &mut AnmVm, script_id: i32) {
+    pub fn SetScript(&mut self, vm: &mut AnmVm, script_id: i32) {
         vm.script_id = script_id as i16;
         let script = match valid_script_index(script_id) {
             Some(idx) => self.scripts[idx],
@@ -853,28 +850,28 @@ impl SpriteEngine {
         }
     }
 
-    pub fn clear_blend_mode(&mut self) {
+    pub fn ClearBlendMode(&mut self) {
         self.current_blend_mode =
             as_state_byte(crate::game::AnmBlendMode::AnmBlendModeNotSet as i32);
     }
-    pub fn clear_color_op(&mut self) {
+    pub fn ClearColorOp(&mut self) {
         self.current_color_op = as_state_byte(crate::game::AnmColorOp::AnmColorOpNotSet as i32);
     }
-    pub fn clear_vertex_shader(&mut self) {
+    pub fn ClearVertexFormat(&mut self) {
         self.current_vertex_shader =
             as_state_byte(crate::game::AnmVertexShader::AnmVertexShaderNotSet as i32);
     }
-    pub fn clear_texture(&mut self) {
+    pub fn ClearTexture(&mut self) {
         self.current_texture = ptr::null_mut();
     }
-    pub fn clear_z_write(&mut self) {
+    pub fn ClearZWrite(&mut self) {
         self.current_z_write_disable = as_state_byte(AnmZWriteState::AnmZWriteStateNotSet as i32);
     }
-    pub fn clear_sprite(&mut self) {
+    pub fn ClearSpriteData(&mut self) {
         self.current_sprite = 0;
     }
 
-    pub fn set_new_script(&mut self, vm: &mut AnmVm, script_id: i32) {
+    pub fn SetNewScript(&mut self, vm: &mut AnmVm, script_id: i32) {
         vm.script_id = script_id as i16;
         vm.pos = D3DXVECTOR3::new(0.0, 0.0, 0.0);
         vm.offset = D3DXVECTOR3::new(0.0, 0.0, 0.0);
@@ -888,7 +885,7 @@ impl SpriteEngine {
         self.set_and_execute_script(vm, script);
     }
 
-    pub fn request_back_buffer_copy(
+    pub fn SetPendingCopy(
         &mut self,
         texture_id: i32,
         x: i32,
@@ -911,7 +908,7 @@ impl SpriteEngine {
         }
     }
 
-    pub fn release_vertex_buffer(&mut self) {
+    pub fn ReleaseVertexBuffer(&mut self) {
         self.vertex_buffer = None;
     }
 
@@ -1018,7 +1015,7 @@ impl SpriteEngine {
         }
     }
 
-    pub fn load_texture(
+    pub fn LoadTexture(
         &mut self,
         texture_id: i32,
         texture_name: &str,
@@ -1067,7 +1064,7 @@ impl SpriteEngine {
         ZunResult::ZunSuccess
     }
 
-    pub fn load_texture_alpha_channel(
+    pub fn LoadTextureAlpha(
         &mut self,
         texture_id: i32,
         texture_name: &str,
@@ -1137,12 +1134,12 @@ impl SpriteEngine {
 
     // ---- Archive handling -------------------------------------------------
 
-    pub fn load_anm(&mut self, anm_slot: i32, path: &str, id_offset: i32) -> ZunResult {
+    pub fn LoadAnm(&mut self, anm_slot: i32, path: &str, id_offset: i32) -> ZunResult {
         let slot = match valid_file_index(anm_slot) {
             Some(idx) => idx,
             None => return ZunResult::ZunError,
         };
-        self.unload_anm(anm_slot);
+        self.ReleaseAnm(anm_slot);
         let data = match file_system::open_path(path, FALSE) {
             Some(data) => data,
             None => {
@@ -1170,7 +1167,7 @@ impl SpriteEngine {
                 header.format as i32,
             );
         } else if self
-            .load_texture(
+            .LoadTexture(
                 header.texture_id as i32,
                 &texture_path,
                 header.format as i32,
@@ -1186,7 +1183,7 @@ impl SpriteEngine {
             let alpha_path =
                 read_cstr_at(&data, header.alpha_texture_path_offset).unwrap_or_default();
             if self
-                .load_texture_alpha_channel(
+                .LoadTextureAlpha(
                     header.texture_id as i32,
                     &alpha_path,
                     header.format as i32,
@@ -1249,7 +1246,7 @@ impl SpriteEngine {
         ZunResult::ZunSuccess
     }
 
-    pub fn unload_anm(&mut self, anm_slot: i32) {
+    pub fn ReleaseAnm(&mut self, anm_slot: i32) {
         let slot = match valid_file_index(anm_slot) {
             Some(idx) => idx,
             None => return,
@@ -1293,10 +1290,10 @@ impl SpriteEngine {
         self.id_offsets_by_file[slot] = 0;
 
         self.unload_texture(anm_slot);
-        self.clear_blend_mode();
-        self.clear_color_op();
-        self.clear_vertex_shader();
-        self.clear_texture();
+        self.ClearBlendMode();
+        self.ClearColorOp();
+        self.ClearVertexFormat();
+        self.ClearTexture();
     }
 
     pub fn load_sprite(&mut self, sprite_id: u32, sprite: &AnmLoadedSprite) {
@@ -1319,7 +1316,7 @@ impl SpriteEngine {
         s.height = s.bounds.bottom - s.bounds.top;
     }
 
-    pub fn set_sprite(&mut self, vm: &mut AnmVm, sprite_id: i32) -> ZunResult {
+    pub fn SetSprite(&mut self, vm: &mut AnmVm, sprite_id: i32) -> ZunResult {
         let index = match valid_sprite_index(sprite_id) {
             Some(idx) => idx,
             None => return ZunResult::ZunError,
@@ -1340,10 +1337,10 @@ impl SpriteEngine {
         vm.initialize();
         vm.script = script;
         vm.current_instruction = script;
-        vm.script_time.set_current(0);
+        vm.script_time.set(0);
         vm.flags.set_is_visible(false);
         if script != 0 {
-            let _ = self.run_anm(vm);
+            let _ = self.RunAnm(vm);
         }
     }
 
@@ -1852,7 +1849,7 @@ impl SpriteEngine {
         ZunResult::ZunSuccess
     }
 
-    pub fn draw_2d(&mut self, vm: &AnmVm) -> ZunResult {
+    pub fn Draw2D(&mut self, vm: &AnmVm) -> ZunResult {
         if self.draw_visibility_checks(vm).is_error() {
             return ZunResult::ZunError;
         }
@@ -1894,9 +1891,9 @@ impl SpriteEngine {
         coord.y = -x * sine + y * cosine + y_offset;
     }
 
-    pub fn draw_2d_rotated(&mut self, vm: &AnmVm) -> ZunResult {
+    pub fn Draw2DRotated(&mut self, vm: &AnmVm) -> ZunResult {
         if vm.rotation.z == 0.0 {
-            return self.draw_2d(vm);
+            return self.Draw2D(vm);
         }
         if self.draw_visibility_checks(vm).is_error() {
             return ZunResult::ZunError;
@@ -2031,7 +2028,7 @@ impl SpriteEngine {
         }
     }
 
-    pub fn draw_3d_rotated(&mut self, vm: &AnmVm) -> ZunResult {
+    pub fn Draw3DRotated(&mut self, vm: &AnmVm) -> ZunResult {
         if self.draw_visibility_checks(vm).is_error() {
             return ZunResult::ZunError;
         }
@@ -2084,12 +2081,12 @@ impl SpriteEngine {
         ZunResult::ZunSuccess
     }
 
-    pub fn draw_3d(&mut self, vm: &AnmVm) -> ZunResult {
+    pub fn Draw3D(&mut self, vm: &AnmVm) -> ZunResult {
         if self.draw_visibility_checks(vm).is_error() {
             return ZunResult::ZunError;
         }
         if vm.rotation.x != 0.0 || vm.rotation.y != 0.0 || vm.rotation.z != 0.0 {
-            return self.draw_3d_rotated(vm);
+            return self.Draw3DRotated(vm);
         }
         if built_since(BUILD_ORDER_102) && vm.color == crate::core::COLOR_NONE {
             return ZunResult::ZunError;
@@ -2127,7 +2124,7 @@ impl SpriteEngine {
 
     /// `i32 RunAnm(AnmVm *vm)`; returns `SCRIPT_STOPPED` (1) or
     /// `SCRIPT_RUNNING` (0).
-    pub fn run_anm(&mut self, vm: &mut AnmVm) -> i32 {
+    pub fn RunAnm(&mut self, vm: &mut AnmVm) -> i32 {
         if vm.current_instruction == 0 {
             return SCRIPT_STOPPED;
         }
@@ -2166,7 +2163,7 @@ impl SpriteEngine {
                 AnmOpcode::AnmOpcodeSetSprite => {
                     vm.flags.set_is_visible(true);
                     let id = self.arg_i32(cur, 0) + script_id_offset(self, vm);
-                    let _ = self.set_sprite(vm, id);
+                    let _ = self.SetSprite(vm, id);
                     vm.time_of_last_sprite_set = vm.script_time.current;
                 }
                 AnmOpcode::AnmOpcodeSpriteSetRand => {
@@ -2174,7 +2171,7 @@ impl SpriteEngine {
                     let range = self.arg_u32(cur, 1) as u16;
                     let random = with_rng(|rng| rng.get_random_u16_in_range(range)) as i32;
                     let id = self.arg_i32(cur, 0) + random + script_id_offset(self, vm);
-                    let _ = self.set_sprite(vm, id);
+                    let _ = self.SetSprite(vm, id);
                     vm.time_of_last_sprite_set = vm.script_time.current;
                 }
                 AnmOpcode::AnmOpcodeScale => {
@@ -2230,7 +2227,7 @@ impl SpriteEngine {
                     vm.scale_interp_final_x = self.arg_f32(cur, 0);
                     vm.scale_interp_final_y = self.arg_f32(cur, 1);
                     vm.scale_interp_duration = self.arg_u16(cur, 4) as i16;
-                    vm.scale_interp_time.set_current(0);
+                    vm.scale_interp_time.set(0);
                     vm.scale_interp_initial_x = vm.scale_x;
                     vm.scale_interp_initial_y = vm.scale_y;
                 }
@@ -2238,7 +2235,7 @@ impl SpriteEngine {
                     vm.color_interp_initial = vm.color;
                     vm.color_interp_final = color_set_alpha(vm.color, self.arg_u32(cur, 0) & 0xff);
                     vm.color_interp_duration = self.arg_u32(cur, 1) as i16;
-                    vm.color_interp_time.set_current(0);
+                    vm.color_interp_time.set(0);
                 }
                 AnmOpcode::AnmOpcodeBlendModeAdditive => {
                     vm.flags.set_blend_mode_bit(true);
@@ -2282,7 +2279,7 @@ impl SpriteEngine {
                     vm.flags.set_is_visible(false);
                     if vm.pending_interrupt == 0 {
                         vm.flags.set_is_stopped(true);
-                        vm.script_time.decrement(1);
+                        vm.script_time.sub(1);
                         break;
                     }
                     if !scan_interrupt(self, vm) {
@@ -2293,7 +2290,7 @@ impl SpriteEngine {
                 AnmOpcode::AnmOpcodeAnmHalt => {
                     if vm.pending_interrupt == 0 {
                         vm.flags.set_is_stopped(true);
-                        vm.script_time.decrement(1);
+                        vm.script_time.sub(1);
                         break;
                     }
                     if !scan_interrupt(self, vm) {
@@ -2360,7 +2357,7 @@ impl SpriteEngine {
                 vm.scale_interp_final_y = 0.0;
                 vm.scale_interp_final_x = 0.0;
             } else {
-                let ratio = vm.scale_interp_time.value_f32() / vm.scale_interp_duration as f32;
+                let ratio = vm.scale_interp_time.as_float() / vm.scale_interp_duration as f32;
                 vm.scale_x = zun_lerp(vm.scale_interp_initial_x, vm.scale_interp_final_x, ratio);
                 vm.scale_y = zun_lerp(vm.scale_interp_initial_y, vm.scale_interp_final_y, ratio);
             }
@@ -2378,7 +2375,7 @@ impl SpriteEngine {
         if vm.color_interp_duration > 0 {
             vm.color_interp_time.tick();
             let mut colors = [vm.color_interp_initial, vm.color_interp_final];
-            let mut ratio = vm.color_interp_time.value_f32() / vm.color_interp_duration as f32;
+            let mut ratio = vm.color_interp_time.as_float() / vm.color_interp_duration as f32;
             if ratio >= 1.0 {
                 ratio = 1.0;
             }
@@ -2401,7 +2398,7 @@ impl SpriteEngine {
         }
 
         if vm.pos_interp_duration != 0 {
-            let mut ratio = vm.pos_interp_time.value_f32() / vm.pos_interp_duration as f32;
+            let mut ratio = vm.pos_interp_time.as_float() / vm.pos_interp_duration as f32;
             if ratio >= 1.0 {
                 ratio = 1.0;
             }
@@ -2579,13 +2576,13 @@ impl SpriteEngine {
         vm.flags.set_is_visible(true);
     }
 
-    pub fn load_surface(&mut self, surface_idx: i32, path: &str) -> ZunResult {
+    pub fn LoadSurface(&mut self, surface_idx: i32, path: &str) -> ZunResult {
         let index = match valid_surface_index(surface_idx) {
             Some(idx) => idx,
             None => return ZunResult::ZunError,
         };
         if self.current_surfaces[index].is_some() {
-            self.unload_surface(surface_idx);
+            self.ReleaseSurface(surface_idx);
         }
         let data = match file_system::open_path(path, FALSE) {
             Some(data) => data,
@@ -2618,7 +2615,7 @@ impl SpriteEngine {
         let mut copy = match supervisor(|s| s.d3d_device.create_image_surface(width, height)) {
             Some(c) => c,
             None => {
-                self.unload_surface(surface_idx);
+                self.ReleaseSurface(surface_idx);
                 return ZunResult::ZunError;
             }
         };
@@ -2628,7 +2625,7 @@ impl SpriteEngine {
         ZunResult::ZunSuccess
     }
 
-    pub fn unload_surface(&mut self, surface_idx: i32) {
+    pub fn ReleaseSurface(&mut self, surface_idx: i32) {
         let index = match valid_surface_index(surface_idx) {
             Some(idx) => idx,
             None => return,
@@ -2643,7 +2640,7 @@ impl SpriteEngine {
     }
 
     /// The four-argument overload from the header.
-    pub fn copy_surface_to_back_buffer(
+    pub fn CopySurfaceToBackBuffer(
         &mut self,
         surface_idx: i32,
         src_x: i32,
@@ -2767,7 +2764,7 @@ impl SpriteEngine {
         }
     }
 
-    pub fn copy_back_buffer_to_texture(
+    pub fn CopyBackBufferToTexture(
         &mut self,
         texture_id: i32,
         src_x: i32,
@@ -2884,102 +2881,6 @@ fn right_text_start_x(left: f32, width: i32, text: &str, font_width: i32) -> i32
 fn center_text_start_x(left: f32, width: i32, text: &str, font_width: i32) -> i32 {
     (left + width as f32 / 2.0 - crate::game::anm_text_size(text, font_width as f32 + 1.0) / 4.0)
         as i32
-}
-
-impl SpriteEngine {
-    // Cirno `spriteengine.cpp` method names kept as thin aliases while call
-    // sites migrate from the Gensokyo snake_case names.
-    pub fn SetScript(&mut self, vm: &mut AnmVm, script_id: i32) {
-        self.set_script(vm, script_id);
-    }
-    pub fn SetNewScript(&mut self, vm: &mut AnmVm, script_id: i32) {
-        self.set_new_script(vm, script_id);
-    }
-    pub fn LoadAnm(&mut self, slot: i32, path: &str, first_sprite: i32) -> ZunResult {
-        self.load_anm(slot, path, first_sprite)
-    }
-    pub fn ReleaseAnm(&mut self, slot: i32) {
-        self.unload_anm(slot);
-    }
-    pub fn SetSprite(&mut self, vm: &mut AnmVm, sprite_id: i32) -> ZunResult {
-        self.set_sprite(vm, sprite_id)
-    }
-    pub fn RunAnm(&mut self, vm: &mut AnmVm) -> i32 {
-        self.run_anm(vm)
-    }
-    pub fn Draw2D(&mut self, vm: &AnmVm) -> ZunResult {
-        self.draw_2d(vm)
-    }
-    pub fn Draw3D(&mut self, vm: &AnmVm) -> ZunResult {
-        self.draw_3d(vm)
-    }
-    pub fn Draw2DRotated(&mut self, vm: &AnmVm) -> ZunResult {
-        self.draw_2d_rotated(vm)
-    }
-    pub fn Draw3DRotated(&mut self, vm: &AnmVm) -> ZunResult {
-        self.draw_3d_rotated(vm)
-    }
-    pub fn LoadTexture(
-        &mut self,
-        texture_id: i32,
-        path: &str,
-        format: i32,
-        color_key: u32,
-    ) -> ZunResult {
-        self.load_texture(texture_id, path, format, color_key)
-    }
-    pub fn LoadTextureAlpha(
-        &mut self,
-        texture_id: i32,
-        path: &str,
-        format: i32,
-        color_key: u32,
-    ) -> ZunResult {
-        self.load_texture_alpha_channel(texture_id, path, format, color_key)
-    }
-    pub fn LoadSurface(&mut self, surface_idx: i32, path: &str) -> ZunResult {
-        self.load_surface(surface_idx, path)
-    }
-    pub fn ReleaseSurface(&mut self, surface_idx: i32) {
-        self.unload_surface(surface_idx);
-    }
-    pub fn ReleaseVertexBuffer(&mut self) {
-        self.release_vertex_buffer();
-    }
-    pub fn ClearTexture(&mut self) {
-        self.clear_texture();
-    }
-    pub fn ClearBlendMode(&mut self) {
-        self.clear_blend_mode();
-    }
-    pub fn ClearColorOp(&mut self) {
-        self.clear_color_op();
-    }
-    pub fn ClearVertexFormat(&mut self) {
-        self.clear_vertex_shader();
-    }
-    pub fn ClearZWrite(&mut self) {
-        self.clear_z_write();
-    }
-    pub fn ClearSpriteData(&mut self) {
-        self.clear_sprite();
-    }
-    pub fn SetPendingCopy(&mut self, texture_id: i32, left: i32, top: i32, width: i32, height: i32) {
-        self.request_back_buffer_copy(texture_id, left, top, width, height);
-    }
-    pub fn CopySurfaceToBackBuffer(&mut self, surface_idx: i32, left: i32, top: i32, x: i32, y: i32) {
-        self.copy_surface_to_back_buffer(surface_idx, left, top, x, y);
-    }
-    pub fn CopyBackBufferToTexture(
-        &mut self,
-        texture_id: i32,
-        left: i32,
-        top: i32,
-        width: i32,
-        height: i32,
-    ) {
-        self.copy_back_buffer_to_texture(texture_id, left, top, width, height);
-    }
 }
 
 impl Default for SpriteEngine {
@@ -3170,10 +3071,10 @@ mod tests {
         vm.scale_x = 1.5;
         vm.scale_y = 1.5;
         vm.current_instruction = encode_instr_ref(0, 0);
-        let _ = mgr.run_anm(&mut vm);
+        let _ = mgr.RunAnm(&mut vm);
         assert_eq!(vm.scale_interp_duration, 10);
         for _ in 1..10 {
-            let _ = mgr.run_anm(&mut vm);
+            let _ = mgr.RunAnm(&mut vm);
         }
         assert_eq!(vm.scale_interp_duration, 0);
         assert!((vm.scale_x - 1.0).abs() < 1e-4, "scale_x={}", vm.scale_x);
@@ -3213,7 +3114,7 @@ mod tests {
         vm.script = encode_instr_ref(0, 0);
         vm.current_instruction = vm.script;
         vm.script_time.current = 2;
-        assert_eq!(mgr.run_anm(&mut vm), SCRIPT_STOPPED);
+        assert_eq!(mgr.RunAnm(&mut vm), SCRIPT_STOPPED);
         assert_eq!(vm.scale_x, 2.0);
         assert_eq!(vm.scale_y, 3.0);
         assert_eq!(crate::core::alpha(vm.color), 0x80);
@@ -3243,7 +3144,7 @@ mod tests {
         let mut vm = AnmVm::new();
         vm.script = encode_instr_ref(0, 0);
         vm.current_instruction = vm.script;
-        assert_eq!(mgr.run_anm(&mut vm), SCRIPT_STOPPED);
+        assert_eq!(mgr.RunAnm(&mut vm), SCRIPT_STOPPED);
         assert_eq!(
             vm.flags.position_mode(),
             crate::game::AnmPositionMode::AnmPositionModeUseOffset
@@ -3260,7 +3161,7 @@ mod tests {
         vm.offset = crate::compat::D3DXVECTOR3::new(1.0, 2.0, 3.0);
         vm.font_width = 3;
         vm.font_height = 4;
-        mgr.set_new_script(&mut vm, 5);
+        mgr.SetNewScript(&mut vm, 5);
         assert_eq!(vm.script_id, 5);
         assert_eq!(vm.pos.x, 0.0);
         assert_eq!(vm.offset.y, 0.0);

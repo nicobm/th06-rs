@@ -5,6 +5,8 @@
 //! logic is real and keeps the C++ control flow. Only the types that the
 //! screens need are mirrored here; do not edit shims in other directories.
 
+#![allow(non_snake_case)]
+
 use std::cell::Cell;
 use std::ffi::c_char;
 use std::ptr;
@@ -16,7 +18,7 @@ use crate::core::{
     FloatRect, ZunResult,
 };
 use crate::game::{AnmVm, AnmVmAnchor, ReplayData, ReplayStageData, DEFAULT_ANM_FONT_SIZE};
-use crate::replay::{validate_replay_data, ReplayFileHeader};
+use crate::replay::{ValidateReplay, ReplayFileHeader};
 
 // ---------------------------------------------------------------------------
 // Constants from headers that are not ported yet (all values are 1.02h).
@@ -107,7 +109,7 @@ pub const TH_ED_DAT_FILE: &str = "紅魔郷ED.dat";
 // Small renderer/audio/asset shims.
 // ---------------------------------------------------------------------------
 
-/// TODO(port): replace with the real `AnmManager`.
+/// TODO(port): replace with the real `SpriteEngine`.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct AnmManagerShim {
@@ -123,36 +125,36 @@ impl Default for AnmManagerShim {
     }
 }
 
-fn with_real_anm<R>(f: impl FnOnce(&mut crate::spriteengine::AnmManager) -> R) -> R {
+fn with_real_anm<R>(f: impl FnOnce(&mut crate::spriteengine::SpriteEngine) -> R) -> R {
     crate::spriteengine::anm_manager(f)
 }
 
 impl AnmManagerShim {
-    pub fn set_new_script(&self, vm: &mut AnmVm, script: i32) {
-        with_real_anm(|m| m.set_new_script(vm, script))
+    pub fn SetNewScript(&self, vm: &mut AnmVm, script: i32) {
+        with_real_anm(|m| m.SetNewScript(vm, script))
     }
-    pub fn set_script(&self, vm: &mut AnmVm, script: i32) {
-        with_real_anm(|m| m.set_script(vm, script))
+    pub fn SetScript(&self, vm: &mut AnmVm, script: i32) {
+        with_real_anm(|m| m.SetScript(vm, script))
     }
     pub fn set_new_sprite(&self, vm: &mut AnmVm, sprite: i32) {
         with_real_anm(|m| m.set_new_sprite(vm, sprite))
     }
-    pub fn set_sprite(&self, vm: &mut AnmVm, sprite: i32) {
-        let _ = with_real_anm(|m| m.set_sprite(vm, sprite));
+    pub fn SetSprite(&self, vm: &mut AnmVm, sprite: i32) {
+        let _ = with_real_anm(|m| m.SetSprite(vm, sprite));
     }
     #[must_use]
-    pub fn run_anm(&self, vm: &mut AnmVm) -> i32 {
-        with_real_anm(|m| m.run_anm(vm))
+    pub fn RunAnm(&self, vm: &mut AnmVm) -> i32 {
+        with_real_anm(|m| m.RunAnm(vm))
     }
     #[must_use]
     pub fn should_draw(&self, vm: &AnmVm) -> BOOL {
         with_real_anm(|m| m.should_draw(vm))
     }
-    pub fn draw_2d(&self, vm: &mut AnmVm) {
-        let _ = with_real_anm(|m| m.draw_2d(vm));
+    pub fn Draw2D(&self, vm: &mut AnmVm) {
+        let _ = with_real_anm(|m| m.Draw2D(vm));
     }
-    pub fn draw_2d_rotated(&self, vm: &mut AnmVm) {
-        let _ = with_real_anm(|m| m.draw_2d_rotated(vm));
+    pub fn Draw2DRotated(&self, vm: &mut AnmVm) {
+        let _ = with_real_anm(|m| m.Draw2DRotated(vm));
     }
     pub fn draw_text_to_texture_center(
         &self,
@@ -176,34 +178,34 @@ impl AnmManagerShim {
         let text_str = crate::compat::decode_shift_jis(&text[..end]);
         with_real_anm(|m| m.draw_text_to_texture_left(vm, text_color, shadow_color, &text_str));
     }
-    pub fn load_surface(&self, surface: i32, path: &str) -> ZunResult {
-        with_real_anm(|m| m.load_surface(surface, path))
+    pub fn LoadSurface(&self, surface: i32, path: &str) -> ZunResult {
+        with_real_anm(|m| m.LoadSurface(surface, path))
     }
-    pub fn unload_surface(&self, surface: i32) {
-        with_real_anm(|m| m.unload_surface(surface))
+    pub fn ReleaseSurface(&self, surface: i32) {
+        with_real_anm(|m| m.ReleaseSurface(surface))
     }
-    pub fn load_anm(&self, file: i32, path: &str, offset: i32) -> ZunResult {
-        with_real_anm(|m| m.load_anm(file, path, offset))
+    pub fn LoadAnm(&self, file: i32, path: &str, offset: i32) -> ZunResult {
+        with_real_anm(|m| m.LoadAnm(file, path, offset))
     }
-    pub fn unload_anm(&self, file: i32) {
-        with_real_anm(|m| m.unload_anm(file))
+    pub fn ReleaseAnm(&self, file: i32) {
+        with_real_anm(|m| m.ReleaseAnm(file))
     }
     pub fn clear_script_range(&self, start: i32, count: i32) {
         with_real_anm(|m| m.clear_script_range(start, count))
     }
-    pub fn clear_texture(&self) {
-        with_real_anm(|m| m.clear_texture())
+    pub fn ClearTexture(&self) {
+        with_real_anm(|m| m.ClearTexture())
     }
-    pub fn clear_sprite(&self) {
-        with_real_anm(|m| m.clear_sprite())
+    pub fn ClearSpriteData(&self) {
+        with_real_anm(|m| m.ClearSpriteData())
     }
-    pub fn clear_blend_mode(&self) {
-        with_real_anm(|m| m.clear_blend_mode())
+    pub fn ClearBlendMode(&self) {
+        with_real_anm(|m| m.ClearBlendMode())
     }
-    pub fn clear_vertex_shader(&self) {
-        with_real_anm(|m| m.clear_vertex_shader())
+    pub fn ClearVertexFormat(&self) {
+        with_real_anm(|m| m.ClearVertexFormat())
     }
-    pub fn copy_surface_to_back_buffer(
+    pub fn CopySurfaceToBackBuffer(
         &self,
         file: i32,
         src_x: i32,
@@ -211,7 +213,7 @@ impl AnmManagerShim {
         dst_x: i32,
         dst_y: i32,
     ) {
-        with_real_anm(|m| m.copy_surface_to_back_buffer(file, src_x, src_y, dst_x, dst_y))
+        with_real_anm(|m| m.CopySurfaceToBackBuffer(file, src_x, src_y, dst_x, dst_y))
     }
     #[allow(clippy::too_many_arguments)]
     pub fn copy_surface_to_back_buffer_rect(
@@ -246,9 +248,10 @@ pub struct SoundPlayerShim {
     pub last_sound_id: i32,
 }
 
+#[allow(non_snake_case)]
 impl SoundPlayerShim {
-    pub fn play_sound_id(&self, id: i32) {
-        crate::sound::sound_player::with_sound_player(|p| p.PlaySoundId(id, 0));
+    pub fn QueueSound(&self, id: i32, _unused: i32) {
+        crate::sound::sound_player::with_sound_player(|p| p.QueueSound(id, 0));
     }
 }
 
@@ -257,8 +260,8 @@ impl SoundPlayerShim {
 // `crate::system`. The screen modules call them with the same field names.
 
 /// `ScreenEffect_DrawRect`.
-pub fn screen_effect_draw_rect(rect: &FloatRect, color: D3DCOLOR) {
-    crate::screeneffect::screen_effect_draw_rect(rect, color);
+pub fn DrawColorRect(rect: &FloatRect, color: D3DCOLOR) {
+    crate::screeneffect::DrawColorRect(rect, color);
 }
 
 /// `SCREEN_EFFECT_FADE_IN`.
@@ -266,7 +269,7 @@ pub fn screen_effect_fade_in(duration: i32, color: D3DCOLOR) {
     let _ = crate::screeneffect::screen_effect_fade_in(duration.max(0) as u32, color);
 }
 
-/// TODO(port): replace with the real `AsciiManager`.
+/// TODO(port): replace with the real `AsciiText`.
 #[repr(C)]
 #[derive(Clone, Debug, Default)]
 pub struct AsciiManagerShim {
@@ -287,7 +290,7 @@ pub fn c_char_bytes(buf: &[c_char]) -> Vec<u8> {
         .collect()
 }
 
-/// TODO(port): real `AsciiManager::AddFormatText` argument formatting.
+/// TODO(port): real `AsciiText::AddFormatText` argument formatting.
 #[derive(Clone, Debug)]
 pub enum FormatArg {
     Int(i32),
@@ -477,54 +480,54 @@ fn format_ascii_bytes(fmt: &str, args: &[FormatArg]) -> Vec<u8> {
 impl AsciiManagerShim {
     pub fn set_color(&mut self, color: D3DCOLOR) {
         self.color = color;
-        crate::ascii::with_ascii_manager(|am| am.set_color(color));
+        crate::ascii::with_ascii_manager(|am| am.SetColor(color));
     }
-    pub fn add_string(&mut self, pos: &D3DXVECTOR3, text: &[u8]) {
+    pub fn AddString(&mut self, pos: &D3DXVECTOR3, text: &[u8]) {
         let end = text.iter().position(|&b| b == 0).unwrap_or(text.len());
         let text_str = crate::compat::decode_shift_jis(&text[..end]);
         self.rendered
             .push(format!("@({:.0},{:.0}) {}", pos.x, pos.y, text_str));
         crate::ascii::with_ascii_manager(|am| am.add_bytes(pos, &text[..end]));
     }
-    pub fn add_format_text(&mut self, pos: &D3DXVECTOR3, fmt: &str, args: &[FormatArg]) {
+    pub fn AddFormat(&mut self, pos: &D3DXVECTOR3, fmt: &str, args: &[FormatArg]) {
         let out = format_ascii_bytes(fmt, args);
         let rendered = crate::compat::decode_shift_jis(&out);
         self.rendered
             .push(format!("@({:.0},{:.0}) {}", pos.x, pos.y, rendered));
         crate::ascii::with_ascii_manager(|am| am.add_bytes(pos, &out));
     }
-    pub fn set_scale(&mut self, x: f32, y: f32) {
+    pub fn SetScale(&mut self, x: f32, y: f32) {
         self.scale_x = x;
         self.scale_y = y;
-        crate::ascii::with_ascii_manager(|am| am.set_scale(x, y));
+        crate::ascii::with_ascii_manager(|am| am.SetScale(x, y));
     }
-    pub fn set_is_selected(&mut self, value: BOOL) {
+    pub fn SetHighlight(&mut self, value: BOOL) {
         self.is_selected = value;
-        crate::ascii::with_ascii_manager(|am| am.set_is_selected(value));
+        crate::ascii::with_ascii_manager(|am| am.SetHighlight(value));
     }
 }
 
-/// Stateless handle forwarding screen text calls to the real `AsciiManager`.
+/// Stateless handle forwarding screen text calls to the real `AsciiText`.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct AsciiManagerHandle;
 
 impl AsciiManagerHandle {
-    pub fn set_color(&self, color: D3DCOLOR) {
-        crate::ascii::with_ascii_manager(|am| am.set_color(color));
+    pub fn SetColor(&self, color: D3DCOLOR) {
+        crate::ascii::with_ascii_manager(|am| am.SetColor(color));
     }
-    pub fn add_string(&self, pos: &D3DXVECTOR3, text: &[u8]) {
+    pub fn AddString(&self, pos: &D3DXVECTOR3, text: &[u8]) {
         let end = text.iter().position(|&b| b == 0).unwrap_or(text.len());
         crate::ascii::with_ascii_manager(|am| am.add_bytes(pos, &text[..end]));
     }
-    pub fn add_format_text(&self, pos: &D3DXVECTOR3, fmt: &str, args: &[FormatArg]) {
+    pub fn AddFormat(&self, pos: &D3DXVECTOR3, fmt: &str, args: &[FormatArg]) {
         let out = format_ascii_bytes(fmt, args);
         crate::ascii::with_ascii_manager(|am| am.add_bytes(pos, &out));
     }
-    pub fn set_scale(&self, x: f32, y: f32) {
-        crate::ascii::with_ascii_manager(|am| am.set_scale(x, y));
+    pub fn SetScale(&self, x: f32, y: f32) {
+        crate::ascii::with_ascii_manager(|am| am.SetScale(x, y));
     }
-    pub fn set_is_selected(&self, value: BOOL) {
-        crate::ascii::with_ascii_manager(|am| am.set_is_selected(value));
+    pub fn SetHighlight(&self, value: BOOL) {
+        crate::ascii::with_ascii_manager(|am| am.SetHighlight(value));
     }
 }
 
@@ -711,7 +714,7 @@ impl ReplayFileBuffer {
     #[must_use]
     pub fn validate(&mut self) -> ZunResult {
         let len = (read_file_size().max(0) as usize).min(self.len);
-        validate_replay_data(&mut self.bytes[..len])
+        ValidateReplay(&mut self.bytes[..len])
     }
 }
 
@@ -1090,7 +1093,7 @@ mod tests {
     fn ascii_formatter_preserves_arguments() {
         let mut ascii = AsciiManagerShim::default();
         let pos = D3DXVECTOR3::new(1.0, 2.0, 3.0);
-        ascii.add_format_text(
+        ascii.AddFormat(
             &pos,
             "%2d %.2f%% %8s",
             &[
@@ -1101,7 +1104,7 @@ mod tests {
         );
         assert!(ascii.rendered[0].ends_with(" 7 1.23%       AB"));
 
-        ascii.add_format_text(
+        ascii.AddFormat(
             &pos,
             "%05d|%-5d|%.4d",
             &[
@@ -1117,7 +1120,7 @@ mod tests {
     fn ascii_formatter_string_width_counts_shift_jis_bytes() {
         let mut ascii = AsciiManagerShim::default();
         let pos = D3DXVECTOR3::new(1.0, 2.0, 3.0);
-        ascii.add_format_text(
+        ascii.AddFormat(
             &pos,
             "%8s",
             &[FormatArg::Str(vec![0x8d, 0x67, 0x96, 0x82, 0x8b, 0xbd])],
@@ -1152,12 +1155,12 @@ mod tests {
     #[test]
     fn extra_unlock_logic() {
         let mut gm = crate::gamemanager::GameManager::new();
-        assert!(!gm.has_extra_unlocked(0, 0));
+        assert!(!gm.IsExtraUnlocked(0, 0));
         for slot in gm.clrd[0].stages_cleared_without_continues.iter_mut() {
             *slot = ALL_CLEARED as u8;
         }
-        assert!(gm.has_extra_unlocked(0, 0));
-        assert!(!gm.has_extra_unlocked(1, 0));
+        assert!(gm.IsExtraUnlocked(0, 0));
+        assert!(!gm.IsExtraUnlocked(1, 0));
     }
 
     #[test]

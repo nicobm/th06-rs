@@ -9,9 +9,6 @@
 
 use crate::compat::{BOOL, DWORD, FALSE, FILETIME, TRUE};
 
-/// Gensokyo-era alias kept while call sites migrate to `BitStream`.
-pub type IPbg3Reader = BitStream;
-
 /// Fields of the C++ `BitStream` base class.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
@@ -158,9 +155,6 @@ pub trait BitStreamOps {
         FALSE
     }
 }
-
-/// Gensokyo-era trait alias kept while call sites migrate to `BitStreamOps`.
-pub use BitStreamOps as IPbg3ReaderOps;
 
 #[cfg(test)]
 mod tests {

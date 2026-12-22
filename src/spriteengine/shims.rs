@@ -14,7 +14,7 @@ use crate::compat::{BOOL, D3DCOLOR, D3DXMATRIX, FALSE, HRESULT, S_OK};
 use crate::core::Float2;
 
 // ---------------------------------------------------------------------------
-// D3D8 constants used by AnmManager.cpp.
+// D3D8 constants used by SpriteEngine.cpp.
 // ---------------------------------------------------------------------------
 
 pub const D3DFMT_UNKNOWN: u32 = 0;
@@ -561,7 +561,7 @@ pub fn text_helper_render_text_to_texture(
     sprite_width: i32,
     _sprite_height: i32,
     // C++ `TextHelper_RenderTextToTexture` names its 5th parameter
-    // `fontHeight` and its 6th `fontWidth` (unused); `AnmManager` passes
+    // `fontHeight` and its 6th `fontWidth` (unused); `SpriteEngine` passes
     // `fontWidth` as the 5th argument, so that is the rendered size.
     font_height: i32,
     _font_width: i32,

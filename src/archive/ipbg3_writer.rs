@@ -1,6 +1,6 @@
 //! `pbg3/IPbg3Writer.{hpp,cpp}`
 //!
-//! Counterpart of `IPbg3Reader`. TH06 never writes archives, but the class
+//! Counterpart of `BitStream`. TH06 never writes archives, but the class
 //! is kept complete because `LzEncode` uses it.
 
 #![allow(non_snake_case)]
@@ -148,7 +148,7 @@ pub trait IPbg3WriterOps {
     fn WriteInt(&mut self, value: u32) -> BOOL {
         // MAKE_INV_DWORD(bytes[0..3]) reverses the bytes; combined with the
         // MSB-first WriteBits this produces the little-endian layout that
-        // IPbg3Reader::ReadInt expects.
+        // BitStream::ReadInt expects.
         self.WriteBits(value.swap_bytes(), 32)
     }
 }

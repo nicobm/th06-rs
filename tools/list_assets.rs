@@ -2,11 +2,11 @@
 //! Usage: cargo run --example list_assets -- <archive.dat>...
 
 use th06::compat::FALSE;
-use th06::archive::Pbg3Archive;
+use th06::archive::DatArchive;
 
 fn main() {
     for path in std::env::args().skip(1) {
-        let mut archive = Pbg3Archive::new();
+        let mut archive = DatArchive::new();
         if archive.Load(&path) == FALSE {
             eprintln!("cannot open PBG3 archive: {path}");
             continue;

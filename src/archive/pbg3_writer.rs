@@ -3,15 +3,15 @@
 #![allow(non_snake_case)]
 
 use crate::compat::{BOOL, DWORD, FALSE, FILE_BEGIN, TRUE};
-use crate::file::FileAbstraction;
+use crate::file::File;
 use crate::archive::ipbg3_writer::IPbg3WriterOps;
 use crate::archive::{IPbg3Writer, PBG_EOF};
 
 pub struct Pbg3Writer {
     /// C++ base class `IPbg3Writer`.
     pub writer: IPbg3Writer,
-    /// C++ base class `FileAbstraction`.
-    pub fileAbstraction: FileAbstraction,
+    /// C++ base class `File`.
+    pub fileAbstraction: File,
 }
 
 impl Default for Pbg3Writer {
@@ -25,7 +25,7 @@ impl Pbg3Writer {
     pub fn new() -> Self {
         Self {
             writer: IPbg3Writer::new(),
-            fileAbstraction: FileAbstraction::new(),
+            fileAbstraction: File::new(),
         }
     }
 

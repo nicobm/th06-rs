@@ -1,7 +1,7 @@
 //! Optional end-to-end rendering check for the real binary.
 //!
 //! Set `TH06_RENDER_ANM=1` to draw a real title-screen ANM sprite each frame
-//! through the same `AnmManager` and Vulkan textured pipeline used by the port.
+//! through the same `SpriteEngine` and Vulkan textured pipeline used by the port.
 //! Off by default: the managers still route their draws through shims.
 
 use std::cell::RefCell;
@@ -24,7 +24,7 @@ thread_local! {
 fn prepare() -> Option<Demo> {
     anm_manager(|manager| {
         if manager
-            .load_anm(0, "data/title01.anm", ANM_OFFSET_TITLE01)
+            .LoadAnm(0, "data/title01.anm", ANM_OFFSET_TITLE01)
             .is_error()
         {
             return None;
@@ -39,14 +39,14 @@ fn prepare() -> Option<Demo> {
             .collect();
         let mut vm = AnmVm::new();
         for script_id in scripts {
-            manager.set_new_script(&mut vm, script_id);
-            let _ = manager.run_anm(&mut vm);
+            manager.SetNewScript(&mut vm, script_id);
+            let _ = manager.RunAnm(&mut vm);
             vm.flags.set_is_visible(true);
             vm.flags.set_is_visible_override(true);
             if vm.color == crate::core::COLOR_NONE {
                 vm.color = crate::core::COLOR_WHITE;
             }
-            if manager.draw_2d(&vm).is_success() {
+            if manager.Draw2D(&vm).is_success() {
                 break;
             }
         }

@@ -3,15 +3,15 @@
 //! Run from a folder containing the game's DAT archives:
 //!   TH06_DUMP_FRAME=/tmp/frame.rgba cargo run --offline --example preview_anm
 
-use th06::spriteengine::{current_draw_vertices, AnmManager};
+use th06::spriteengine::{current_draw_vertices, SpriteEngine};
 use th06::assets;
 use th06::game::{AnmVm, ANM_OFFSET_TITLE01};
 
 fn main() {
     assets::init_from_current_dir();
 
-    let mut manager = AnmManager::new();
-    let loaded = manager.load_anm(0, "data/title01.anm", ANM_OFFSET_TITLE01);
+    let mut manager = SpriteEngine::new();
+    let loaded = manager.LoadAnm(0, "data/title01.anm", ANM_OFFSET_TITLE01);
     println!("load title01.anm: {loaded:?}");
     if loaded.is_error() {
         return;
@@ -32,14 +32,14 @@ fn main() {
 
     let mut vm = AnmVm::new();
     for script_id in candidates.iter().take(24) {
-        manager.set_new_script(&mut vm, *script_id);
-        let _ = manager.run_anm(&mut vm);
+        manager.SetNewScript(&mut vm, *script_id);
+        let _ = manager.RunAnm(&mut vm);
         vm.flags.set_is_visible(true);
         vm.flags.set_is_visible_override(true);
         if vm.color == th06::core::COLOR_NONE {
             vm.color = th06::core::COLOR_WHITE;
         }
-        let draw = manager.draw_2d(&vm);
+        let draw = manager.Draw2D(&vm);
         println!(
             "script {script_id:#x}: draw {draw:?}, sprite {}",
             vm.sprite == 0

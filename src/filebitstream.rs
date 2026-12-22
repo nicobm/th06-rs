@@ -3,19 +3,16 @@
 #![allow(non_snake_case)]
 
 use crate::compat::{BOOL, DWORD, FALSE, FILETIME, FILE_BEGIN, TRUE};
-use crate::file::FileAbstraction;
-use crate::bitstream::{IPbg3Reader, IPbg3ReaderOps};
+use crate::file::File;
+use crate::bitstream::{BitStream, BitStreamOps};
 use crate::archive::PBG_EOF;
 
 pub struct FileBitStream {
-    /// C++ base class `IPbg3Reader`.
-    pub reader: IPbg3Reader,
-    /// C++ base class `FileAbstraction`.
-    pub fileAbstraction: FileAbstraction,
+    /// C++ base class `BitStream`.
+    pub reader: BitStream,
+    /// C++ base class `File`.
+    pub fileAbstraction: File,
 }
-
-/// Gensokyo-era alias kept while call sites migrate to `FileBitStream`.
-pub type Pbg3Reader = FileBitStream;
 
 impl Default for FileBitStream {
     fn default() -> Self {
@@ -27,8 +24,8 @@ impl FileBitStream {
     #[must_use]
     pub fn new() -> Self {
         Self {
-            reader: IPbg3Reader::new(),
-            fileAbstraction: FileAbstraction::new(),
+            reader: BitStream::new(),
+            fileAbstraction: File::new(),
         }
     }
 
@@ -154,11 +151,11 @@ impl FileBitStream {
     }
 }
 
-impl IPbg3ReaderOps for FileBitStream {
-    fn reader_base(&self) -> &IPbg3Reader {
+impl BitStreamOps for FileBitStream {
+    fn reader_base(&self) -> &BitStream {
         &self.reader
     }
-    fn reader_base_mut(&mut self) -> &mut IPbg3Reader {
+    fn reader_base_mut(&mut self) -> &mut BitStream {
         &mut self.reader
     }
     fn ReadBit(&mut self) -> BOOL {
@@ -194,7 +191,7 @@ impl Drop for FileBitStream {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::bitstream::IPbg3ReaderOps;
+    use crate::bitstream::BitStreamOps;
     use std::fs;
 
     fn temp_path(tag: &str) -> String {

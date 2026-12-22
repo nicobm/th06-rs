@@ -3,9 +3,9 @@
 
 use th06::audio::{parse_pcm_wave_format, WAVE_FORMAT_PCM};
 use th06::compat::{FILETIME, PBG3_MAGIC, TRUE};
-use th06::archive::{LzEncode, MemoryPbg3Reader, Pbg3Archive};
+use th06::archive::{LzEncode, MemoryPbg3Reader, DatArchive};
 use th06::replay::{
-    replay_checksum, replay_obfuscate, validate_replay_data, ReplayFileHeader, OFF_CHECKSUM,
+    replay_checksum, replay_obfuscate, ValidateReplay, ReplayFileHeader, OFF_CHECKSUM,
     OFF_KEY, OFF_RNG_VALUE_3, REPLAY_HEADER_SIZE,
 };
 use th06::resultscreen::{CATK_MAGIC, CLRD_MAGIC, HSCR_MAGIC, PSCR_MAGIC, TH6K_MAGIC};
@@ -64,7 +64,7 @@ fn obfuscated_replay_with_golden_checksum_validates() {
     let key = image[OFF_KEY];
     replay_obfuscate(&mut image, key, false);
 
-    let result = validate_replay_data(&mut image);
+    let result = ValidateReplay(&mut image);
     assert_eq!(result, th06::core::ZunResult::ZunSuccess);
 }
 
@@ -162,7 +162,7 @@ fn pbg3_lzss_archive_matches_cpp_golden_bytes() {
     let produced = std::fs::read(&path).expect("read golden archive");
     assert_eq!(produced, GOLDEN);
 
-    let mut archive = Pbg3Archive::new();
+    let mut archive = DatArchive::new();
     assert_eq!(archive.Load(&path_str), TRUE);
     assert_eq!(archive.GetNumFiles(), 2);
     assert_eq!(

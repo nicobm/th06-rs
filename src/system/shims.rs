@@ -10,6 +10,8 @@
 //! TODO(port): replace each shim with the real module when that module is
 //! available through `src/lib.rs`, then remove the duplicate definitions.
 
+#![allow(non_snake_case)]
+
 use std::cell::{Cell, RefCell};
 use std::ffi::{c_char, c_void, CString};
 
@@ -1105,49 +1107,50 @@ pub struct SoundPlayerShim {
     pub bgm_fade_seconds: f32,
 }
 
+#[allow(non_snake_case)]
 impl SoundPlayerShim {
-    pub fn update_fades(&mut self) {
+    pub fn UpdateFades(&mut self) {
         crate::sound::sound_player::with_sound_player(|p| p.UpdateFades());
     }
-    pub fn init_sound_buffers(&mut self) {
-        let _ = crate::sound::sound_player::with_sound_player(|p| p.InitSoundBuffers());
+    pub fn LoadSounds(&mut self) {
+        let _ = crate::sound::sound_player::with_sound_player(|p| p.LoadSounds());
     }
-    pub fn initialize_dsound(&mut self, window: HWND) {
-        let _ = crate::sound::sound_player::with_sound_player(|p| p.InitializeDSound(window));
+    pub fn Initialize(&mut self, window: HWND) {
+        let _ = crate::sound::sound_player::with_sound_player(|p| p.Initialize(window));
     }
-    pub fn release(&mut self) {
+    pub fn Release(&mut self) {
         let _ = crate::sound::sound_player::with_sound_player(|p| p.Release());
     }
-    pub fn load_wav(&mut self, path: &str) -> BOOL {
-        let res = crate::sound::sound_player::with_sound_player(|p| p.LoadWav(path));
+    pub fn LoadBgm(&mut self, path: &str) -> BOOL {
+        let res = crate::sound::sound_player::with_sound_player(|p| p.LoadBgm(path));
         self.wav_loaded = if res.is_success() { TRUE } else { FALSE };
         self.wav_loaded
     }
-    pub fn load_pos(&mut self, path: &str) -> i32 {
-        let res = crate::sound::sound_player::with_sound_player(|p| p.LoadPos(path));
+    pub fn LoadBgmLoop(&mut self, path: &str) -> i32 {
+        let res = crate::sound::sound_player::with_sound_player(|p| p.LoadBgmLoop(path));
         self.pos_loaded = if res.is_success() { TRUE } else { FALSE };
         res as i32
     }
-    pub fn play_bgm(&mut self, is_looping: BOOL) {
-        let _ = crate::sound::sound_player::with_sound_player(|p| p.PlayBGM(is_looping));
+    pub fn PlayBgm(&mut self, is_looping: BOOL) {
+        let _ = crate::sound::sound_player::with_sound_player(|p| p.PlayBgm(is_looping));
     }
-    pub fn stop_bgm(&mut self) {
-        crate::sound::sound_player::with_sound_player(|p| p.StopBGM());
+    pub fn StopBgm(&mut self) {
+        crate::sound::sound_player::with_sound_player(|p| p.StopBgm());
     }
-    pub fn fade_out(&mut self, seconds: f32) {
+    pub fn FadeOutBgm(&mut self, seconds: f32) {
         self.bgm_fade_seconds = seconds;
-        crate::sound::sound_player::with_sound_player(|p| p.FadeOut(seconds));
+        crate::sound::sound_player::with_sound_player(|p| p.FadeOutBgm(seconds));
     }
-    pub fn play_sound_id(&mut self, id: i32) {
+    pub fn QueueSound(&mut self, id: i32, _unused: i32) {
         self.last_sound_id = id;
-        crate::sound::sound_player::with_sound_player(|p| p.PlaySoundId(id, 0));
+        crate::sound::sound_player::with_sound_player(|p| p.QueueSound(id, 0));
     }
-    pub fn play_sounds(&mut self) {
-        crate::sound::sound_player::with_sound_player(|p| p.PlaySounds());
+    pub fn PlayQueuedSounds(&mut self) {
+        crate::sound::sound_player::with_sound_player(|p| p.PlayQueuedSounds());
     }
 }
 
-/// Bridge to the real `AnmManager` in `crate::spriteengine`.
+/// Bridge to the real `SpriteEngine` in `crate::spriteengine`.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
 pub struct AnmManagerShim {
@@ -1155,29 +1158,29 @@ pub struct AnmManagerShim {
 }
 
 impl AnmManagerShim {
-    pub fn clear_vertex_shader(&mut self) {
-        crate::spriteengine::anm_manager(|m| m.clear_vertex_shader());
+    pub fn ClearVertexFormat(&mut self) {
+        crate::spriteengine::anm_manager(|m| m.ClearVertexFormat());
     }
-    pub fn clear_sprite(&mut self) {
-        crate::spriteengine::anm_manager(|m| m.clear_sprite());
+    pub fn ClearSpriteData(&mut self) {
+        crate::spriteengine::anm_manager(|m| m.ClearSpriteData());
     }
-    pub fn clear_texture(&mut self) {
-        crate::spriteengine::anm_manager(|m| m.clear_texture());
+    pub fn ClearTexture(&mut self) {
+        crate::spriteengine::anm_manager(|m| m.ClearTexture());
     }
-    pub fn clear_color_op(&mut self) {
-        crate::spriteengine::anm_manager(|m| m.clear_color_op());
+    pub fn ClearColorOp(&mut self) {
+        crate::spriteengine::anm_manager(|m| m.ClearColorOp());
     }
-    pub fn clear_blend_mode(&mut self) {
-        crate::spriteengine::anm_manager(|m| m.clear_blend_mode());
+    pub fn ClearBlendMode(&mut self) {
+        crate::spriteengine::anm_manager(|m| m.ClearBlendMode());
     }
-    pub fn clear_z_write(&mut self) {
-        crate::spriteengine::anm_manager(|m| m.clear_z_write());
+    pub fn ClearZWrite(&mut self) {
+        crate::spriteengine::anm_manager(|m| m.ClearZWrite());
     }
     pub fn setup_vertex_buffer(&mut self) {
         crate::spriteengine::anm_manager(|m| m.setup_vertex_buffer());
     }
-    pub fn release_vertex_buffer(&mut self) {
-        crate::spriteengine::anm_manager(|m| m.release_vertex_buffer());
+    pub fn ReleaseVertexBuffer(&mut self) {
+        crate::spriteengine::anm_manager(|m| m.ReleaseVertexBuffer());
     }
     pub fn release_current_surfaces(&mut self) {
         crate::spriteengine::anm_manager(|m| m.release_current_surfaces());
@@ -1185,20 +1188,20 @@ impl AnmManagerShim {
     pub fn back_buffer_effects(&mut self) {
         crate::spriteengine::anm_manager(|m| m.back_buffer_effects());
     }
-    pub fn load_anm(&mut self, idx: i32, path: &str, offset: i32) -> ZunResult {
+    pub fn LoadAnm(&mut self, idx: i32, path: &str, offset: i32) -> ZunResult {
         self.last_anm = idx;
-        crate::spriteengine::anm_manager(|m| m.load_anm(idx, path, offset))
+        crate::spriteengine::anm_manager(|m| m.LoadAnm(idx, path, offset))
     }
-    pub fn unload_anm(&mut self, idx: i32) {
-        crate::spriteengine::anm_manager(|m| m.unload_anm(idx));
+    pub fn ReleaseAnm(&mut self, idx: i32) {
+        crate::spriteengine::anm_manager(|m| m.ReleaseAnm(idx));
     }
-    pub fn load_surface(&mut self, surface: i32, path: &str) -> ZunResult {
-        crate::spriteengine::anm_manager(|m| m.load_surface(surface, path))
+    pub fn LoadSurface(&mut self, surface: i32, path: &str) -> ZunResult {
+        crate::spriteengine::anm_manager(|m| m.LoadSurface(surface, path))
     }
-    pub fn unload_surface(&mut self, surface: i32) {
-        crate::spriteengine::anm_manager(|m| m.unload_surface(surface));
+    pub fn ReleaseSurface(&mut self, surface: i32) {
+        crate::spriteengine::anm_manager(|m| m.ReleaseSurface(surface));
     }
-    pub fn copy_surface_to_back_buffer(
+    pub fn CopySurfaceToBackBuffer(
         &mut self,
         file: i32,
         src_x: i32,
@@ -1207,7 +1210,7 @@ impl AnmManagerShim {
         dst_y: i32,
     ) {
         crate::spriteengine::anm_manager(|m| {
-            m.copy_surface_to_back_buffer(file, src_x, src_y, dst_x, dst_y)
+            m.CopySurfaceToBackBuffer(file, src_x, src_y, dst_x, dst_y)
         });
     }
 }
@@ -1299,7 +1302,7 @@ pub fn stage_song_path(idx: usize) -> String {
 }
 /// Delegates to the real `EclManager` in `src/combat/ecl_manager.rs` so the
 /// stage's enemy scripts and the enemy manager share one loaded ECL file.
-pub fn ecl_manager<R>(f: impl FnOnce(&mut crate::combat::ecl_manager::EclManager) -> R) -> R {
+pub fn ecl_manager<R>(f: impl FnOnce(&mut crate::enemyscript::EnemyScripts) -> R) -> R {
     crate::combat::ecl_manager::ecl_manager(f)
 }
 
@@ -1311,15 +1314,15 @@ pub fn ecl_manager<R>(f: impl FnOnce(&mut crate::combat::ecl_manager::EclManager
 
 /// Delegates to `MainMenu_RegisterChain` in `src/mainmenu.rs`.
 pub fn main_menu_register_chain(from_replay: BOOL) -> ZunResult {
-    crate::mainmenu::main_menu_register_chain(from_replay)
+    crate::mainmenu::SetUpTitleScene(from_replay)
 }
 /// Delegates to `ResultScreen_RegisterChain` in `src/resultscreen.rs`.
 pub fn result_screen_register_chain(from_game: bool) -> ZunResult {
-    crate::resultscreen::result_screen_register_chain(from_game as BOOL)
+    crate::resultscreen::ResultScreen::RegisterChain(from_game as BOOL)
 }
 /// Delegates to `Ending_RegisterChain` in `src/ending.rs`.
 pub fn ending_register_chain() -> ZunResult {
-    crate::ending::ending_register_chain()
+    crate::ending::Ending::RegisterChain()
 }
 /// Delegates to `Stage_RegisterChain` in `src/player/stage.rs`.
 pub fn stage_register_chain(stage: i32) -> ZunResult {
@@ -1331,11 +1334,11 @@ pub fn stage_cut_chain() {
 }
 /// Delegates to `Player_RegisterChain` in `src/player/player.rs`.
 pub fn player_register_chain(unk: u8) -> ZunResult {
-    crate::player::Player_RegisterChain(unk)
+    crate::player::RegisterChain(unk)
 }
 /// Delegates to `Player_CutChain` in `src/player/player.rs`.
 pub fn player_cut_chain() {
-    crate::player::Player_CutChain();
+    crate::player::RemoveChain();
 }
 /// Delegates to `BulletManager_RegisterChain` in `src/combat/bullet.rs`.
 ///
@@ -1344,11 +1347,11 @@ pub fn player_cut_chain() {
 /// registration (its `added_callback` runs synchronously here).
 pub fn bullet_manager_register_chain(anm_path: &str) -> ZunResult {
     let path = to_c_string(anm_path).unwrap_or_default();
-    crate::combat::bullet::register_chain(path.as_ptr())
+    crate::combat::bullet::RegisterChain(path.as_ptr())
 }
 /// Delegates to `BulletManager_CutChain` in `src/combat/bullet.rs`.
 pub fn bullet_manager_cut_chain() {
-    crate::combat::bullet::cut_chain();
+    crate::combat::bullet::RemoveChain();
 }
 /// Delegates to `EnemyManager_RegisterChain` in `src/combat/enemy_manager.rs`.
 ///
@@ -1356,11 +1359,11 @@ pub fn bullet_manager_cut_chain() {
 /// invoked from inside `register_chain`, so the `CString`s only need to live
 /// for the duration of this call.
 pub fn enemy_manager_register_chain(anm1: Option<&str>, anm2: Option<&str>) -> ZunResult {
-    crate::combat::enemy_manager::register_chain(anm1, anm2)
+    crate::combat::enemy_manager::RegisterChain(anm1, anm2)
 }
 /// Delegates to `EnemyManager_CutChain` in `src/combat/enemy_manager.rs`.
 pub fn enemy_manager_cut_chain() {
-    crate::combat::enemy_manager::cut_chain();
+    crate::combat::enemy_manager::RemoveChain();
 }
 /// Delegates to `TextHelper_CreateTextBuffer` in `src/textsurface.rs`.
 pub fn text_helper_create_text_buffer() {
@@ -1383,8 +1386,8 @@ pub fn gui_register_chain() -> ZunResult {
 pub fn gui_cut_chain() {
     crate::gui::gui_cut_chain();
 }
-pub fn music_room_register_chain() -> ZunResult {
-    crate::musicscreen::music_room_register_chain()
+pub fn MusicRoomRegisterChain() -> ZunResult {
+    crate::musicscreen::RegisterChain()
 }
 pub fn effect_manager_register_chain() -> ZunResult {
     crate::effect_manager::effect_manager_register_chain()
@@ -1392,17 +1395,17 @@ pub fn effect_manager_register_chain() -> ZunResult {
 pub fn effect_manager_cut_chain() {
     crate::effect_manager::effect_manager_cut_chain();
 }
-pub fn screen_effect_set_viewport(color: crate::compat::D3DCOLOR) {
-    crate::screeneffect::screen_effect_set_viewport(color);
+pub fn ClearViewport(color: crate::compat::D3DCOLOR) {
+    crate::screeneffect::ClearViewport(color);
 }
 pub fn screen_effect_fade_out(duration: u32, color: crate::compat::D3DCOLOR) {
     let _ = crate::screeneffect::screen_effect_fade_out(duration, color);
 }
 pub fn replay_register_chain(mode: i32, path: &str) -> ZunResult {
-    crate::replay::register_chain(mode, path)
+    crate::replay::ReplayManager::RegisterChain(mode, path)
 }
-pub fn save_replay(path: &str, name: &[u8]) {
-    crate::replay::save_replay(path, name);
+pub fn SaveReplay(path: &str, name: &[u8]) {
+    crate::replay::SaveReplay(path, name);
 }
 
 // ---------------------------------------------------------------------------

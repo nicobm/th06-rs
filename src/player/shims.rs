@@ -1,6 +1,6 @@
 //! TODO(port): stand-ins for the managers that `Player.cpp` and `Stage.cpp`
 //! talk to but which are not part of this translation unit yet
-//! (`AnmManager`, `BulletManager`, `EnemyManager`, `GameManager`, `Gui`,
+//! (`SpriteEngine`, `BulletManager`, `EnemyManager`, `GameManager`, `Gui`,
 //! `SoundPlayer`, `EffectManager`, `ItemManager`, `Supervisor`).
 //!
 //! The gameplay logic in `player.rs` / `stage.rs` is real: every call below is
@@ -26,7 +26,7 @@ use crate::game::{AnmLoadedSprite, AnmVm};
 // Constants from headers that are not ported yet (values are the 1.02h ones).
 // ---------------------------------------------------------------------------
 
-/// TODO(port): `SCRIPT_RUNNING` from `AnmManager.hpp`.
+/// TODO(port): `SCRIPT_RUNNING` from `SpriteEngine.hpp`.
 pub const SCRIPT_RUNNING: i32 = 0;
 
 /// TODO(port): `IS_VALID_SFX` from `SoundPlayer.hpp`.
@@ -110,7 +110,7 @@ pub const TH_ERR_STAGE_DATA_CORRUPTED: &str =
 // The real manager hands out `AnmLoadedSprite` objects from its ANM archive.
 // ---------------------------------------------------------------------------
 
-/// TODO(port): return the real sprite that `AnmManager::SetScript` installs.
+/// TODO(port): return the real sprite that `SpriteEngine::SetScript` installs.
 #[must_use]
 pub fn dummy_sprite() -> AnmLoadedSprite {
     AnmLoadedSprite {
@@ -133,7 +133,7 @@ pub fn sprite_size(vm: &AnmVm) -> (f32, f32) {
 // transitions share one source of truth.
 // ---------------------------------------------------------------------------
 
-pub fn anm_manager<R>(f: impl FnOnce(&mut crate::spriteengine::anm_manager::AnmManager) -> R) -> R {
+pub fn anm_manager<R>(f: impl FnOnce(&mut crate::spriteengine::anm_manager::SpriteEngine) -> R) -> R {
     crate::spriteengine::anm_manager::anm_manager(f)
 }
 
@@ -191,8 +191,8 @@ pub fn d3d_set_viewport(viewport: &D3DVIEWPORT8) {
 }
 
 /// `ScreenEffect_DrawRect`.
-pub fn screen_effect_draw_rect(rect: &crate::core::FloatRect, color: D3DCOLOR) {
-    crate::screeneffect::screen_effect_draw_rect(rect, color);
+pub fn DrawColorRect(rect: &crate::core::FloatRect, color: D3DCOLOR) {
+    crate::screeneffect::DrawColorRect(rect, color);
 }
 
 /// Mirrors `SetupCameraStageBackground` from `GameManager.cpp`.
@@ -291,12 +291,12 @@ mod tests {
     fn bounds_check_matches_cpp() {
         let mut gm = crate::gamemanager::GameManager::new();
         gm.game_region_size = crate::core::Float2 { x: 384.0, y: 448.0 };
-        assert_eq!(gm.is_in_bounds(192.0, 224.0, 10.0, 10.0), TRUE);
-        assert_eq!(gm.is_in_bounds(0.0, 224.0, 10.0, 10.0), TRUE);
-        assert_eq!(gm.is_in_bounds(-10.0, 224.0, 10.0, 10.0), FALSE);
+        assert_eq!(gm.IsInPlayArea(192.0, 224.0, 10.0, 10.0), TRUE);
+        assert_eq!(gm.IsInPlayArea(0.0, 224.0, 10.0, 10.0), TRUE);
+        assert_eq!(gm.IsInPlayArea(-10.0, 224.0, 10.0, 10.0), FALSE);
         // The C++ compares `x - width/2 > regionWidth`, so 384 is still in.
-        assert_eq!(gm.is_in_bounds(384.0, 224.0, 10.0, 10.0), TRUE);
-        assert_eq!(gm.is_in_bounds(400.0, 224.0, 10.0, 10.0), FALSE);
+        assert_eq!(gm.IsInPlayArea(384.0, 224.0, 10.0, 10.0), TRUE);
+        assert_eq!(gm.IsInPlayArea(400.0, 224.0, 10.0, 10.0), FALSE);
     }
 
     #[test]

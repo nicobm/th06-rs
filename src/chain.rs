@@ -490,11 +490,6 @@ impl ChainFacade {
             let _ = cb(arg);
         }
     }
-
-    /// Gensokyo-era alias used by modules not yet migrated to `Remove`.
-    pub fn cut(&self, to_remove: *mut ChainElem) {
-        self.remove(to_remove);
-    }
 }
 
 #[must_use]

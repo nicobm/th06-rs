@@ -16,7 +16,7 @@ use std::mem::size_of;
 use crate::compat::{BOOL, D3DCOLOR, D3DXVECTOR3, FALSE, TRUE};
 use crate::core::{
     button, color_set_alpha, func_chain, was_pressed, ChainAddedCallback, ChainCallbackResult,
-    ChainDeletedCallback, ChainElem, Float2, ZunResult, ZunTimer, COLOR_GREY, COLOR_LIGHT_RED,
+    ChainDeletedCallback, ChainElem, Float2, ZunResult, Timer, COLOR_GREY, COLOR_LIGHT_RED,
     COLOR_WHITE, TH_CHAIN_PRIO_CALC_ASCIIMANAGER, TH_CHAIN_PRIO_DRAW_ASCIIMANAGER_MENUS,
     TH_CHAIN_PRIO_DRAW_ASCIIMANAGER_POPUPS,
 };
@@ -100,7 +100,7 @@ pub struct AsciiManagerPopup {
     pub digits: [u8; 8],
     pub position: D3DXVECTOR3,
     pub color: D3DCOLOR,
-    pub timer: ZunTimer,
+    pub timer: Timer,
     pub in_use: u8,
     pub character_count: u8,
     /// `alignment_padding(0x2)` in the C++ struct.
@@ -113,7 +113,7 @@ impl Default for AsciiManagerPopup {
             digits: [0; 8],
             position: D3DXVECTOR3::default(),
             color: 0,
-            timer: ZunTimer::ZERO,
+            timer: Timer::ZERO,
             in_use: 0,
             character_count: 0,
             alignment_padding: [0; 2],
@@ -223,7 +223,7 @@ impl PauseMenu {
             state if state == UpdateGameMenuState::PauseOpening as i32 => {
                 let anm = anm_manager();
                 for (i, vm) in self.vms.iter_mut().enumerate() {
-                    anm.set_script(vm, i as i32 + 2);
+                    anm.SetScript(vm, i as i32 + 2);
                 }
                 for vm in &mut self.vms[GAME_MENU_SPRITES_START_PAUSE..GAME_MENU_SPRITES_END_PAUSE]
                 {
@@ -232,14 +232,14 @@ impl PauseMenu {
                 self.cur_state += 1;
                 self.state_timer = 0;
                 if with_supervisor(|s| i32::from(s.lockable_backbuffer) != FALSE) {
-                    anm.request_back_buffer_copy(
+                    anm.SetPendingCopy(
                         AnmFileIdx::AnmFileCapture as i32,
                         shims::GAME_REGION_POS_X,
                         shims::GAME_REGION_POS_Y,
                         shims::GAME_REGION_WIDTH,
                         shims::GAME_REGION_HEIGHT,
                     );
-                    anm.set_script(&mut self.background, ANM_SCRIPT_CAPTURE_PAUSE_BG);
+                    anm.SetScript(&mut self.background, ANM_SCRIPT_CAPTURE_PAUSE_BG);
                     self.background.pos.x = shims::GAME_REGION_POS_X;
                     self.background.pos.y = shims::GAME_REGION_POS_Y;
                     self.background.pos.z = 0.0;
@@ -280,10 +280,10 @@ impl PauseMenu {
         }
         let anm = anm_manager();
         for vm in &mut self.vms {
-            anm.run_anm(vm);
+            anm.RunAnm(vm);
         }
         if with_supervisor(|s| i32::from(s.lockable_backbuffer) != FALSE) {
-            anm.run_anm(&mut self.background);
+            anm.RunAnm(&mut self.background);
         }
         self.state_timer += 1;
         0
@@ -401,7 +401,7 @@ impl PauseMenu {
         if lockable && self.cur_state != UpdateGameMenuState::PauseOpening as u32 {
             let mut background = self.background;
             background.base.flags.set_z_write_disable(true);
-            anm.draw_2d(&background);
+            anm.Draw2D(&background);
         } else if self.cur_state != UpdateGameMenuState::PauseOpening as u32 {
             let rect = crate::core::FloatRect {
                 left: shims::GAME_REGION_POS_X,
@@ -409,11 +409,11 @@ impl PauseMenu {
                 right: shims::GAME_REGION_POS_X + shims::GAME_REGION_WIDTH,
                 bottom: shims::GAME_REGION_POS_Y + shims::GAME_REGION_HEIGHT,
             };
-            crate::screeneffect::screen_effect_draw_rect(&rect, 0x8000_0000);
+            crate::screeneffect::DrawColorRect(&rect, 0x8000_0000);
         }
         for vm in &mut self.vms {
             if vm.is_visible() != FALSE {
-                anm.draw_2d(vm);
+                anm.Draw2D(vm);
             }
         }
     }
@@ -454,21 +454,21 @@ impl PauseMenu {
                     {
                         let i = RETRY_MENU_SPRITES_START + offset;
                         if i < 2 {
-                            anm.set_script(vm, i as i32 + 8);
+                            anm.SetScript(vm, i as i32 + 8);
                         } else {
-                            anm.set_script(vm, i as i32 + 4);
+                            anm.SetScript(vm, i as i32 + 4);
                         }
                         vm.pending_interrupt = 1;
                     }
                     if with_supervisor(|s| i32::from(s.lockable_backbuffer) != FALSE) {
-                        anm.request_back_buffer_copy(
+                        anm.SetPendingCopy(
                             AnmFileIdx::AnmFileCapture as i32,
                             shims::GAME_REGION_POS_X,
                             shims::GAME_REGION_POS_Y,
                             shims::GAME_REGION_WIDTH,
                             shims::GAME_REGION_HEIGHT,
                         );
-                        anm.set_script(&mut self.background, ANM_SCRIPT_CAPTURE_PAUSE_BG);
+                        anm.SetScript(&mut self.background, ANM_SCRIPT_CAPTURE_PAUSE_BG);
                         self.background.pos.x = shims::GAME_REGION_POS_X;
                         self.background.pos.y = shims::GAME_REGION_POS_Y;
                         self.background.pos.z = 0.0;
@@ -538,10 +538,10 @@ impl PauseMenu {
         }
         let anm = anm_manager();
         for vm in &mut self.vms[RETRY_MENU_SPRITES_START..RETRY_MENU_SPRITES_END] {
-            anm.run_anm(vm);
+            anm.RunAnm(vm);
         }
         if with_supervisor(|s| i32::from(s.lockable_backbuffer) != FALSE) {
-            anm.run_anm(&mut self.background);
+            anm.RunAnm(&mut self.background);
         }
         self.state_timer += 1;
         0
@@ -603,7 +603,7 @@ impl PauseMenu {
         let anm = anm_manager();
         if lockable && (self.cur_state != RetryGameMenuState::Opening as u32 || self.state_timer > 2)
         {
-            anm.draw_2d(&self.background);
+            anm.Draw2D(&self.background);
         } else if self.cur_state != RetryGameMenuState::Opening as u32 || self.state_timer > 2 {
             let rect = crate::core::FloatRect {
                 left: shims::GAME_REGION_POS_X,
@@ -611,7 +611,7 @@ impl PauseMenu {
                 right: shims::GAME_REGION_POS_X + shims::GAME_REGION_WIDTH,
                 bottom: shims::GAME_REGION_POS_Y + shims::GAME_REGION_HEIGHT,
             };
-            crate::screeneffect::screen_effect_draw_rect(&rect, 0x8000_0000);
+            crate::screeneffect::DrawColorRect(&rect, 0x8000_0000);
         }
         if self.cur_state == RetryGameMenuState::CursorYes as u32
             || self.cur_state == RetryGameMenuState::CursorNo as u32
@@ -624,11 +624,11 @@ impl PauseMenu {
                 anm_sprite_ascii_font_sprite(' ' as i32) + '0' as i32 + shims::MAX_CONTINUE_CREDITS
                     - continues;
             self.vms[RETRY_MENU_SPRITE_RETRIES_NUMBER].sprite = anm.get_sprite(sprite);
-            anm.draw_2d(&self.vms[RETRY_MENU_SPRITE_RETRIES_NUMBER]);
+            anm.Draw2D(&self.vms[RETRY_MENU_SPRITE_RETRIES_NUMBER]);
         }
         for vm in &self.vms[RETRY_MENU_SPRITES_START..RETRY_MENU_SPRITES_END] {
             if vm.is_visible() != FALSE {
-                anm.draw_2d(vm);
+                anm.Draw2D(vm);
             }
         }
     }
@@ -658,10 +658,6 @@ pub struct AsciiText {
 
 #[cfg(target_pointer_width = "32")]
 const _: () = assert!(size_of::<AsciiText>() == 0xc1ac);
-
-/// Gensokyo-era names for the Cirno `AsciiText` and `PauseMenu` types.
-pub type AsciiManager = AsciiText;
-pub type StageMenu = PauseMenu;
 
 impl AsciiText {
     fn zeroed() -> Self {
@@ -794,7 +790,7 @@ impl AsciiText {
                         self.font_vm.sprite = anm.get_sprite(sprite);
                         self.font_vm.color = COLOR_WHITE;
                     }
-                    anm.draw_2d(&self.font_vm);
+                    anm.Draw2D(&self.font_vm);
                     self.font_vm.pos.x += char_width;
                 }
             }
@@ -838,8 +834,8 @@ impl AsciiText {
         popup.character_count = count;
         popup.in_use = 1;
         popup.color = color;
-        // C++ `popup->timer = 0` uses `ZunTimer::SetCurrent(0)`.
-        popup.timer.set_current(0);
+        // C++ `popup->timer = 0` uses `Timer::SetCurrent(0)`.
+        popup.timer.set(0);
         popup.position = *position;
         // BUILT_BEFORE(102) software-vertex offset is omitted: 1.02h always
         // uses the hardware path here.
@@ -869,17 +865,17 @@ impl AsciiText {
         self.AddPopup(position, -1, color);
     }
 
-    pub fn reset_strings(&mut self) {
+    pub fn ResetStrings(&mut self) {
         self.num_strings = 0;
     }
     pub fn SetColor(&mut self, color: D3DCOLOR) {
         self.color = color;
     }
-    pub fn set_scale(&mut self, x: f32, y: f32) {
+    pub fn SetScale(&mut self, x: f32, y: f32) {
         self.scale.x = x;
         self.scale.y = y;
     }
-    pub fn set_is_gui_mode(&mut self, is_gui: BOOL) {
+    pub fn SetGuiMode(&mut self, is_gui: BOOL) {
         self.is_gui = is_gui;
     }
     pub fn SetHighlight(&mut self, is_selected: BOOL) {
@@ -909,15 +905,15 @@ impl AsciiText {
                     self.popup_vm.matrix.m[0][0] = 48.0 / 256.0;
                     self.popup_vm.matrix.m[1][1] = 8.0 / 256.0;
                     if hardware_vertex_processing {
-                        anm.draw_3d(&self.popup_vm);
+                        anm.Draw3D(&self.popup_vm);
                     } else {
-                        anm.draw_2d(&self.popup_vm);
+                        anm.Draw2D(&self.popup_vm);
                     }
                     // Dimensions of normal popup text.
                     self.popup_vm.matrix.m[0][0] = 8.0 / 256.0;
                     self.popup_vm.matrix.m[1][1] = 8.0 / 256.0;
                 } else {
-                    anm.draw_3d(&self.popup_vm);
+                    anm.Draw3D(&self.popup_vm);
                 }
                 self.popup_vm.pos.x += 8.0;
             }
@@ -929,74 +925,6 @@ impl AsciiText {
     }
     pub fn DrawPopups2(&mut self) {
         self.draw_popups(false);
-    }
-}
-
-/// Gensokyo-era method names kept as compatibility aliases.
-#[allow(non_snake_case)]
-impl PauseMenu {
-    pub fn on_update_game_menu(&mut self) -> i32 {
-        self.UpdatePauseMenu()
-    }
-
-    pub fn on_draw_game_menu(&mut self) {
-        self.DrawPauseMenu();
-    }
-
-    pub fn on_update_retry_menu(&mut self) -> i32 {
-        self.UpdateContinueMenu()
-    }
-
-    pub fn on_draw_retry_menu(&mut self) {
-        self.DrawContinueMenu();
-    }
-}
-
-/// Gensokyo-era method names kept as compatibility aliases.
-#[allow(non_snake_case)]
-impl AsciiText {
-    pub fn initialize_vms(&mut self) {
-        self.Initialize();
-    }
-
-    pub fn add_string(&mut self, position: &D3DXVECTOR3, text: &str) {
-        self.AddString(position, text);
-    }
-
-    pub fn add_format_text(&mut self, position: &D3DXVECTOR3, fmt: &str, args: &[FormatArg<'_>]) {
-        self.AddFormat(position, fmt, args);
-    }
-
-    pub fn draw_strings(&mut self) {
-        self.DrawStrings();
-    }
-
-    pub fn create_score_popup(&mut self, position: &D3DXVECTOR3, score: i32, color: D3DCOLOR) {
-        self.AddPopup(position, score, color);
-    }
-
-    pub fn create_star_popup(&mut self, position: &D3DXVECTOR3, score: i32, color: D3DCOLOR) {
-        self.AddPopup2(position, score, color);
-    }
-
-    pub fn set_color(&mut self, color: D3DCOLOR) {
-        self.SetColor(color);
-    }
-
-    pub fn set_is_selected(&mut self, is_selected: BOOL) {
-        self.SetHighlight(is_selected);
-    }
-
-    pub fn draw_popups_with_hw_vertex_processing(&mut self) {
-        self.DrawPopups();
-    }
-
-    pub fn draw_popups_without_hw_vertex_processing(&mut self) {
-        self.DrawPopups2();
-    }
-
-    pub fn CreateScorePopup(&mut self, position: &D3DXVECTOR3, score: i32, color: D3DCOLOR) {
-        self.AddPopup(position, score, color);
     }
 }
 
@@ -1043,7 +971,7 @@ pub extern "C" fn AsciiManager_OnUpdate(_arg: *mut c_void) -> ChainCallbackResul
 pub extern "C" fn AsciiManager_OnDrawMenus(_arg: *mut c_void) -> ChainCallbackResult {
     with_ascii_manager(|mgr| {
         mgr.DrawStrings();
-        mgr.reset_strings();
+        mgr.ResetStrings();
         mgr.game_menu.DrawPauseMenu();
         mgr.retry_menu.DrawContinueMenu();
         ChainCallbackResult::Continue
@@ -1067,7 +995,7 @@ pub extern "C" fn AsciiManager_OnDrawPopups(_arg: *mut c_void) -> ChainCallbackR
 #[must_use]
 pub extern "C" fn AsciiManager_AddedCallback(_arg: *mut c_void) -> ZunResult {
     let anm = anm_manager();
-    if anm.load_anm(
+    if anm.LoadAnm(
         AnmFileIdx::AnmFileAscii as i32,
         "data/ascii.anm",
         ANM_OFFSET_ASCII,
@@ -1075,7 +1003,7 @@ pub extern "C" fn AsciiManager_AddedCallback(_arg: *mut c_void) -> ZunResult {
     {
         return ZunResult::ZunError;
     }
-    if anm.load_anm(
+    if anm.LoadAnm(
         AnmFileIdx::AnmFileAsciiS as i32,
         "data/asciis.anm",
         ANM_OFFSET_ASCIIS,
@@ -1083,7 +1011,7 @@ pub extern "C" fn AsciiManager_AddedCallback(_arg: *mut c_void) -> ZunResult {
     {
         return ZunResult::ZunError;
     }
-    if anm.load_anm(
+    if anm.LoadAnm(
         AnmFileIdx::AnmFileCapture as i32,
         "data/capture.anm",
         ANM_OFFSET_CAPTURE,
@@ -1099,9 +1027,9 @@ pub extern "C" fn AsciiManager_AddedCallback(_arg: *mut c_void) -> ZunResult {
 #[must_use]
 pub extern "C" fn AsciiManager_DeletedCallback(_arg: *mut c_void) -> ZunResult {
     let anm = anm_manager();
-    anm.unload_anm(AnmFileIdx::AnmFileAscii as i32);
-    anm.unload_anm(AnmFileIdx::AnmFileAsciiS as i32);
-    anm.unload_anm(AnmFileIdx::AnmFileCapture as i32);
+    anm.ReleaseAnm(AnmFileIdx::AnmFileAscii as i32);
+    anm.ReleaseAnm(AnmFileIdx::AnmFileAsciiS as i32);
+    anm.ReleaseAnm(AnmFileIdx::AnmFileCapture as i32);
     ZunResult::ZunSuccess
 }
 
@@ -1159,8 +1087,8 @@ pub fn ascii_manager_register_chain() -> ZunResult {
 }
 
 pub fn ascii_manager_cut_chain() {
-    func_chain().cut(ASCII_CALC_HANDLE.with(|c| c.replace(std::ptr::null_mut())));
-    func_chain().cut(ASCII_MENUS_HANDLE.with(|c| c.replace(std::ptr::null_mut())));
+    func_chain().remove(ASCII_CALC_HANDLE.with(|c| c.replace(std::ptr::null_mut())));
+    func_chain().remove(ASCII_MENUS_HANDLE.with(|c| c.replace(std::ptr::null_mut())));
     // Faithful to the original: the popup chain element is never cut.
 }
 
@@ -1285,8 +1213,8 @@ mod tests {
     fn add_string_and_reset() {
         let mut mgr = AsciiText::new();
         mgr.SetColor(0xff010203);
-        mgr.set_scale(2.0, 3.0);
-        mgr.set_is_gui_mode(TRUE);
+        mgr.SetScale(2.0, 3.0);
+        mgr.SetGuiMode(TRUE);
         mgr.AddString(&D3DXVECTOR3::new(1.0, 2.0, 3.0), "Hi");
         assert_eq!(mgr.num_strings, 1);
         assert_eq!(mgr.strings[0].text[0], b'H' as c_char);
@@ -1295,18 +1223,18 @@ mod tests {
         assert_eq!(mgr.strings[0].color, 0xff010203);
         assert_eq!(mgr.strings[0].scale.x, 2.0);
         assert_eq!(mgr.strings[0].is_gui, TRUE);
-        mgr.reset_strings();
+        mgr.ResetStrings();
         assert_eq!(mgr.num_strings, 0);
         // Reusing slot 0 with a shorter string must NUL-terminate immediately.
         mgr.AddString(&D3DXVECTOR3::default(), "STAGE 3");
-        mgr.reset_strings();
+        mgr.ResetStrings();
         mgr.AddString(&D3DXVECTOR3::default(), "112");
         assert_eq!(mgr.strings[0].text[0], b'1' as c_char);
         assert_eq!(mgr.strings[0].text[1], b'1' as c_char);
         assert_eq!(mgr.strings[0].text[2], b'2' as c_char);
         assert_eq!(mgr.strings[0].text[3], 0);
         // Raw icon bytes (0x80 BS / 0x81 END) pass through without UTF-8 encoding.
-        mgr.reset_strings();
+        mgr.ResetStrings();
         mgr.add_bytes(&D3DXVECTOR3::default(), &[128, 129, 0]);
         assert_eq!(mgr.strings[0].text[0] as u8, 128);
         assert_eq!(mgr.strings[0].text[1] as u8, 129);

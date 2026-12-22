@@ -12,7 +12,7 @@ use std::ptr::null_mut;
 
 use crate::compat::{c_void, BOOL, D3DXVECTOR3, FALSE};
 use crate::core::{
-    func_chain, with_rng, ChainCallbackResult, ChainElem, ZunResult, ZunTimer, COLOR_WHITE,
+    func_chain, with_rng, ChainCallbackResult, ChainElem, ZunResult, Timer, COLOR_WHITE,
     TH_CHAIN_PRIO_CALC_ENEMYMANAGER, TH_CHAIN_PRIO_DRAW_ENEMYMANAGER,
 };
 use crate::game::AnmAutoRotate;
@@ -92,7 +92,7 @@ pub struct EnemyManager {
     pub spellcard: Spellcard,
     pub unreferenced1: [u8; 4],
     pub timeline_instr: usize,
-    pub timeline_time: ZunTimer,
+    pub timeline_time: Timer,
 }
 
 #[cfg(target_pointer_width = "32")]
@@ -120,7 +120,7 @@ impl EnemyManager {
         },
         unreferenced1: [0; 4],
         timeline_instr: 0,
-        timeline_time: ZunTimer { previous: 0, sub_frame: 0.0, current: 0 },
+        timeline_time: Timer { previous: 0, sub_frame: 0.0, current: 0 },
     };
 }
 
@@ -141,7 +141,7 @@ impl EnemyManager {
             vm.script_id = crate::game::NO_SCRIPT as i16;
         }
         e.flags.set_is_slot_occupied(true);
-        e.phase_timer.set_current(0);
+        e.phase_timer.set(0);
         e.flags.set_is_interactable(true);
         e.flags.set_has_contact_hitbox(true);
         e.flags.set_has_been_in_bounds(false);
@@ -162,7 +162,7 @@ impl EnemyManager {
         e.death_spark_particle = SPARK_TYPE_WHITE as u8;
         e.unk_particle = 0;
         e.shoot_interval = 0;
-        e.shoot_interval_timer.set_current(0);
+        e.shoot_interval_timer.set(0);
         e.shoot_offset = D3DXVECTOR3::new(0.0, 0.0, 0.0);
         e.anm_pose_left = crate::game::NO_SCRIPT as i16;
         e.anm_pose_right = crate::game::NO_SCRIPT as i16;
@@ -310,9 +310,9 @@ pub fn RunTimeline() {
     if timeline_instr == 0 {
         return;
     }
-    let msg_active = gui(|g| g.IsMsgActive());
+    let msg_active = gui(|g| g.IsMsgRunning());
     if msg_active == FALSE {
-        let lives = game_manager(|g| g.GetLives());
+        let lives = game_manager(|g| g.get_lives());
         let subrank_increase_frame = 10 * 4 * 60 - lives * 4 * 60;
         let should_increase = enemy_manager(|mgr| {
             subrank_increase_frame != 0
@@ -320,7 +320,7 @@ pub fn RunTimeline() {
                 && mgr.timeline_time.current % subrank_increase_frame == 0
         });
         if should_increase {
-            game_manager(|g| g.IncreaseSubrank(100));
+            game_manager(|g| g.AddSubRank(100));
         }
     }
 
@@ -419,13 +419,13 @@ pub fn RunTimeline() {
                     } else {
                         instr.arg0 as i32
                     };
-                    gui(|g| g.MsgRead(MSG_SCRIPT_ID(i32::from(character), num)));
+                    gui(|g| g.StartMsg(MSG_SCRIPT_ID(i32::from(character), num)));
                 }
                 Some(TimelineOpcode::MsgWait) => {
-                    if gui(|g| g.MsgWait()) != FALSE {
+                    if gui(|g| g.MsgHoldsTimeline()) != FALSE {
                         enemy_manager(|mgr| {
                             mgr.timeline_instr = timeline_instr;
-                            mgr.timeline_time.decrement(1);
+                            mgr.timeline_time.sub(1);
                         });
                         return;
                     }
@@ -454,7 +454,7 @@ pub fn RunTimeline() {
                                 && let Some(boss) = mgr.enemies.get(idx)
                                     && boss.flags.is_slot_occupied() {
                                         mgr.timeline_instr = timeline_instr;
-                                        mgr.timeline_time.decrement(1);
+                                        mgr.timeline_time.sub(1);
                                         return true;
                                     }
                         false
@@ -479,7 +479,7 @@ pub fn RunTimeline() {
     enemy_manager(|mgr| {
         mgr.timeline_instr = timeline_instr;
     });
-    if gui(|g| g.IsMsgActive()) == FALSE {
+    if gui(|g| g.IsMsgRunning()) == FALSE {
         game_manager(|g| g.gameplay_ticks += 1);
     }
 }
@@ -567,7 +567,7 @@ fn update_enemy_slot(i: usize, cur: &mut Enemy) {
     let sprite_width = crate::bullet::sprite_width(&cur.primary_vm);
     let sprite_height = crate::bullet::sprite_height(&cur.primary_vm);
     let in_bounds = game_manager(|g| {
-        g.IsInBounds(cur.position.x, cur.position.y, sprite_width, sprite_height)
+        g.IsInPlayArea(cur.position.x, cur.position.y, sprite_width, sprite_height)
     });
     if !cur.flags.has_been_in_bounds() && in_bounds != FALSE {
         cur.flags.set_has_been_in_bounds(true);
@@ -604,7 +604,7 @@ fn update_enemy_slot(i: usize, cur: &mut Enemy) {
         let enemy_life_before_dmg = cur.life;
         if cur.flags.has_contact_hitbox() && cur.flags.is_interactable() {
             let hitbox = cur.hitbox_size / 1.5;
-            if player(|p| p.CheckCollision(&cur.position, &hitbox)) as i32 == COLLISION_HIT
+            if player(|p| p.CheckHit(&cur.position, &hitbox)) as i32 == COLLISION_HIT
                 && cur.flags.is_interactable()
                 && !cur.flags.is_boss()
             {
@@ -613,7 +613,7 @@ fn update_enemy_slot(i: usize, cur: &mut Enemy) {
         }
         if cur.flags.is_interactable() {
             let mut damage = player(|p| {
-                p.CalcDamageToEnemy(&cur.position, &cur.hitbox_size, &mut hit_by_bomb)
+                p.CalcDamage(&cur.position, &cur.hitbox_size, &mut hit_by_bomb)
             });
             if damage >= 70 {
                 damage = 70;
@@ -657,7 +657,7 @@ fn update_enemy_slot(i: usize, cur: &mut Enemy) {
                     cur.life = 1;
                     cur.flags.set_is_damageable(false);
                     cur.flags.set_death_mode(EnemyDeathMode::DespawnNoCallback);
-                    gui(|g| g.SetBossPresent(FALSE));
+                    gui(|g| g.boss_present = false);
                     for _ in 0..3 {
                         effect_manager(|e| {
                             let _ = e.SpawnParticles(
@@ -687,7 +687,7 @@ fn update_enemy_slot(i: usize, cur: &mut Enemy) {
             }
             if drop_items {
                 if run_boss_logic && cur.flags.is_boss() {
-                    gui(|g| g.SetBossPresent(FALSE));
+                    gui(|g| g.boss_present = false);
                     enemy::ReleaseEnemyEffects(cur);
                 }
                 if cur.item_drop >= 0 {
@@ -733,11 +733,11 @@ fn update_enemy_slot(i: usize, cur: &mut Enemy) {
                 }
                 let boss_ticks = enemy_manager(|mgr| mgr.spellcard.ticks_active);
                 if cur.flags.is_boss() && boss_ticks == 0 {
-                    bullet::despawn_bullets_for_score(12800, BULLET_CLEAR);
+                    bullet::bullet_manager(|mgr| mgr.ClearAllWithBonus(12800, BULLET_CLEAR));
                 }
                 cur.life = 0;
             }
-            sound_player(|s| s.PlaySoundId((i % 2) as i32 + SOUND_ENEMY_DIE, 0));
+            sound_player(|s| s.QueueSound((i % 2) as i32 + SOUND_ENEMY_DIE, 0));
             effect_manager(|e| {
                 let _ = e.SpawnParticles(cur.death_particle as i32, &cur.position, 1, COLOR_WHITE);
                 let _ = e.SpawnParticles(
@@ -754,14 +754,14 @@ fn update_enemy_slot(i: usize, cur: &mut Enemy) {
                 cur.death_callback_sub = NO_SUB;
             }
         }
-        if cur.flags.is_boss() && gui(|g| g.IsMsgActive()) == FALSE {
-            gui(|g| g.SetBossHealthBar(cur.LifePercent()));
+        if cur.flags.is_boss() && gui(|g| g.IsMsgRunning()) == FALSE {
+            gui(|g| g.SetBossHealth(cur.LifePercent()));
         }
         if cur.hit_effect_delay != 0 {
             cur.hit_effect_delay -= 1;
             cur.primary_vm.flags.set_color_op_bit(false);
         } else if enemy_life_before_dmg > cur.life {
-            sound_player(|s| s.PlaySoundId(SOUND_ENEMY_HIT, 0));
+            sound_player(|s| s.QueueSound(SOUND_ENEMY_HIT, 0));
             cur.primary_vm.flags.set_color_op_bit(true);
             cur.hit_effect_delay = 4;
         } else {
@@ -919,39 +919,8 @@ pub fn RegisterChain(stg_enm1: Option<&str>, stg_enm2: Option<&str>) -> ZunResul
 
 /// `void EnemyManager_CutChain()`.
 pub fn RemoveChain() {
-    func_chain().cut(ENEMY_CALC_HANDLE.with(|c| c.replace(std::ptr::null_mut())));
-    func_chain().cut(ENEMY_DRAW_HANDLE.with(|c| c.replace(std::ptr::null_mut())));
-}
-
-/// Gensokyo-era function names kept as compatibility aliases.
-pub fn spawn_enemy(
-    ecl_sub_id: i32,
-    pos: &D3DXVECTOR3,
-    life: i16,
-    item_drop: i16,
-    score: i32,
-) -> usize {
-    Spawn(ecl_sub_id, pos, life, item_drop, score)
-}
-
-pub fn run_ecl_timeline() {
-    RunTimeline();
-}
-
-pub fn update() -> ChainCallbackResult {
-    OnUpdate()
-}
-
-pub fn draw() -> ChainCallbackResult {
-    OnDraw()
-}
-
-pub fn register_chain(stg_enm1: Option<&str>, stg_enm2: Option<&str>) -> ZunResult {
-    RegisterChain(stg_enm1, stg_enm2)
-}
-
-pub fn cut_chain() {
-    RemoveChain();
+    func_chain().remove(ENEMY_CALC_HANDLE.with(|c| c.replace(std::ptr::null_mut())));
+    func_chain().remove(ENEMY_DRAW_HANDLE.with(|c| c.replace(std::ptr::null_mut())));
 }
 
 #[cfg(test)]

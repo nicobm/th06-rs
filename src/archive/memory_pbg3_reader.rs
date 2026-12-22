@@ -4,12 +4,12 @@
 
 use crate::compat::{BOOL, DWORD, FALSE, FILETIME, TRUE};
 use crate::file::now_as_file_time;
-use crate::bitstream::IPbg3ReaderOps;
-use crate::archive::{IPbg3Reader, PBG_EOF};
+use crate::bitstream::BitStreamOps;
+use crate::archive::{BitStream, PBG_EOF};
 
 pub struct MemoryPbg3Reader {
-    /// C++ base class `IPbg3Reader`.
-    pub reader: IPbg3Reader,
+    /// C++ base class `BitStream`.
+    pub reader: BitStream,
     pub lastWriteTime: FILETIME,
     /// C++ `u8 *data` (a borrowed buffer). The port keeps an owned copy so
     /// the reader cannot outlive the attached bytes; `None` is `NULL`.
@@ -26,7 +26,7 @@ impl MemoryPbg3Reader {
     #[must_use]
     pub fn new() -> Self {
         Self {
-            reader: IPbg3Reader::new(),
+            reader: BitStream::new(),
             lastWriteTime: FILETIME::default(),
             data: None,
         }
@@ -176,11 +176,11 @@ impl MemoryPbg3Reader {
     }
 }
 
-impl IPbg3ReaderOps for MemoryPbg3Reader {
-    fn reader_base(&self) -> &IPbg3Reader {
+impl BitStreamOps for MemoryPbg3Reader {
+    fn reader_base(&self) -> &BitStream {
         &self.reader
     }
-    fn reader_base_mut(&mut self) -> &mut IPbg3Reader {
+    fn reader_base_mut(&mut self) -> &mut BitStream {
         &mut self.reader
     }
     fn ReadBit(&mut self) -> BOOL {

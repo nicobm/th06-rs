@@ -4,7 +4,7 @@
 //! Structs are `#[repr(C)]` and keep the original field order. Score/ranking
 //! arithmetic and every menu transition are preserved; text rendering, audio
 //! and asset loading go through the documented no-op shims in [`crate::screens::shims`].
-//! TODO(port): real `AnmManager`, `AsciiManager`, `SoundPlayer`, `GameManager`
+//! TODO(port): real `SpriteEngine`, `AsciiText`, `SoundPlayer`, `GameManager`
 //! and `Supervisor` implementations.
 
 #![allow(non_snake_case)]
@@ -23,7 +23,7 @@ use crate::core::{
     TH_CHAIN_PRIO_DRAW_RESULTSCREEN,
 };
 use crate::game::{AnmFileIdx, AnmVm, NO_SPRITE};
-use crate::replay::{save_replay, REPLAY_MAGIC};
+use crate::replay::{SaveReplay, REPLAY_MAGIC};
 
 use crate::screens::shims::{
     self, anm_manager, ascii_manager, sound_player, with_game_manager, with_supervisor,
@@ -1111,7 +1111,7 @@ impl ResultScreen {
                     break;
                 }
             }
-            sound_player().play_sound_id(SOUND_MOVE_CURSOR);
+            sound_player().QueueSound(SOUND_MOVE_CURSOR, 0);
         }
         if was_pressed_repeating(button::TH_BUTTON_DOWN) {
             loop {
@@ -1123,7 +1123,7 @@ impl ResultScreen {
                     break;
                 }
             }
-            sound_player().play_sound_id(SOUND_MOVE_CURSOR);
+            sound_player().QueueSound(SOUND_MOVE_CURSOR, 0);
         }
         if was_pressed_repeating(button::TH_BUTTON_LEFT) {
             loop {
@@ -1142,7 +1142,7 @@ impl ResultScreen {
                     break;
                 }
             }
-            sound_player().play_sound_id(SOUND_MOVE_CURSOR);
+            sound_player().QueueSound(SOUND_MOVE_CURSOR, 0);
         }
         if was_pressed_repeating(button::TH_BUTTON_RIGHT) {
             loop {
@@ -1154,7 +1154,7 @@ impl ResultScreen {
                     break;
                 }
             }
-            sound_player().play_sound_id(SOUND_MOVE_CURSOR);
+            sound_player().QueueSound(SOUND_MOVE_CURSOR, 0);
         }
     }
 
@@ -1236,7 +1236,7 @@ impl ResultScreen {
             } else if self.keyboard_cursor == RESULT_KEYBOARD_SPACE as i32 {
                 self.hscr.name[idx] = b' ' as c_char;
             } else {
-                sound_player().play_sound_id(SOUND_MENU_CANCEL);
+                sound_player().QueueSound(SOUND_MENU_CANCEL, 0);
                 self.return_to_stats_without_sound();
                 return 0;
             }
@@ -1246,7 +1246,7 @@ impl ResultScreen {
                     self.keyboard_cursor = RESULT_KEYBOARD_END as i32;
                 }
             }
-            sound_player().play_sound_id(SOUND_MENU_SELECT);
+            sound_player().QueueSound(SOUND_MENU_SELECT, 0);
         }
         if was_pressed_repeating(button::TH_BUTTON_RETURNMENU) {
             let idx = self.name_cursor();
@@ -1254,10 +1254,10 @@ impl ResultScreen {
                 self.cursor -= 1;
                 self.hscr.name[idx] = b' ' as c_char;
             }
-            sound_player().play_sound_id(SOUND_MENU_CANCEL);
+            sound_player().QueueSound(SOUND_MENU_CANCEL, 0);
         }
         if was_pressed(button::TH_BUTTON_MENU) {
-            sound_player().play_sound_id(SOUND_MENU_CANCEL);
+            sound_player().QueueSound(SOUND_MENU_CANCEL, 0);
             self.return_to_stats_without_sound();
         }
         0
@@ -1317,7 +1317,7 @@ impl ResultScreen {
                 || s == ResultScreenState::StatsToSaveTransition as i32 =>
             {
                 let vm_color = self.vms[37].color;
-                ascii_manager().set_color(vm_color);
+                ascii_manager().SetColor(vm_color);
                 let (
                     difficulty,
                     gameplay_ticks,
@@ -1352,7 +1352,7 @@ impl ResultScreen {
                 let mut str_pos = self.vms[37].pos;
                 str_pos.x += 224.0;
                 str_pos.y += 32.0;
-                ascii_manager().add_format_text(&str_pos, "%9d", &[FormatArg::Uint(gui_score)]);
+                ascii_manager().AddFormat(&str_pos, "%9d", &[FormatArg::Uint(gui_score)]);
                 if gui_score < 2_000_000 {
                     rating -= 20.0;
                 } else if gui_score < 200_000_000 {
@@ -1362,35 +1362,35 @@ impl ResultScreen {
                 }
                 str_pos.y += 22.0;
                 ascii_manager()
-                    .add_string(&str_pos, DIFFICULTY_LIST[difficulty as usize].as_bytes());
+                    .AddString(&str_pos, DIFFICULTY_LIST[difficulty as usize].as_bytes());
                 rating += DIFFICULTY_WEIGHTS[difficulty as usize];
                 str_pos.y += 22.0;
                 if difficulty == 0 || is_game_completed == 0 {
-                    ascii_manager().add_format_text(
+                    ascii_manager().AddFormat(
                         &str_pos,
                         "    %3.2f%%",
                         &[FormatArg::Float(completion * 100.0)],
                     );
                     rating += completion * 70.0;
                 } else {
-                    ascii_manager().add_format_text(&str_pos, "      100%%", &[]);
+                    ascii_manager().AddFormat(&str_pos, "      100%%", &[]);
                     rating += 70.0;
                 }
                 str_pos.y += 22.0;
-                ascii_manager().add_format_text(
+                ascii_manager().AddFormat(
                     &str_pos,
                     "%9d",
                     &[FormatArg::Uint(continues_used as u32)],
                 );
                 rating -= continues_used as f32 * 10.0;
                 str_pos.y += 22.0;
-                ascii_manager().add_format_text(&str_pos, "%9d", &[FormatArg::Int(deaths)]);
+                ascii_manager().AddFormat(&str_pos, "%9d", &[FormatArg::Int(deaths)]);
                 rating -= deaths as f32 * 5.0 - 10.0;
                 str_pos.y += 22.0;
-                ascii_manager().add_format_text(&str_pos, "%9d", &[FormatArg::Int(bombs_used)]);
+                ascii_manager().AddFormat(&str_pos, "%9d", &[FormatArg::Int(bombs_used)]);
                 rating -= bombs_used as f32 * 2.0 - 10.0;
                 str_pos.y += 22.0;
-                ascii_manager().add_format_text(
+                ascii_manager().AddFormat(
                     &str_pos,
                     "%9d",
                     &[FormatArg::Int(spellcards_captured)],
@@ -1403,7 +1403,7 @@ impl ResultScreen {
                 slowdown_rate = slowdown_rate.clamp(0.0, 1.0);
                 slowdown_rate = (1.0 - slowdown_rate) * 100.0;
                 str_pos.y += 22.0;
-                ascii_manager().add_format_text(
+                ascii_manager().AddFormat(
                     &str_pos,
                     "    %3.2f%%",
                     &[FormatArg::Float(slowdown_rate)],
@@ -1423,7 +1423,7 @@ impl ResultScreen {
                 } else {
                     rating += 12.5;
                 }
-                ascii_manager().set_color(COLOR_WHITE);
+                ascii_manager().SetColor(COLOR_WHITE);
                 let _ = rating;
             }
             _ => {}
@@ -1498,7 +1498,7 @@ impl ResultScreen {
                     } else {
                         let path = format!("./replay/th6_{:02}.rpy", self.replay_number + 1);
                         let name = shims::c_char_bytes(&self.replay_name);
-                        save_replay(&path, &name);
+                        SaveReplay(&path, &name);
                         self.state_timer = 0;
                         self.state = ResultScreenState::Exiting as i32;
                         for vm in self.vms.iter_mut() {
@@ -1511,7 +1511,7 @@ impl ResultScreen {
                             self.keyboard_cursor = RESULT_KEYBOARD_END as i32;
                         }
                     }
-                    sound_player().play_sound_id(SOUND_MENU_SELECT);
+                    sound_player().QueueSound(SOUND_MENU_SELECT, 0);
                 }
                 if was_pressed_repeating(button::TH_BUTTON_RETURNMENU) {
                     let idx = self.name_cursor();
@@ -1519,7 +1519,7 @@ impl ResultScreen {
                         self.cursor -= 1;
                         self.replay_name[idx] = b' ' as c_char;
                     }
-                    sound_player().play_sound_id(SOUND_MENU_CANCEL);
+                    sound_player().QueueSound(SOUND_MENU_CANCEL, 0);
                 }
                 if was_pressed(button::TH_BUTTON_MENU) {
                     self.go_to_choose_replay_file();
@@ -1573,7 +1573,7 @@ impl ResultScreen {
 
     fn exit_with_sound(&mut self) {
         self.state_timer = 0;
-        sound_player().play_sound_id(SOUND_MENU_CANCEL);
+        sound_player().QueueSound(SOUND_MENU_CANCEL, 0);
         self.state = ResultScreenState::Exiting as i32;
         for vm in self.vms.iter_mut() {
             vm.pending_interrupt = 2;
@@ -1581,7 +1581,7 @@ impl ResultScreen {
     }
 
     fn go_to_choose_replay_file(&mut self) {
-        sound_player().play_sound_id(SOUND_MENU_SELECT);
+        sound_player().QueueSound(SOUND_MENU_SELECT, 0);
         self.state = ResultScreenState::ChoosingReplayFile as i32;
         for vm in self.vms.iter_mut() {
             vm.pending_interrupt = 10;
@@ -1607,7 +1607,7 @@ impl ResultScreen {
         self.MoveCursorVertical(NORMAL_REPLAY_COUNT as i32);
         self.replay_number = self.cursor;
         if was_pressed(button::TH_BUTTON_SELECTMENU) {
-            sound_player().play_sound_id(SOUND_MENU_SELECT);
+            sound_player().QueueSound(SOUND_MENU_SELECT, 0);
             self.replay_number = self.cursor;
             self.state_timer = 0;
             self.default_replay.date = shims::format_date();
@@ -1632,7 +1632,7 @@ impl ResultScreen {
             self.keyboard_cursor = 0;
         }
         if was_pressed(button::TH_BUTTON_RETURNMENU) {
-            sound_player().play_sound_id(SOUND_MENU_CANCEL);
+            sound_player().QueueSound(SOUND_MENU_CANCEL, 0);
             self.state = ResultScreenState::SaveReplayQuestion as i32;
             for vm in self.vms.iter_mut() {
                 vm.pending_interrupt = 2;
@@ -1648,14 +1648,14 @@ impl ResultScreen {
             if self.cursor < 0 {
                 self.cursor += length;
             }
-            sound_player().play_sound_id(SOUND_MOVE_CURSOR);
+            sound_player().QueueSound(SOUND_MOVE_CURSOR, 0);
         }
         if was_pressed_repeating(button::TH_BUTTON_DOWN) {
             self.cursor += 1;
             if self.cursor >= length {
                 self.cursor -= length;
             }
-            sound_player().play_sound_id(SOUND_MOVE_CURSOR);
+            sound_player().QueueSound(SOUND_MOVE_CURSOR, 0);
         }
     }
 
@@ -1666,49 +1666,18 @@ impl ResultScreen {
             if self.cursor < 0 {
                 self.cursor += length;
             }
-            sound_player().play_sound_id(SOUND_MOVE_CURSOR);
+            sound_player().QueueSound(SOUND_MOVE_CURSOR, 0);
             TRUE
         } else if was_pressed_repeating(button::TH_BUTTON_RIGHT) {
             self.cursor += 1;
             if self.cursor >= length {
                 self.cursor -= length;
             }
-            sound_player().play_sound_id(SOUND_MOVE_CURSOR);
+            sound_player().QueueSound(SOUND_MOVE_CURSOR, 0);
             TRUE
         } else {
             FALSE
         }
-    }
-}
-
-/// Gensokyo-era method names kept as compatibility aliases.
-impl ResultScreen {
-    pub fn link_score_ex(&mut self, out: Hscr, difficulty: i32, shottype: i32) -> i32 {
-        self.AddScore(out, difficulty, shottype)
-    }
-
-    pub fn free_score(&mut self, difficulty: i32, shottype: i32) {
-        self.ReleaseScores(difficulty, shottype);
-    }
-
-    pub fn handle_result_keyboard(&mut self) -> i32 {
-        self.HandleNameEntry()
-    }
-
-    pub fn handle_replay_save_keyboard(&mut self) -> i32 {
-        self.HandleReplaySaving()
-    }
-
-    pub fn draw_final_stats(&mut self) -> u32 {
-        self.DrawStatistics()
-    }
-
-    pub fn move_result_cursor(&mut self, length: i32) {
-        self.MoveCursorVertical(length);
-    }
-
-    pub fn move_result_cursor_horizontally(&mut self, length: i32) -> BOOL {
-        self.MoveCursorHorizontal(length)
     }
 }
 
@@ -1778,14 +1747,14 @@ fn choosing_difficulty_case(result: &mut ResultScreen) {
             Some(ResultScreenMainMenuCursor::Exit) => {
                 set_all_interrupts(result, 2);
                 result.state = ResultScreenState::Exiting as i32;
-                sound_player().play_sound_id(SOUND_MENU_CANCEL);
+                sound_player().QueueSound(SOUND_MENU_CANCEL, 0);
             }
             None => {}
         }
     }
     if was_pressed(button::TH_BUTTON_RETURNMENU) {
         result.cursor = ResultScreenMainMenuCursor::Exit as i32;
-        sound_player().play_sound_id(SOUND_MENU_CANCEL);
+        sound_player().QueueSound(SOUND_MENU_CANCEL, 0);
     }
 }
 
@@ -1868,7 +1837,7 @@ fn OnUpdate(result: &mut ResultScreen) -> ChainCallbackResult {
                     set_all_interrupts(result, (result.difficulty + 3) as i16);
                 }
                 if was_pressed(button::TH_BUTTON_RETURNMENU) {
-                    sound_player().play_sound_id(SOUND_MENU_CANCEL);
+                    sound_player().QueueSound(SOUND_MENU_CANCEL, 0);
                     result.state = ResultScreenState::Init as i32;
                     result.state_timer = 1;
                     set_all_interrupts(result, 1);
@@ -1895,7 +1864,7 @@ fn OnUpdate(result: &mut ResultScreen) -> ChainCallbackResult {
         None => {}
     }
     for vm in result.vms.iter_mut() {
-        let _ = anm_manager().run_anm(vm);
+        let _ = anm_manager().RunAnm(vm);
     }
     result.state_timer += 1;
     ChainCallbackResult::Continue
@@ -1936,7 +1905,7 @@ fn update_cheat_code(result: &mut ResultScreen) {
             }
         });
         result.cheat_code_step = 0;
-        sound_player().play_sound_id(SOUND_EXTEND);
+        sound_player().QueueSound(SOUND_EXTEND, 0);
     }
 }
 
@@ -1967,7 +1936,7 @@ fn update_score_browser(result: &mut ResultScreen, extra: bool) {
         set_all_interrupts(result, (result.difficulty + 3) as i16);
     }
     if was_pressed(button::TH_BUTTON_RETURNMENU) {
-        sound_player().play_sound_id(SOUND_MENU_CANCEL);
+        sound_player().QueueSound(SOUND_MENU_CANCEL, 0);
         result.state = ResultScreenState::Init as i32;
         result.state_timer = 1;
         set_all_interrupts(result, 1);
@@ -2030,12 +1999,12 @@ fn OnDraw(result: &mut ResultScreen) -> ChainCallbackResult {
             dev.set_viewport(&vp);
         }
     });
-    anm_manager().copy_surface_to_back_buffer(0, 0, 0, 0, 0);
+    anm_manager().CopySurfaceToBackBuffer(0, 0, 0, 0, 0);
     for vm in result.vms.iter_mut() {
         let pos = vm.pos;
         let offset = vm.offset;
         vm.pos = pos + offset;
-        anm_manager().draw_2d(vm);
+        anm_manager().Draw2D(vm);
         vm.pos = pos;
     }
     let vm_pos = result.vms[14].pos;
@@ -2043,10 +2012,10 @@ fn OnDraw(result: &mut ResultScreen) -> ChainCallbackResult {
         if result.last_result_screen_state != ResultScreenState::Spellcards as i32 {
             let mut pos = vm_pos;
             result.text_line_vms[0].pos = pos;
-            anm_manager().draw_2d(&mut result.text_line_vms[0]);
+            anm_manager().Draw2D(&mut result.text_line_vms[0]);
             pos.x += 320.0;
             result.text_line_vms[1].pos = pos;
-            anm_manager().draw_2d(&mut result.text_line_vms[1]);
+            anm_manager().Draw2D(&mut result.text_line_vms[1]);
             pos.x -= 320.0;
             pos.y += 36.0;
             let shot_a = shottype_id(result.character, 0) as usize;
@@ -2066,29 +2035,29 @@ fn OnDraw(result: &mut ResultScreen) -> ChainCallbackResult {
                 if result.state == ResultScreenState::WritingHighscoreName as i32 {
                     if shot_type == 0 {
                         if score_a.base.flag_9 != 0 {
-                            ascii_manager().set_color(COLOR_BARELY_BLUE);
+                            ascii_manager().SetColor(COLOR_BARELY_BLUE);
                             let mut name = [b' '; 9];
                             name[8] = 0;
                             name[result.name_cursor()] = b'_';
-                            ascii_manager().add_format_text(
+                            ascii_manager().AddFormat(
                                 &pos,
                                 "   %8s",
                                 &[FormatArg::Str(name[..8].to_vec())],
                             );
                         } else {
                             ascii_manager()
-                                .set_color(color_set_alpha(COLOR_PASTEL_YELLOW, 0x80));
+                                .SetColor(color_set_alpha(COLOR_PASTEL_YELLOW, 0x80));
                         }
                     } else {
-                        ascii_manager().set_color(0x80ffc0c0);
+                        ascii_manager().SetColor(0x80ffc0c0);
                     }
                 } else {
-                    ascii_manager().set_color(0xffffc0c0);
+                    ascii_manager().SetColor(0xffffc0c0);
                 }
-                ascii_manager().add_format_text(&pos, "%2d", &[FormatArg::Int(i as i32 + 1)]);
+                ascii_manager().AddFormat(&pos, "%2d", &[FormatArg::Int(i as i32 + 1)]);
                 pos.x += 36.0;
                 if score_a.stage <= 6 {
-                    ascii_manager().add_format_text(
+                    ascii_manager().AddFormat(
                         &pos,
                         "%8s %9d(%d)",
                         &[
@@ -2098,7 +2067,7 @@ fn OnDraw(result: &mut ResultScreen) -> ChainCallbackResult {
                         ],
                     );
                 } else if score_a.stage == 7 {
-                    ascii_manager().add_format_text(
+                    ascii_manager().AddFormat(
                         &pos,
                         "%8s %9d(1)",
                         &[
@@ -2107,7 +2076,7 @@ fn OnDraw(result: &mut ResultScreen) -> ChainCallbackResult {
                         ],
                     );
                 } else {
-                    ascii_manager().add_format_text(
+                    ascii_manager().AddFormat(
                         &pos,
                         "%8s %9d(C)",
                         &[
@@ -2120,26 +2089,26 @@ fn OnDraw(result: &mut ResultScreen) -> ChainCallbackResult {
                 if result.state == ResultScreenState::WritingHighscoreName as i32 {
                     if shot_type == 1 {
                         if score_b.base.flag_9 != 0 {
-                            ascii_manager().set_color(COLOR_BARELY_RED);
+                            ascii_manager().SetColor(COLOR_BARELY_RED);
                             let mut name = [b' '; 9];
                             name[8] = 0;
                             name[result.name_cursor()] = b'_';
-                            ascii_manager().add_format_text(
+                            ascii_manager().AddFormat(
                                 &pos,
                                 "%8s",
                                 &[FormatArg::Str(name[..8].to_vec())],
                             );
                         } else {
-                            ascii_manager().set_color(color_set_alpha(COLOR_PASTEL_BLUE, 0xc0));
+                            ascii_manager().SetColor(color_set_alpha(COLOR_PASTEL_BLUE, 0xc0));
                         }
                     } else {
-                        ascii_manager().set_color(color_set_alpha(COLOR_PASTEL_BLUE, 0x80));
+                        ascii_manager().SetColor(color_set_alpha(COLOR_PASTEL_BLUE, 0x80));
                     }
                 } else {
-                    ascii_manager().set_color(COLOR_PASTEL_BLUE);
+                    ascii_manager().SetColor(COLOR_PASTEL_BLUE);
                 }
                 if score_b.stage <= 6 {
-                    ascii_manager().add_format_text(
+                    ascii_manager().AddFormat(
                         &pos,
                         "%8s %9d(%d)",
                         &[
@@ -2149,7 +2118,7 @@ fn OnDraw(result: &mut ResultScreen) -> ChainCallbackResult {
                         ],
                     );
                 } else if score_b.stage == 7 {
-                    ascii_manager().add_format_text(
+                    ascii_manager().AddFormat(
                         &pos,
                         "%8s %9d(1)",
                         &[
@@ -2158,7 +2127,7 @@ fn OnDraw(result: &mut ResultScreen) -> ChainCallbackResult {
                         ],
                     );
                 } else {
-                    ascii_manager().add_format_text(
+                    ascii_manager().AddFormat(
                         &pos,
                         "%8s %9d(C)",
                         &[
@@ -2193,21 +2162,21 @@ fn OnDraw(result: &mut ResultScreen) -> ChainCallbackResult {
             for (i, (spellcard_id, attempts, captures)) in page_stats.into_iter().enumerate() {
                 result.text_line_vms[i].pos = pos;
                 if attempts == 0 {
-                    ascii_manager().set_color(color_set_alpha(COLOR_PASTEL_BLUE, 0x80));
+                    ascii_manager().SetColor(color_set_alpha(COLOR_PASTEL_BLUE, 0x80));
                 } else if captures == 0 {
-                    ascii_manager().set_color(COLOR_DIRTY_PALE_RED);
+                    ascii_manager().SetColor(COLOR_DIRTY_PALE_RED);
                 } else {
-                    ascii_manager().set_color(COLOR_BARELY_BLUE - i as u32 * 0x080800);
+                    ascii_manager().SetColor(COLOR_BARELY_BLUE - i as u32 * 0x080800);
                 }
-                ascii_manager().add_format_text(
+                ascii_manager().AddFormat(
                     &pos,
                     "No.%.2d",
                     &[FormatArg::Int(spellcard_id as i32 + 1)],
                 );
                 result.text_line_vms[i].pos.x += 96.0;
-                anm_manager().draw_2d(&mut result.text_line_vms[i]);
+                anm_manager().Draw2D(&mut result.text_line_vms[i]);
                 pos.x += 368.0;
-                ascii_manager().add_format_text(
+                ascii_manager().AddFormat(
                     &pos,
                     "%3d/%3d",
                     &[
@@ -2229,18 +2198,18 @@ fn OnDraw(result: &mut ResultScreen) -> ChainCallbackResult {
                 let mut char_x = 0.0f32;
                 let mut char_y = 0.0f32;
                 if result.keyboard_cursor == (row * RESULT_KEYBOARD_COLUMNS + column) as i32 {
-                    ascii_manager().set_color(COLOR_PASTEL_YELLOW);
+                    ascii_manager().SetColor(COLOR_PASTEL_YELLOW);
                     if result.state_timer % 64 < 32 {
                         char_y = 1.2 + 0.8 * (result.state_timer % 32) as f32 / 32.0;
                     } else {
                         char_y = 2.0 - 0.8 * (result.state_timer % 32) as f32 / 32.0;
                     }
-                    ascii_manager().set_scale(char_y, char_y);
+                    ascii_manager().SetScale(char_y, char_y);
                     char_y = -(char_y - 1.0) * 8.0;
                     char_x = char_y;
                 } else {
-                    ascii_manager().set_color(color_set_alpha(COLOR_LIGHT_GREY, 0x60));
-                    ascii_manager().set_scale(1.0, 1.0);
+                    ascii_manager().SetColor(color_set_alpha(COLOR_LIGHT_GREY, 0x60));
+                    ascii_manager().SetScale(1.0, 1.0);
                 }
                 let mut str_pos = pos;
                 str_pos.x += char_y;
@@ -2251,22 +2220,22 @@ fn OnDraw(result: &mut ResultScreen) -> ChainCallbackResult {
                 } else if row == 5 && column == 15 {
                     character[0] = 129;
                 }
-                ascii_manager().add_string(&str_pos, &character);
+                ascii_manager().AddString(&str_pos, &character);
                 pos.x += 20.0;
             }
             pos.x -= (RESULT_KEYBOARD_COLUMNS as f32) * 20.0;
             pos.y += 18.0;
         }
     }
-    ascii_manager().set_scale(1.0, 1.0);
+    ascii_manager().SetScale(1.0, 1.0);
     if result.state >= ResultScreenState::SaveReplayQuestion as i32
         && result.state <= ResultScreenState::OverwriteReplayFile as i32
     {
         for vm in result.vms.iter_mut().skip(15).take(6) {
-            anm_manager().draw_2d(vm);
+            anm_manager().Draw2D(vm);
         }
         let mut pos = result.vms[21].pos;
-        ascii_manager().add_format_text(&pos, "No.   Name     Date     Player Score", &[]);
+        ascii_manager().AddFormat(&pos, "No.   Name     Date     Player Score", &[]);
         let replay_name = result.replay_name;
         let default_replay = result.default_replay;
         let replay_number = result.replay_number;
@@ -2275,12 +2244,12 @@ fn OnDraw(result: &mut ResultScreen) -> ChainCallbackResult {
         for i in 0..NORMAL_REPLAY_COUNT {
             pos = result.vms[22 + i].pos;
             if i as i32 == replay_number {
-                ascii_manager().set_color(COLOR_LIGHT_RED);
+                ascii_manager().SetColor(COLOR_LIGHT_RED);
             } else {
-                ascii_manager().set_color(COLOR_GREY);
+                ascii_manager().SetColor(COLOR_GREY);
             }
             if writing {
-                ascii_manager().add_format_text(
+                ascii_manager().AddFormat(
                     &pos,
                     "No.%.2d %8s %8s %7s %9d",
                     &[
@@ -2291,11 +2260,11 @@ fn OnDraw(result: &mut ResultScreen) -> ChainCallbackResult {
                         FormatArg::Int(default_replay.score),
                     ],
                 );
-                ascii_manager().set_color(COLOR_BARELY_BLUE);
+                ascii_manager().SetColor(COLOR_BARELY_BLUE);
                 let mut name = [b' '; 9];
                 name[8] = 0;
                 name[result.name_cursor()] = b'_';
-                ascii_manager().add_format_text(
+                ascii_manager().AddFormat(
                     &pos,
                     "      %8s",
                     &[FormatArg::Str(name[..8].to_vec())],
@@ -2303,13 +2272,13 @@ fn OnDraw(result: &mut ResultScreen) -> ChainCallbackResult {
             } else if result.replays[i].magic[..4] != REPLAY_MAGIC.map(|b| b as c_char)
                 || result.replays[i].version != shims::REPLAY_VERSION
             {
-                ascii_manager().add_format_text(
+                ascii_manager().AddFormat(
                     &pos,
                     "No.%.2d -------- --/--/-- -------         0",
                     &[FormatArg::Int(i as i32 + 1)],
                 );
             } else {
-                ascii_manager().add_format_text(
+                ascii_manager().AddFormat(
                     &pos,
                     "No.%.2d %8s %8s %7s %9d",
                     &[
@@ -2328,7 +2297,7 @@ fn OnDraw(result: &mut ResultScreen) -> ChainCallbackResult {
             }
         }
     }
-    ascii_manager().set_color(COLOR_WHITE);
+    ascii_manager().SetColor(COLOR_WHITE);
     result.DrawStatistics();
     ChainCallbackResult::Continue
 }
@@ -2336,10 +2305,10 @@ fn OnDraw(result: &mut ResultScreen) -> ChainCallbackResult {
 fn AddedCallback(result: &mut ResultScreen) -> ZunResult {
     if result.state != ResultScreenState::Exit as i32 {
         let anm = anm_manager();
-        if anm.load_surface(0, "data/result/result.jpg") != ZunResult::ZunSuccess {
+        if anm.LoadSurface(0, "data/result/result.jpg") != ZunResult::ZunSuccess {
             return ZunResult::ZunError;
         }
-        if anm.load_anm(
+        if anm.LoadAnm(
             AnmFileIdx::AnmFileResult00 as i32,
             "data/result00.anm",
             crate::game::ANM_OFFSET_RESULT00,
@@ -2347,7 +2316,7 @@ fn AddedCallback(result: &mut ResultScreen) -> ZunResult {
         {
             return ZunResult::ZunError;
         }
-        if anm.load_anm(
+        if anm.LoadAnm(
             AnmFileIdx::AnmFileResult01 as i32,
             "data/result01.anm",
             crate::game::ANM_OFFSET_RESULT01,
@@ -2355,7 +2324,7 @@ fn AddedCallback(result: &mut ResultScreen) -> ZunResult {
         {
             return ZunResult::ZunError;
         }
-        if anm.load_anm(
+        if anm.LoadAnm(
             AnmFileIdx::AnmFileResult02 as i32,
             "data/result02.anm",
             crate::game::ANM_OFFSET_RESULT02,
@@ -2363,7 +2332,7 @@ fn AddedCallback(result: &mut ResultScreen) -> ZunResult {
         {
             return ZunResult::ZunError;
         }
-        if anm.load_anm(
+        if anm.LoadAnm(
             AnmFileIdx::AnmFileResult03 as i32,
             "data/result03.anm",
             crate::game::ANM_OFFSET_RESULT03,
@@ -2374,7 +2343,7 @@ fn AddedCallback(result: &mut ResultScreen) -> ZunResult {
         for (i, vm) in result.vms.iter_mut().enumerate() {
             vm.pos = D3DXVECTOR3::new(0.0, 0.0, 0.0);
             vm.offset = D3DXVECTOR3::new(0.0, 0.0, 0.0);
-            anm.set_script(vm, crate::game::ANM_SCRIPT_RESULT00_START + i as i32);
+            anm.SetScript(vm, crate::game::ANM_SCRIPT_RESULT00_START + i as i32);
         }
         for (i, vm) in result.text_line_vms.iter_mut().enumerate() {
             anm.set_new_sprite(
@@ -2457,12 +2426,12 @@ fn DeletedCallback(result: &mut ResultScreen) -> ZunResult {
         }
     }
     let anm = anm_manager();
-    anm.unload_anm(AnmFileIdx::AnmFileResult00 as i32);
-    anm.unload_anm(AnmFileIdx::AnmFileResult01 as i32);
-    anm.unload_anm(AnmFileIdx::AnmFileResult02 as i32);
-    anm.unload_anm(AnmFileIdx::AnmFileResult03 as i32);
-    anm.unload_surface(0);
-    func_chain().cut(result.draw_chain);
+    anm.ReleaseAnm(AnmFileIdx::AnmFileResult00 as i32);
+    anm.ReleaseAnm(AnmFileIdx::AnmFileResult01 as i32);
+    anm.ReleaseAnm(AnmFileIdx::AnmFileResult02 as i32);
+    anm.ReleaseAnm(AnmFileIdx::AnmFileResult03 as i32);
+    anm.ReleaseSurface(0);
+    func_chain().remove(result.draw_chain);
     result.draw_chain = ptr::null_mut();
     ZunResult::ZunSuccess
 }
@@ -2535,47 +2504,6 @@ impl ResultScreen {
         let _ = func_chain().add_to_draw_chain(draw_chain, TH_CHAIN_PRIO_DRAW_RESULTSCREEN);
         ZunResult::ZunSuccess
     }
-}
-
-/// Gensokyo-era free-function names kept as compatibility aliases.
-pub fn open_score(path: &str) -> Box<ScoreDat> {
-    LoadScoreDat(path)
-}
-
-pub fn release_score_dat(score_dat: Option<Box<ScoreDat>>) {
-    ReleaseScoreDat(score_dat);
-}
-
-pub fn get_high_score(
-    score_dat: &ScoreDat,
-    target: Option<(usize, usize)>,
-    shottype_id: u32,
-    difficulty: u32,
-) -> u32 {
-    LoadHighScores(score_dat, target, shottype_id, difficulty)
-}
-
-pub fn parse_catk(score_dat: &ScoreDat, out: &mut [Catk]) -> ZunResult {
-    LoadSpellCards(score_dat, out)
-}
-
-pub fn parse_clrd(score_dat: &ScoreDat, out: &mut [Clrd]) -> ZunResult {
-    LoadClears(score_dat, out)
-}
-
-pub fn parse_pscr(
-    score_dat: &ScoreDat,
-    out: &mut [[[Pscr; PSCR_NUM_DIFFICULTIES]; PSCR_NUM_STAGES]; 4],
-) -> ZunResult {
-    LoadPracticeScores(score_dat, out)
-}
-
-pub fn write_score(result: &ResultScreen) {
-    SaveScoreDat(result);
-}
-
-pub fn result_screen_register_chain(unk: BOOL) -> ZunResult {
-    ResultScreen::RegisterChain(unk)
 }
 
 #[cfg(test)]

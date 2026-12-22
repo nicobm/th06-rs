@@ -4,7 +4,7 @@
 //! The 0x1170-byte struct is mirrored with `#[repr(C)]`. Opcode values and
 //! control flow (including skips and `z` errors) are preserved; ANM/D3D/audio
 //! calls use the no-op shims in [`crate::screens::shims`].
-//! TODO(port): real `AnmManager`, `SoundPlayer`, `GameManager`, `Supervisor`
+//! TODO(port): real `SpriteEngine`, `SoundPlayer`, `GameManager`, `Supervisor`
 //! and `ScreenEffect` implementations.
 
 #![allow(non_snake_case)]
@@ -15,7 +15,7 @@ use std::ptr;
 use crate::compat::{BOOL, D3DCOLOR, FALSE, TRUE};
 use crate::core::{
     button, func_chain, is_pressed, was_pressed, ChainCallbackResult, ChainElem, Float2,
-    FloatRect, ZunResult, ZunTimer, COLOR_BLACK, COLOR_END_TEXT_SHADOW,
+    FloatRect, ZunResult, Timer, COLOR_BLACK, COLOR_END_TEXT_SHADOW,
     COLOR_TRANSPARENT, COLOR_WHITE, TH_CHAIN_PRIO_CALC_ENDING, TH_CHAIN_PRIO_DRAW_ENDING,
 };
 use crate::game::{AnmFileIdx, AnmScriptText, AnmVm, ANM_OFFSET_STAFF01};
@@ -103,9 +103,9 @@ pub struct Ending {
     pub vms: [AnmVm; END_VM_COUNT],
     pub end_file_data: Vec<u8>,
     pub has_seen_ending: BOOL,
-    pub script_time: ZunTimer,
-    pub pause_timer: ZunTimer,
-    pub clear_timer: ZunTimer,
+    pub script_time: Timer,
+    pub pause_timer: Timer,
+    pub clear_timer: Timer,
     pub min_wait_clear_frames: i32,
     pub min_wait_pause_frames: i32,
     pub long_delay: i32,
@@ -131,9 +131,9 @@ impl Default for Ending {
             vms: std::array::from_fn(|_| AnmVm::new()),
             end_file_data: Vec::new(),
             has_seen_ending: FALSE,
-            script_time: ZunTimer::new(),
-            pause_timer: ZunTimer::new(),
-            clear_timer: ZunTimer::new(),
+            script_time: Timer::new(),
+            pause_timer: Timer::new(),
+            clear_timer: Timer::new(),
             min_wait_clear_frames: 0,
             min_wait_pause_frames: 0,
             long_delay: 8,
@@ -316,7 +316,7 @@ impl Ending {
             EndingFadeType::NoFade => self.fade_color = COLOR_TRANSPARENT,
         }
         if self.fade_color & crate::core::COLOR_ALPHA_MASK != COLOR_TRANSPARENT {
-            shims::screen_effect_draw_rect(&rect, self.fade_color);
+            shims::DrawColorRect(&rect, self.fade_color);
         }
     }
 
@@ -333,7 +333,7 @@ impl Ending {
             } else if was_pressed(button::TH_BUTTON_SELECTMENU)
                 || (self.has_seen_ending != FALSE && is_pressed(button::TH_BUTTON_SKIP))
             {
-                self.clear_timer.set_current(0);
+                self.clear_timer.set(0);
             }
             if self.clear_timer <= 0 {
                 for vm in self.vms.iter_mut() {
@@ -351,7 +351,7 @@ impl Ending {
             } else if was_pressed(button::TH_BUTTON_SELECTMENU)
                 || (self.has_seen_ending != FALSE && is_pressed(button::TH_BUTTON_SKIP))
             {
-                self.pause_timer.set_current(0);
+                self.pause_timer.set(0);
             }
             return self.break_parser();
         }
@@ -368,7 +368,7 @@ impl Ending {
                                 self.end_file_data_ptr + 1,
                             ))
                             .into_owned();
-                            if anm_manager().load_surface(0, &path) != ZunResult::ZunSuccess {
+                            if anm_manager().LoadSurface(0, &path) != ZunResult::ZunSuccess {
                                 return ZunResult::ZunError;
                             }
                         }
@@ -379,11 +379,11 @@ impl Ending {
                             let sprite_id = self.ReadInt();
                             if vm_index < END_VM_COUNT {
                                 let anm = anm_manager();
-                                anm.set_new_script(
+                                anm.SetNewScript(
                                     &mut self.vms[vm_index],
                                     ANM_OFFSET_STAFF01 + script_id,
                                 );
-                                anm.set_sprite(
+                                anm.SetSprite(
                                     &mut self.vms[vm_index],
                                     ANM_OFFSET_STAFF01 + sprite_id,
                                 );
@@ -444,7 +444,7 @@ impl Ending {
                         Some(EndOpcode::WaitClear) => {
                             self.end_file_data_ptr += 1;
                             let clear = self.ReadInt();
-                            self.clear_timer.set_current(clear);
+                            self.clear_timer.set(clear);
                             self.min_wait_clear_frames = self.ReadInt();
                             skip_to_next_line(self);
                             return self.break_parser();
@@ -452,7 +452,7 @@ impl Ending {
                         Some(EndOpcode::Wait) => {
                             self.end_file_data_ptr += 1;
                             let pause = self.ReadInt();
-                            self.pause_timer.set_current(pause);
+                            self.pause_timer.set(pause);
                             self.min_wait_pause_frames = self.ReadInt();
                             skip_to_next_line(self);
                             return self.break_parser();
@@ -492,7 +492,7 @@ impl Ending {
                             + self.text_line as usize * SPRITES_PER_LINE_GROUP;
                         if index < END_VM_COUNT {
                             let anm = anm_manager();
-                            anm.set_script(
+                            anm.SetScript(
                                 &mut self.vms[index],
                                 AnmScriptText::ENDING_TEXT + index as i32,
                             );
@@ -506,10 +506,10 @@ impl Ending {
                     }
                     advance_while_line_end(self);
                     if is_pressed(button::TH_BUTTON_SELECTMENU) {
-                        self.pause_timer.set_current(self.short_delay);
+                        self.pause_timer.set(self.short_delay);
                         self.min_wait_pause_frames = self.short_delay;
                     } else {
-                        self.pause_timer.set_current(self.long_delay);
+                        self.pause_timer.set(self.long_delay);
                         self.min_wait_pause_frames = self.long_delay;
                     }
                     self.text_line += 1;
@@ -527,7 +527,7 @@ impl Ending {
                             + self.text_line as usize * SPRITES_PER_LINE_GROUP;
                         if index < END_VM_COUNT {
                             let anm = anm_manager();
-                            anm.set_script(
+                            anm.SetScript(
                                 &mut self.vms[index],
                                 AnmScriptText::ENDING_TEXT + index as i32,
                             );
@@ -580,28 +580,9 @@ impl Ending {
         self.end_file_data = bytes;
         self.end_file_data_ptr = 0;
         self.long_delay = 8;
-        self.pause_timer.set_current(0);
-        self.script_time.set_current(0);
+        self.pause_timer.set(0);
+        self.script_time.set(0);
         ZunResult::ZunSuccess
-    }
-}
-
-/// Gensokyo-era method names kept as compatibility aliases.
-impl Ending {
-    pub fn read_end_file_parameter(&mut self) -> i32 {
-        self.ReadInt()
-    }
-
-    pub fn fading_effect(&mut self) {
-        self.DrawFade();
-    }
-
-    pub fn parse_end_file(&mut self) -> ZunResult {
-        self.RunScript()
-    }
-
-    pub fn load_ending(&mut self, end_file_path: &str) -> ZunResult {
-        self.Load(end_file_path)
     }
 }
 
@@ -618,7 +599,7 @@ fn OnUpdate(ending: &mut Ending) -> ChainCallbackResult {
         for vm in ending.vms.iter_mut() {
             // NOTE: normally 0 is a valid script ID.
             if vm.script_id != 0 {
-                let _ = anm_manager().run_anm(vm);
+                let _ = anm_manager().RunAnm(vm);
             }
         }
         if ending.has_seen_ending != FALSE
@@ -645,7 +626,7 @@ fn OnDraw(ending: &mut Ending) -> ChainCallbackResult {
     for vm in ending.vms.iter_mut() {
         // NOTE: normally 0 is a valid script ID.
         if vm.script_id != 0 {
-            anm_manager().draw_2d(vm);
+            anm_manager().Draw2D(vm);
         }
     }
     ending.DrawFade();
@@ -662,25 +643,25 @@ fn AddedCallback(ending: &mut Ending) -> ZunResult {
         s.load_pbg3(ED_PBG3_INDEX, TH_ED_DAT_FILE);
     });
     let anm = anm_manager();
-    anm.load_anm(
+    anm.LoadAnm(
         AnmFileIdx::AnmFileStaff01 as i32,
         "data/staff01.anm",
         ANM_OFFSET_STAFF01,
     );
-    anm.load_anm(
+    anm.LoadAnm(
         AnmFileIdx::AnmFileStaff02 as i32,
         "data/staff02.anm",
         crate::game::ANM_OFFSET_STAFF02,
     );
-    anm.load_anm(
+    anm.LoadAnm(
         AnmFileIdx::AnmFileStaff03 as i32,
         "data/staff03.anm",
         crate::game::ANM_OFFSET_STAFF03,
     );
-    anm.clear_texture();
-    anm.clear_sprite();
-    anm.clear_blend_mode();
-    anm.clear_vertex_shader();
+    anm.ClearTexture();
+    anm.ClearSpriteData();
+    anm.ClearBlendMode();
+    anm.ClearVertexFormat();
 
     ending.has_seen_ending = FALSE;
     let (character, shot_type, difficulty, continues_used) = with_game_manager(|gm| {
@@ -726,14 +707,14 @@ fn AddedCallback(ending: &mut Ending) -> ZunResult {
 
 fn DeletedCallback(ending: &mut Ending) -> ZunResult {
     let anm = anm_manager();
-    anm.unload_anm(AnmFileIdx::AnmFileStaff01 as i32);
-    anm.unload_anm(AnmFileIdx::AnmFileStaff02 as i32);
-    anm.unload_anm(AnmFileIdx::AnmFileStaff03 as i32);
+    anm.ReleaseAnm(AnmFileIdx::AnmFileStaff01 as i32);
+    anm.ReleaseAnm(AnmFileIdx::AnmFileStaff02 as i32);
+    anm.ReleaseAnm(AnmFileIdx::AnmFileStaff03 as i32);
     with_supervisor(|s| s.cur_state = shims::SUPERVISOR_STATE_RESULTSCREEN_FROMGAME);
-    anm.unload_surface(0);
+    anm.ReleaseSurface(0);
     ending.end_file_data.clear();
     ending.end_file_data_ptr = 0;
-    func_chain().cut(ending.draw_chain);
+    func_chain().remove(ending.draw_chain);
     ending.draw_chain = ptr::null_mut();
     with_supervisor(|s| {
         s.is_in_ending = FALSE;
@@ -790,10 +771,6 @@ impl Ending {
         let _ = func_chain().add_to_draw_chain(draw_chain, TH_CHAIN_PRIO_DRAW_ENDING);
         ZunResult::ZunSuccess
     }
-}
-
-pub fn ending_register_chain() -> ZunResult {
-    Ending::RegisterChain()
 }
 
 #[cfg(test)]

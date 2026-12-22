@@ -1,14 +1,14 @@
 //! C++-named adapters and constants used by the translated combat modules.
 //!
 //! Core managers now point directly at their canonical implementations
-//! (`GameManager`, `ItemManager`, `EffectManager`, `Gui`, `AsciiManager`,
+//! (`GameManager`, `ItemManager`, `EffectManager`, `Gui`, `AsciiText`,
 //! `SoundPlayer` and `Stage`); only the ANM call-name adapter, the renderer
 //! state shim and header constants remain here.
 
 #![allow(non_snake_case)]
 
 use crate::compat::{BOOL, D3DCOLOR, FALSE};
-use crate::core::{ZunResult, ZunTimer};
+use crate::core::{ZunResult, Timer};
 use crate::game::AnmVm;
 
 // ---------------------------------------------------------------------------
@@ -17,22 +17,22 @@ use crate::game::AnmVm;
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
-pub struct AnmManager {
+pub struct SpriteEngine {
     pub unused: u8,
 }
 
-impl AnmManager {
+impl SpriteEngine {
     pub fn SetScript(&mut self, vm: &mut AnmVm, script: i32) {
-        crate::spriteengine::anm_manager(|m| m.set_script(vm, script));
+        crate::spriteengine::anm_manager(|m| m.SetScript(vm, script));
     }
 
     pub fn SetNewScript(&mut self, vm: &mut AnmVm, script: i32) {
-        crate::spriteengine::anm_manager(|m| m.set_new_script(vm, script));
+        crate::spriteengine::anm_manager(|m| m.SetNewScript(vm, script));
     }
 
     pub fn SetSprite(&mut self, vm: &mut AnmVm, sprite: i32) {
         crate::spriteengine::anm_manager(|m| {
-            let _ = m.set_sprite(vm, sprite);
+            let _ = m.SetSprite(vm, sprite);
         });
     }
 
@@ -42,39 +42,39 @@ impl AnmManager {
 
     #[must_use]
     pub fn RunAnm(&mut self, vm: &mut AnmVm) -> i32 {
-        crate::spriteengine::anm_manager(|m| m.run_anm(vm))
+        crate::spriteengine::anm_manager(|m| m.RunAnm(vm))
     }
 
     pub fn Draw3D(&mut self, vm: &AnmVm) {
         crate::spriteengine::anm_manager(|m| {
-            let _ = m.draw_3d(vm);
+            let _ = m.Draw3D(vm);
         });
     }
 
     pub fn Draw2D(&mut self, vm: &AnmVm) {
         crate::spriteengine::anm_manager(|m| {
-            let _ = m.draw_2d(vm);
+            let _ = m.Draw2D(vm);
         });
     }
 
     pub fn Draw3DRotated(&mut self, vm: &AnmVm) {
         crate::spriteengine::anm_manager(|m| {
-            let _ = m.draw_3d_rotated(vm);
+            let _ = m.Draw3DRotated(vm);
         });
     }
 
     pub fn Draw2DRotated(&mut self, vm: &AnmVm) {
         crate::spriteengine::anm_manager(|m| {
-            let _ = m.draw_2d_rotated(vm);
+            let _ = m.Draw2DRotated(vm);
         });
     }
 
     pub fn LoadAnm(&mut self, file: i32, path: &str, offset: i32) -> ZunResult {
-        crate::spriteengine::anm_manager(|m| m.load_anm(file, path, offset))
+        crate::spriteengine::anm_manager(|m| m.LoadAnm(file, path, offset))
     }
 
     pub fn UnloadAnm(&mut self, file: i32) {
-        crate::spriteengine::anm_manager(|m| m.unload_anm(file));
+        crate::spriteengine::anm_manager(|m| m.ReleaseAnm(file));
     }
 }
 
@@ -116,7 +116,7 @@ pub use crate::effect_manager::{
 pub use crate::item::{item_manager, ItemManager};
 pub use crate::stage::{with_stage as stage, Stage};
 pub use crate::sound::sound_player::{with_sound_player as sound_player, SoundIdx, SoundPlayer};
-pub use crate::ascii::{with_ascii_manager as ascii_manager, AsciiManager};
+pub use crate::ascii::{with_ascii_manager as ascii_manager, AsciiText};
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
@@ -160,7 +160,7 @@ pub struct ScreenEffectShim {
     pub duration: u32,
     pub generic_param: u32,
     pub shakiness_param: u32,
-    pub timer: ZunTimer,
+    pub timer: Timer,
 }
 
 impl Default for ScreenEffectShim {
@@ -170,7 +170,7 @@ impl Default for ScreenEffectShim {
             duration: 0,
             generic_param: 0,
             shakiness_param: 0,
-            timer: ZunTimer::ZERO,
+            timer: Timer::ZERO,
         }
     }
 }
@@ -187,8 +187,8 @@ thread_local! {
 pub fn player<R>(f: impl FnOnce(&mut Player) -> R) -> R {
     crate::player::with_player(f)
 }
-pub fn anm_manager<R>(f: impl FnOnce(&mut AnmManager) -> R) -> R {
-    let mut shim = AnmManager { unused: 0 };
+pub fn anm_manager<R>(f: impl FnOnce(&mut SpriteEngine) -> R) -> R {
+    let mut shim = SpriteEngine { unused: 0 };
     f(&mut shim)
 }
 pub fn supervisor<R>(f: impl FnOnce(&mut SupervisorShim) -> R) -> R {
@@ -325,7 +325,7 @@ pub fn ScreenEffect_RegisterChain(
     effect_param2: u32,
     unused_effect_param: u32,
 ) -> usize {
-    crate::screeneffect::screen_effect_register_chain(
+    crate::screeneffect::StartEffect(
         effect_type,
         duration,
         effect_param1,
@@ -335,7 +335,7 @@ pub fn ScreenEffect_RegisterChain(
 }
 
 pub fn ScreenEffect_DrawRect(rect: &crate::core::FloatRect, color: D3DCOLOR) {
-    crate::screeneffect::screen_effect_draw_rect(rect, color);
+    crate::screeneffect::DrawColorRect(rect, color);
 }
 
 /// TODO(port): from `Stage.hpp`.
@@ -399,7 +399,7 @@ pub const CANCELED_BY_BOMB: i32 = 2;
 /// TODO(port): from `Player.hpp`.
 pub const PLAYER_STATE_INVULNERABLE: i8 = 3;
 
-/// TODO(port): from `Global.hpp` / `AnmManager.hpp`.
+/// TODO(port): from `Global.hpp` / `SpriteEngine.hpp`.
 pub const TH_ERR_ECLMANAGER_ENEMY_DATA_CORRUPT: &str =
     "敵データの読み込みに失敗しました、データが壊れてるか失われています\n";
 
@@ -454,9 +454,9 @@ mod tests {
     #[test]
     fn game_manager_in_bounds() {
         let gm = GameManager::default();
-        assert_eq!(gm.is_in_bounds(192.0, 224.0, 16.0, 16.0), TRUE);
-        assert_eq!(gm.is_in_bounds(-10.0, 224.0, 16.0, 16.0), FALSE);
-        assert_eq!(gm.is_in_bounds(192.0, 500.0, 16.0, 16.0), FALSE);
-        assert_eq!(gm.rank_lerp_int(0, 32), 0);
+        assert_eq!(gm.IsInPlayArea(192.0, 224.0, 16.0, 16.0), TRUE);
+        assert_eq!(gm.IsInPlayArea(-10.0, 224.0, 16.0, 16.0), FALSE);
+        assert_eq!(gm.IsInPlayArea(192.0, 500.0, 16.0, 16.0), FALSE);
+        assert_eq!(gm.RankLerpInt(0, 32), 0);
     }
 }

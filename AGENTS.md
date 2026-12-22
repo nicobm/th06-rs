@@ -2,7 +2,7 @@
 
 ## Source of truth
 
-- C++ reference: [GensokyoClub/th06](https://github.com/GensokyoClub/th06) (the byte-matching v1.02h decompilation).
+- C++ reference: [Cirno-Labs/th06](https://github.com/Cirno-Labs/th06) (the GPL-3.0 v1.02h decompilation).
 - This repository (`th06-rs`) is a pure-Rust port. Keep it safe Rust: `#![forbid(unsafe_code)]` and the crate's `unwrap`/`panic` clippy denies must stay satisfied.
 - All code, tools, generators, tests, scripts and automation in this repository must always be written in Rust, the only programming language used here. Do not add Python, shell, JavaScript, Perl or any other language scripts; add a Cargo binary/example/test under `tools/` or `src/` instead.
 - Compare functions, opcodes, states and mechanics directly against the C++ reference. Do not invent rules or "improve" game behavior.
@@ -27,7 +27,7 @@ cargo run --release --bin verify-ledger -- --check
 - If the C++ checkout is available locally, also validate the snapshot:
 
 ```bash
-cargo run --release --bin port-ledger -- --reference /path/to/GensokyoClub/th06 --check
+cargo run --release --bin port-ledger -- --reference /path/to/th06-reference --check
 ```
 
 - Commit in English with a summary and technical description. Do not push.

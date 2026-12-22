@@ -13,7 +13,7 @@ use crate::compat::{c_void, BOOL, D3DCOLOR, D3DXVECTOR3, FALSE, TRUE};
 use crate::core::{
     color_combine_alpha, color_set_alpha, fsincos_wrapper, func_chain, ramp_down, ramp_up,
     reduce_angle, reduce_angle_add, sincosmul, with_rng, ChainCallbackResult, ChainElem, ZunResult,
-    ZunTimer, COLOR_WHITE, COLOR_YELLOW, TH_CHAIN_PRIO_CALC_BULLETMANAGER,
+    Timer, COLOR_WHITE, COLOR_YELLOW, TH_CHAIN_PRIO_CALC_BULLETMANAGER,
     TH_CHAIN_PRIO_DRAW_BULLETMANAGER, ZUN_2PI, ZUN_HALF_PI, ZUN_PI,
 };
 use crate::game::{AnmAutoRotate, AnmVm, ANM_SPRITE_BULLET_SPAWN_BIG_BALL};
@@ -280,7 +280,7 @@ pub struct Bullet {
     pub angle: f32,
     pub ex_angular_velocity: f32,
     pub ex_angle: f32,
-    pub timer: ZunTimer,
+    pub timer: Timer,
     pub ex_duration: i32,
     pub ex_interval: i32,
     pub ex_count: i32,
@@ -306,7 +306,7 @@ impl Bullet {
         angle: 0.0,
         ex_angular_velocity: 0.0,
         ex_angle: 0.0,
-        timer: ZunTimer {
+        timer: Timer {
             previous: 0,
             sub_frame: 0.0,
             current: 0,
@@ -338,7 +338,7 @@ impl Default for Bullet {
             angle: 0.0,
             ex_angular_velocity: 0.0,
             ex_angle: 0.0,
-            timer: ZunTimer::default(),
+            timer: Timer::default(),
             ex_duration: 0,
             ex_interval: 0,
             ex_count: 0,
@@ -385,7 +385,7 @@ pub struct Laser {
     pub despawn_duration: i32,
     pub hitbox_end_delay: i32,
     pub in_use: BOOL,
-    pub timer: ZunTimer,
+    pub timer: Timer,
     pub flags: u16,
     pub color: i16,
     pub state: LaserState,
@@ -409,7 +409,7 @@ impl Laser {
         despawn_duration: 0,
         hitbox_end_delay: 0,
         in_use: FALSE,
-        timer: ZunTimer {
+        timer: Timer {
             previous: 0,
             sub_frame: 0.0,
             current: 0,
@@ -439,7 +439,7 @@ impl Default for Laser {
             despawn_duration: 0,
             hitbox_end_delay: 0,
             in_use: FALSE,
-            timer: ZunTimer::default(),
+            timer: Timer::default(),
             flags: 0,
             color: 0,
             state: LaserState::StartDelay,
@@ -457,7 +457,7 @@ pub struct BulletManager {
     pub lasers: [Laser; MAX_ENEMY_LASERS],
     pub next_bullet_index: i32,
     pub bullet_count: i32,
-    pub time: ZunTimer,
+    pub time: Timer,
     pub bullet_anm_path: *const c_char,
 }
 
@@ -477,7 +477,7 @@ impl BulletManager {
         lasers: [Laser::ZERO; MAX_ENEMY_LASERS],
         next_bullet_index: 0,
         bullet_count: 0,
-        time: ZunTimer {
+        time: Timer {
             previous: 0,
             sub_frame: 0.0,
             current: 0,
@@ -501,7 +501,7 @@ impl Default for BulletManager {
             lasers: [Laser::default(); MAX_ENEMY_LASERS],
             next_bullet_index: 0,
             bullet_count: 0,
-            time: ZunTimer::default(),
+            time: Timer::default(),
             bullet_anm_path: std::ptr::null(),
         }
     }
@@ -671,7 +671,7 @@ fn set_effects_color_table(with_texture_blending: bool) {
     });
 }
 
-/// The height of an animation's current sprite. The shimmed `AnmManager`
+/// The height of an animation's current sprite. The shimmed `SpriteEngine`
 /// never sets `AnmVm::sprite`, so this falls back to zero like a null pointer
 /// would in the original code.
 #[must_use]
@@ -919,7 +919,7 @@ impl BulletManager {
 
     /// `ZunResult BulletManager::FirePattern(EnemyShooter *)`.
     pub fn FirePattern(&mut self, bullet_props: &EnemyShooter) -> ZunResult {
-        let angle = player(|p| p.AngleToPlayer(&bullet_props.position));
+        let angle = player(|p| p.AngleTo(&bullet_props.position));
         'outer: for idx1 in 0..bullet_props.count2 as i32 {
             for idx2 in 0..bullet_props.count1 as i32 {
                 if self.SpawnBullet(bullet_props, idx2, idx1, angle) != 0 {
@@ -928,7 +928,7 @@ impl BulletManager {
             }
         }
         if bullet_props.flags & EX_SPAWN_SOUND != 0 {
-            sound_player(|s| s.PlaySoundId(bullet_props.shoot_sfx, 0));
+            sound_player(|s| s.QueueSound(bullet_props.shoot_sfx, 0));
         }
         ZunResult::ZunSuccess
     }
@@ -954,11 +954,11 @@ impl BulletManager {
             laser.in_use = TRUE;
             laser.angle = bullet_props.angle1;
             if bullet_props.aim_mode == LaserAimMode::Aimed as u16 {
-                let aimed = player(|p| p.AngleToPlayer(&bullet_props.position));
+                let aimed = player(|p| p.AngleTo(&bullet_props.position));
                 laser.angle += aimed;
             }
             laser.flags = bullet_props.flags as u16;
-            laser.timer.set_current(0);
+            laser.timer.set(0);
             laser.start_offset = bullet_props.start_offset();
             laser.end_offset = bullet_props.end_offset();
             laser.max_length = bullet_props.max_length();
@@ -1044,7 +1044,7 @@ impl BulletManager {
             }
             if spawn_done {
                 cur.state = BulletState::Fired;
-                cur.timer.set_current(0);
+                cur.timer.set(0);
             }
 
             if cur.state == BulletState::Fired {
@@ -1052,7 +1052,7 @@ impl BulletManager {
                     let flags = cur.ex_flags as u32;
                     if flags & EX_SPEEDUP != 0 {
                         if cur.timer.current <= 16 {
-                            let speed = ramp_down(5.0, cur.timer.value_f32(), 16.0);
+                            let speed = ramp_down(5.0, cur.timer.as_float(), 16.0);
                             sincosmul(&mut cur.velocity, cur.angle, speed + cur.speed);
                         } else {
                             cur.ex_flags ^= EX_SPEEDUP as u16;
@@ -1091,7 +1091,7 @@ impl BulletManager {
 
                 cur.pos += cur.velocity * game_speed();
                 let in_bounds = game_manager(|g| {
-                    g.IsInBounds(
+                    g.IsInPlayArea(
                         cur.pos.x,
                         cur.pos.y,
                         sprite_width(&cur.vm),
@@ -1129,7 +1129,7 @@ impl BulletManager {
                     }
                 }
                 if cur.is_grazed != 0 {
-                    let check = player(|p| p.CheckCollision(&cur.pos, &cur.graze_size)) as i32;
+                    let check = player(|p| p.CheckHit(&cur.pos, &cur.graze_size)) as i32;
                     if check != COLLISION_NONE {
                         cur.state = BulletState::Despawning;
                         if check == COLLISION_GRAZE {
@@ -1190,7 +1190,7 @@ impl BulletManager {
         if cur.state == LaserState::StartDelay {
             if cur.flags as u32 & LASER_FLAG_FADE_IN_OUT != 0 {
                 let mut laser_alpha =
-                    ramp_up(255.0, cur.timer.value_f32(), cur.start_time as f32) as i32;
+                    ramp_up(255.0, cur.timer.as_float(), cur.start_time as f32) as i32;
                 if laser_alpha > 255 {
                     laser_alpha = 255;
                 }
@@ -1201,7 +1201,7 @@ impl BulletManager {
                 size = if cur.start_time - res < cur.timer.current {
                     ramp_up(
                         cur.max_width,
-                        cur.timer.value_f32(),
+                        cur.timer.as_float(),
                         cur.start_time as f32,
                     )
                 } else {
@@ -1212,7 +1212,7 @@ impl BulletManager {
             }
             if cur.timer.current >= cur.hitbox_start_time {
                 player(|p| {
-                    let _ = p.CalcLaserHitbox(
+                    let _ = p.CheckLaserHit(
                         &laser_center,
                         &laser_size,
                         &cur.pos,
@@ -1225,13 +1225,13 @@ impl BulletManager {
                 finish_laser_frame(cur);
                 return;
             }
-            cur.timer.set_current(0);
+            cur.timer.set(0);
             cur.state = LaserState::Active;
         }
 
         if cur.state == LaserState::Active {
             player(|p| {
-                let _ = p.CalcLaserHitbox(
+                let _ = p.CheckLaserHit(
                     &laser_center,
                     &laser_size,
                     &cur.pos,
@@ -1243,7 +1243,7 @@ impl BulletManager {
                 finish_laser_frame(cur);
                 return;
             }
-            cur.timer.set_current(0);
+            cur.timer.set(0);
             cur.state = LaserState::Despawning;
             if cur.despawn_duration == 0 {
                 cur.in_use = FALSE;
@@ -1254,7 +1254,7 @@ impl BulletManager {
         if cur.state == LaserState::Despawning {
             if cur.flags as u32 & LASER_FLAG_FADE_IN_OUT != 0 {
                 let mut laser_alpha =
-                    ramp_up(255.0, cur.timer.value_f32(), cur.start_time as f32) as i32;
+                    ramp_up(255.0, cur.timer.as_float(), cur.start_time as f32) as i32;
                 if laser_alpha > 255 {
                     laser_alpha = 255;
                 }
@@ -1262,7 +1262,7 @@ impl BulletManager {
             } else if cur.despawn_duration > 0 {
                 size = ramp_down(
                     cur.max_width,
-                    cur.timer.value_f32(),
+                    cur.timer.as_float(),
                     cur.despawn_duration as f32,
                 );
                 cur.vm.scale_x = size / 16.0;
@@ -1270,7 +1270,7 @@ impl BulletManager {
             }
             if cur.timer.current < cur.hitbox_end_delay {
                 player(|p| {
-                    let _ = p.CalcLaserHitbox(
+                    let _ = p.CheckLaserHit(
                         &laser_center,
                         &laser_size,
                         &cur.pos,
@@ -1326,7 +1326,7 @@ impl BulletManager {
                 anm_manager(|mgr| mgr.Draw3DRotated(&cur.base_glow_vm));
             }
         }
-        item_manager(|mgr| mgr.OnDraw());
+        item_manager(|mgr| mgr.DrawItems());
 
         if HasD3dHardwareVertexProcessing() {
             for b in &mut self.bullets {
@@ -1420,7 +1420,7 @@ fn apply_angle_change(bullet: &mut Bullet, kind: AngleChangeKind) {
             AngleChangeKind::Add => bullet.angle + bullet.ex_angle,
             AngleChangeKind::Set => bullet.ex_angle,
             AngleChangeKind::Player => {
-                let aimed = player(|p| p.AngleToPlayer(&bullet.pos));
+                let aimed = player(|p| p.AngleTo(&bullet.pos));
                 aimed + bullet.ex_angle
             }
         };
@@ -1429,7 +1429,7 @@ fn apply_angle_change(bullet: &mut Bullet, kind: AngleChangeKind) {
     } else {
         let speed = ramp_down(
             bullet.speed,
-            bullet.timer.value_f32() - (interval * count) as f32,
+            bullet.timer.as_float() - (interval * count) as f32,
             interval as f32,
         );
         sincosmul(&mut bullet.velocity, bullet.angle, speed);
@@ -1439,7 +1439,7 @@ fn apply_angle_change(bullet: &mut Bullet, kind: AngleChangeKind) {
 
 fn apply_bounce(bullet: &mut Bullet, top_left_right_bottom: bool) {
     let in_bounds = game_manager(|g| {
-        g.IsInBounds(
+        g.IsInPlayArea(
             bullet.pos.x,
             bullet.pos.y,
             sprite_width(&bullet.vm),
@@ -1553,7 +1553,7 @@ fn despawn_bullets_impl(
         }
         if laser.state < LaserState::Despawning {
             laser.state = LaserState::Despawning;
-            laser.timer.set_current(0);
+            laser.timer.set(0);
             if spawn_cancel_items != FALSE {
                 let mut offset = laser.start_offset;
                 let (mut sine, mut cosine) = (0.0f32, 0.0f32);
@@ -1589,7 +1589,7 @@ fn despawn_bullets_for_score_impl(
             item_manager(|mgr| mgr.SpawnItem(&bullet.pos, ITEM_STAR, ITEM_STATE_MAGNETED));
         }
         ascii_manager(|mgr| {
-            mgr.CreateScorePopup(
+            mgr.AddPopup(
                 &bullet.pos,
                 bullet_score,
                 if bullet_score >= max_bonus_score {
@@ -1612,7 +1612,7 @@ fn despawn_bullets_for_score_impl(
         }
         if laser.state < LaserState::Despawning {
             laser.state = LaserState::Despawning;
-            laser.timer.set_current(0);
+            laser.timer.set(0);
             if spawn_cancel_items != FALSE {
                 // 1.02h: spawn an extra item at the laser origin before the
                 // items spaced along its length.
@@ -1635,34 +1635,14 @@ fn despawn_bullets_for_score_impl(
     }
     game_manager(|g| g.AddScore(total_bonus_score));
     if total_bonus_score != 0 {
-        gui(|g| g.ShowBonusScore(total_bonus_score));
+        gui(|g| g.ShowBonusPopup(total_bonus_score));
     }
     total_bonus_score
 }
 
 // ---------------------------------------------------------------------------
-// Free-function entry points used by other combat modules.
+// Bullet access helpers.
 // ---------------------------------------------------------------------------
-
-pub fn despawn_bullets(spawn_cancel_items: BOOL) {
-    bullet_manager(|mgr| mgr.ClearAll(spawn_cancel_items));
-}
-
-pub fn cancel_all_bullets() {
-    bullet_manager(|mgr| mgr.ClearAllToItems());
-}
-
-pub fn despawn_bullets_for_score(max_bonus_score: i32, spawn_cancel_items: BOOL) -> i32 {
-    bullet_manager(|mgr| mgr.ClearAllWithBonus(max_bonus_score, spawn_cancel_items))
-}
-
-pub fn spawn_bullet_pattern(props: &EnemyShooter) -> ZunResult {
-    bullet_manager(|mgr| mgr.FirePattern(props))
-}
-
-pub fn spawn_laser_pattern(props: &EnemyShooter) -> usize {
-    bullet_manager(|mgr| mgr.SpawnLaser(props))
-}
 
 pub fn with_laser<R>(handle: usize, f: impl FnOnce(&mut Laser) -> R) -> Option<R> {
     let idx = handle.checked_sub(1)?;
@@ -1751,7 +1731,7 @@ extern "C" fn added_callback(_arg: *mut c_void) -> ZunResult {
             }
         }
     });
-    item_manager(|mgr| mgr.Reset());
+    item_manager(|mgr| *mgr = crate::item::ItemManager::default());
     ZunResult::ZunSuccess
 }
 
@@ -1768,48 +1748,6 @@ extern "C" fn deleted_callback(_arg: *mut c_void) -> ZunResult {
 const ANM_OFFSET_BULLET3_VALUE: i32 = 0x200;
 const ANM_OFFSET_BULLET4_VALUE: i32 = 0x29a;
 
-/// Gensokyo-era `BulletManager` method names kept as compatibility aliases.
-impl BulletManager {
-    pub fn SpawnSingleBullet(
-        &mut self,
-        shooter: &EnemyShooter,
-        col: i32,
-        row: i32,
-        aim_angle: f32,
-    ) -> u32 {
-        self.SpawnBullet(shooter, col, row, aim_angle)
-    }
-
-    pub fn SpawnBulletPattern(&mut self, shooter: &EnemyShooter) -> ZunResult {
-        self.FirePattern(shooter)
-    }
-
-    pub fn SpawnLaserPattern(&mut self, shooter: &EnemyShooter) -> usize {
-        self.SpawnLaser(shooter)
-    }
-
-    pub fn DespawnBullets(&mut self, to_items: BOOL) {
-        self.ClearAll(to_items);
-    }
-
-    pub fn CancelAllBullets(&mut self) {
-        self.ClearAllToItems();
-    }
-
-    pub fn DespawnBulletsForScore(&mut self, max_bonus: i32, to_items: BOOL) -> i32 {
-        self.ClearAllWithBonus(max_bonus, to_items)
-    }
-}
-
-/// Cirno `BulletManager::RegisterChain` / `RemoveChain` aliases.
-pub fn RegisterChain(bullet_anm_path: *const c_char) -> ZunResult {
-    register_chain(bullet_anm_path)
-}
-
-pub fn RemoveChain() {
-    cut_chain();
-}
-
 thread_local! {
     static BULLET_CALC_HANDLE: std::cell::Cell<*mut ChainElem> =
         const { std::cell::Cell::new(std::ptr::null_mut()) };
@@ -1817,8 +1755,8 @@ thread_local! {
         const { std::cell::Cell::new(std::ptr::null_mut()) };
 }
 
-/// `ZunResult BulletManager_RegisterChain(const char *bulletAnmPath)`.
-pub fn register_chain(bullet_anm_path: *const c_char) -> ZunResult {
+/// `int BulletManager::RegisterChain(char *bulletAnmPath)`.
+pub fn RegisterChain(bullet_anm_path: *const c_char) -> ZunResult {
     set_effects_color_table(!IsHardwareBlendingDisabled());
     bullet_manager(|mgr| {
         mgr.Reset();
@@ -1843,10 +1781,10 @@ pub fn register_chain(bullet_anm_path: *const c_char) -> ZunResult {
     ZunResult::ZunSuccess
 }
 
-/// `void BulletManager_CutChain()`.
-pub fn cut_chain() {
-    func_chain().cut(BULLET_CALC_HANDLE.with(|c| c.replace(std::ptr::null_mut())));
-    func_chain().cut(BULLET_DRAW_HANDLE.with(|c| c.replace(std::ptr::null_mut())));
+/// `void BulletManager::RemoveChain()`.
+pub fn RemoveChain() {
+    func_chain().remove(BULLET_CALC_HANDLE.with(|c| c.replace(std::ptr::null_mut())));
+    func_chain().remove(BULLET_DRAW_HANDLE.with(|c| c.replace(std::ptr::null_mut())));
 }
 
 // A tiny no-op stand-in for the D3D types used by `Laser` drawing.

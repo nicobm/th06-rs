@@ -1,8 +1,8 @@
 # th06-rs _(th06)_
 
-Rust translation of the th06 (東方紅魔郷　～ the Embodiment of Scarlet Devil.) C++ decompilations ([GensokyoClub/th06](https://github.com/GensokyoClub/th06) and [Cirno-Labs/th06](https://github.com/Cirno-Labs/th06)).
+Rust translation of the th06 (東方紅魔郷　～ the Embodiment of Scarlet Devil.) C++ decompilation ([Cirno-Labs/th06](https://github.com/Cirno-Labs/th06)).
 
-**100% playable.** Pure safe Rust translation of [GensokyoClub/th06](https://github.com/GensokyoClub/th06)'s byte-matching C++ decompilation of **東方紅魔郷　～ the Embodiment of Scarlet Devil.** (v1.02h) for 64-bit Linux, cross-checked against [Cirno-Labs/th06](https://github.com/Cirno-Labs/th06). Wayland-only, no C/C++ game code, no game data. The repository is `th06-rs`; the Cargo package and binary are `th06`.
+**100% playable.** Pure safe Rust translation of the **東方紅魔郷　～ the Embodiment of Scarlet Devil.** (v1.02h) C++ decompilation from [Cirno-Labs/th06](https://github.com/Cirno-Labs/th06) for 64-bit Linux. Wayland-only, no C/C++ game code, no game data. The repository is `th06-rs`; the Cargo package and binary are `th06`.
 
 ## Install
 
@@ -85,8 +85,7 @@ required runtime scenario rows and repository guardrails.
 
 ## Thanks
 
-- [GensokyoClub/th06](https://github.com/GensokyoClub/th06) for the byte-matching C++ decompilation.
-- [Cirno-Labs/th06](https://github.com/Cirno-Labs/th06) for the additional C++ decompilation used as a reference.
+- [Cirno-Labs/th06](https://github.com/Cirno-Labs/th06) for the C++ decompilation used as the reference.
 - Team Shanghai Alice (ZUN) for *東方紅魔郷　～ the Embodiment of Scarlet Devil.*
 
 ## Contributing
@@ -95,4 +94,4 @@ Questions and pull requests are welcome in [GitHub Issues](https://github.com/ni
 
 ## License
 
-GPL-3.0-only. See [LICENSE](LICENSE) and [NOTICE](NOTICE). © 2026 Nicolás (nicobm), based on GensokyoClub/th06 (CC0 1.0 Universal). Cirno-Labs/th06 (GPL-3.0) is used as an additional decompilation reference; any incorporated code remains under GPL-3.0 with attribution. Touhou Project assets remain © Team Shanghai Alice.
+GPL-3.0-only. See [LICENSE](LICENSE) and [NOTICE](NOTICE). © 2026 Nicolás (nicobm). Cirno-Labs/th06 (GPL-3.0) is used as the decompilation reference; incorporated code remains under GPL-3.0 with attribution. Touhou Project assets remain © Team Shanghai Alice.

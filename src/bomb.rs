@@ -55,7 +55,7 @@ fn DimPlayAreaForBomb(player: &Player) {
         bottom: GAME_REGION_POS_BOTTOM,
     };
     let timer = player.bomb.timer.current;
-    let timer_f = player.bomb.timer.value_f32();
+    let timer_f = player.bomb.timer.as_float();
     let duration = player.bomb.duration;
     let darkness_level = if timer < 60 {
         let darkening_time_left = ramp_up(176.0, timer_f, 60.0);
@@ -83,23 +83,23 @@ fn DimPlayAreaForBomb(player: &Player) {
 /// `void UpdateReimuABomb(Player *player)`.
 pub fn UpdateReimuABomb(player: &mut Player) {
     if player.bomb.timer.current >= player.bomb.duration {
-        gui(|g| g.EndPlayerSpellcard());
+        gui(|g| g.EndBombName());
         player.bomb.is_active = FALSE;
         return;
     }
     if player.bomb.timer.has_ticked() && player.bomb.timer == 0 {
         gui(|g| {
-            g.ShowBombNamePortrait(
+            g.ShowBombName(
                 AnmScriptFace::AnmScriptFaceBombPortrait as i32,
                 TH_REIMU_A_BOMB_NAME,
             )
         });
         player.bomb.duration = 300;
-        player.state_timer.set_current(360);
+        player.state_timer.set(360);
         for state in player.bomb.projectile_state.iter_mut() {
             *state = 0;
         }
-        item_manager(|mgr| mgr.MagnetAllItems());
+        item_manager(|mgr| mgr.CollectAll());
         effect_manager(|mgr| {
             let _ = mgr.SpawnParticles(PARTICLE_FLASH, &player.position, 1, COLOR_NEONBLUE);
         });
@@ -129,7 +129,7 @@ pub fn UpdateReimuABomb(player: &mut Player) {
                     anm.SetNewScript(&mut player.bomb.vms[base + j], 0x485 + j as i32);
                 }
             });
-            sound_player(|s| s.PlaySoundId(SOUND_FANTASY_SEAL_START, 0));
+            sound_player(|s| s.QueueSound(SOUND_FANTASY_SEAL_START, 0));
         }
     }
 
@@ -192,7 +192,7 @@ pub fn UpdateReimuABomb(player: &mut Player) {
                     player.cancel_regions[i].size.x = 256.0;
                     player.cancel_regions[i].size.y = 256.0;
                     // ZUN moment: `projectileVelocity[i] / 8.0f;` with no assignment.
-                    sound_player(|s| s.PlaySoundId(SOUND_FANTASY_SEAL_ATTACK, 0));
+                    sound_player(|s| s.QueueSound(SOUND_FANTASY_SEAL_ATTACK, 0));
                     let _ = ScreenEffect_RegisterChain(SCREEN_EFFECT_SHAKE, 16, 8, 0, 0);
                 }
             }
@@ -241,20 +241,20 @@ pub fn DrawReimuABomb(player: &mut Player) {
 /// `void UpdateReimuBBomb(Player *player)`.
 pub fn UpdateReimuBBomb(player: &mut Player) {
     if player.bomb.timer.current >= player.bomb.duration {
-        gui(|g| g.EndPlayerSpellcard());
+        gui(|g| g.EndBombName());
         player.bomb.is_active = FALSE;
         return;
     }
     if player.bomb.timer.has_ticked() && player.bomb.timer == 0 {
-        item_manager(|mgr| mgr.MagnetAllItems());
+        item_manager(|mgr| mgr.CollectAll());
         gui(|g| {
-            g.ShowBombNamePortrait(
+            g.ShowBombName(
                 AnmScriptFace::AnmScriptFaceEnemySpellcardPortrait as i32,
                 TH_REIMU_B_BOMB_NAME,
             )
         });
         player.bomb.duration = 140;
-        player.state_timer.set_current(200);
+        player.state_timer.set(200);
         anm_manager(|anm| {
             for (i, vm) in player.bomb.vms[..REIMU_B_BOMB_PROJECTILES]
                 .iter_mut()
@@ -263,7 +263,7 @@ pub fn UpdateReimuBBomb(player: &mut Player) {
                 anm.SetNewScript(vm, 0x489 + i as i32);
             }
         });
-        sound_player(|s| s.PlaySoundId(SOUND_CHARGE_2, 0));
+        sound_player(|s| s.QueueSound(SOUND_CHARGE_2, 0));
         player.bomb.projectile_position[0].x = player.position.x;
         player.bomb.projectile_position[0].y = GAME_REGION_CENTER_Y;
         player.bomb.projectile_position[0].z = 0.42;
@@ -327,20 +327,20 @@ pub fn DrawReimuBBomb(player: &mut Player) {
 /// `void UpdateMarisaABomb(Player *player)`.
 pub fn UpdateMarisaABomb(player: &mut Player) {
     if player.bomb.timer.current >= player.bomb.duration {
-        gui(|g| g.EndPlayerSpellcard());
+        gui(|g| g.EndBombName());
         player.bomb.is_active = FALSE;
         return;
     }
     if player.bomb.timer.has_ticked() && player.bomb.timer == 0 {
-        item_manager(|mgr| mgr.MagnetAllItems());
+        item_manager(|mgr| mgr.CollectAll());
         gui(|g| {
-            g.ShowBombNamePortrait(
+            g.ShowBombName(
                 AnmScriptFace::AnmScriptFaceEnemySpellcardPortrait as i32,
                 TH_MARISA_A_BOMB_NAME,
             )
         });
         player.bomb.duration = 250;
-        player.state_timer.set_current(300);
+        player.state_timer.set(300);
         for i in 0..MARISA_A_BOMB_PROJECTILES {
             // 3 star colours; only 8 VMs so the split is 3/3/2.
             anm_manager(|anm| anm.SetNewScript(&mut player.bomb.vms[i], 0x405 + (i % 3) as i32));
@@ -350,7 +350,7 @@ pub fn UpdateMarisaABomb(player: &mut Player) {
             player.bomb.projectile_velocity[i].y = star_angle.sin() * 2.0;
             player.bomb.projectile_velocity[i].z = 0.0;
         }
-        sound_player(|s| s.PlaySoundId(SOUND_CHARGE_2, 0));
+        sound_player(|s| s.QueueSound(SOUND_CHARGE_2, 0));
         let _ = ScreenEffect_RegisterChain(SCREEN_EFFECT_SHAKE, 120, 4, 1, 0);
     } else {
         for i in 0..MARISA_A_BOMB_PROJECTILES {
@@ -414,27 +414,27 @@ pub fn DrawMarisaABomb(player: &mut Player) {
 /// `void UpdateMarisaBBomb(Player *player)`.
 pub fn UpdateMarisaBBomb(player: &mut Player) {
     if player.bomb.timer.current >= player.bomb.duration {
-        gui(|g| g.EndPlayerSpellcard());
+        gui(|g| g.EndBombName());
         player.bomb.is_active = FALSE;
         player.speed_multiplier_during_bomb.x = 1.0;
         player.speed_multiplier_during_bomb.y = 1.0;
         return;
     }
     if player.bomb.timer.has_ticked() && player.bomb.timer == 0 {
-        item_manager(|mgr| mgr.MagnetAllItems());
+        item_manager(|mgr| mgr.CollectAll());
         gui(|g| {
-            g.ShowBombNamePortrait(
+            g.ShowBombName(
                 AnmScriptFace::AnmScriptFaceBombPortrait as i32,
                 TH_MARISA_B_BOMB_NAME,
             )
         });
         player.bomb.duration = 300;
-        player.state_timer.set_current(360);
+        player.state_timer.set(360);
         for i in 0..MARISA_B_BOMB_PROJECTILES {
             anm_manager(|anm| anm.SetNewScript(&mut player.bomb.vms[i], 0x408 + i as i32));
             player.bomb.projectile_position[i] = player.position;
         }
-        sound_player(|s| s.PlaySoundId(SOUND_MASTER_SPARK, 0));
+        sound_player(|s| s.QueueSound(SOUND_MASTER_SPARK, 0));
         player.speed_multiplier_during_bomb.x = 0.3;
         player.speed_multiplier_during_bomb.y = 0.3;
     } else {
@@ -484,39 +484,6 @@ pub fn DrawMarisaBBomb(player: &mut Player) {
             anm.Draw2DRotated(vm);
         }
     });
-}
-
-/// Gensokyo-era bomb callback names kept as compatibility aliases.
-pub fn BombReimuACalc(player: &mut Player) {
-    UpdateReimuABomb(player);
-}
-
-pub fn BombReimuADraw(player: &mut Player) {
-    DrawReimuABomb(player);
-}
-
-pub fn BombReimuBCalc(player: &mut Player) {
-    UpdateReimuBBomb(player);
-}
-
-pub fn BombReimuBDraw(player: &mut Player) {
-    DrawReimuBBomb(player);
-}
-
-pub fn BombMarisaACalc(player: &mut Player) {
-    UpdateMarisaABomb(player);
-}
-
-pub fn BombMarisaADraw(player: &mut Player) {
-    DrawMarisaABomb(player);
-}
-
-pub fn BombMarisaBCalc(player: &mut Player) {
-    UpdateMarisaBBomb(player);
-}
-
-pub fn BombMarisaBDraw(player: &mut Player) {
-    DrawMarisaBBomb(player);
 }
 
 #[cfg(test)]

@@ -20,7 +20,7 @@ use crate::core::{
     built_since, button, color_set_alpha, cur_frame_input, is_pressed, radians, ramp_down, ramp_up,
     reduce_angle_add, set_vec_corners, zun_min, zun_square, ChainAddedCallback,
     ChainCallback, ChainCallbackResult, ChainDeletedCallback, ChainElem, Float2, ZunResult,
-    ZunTimer, BUILD_ORDER_102B, TH_CHAIN_PRIO_CALC_PLAYER, TH_CHAIN_PRIO_DRAW_HIGH_PRIO_PLAYER,
+    Timer, BUILD_ORDER_102B, TH_CHAIN_PRIO_CALC_PLAYER, TH_CHAIN_PRIO_DRAW_HIGH_PRIO_PLAYER,
     TH_CHAIN_PRIO_DRAW_LOW_PRIO_PLAYER,
 };
 use crate::game::{
@@ -194,7 +194,7 @@ pub struct PlayerBullet {
     pub offset: Float2,
     pub speed: f32,
     pub angle: f32,
-    pub lifetime: ZunTimer,
+    pub lifetime: Timer,
     pub damage: i16,
     pub bullet_state: i16,
     pub bullet_type: i16,
@@ -213,7 +213,7 @@ impl PlayerBullet {
         offset: Float2 { x: 0.0, y: 0.0 },
         speed: 0.0,
         angle: 0.0,
-        lifetime: ZunTimer::ZERO,
+        lifetime: Timer::ZERO,
         damage: 0,
         bullet_state: 0,
         bullet_type: 0,
@@ -233,7 +233,7 @@ impl Default for PlayerBullet {
             offset: Float2::default(),
             speed: 0.0,
             angle: 0.0,
-            lifetime: ZunTimer::default(),
+            lifetime: Timer::default(),
             damage: 0,
             bullet_state: 0,
             bullet_type: 0,
@@ -250,7 +250,7 @@ impl Default for PlayerBullet {
 pub struct BombInfo {
     pub is_active: BOOL,
     pub duration: i32,
-    pub timer: ZunTimer,
+    pub timer: Timer,
     pub calc: BombCallback,
     pub draw: BombCallback,
     pub projectile_state: [i32; MAX_BOMB_PROJECTILES],
@@ -264,7 +264,7 @@ impl BombInfo {
     pub const ZERO: Self = Self {
         is_active: FALSE,
         duration: 0,
-        timer: ZunTimer::ZERO,
+        timer: Timer::ZERO,
         calc: None,
         draw: None,
         projectile_state: [0; MAX_BOMB_PROJECTILES],
@@ -280,7 +280,7 @@ impl Default for BombInfo {
         Self {
             is_active: FALSE,
             duration: 0,
-            timer: ZunTimer::default(),
+            timer: Timer::default(),
             calc: None,
             draw: None,
             projectile_state: [0; MAX_BOMB_PROJECTILES],
@@ -343,7 +343,7 @@ pub struct Player {
     pub damage_region_damage: [i32; MAX_DAMAGE_REGION_COUNT],
     pub damage_region_damage_dealt: [i32; MAX_DAMAGE_REGION_COUNT],
     pub cancel_regions: [PlayerRect; MAX_CANCEL_REGION_COUNT],
-    pub shot_timer: [ZunTimer; PLAYER_SHOT_TIMER_COUNT],
+    pub shot_timer: [Timer; PLAYER_SHOT_TIMER_COUNT],
     pub speed_multiplier_during_bomb: Float2,
     pub respawn_timer: i32,
     pub bullet_grace_period: i32,
@@ -354,7 +354,7 @@ pub struct Player {
     pub particle_timer: u8,
     /// `alignment_padding(0x3)` in the C++ struct.
     pub alignment_padding: [u8; 3],
-    pub focus_movement_timer: ZunTimer,
+    pub focus_movement_timer: Timer,
     pub character_data: CharacterData,
     pub player_direction: i32,
     pub previous_speed: Float2,
@@ -363,8 +363,8 @@ pub struct Player {
     pub direction_alignment_padding: [u8; 2],
     pub position_of_last_enemy_hit: D3DXVECTOR3,
     pub bullets: [PlayerBullet; MAX_PLAYER_BULLETS],
-    pub fire_bullet_timer: ZunTimer,
-    pub state_timer: ZunTimer,
+    pub fire_bullet_timer: Timer,
+    pub state_timer: Timer,
     pub fire_bullet_callback: FireBulletCallback,
     pub fire_bullet_focus_callback: FireBulletCallback,
     pub bomb: BombInfo,
@@ -400,7 +400,7 @@ impl Player {
             damage_region_damage: [0; MAX_DAMAGE_REGION_COUNT],
             damage_region_damage_dealt: [0; MAX_DAMAGE_REGION_COUNT],
             cancel_regions: [PlayerRect::default(); MAX_CANCEL_REGION_COUNT],
-            shot_timer: [ZunTimer::ZERO; PLAYER_SHOT_TIMER_COUNT],
+            shot_timer: [Timer::ZERO; PLAYER_SHOT_TIMER_COUNT],
             speed_multiplier_during_bomb: Float2::default(),
             respawn_timer: 0,
             bullet_grace_period: 0,
@@ -410,7 +410,7 @@ impl Player {
             is_focused: 0,
             particle_timer: 0,
             alignment_padding: [0; 3],
-            focus_movement_timer: ZunTimer::ZERO,
+            focus_movement_timer: Timer::ZERO,
             character_data: CharacterData::default(),
             player_direction: 0,
             previous_speed: Float2::default(),
@@ -418,8 +418,8 @@ impl Player {
             direction_alignment_padding: [0; 2],
             position_of_last_enemy_hit: D3DXVECTOR3::default(),
             bullets: [PlayerBullet::ZERO; MAX_PLAYER_BULLETS],
-            fire_bullet_timer: ZunTimer::ZERO,
-            state_timer: ZunTimer::ZERO,
+            fire_bullet_timer: Timer::ZERO,
+            state_timer: Timer::ZERO,
             fire_bullet_callback: None,
             fire_bullet_focus_callback: None,
             bomb: BombInfo::ZERO,
@@ -472,14 +472,14 @@ impl Player {
         // The original has two independent `if / else if` chains here.
         if speed_x < 0.0 && self.previous_speed.x >= 0.0 {
             anm_manager(|m| {
-                m.set_script(
+                m.SetScript(
                     &mut self.vm,
                     AnmScriptPlayer::AnmScriptPlayerMovingLeft as i32,
                 )
             });
         } else if speed_x == 0.0 && self.previous_speed.x < 0.0 {
             anm_manager(|m| {
-                m.set_script(
+                m.SetScript(
                     &mut self.vm,
                     AnmScriptPlayer::AnmScriptPlayerStoppingLeft as i32,
                 )
@@ -487,14 +487,14 @@ impl Player {
         }
         if speed_x > 0.0 && self.previous_speed.x <= 0.0 {
             anm_manager(|m| {
-                m.set_script(
+                m.SetScript(
                     &mut self.vm,
                     AnmScriptPlayer::AnmScriptPlayerMovingRight as i32,
                 )
             });
         } else if speed_x == 0.0 && self.previous_speed.x > 0.0 {
             anm_manager(|m| {
-                m.set_script(
+                m.SetScript(
                     &mut self.vm,
                     AnmScriptPlayer::AnmScriptPlayerStoppingRight as i32,
                 )
@@ -544,12 +544,12 @@ impl Player {
         loop {
             match orb {
                 x if x == OptionState::OPTION_HIDDEN as i8 => {
-                    self.focus_movement_timer.set_current(0);
+                    self.focus_movement_timer.set(0);
                     break;
                 }
                 x if x == OptionState::OPTION_UNFOCUSED as i8 => {
                     option_offset_x = 24.0;
-                    self.focus_movement_timer.set_current(0);
+                    self.focus_movement_timer.set(0);
                     if self.is_focused != 0 {
                         self.orb_state = OptionState::OPTION_FOCUSING as i8;
                         orb = self.orb_state;
@@ -559,7 +559,7 @@ impl Player {
                 }
                 x if x == OptionState::OPTION_FOCUSING as i8 => {
                     self.focus_movement_timer.tick();
-                    let mut intermediate = self.focus_movement_timer.value_f32() / 8.0;
+                    let mut intermediate = self.focus_movement_timer.as_float() / 8.0;
                     option_offset_y = (1.0 - intermediate) * 32.0 + -32.0;
                     intermediate *= intermediate;
                     option_offset_x = -16.0 * intermediate + 24.0;
@@ -570,7 +570,7 @@ impl Player {
                     if self.is_focused == 0 {
                         self.orb_state = OptionState::OPTION_UNFOCUSING as i8;
                         self.focus_movement_timer
-                            .set_current(8 - self.focus_movement_timer.current);
+                            .set(8 - self.focus_movement_timer.current);
                         orb = self.orb_state;
                         continue;
                     }
@@ -579,7 +579,7 @@ impl Player {
                 x if x == OptionState::OPTION_FOCUSED as i8 => {
                     option_offset_x = 8.0;
                     option_offset_y = -32.0;
-                    self.focus_movement_timer.set_current(0);
+                    self.focus_movement_timer.set(0);
                     if self.is_focused == 0 {
                         self.orb_state = OptionState::OPTION_UNFOCUSING as i8;
                         orb = self.orb_state;
@@ -589,7 +589,7 @@ impl Player {
                 }
                 x if x == OptionState::OPTION_UNFOCUSING as i8 => {
                     self.focus_movement_timer.tick();
-                    let mut intermediate = self.focus_movement_timer.value_f32() / 8.0;
+                    let mut intermediate = self.focus_movement_timer.as_float() / 8.0;
                     option_offset_y = 32.0 * intermediate + -32.0;
                     intermediate *= intermediate;
                     intermediate = 1.0 - intermediate;
@@ -600,7 +600,7 @@ impl Player {
                     if self.is_focused != 0 {
                         self.orb_state = OptionState::OPTION_FOCUSING as i8;
                         self.focus_movement_timer
-                            .set_current(8 - self.focus_movement_timer.current);
+                            .set(8 - self.focus_movement_timer.current);
                         orb = self.orb_state;
                         continue;
                     }
@@ -615,7 +615,7 @@ impl Player {
         self.option_position[0].y += option_offset_y;
         self.option_position[1].y += option_offset_y;
 
-        if is_pressed(button::TH_BUTTON_SHOOT) && gui(|g| g.is_msg_active()) == FALSE {
+        if is_pressed(button::TH_BUTTON_SHOOT) && gui(|g| g.IsMsgRunning()) == FALSE {
             StartFiring(self);
         }
         self.previous_frame_input = cur_frame_input() as i16;
@@ -895,7 +895,7 @@ impl Player {
                 }
                 if bullet.lifetime.current % 6 == 0 {
                     effect_manager(|m| {
-                        m.spawn_particles(
+                        m.SpawnParticles(
                             PARTICLE_SPARK_RED,
                             &bullet.position,
                             1,
@@ -910,9 +910,9 @@ impl Player {
                     // Hit effects are a constant offset from the bullet's script.
                     let hit_script =
                         bullet.vm.script_id as i32 + ANM_SCRIPT_PLAYER_BULLET_HIT_OFFSET;
-                    anm_manager(|m| m.set_script(&mut bullet.vm, hit_script));
+                    anm_manager(|m| m.SetScript(&mut bullet.vm, hit_script));
                     effect_manager(|m| {
-                        m.spawn_particles(
+                        m.SpawnParticles(
                             PARTICLE_SPARK_RED,
                             &bullet.position,
                             1,
@@ -930,7 +930,7 @@ impl Player {
                     let mut spark_pos = *enemy_position;
                     spark_pos.x = bullet.position.x;
                     effect_manager(|m| {
-                        m.spawn_particles(
+                        m.SpawnParticles(
                             PARTICLE_SPARK_RED,
                             &spark_pos,
                             1,
@@ -959,7 +959,7 @@ impl Player {
             self.particle_timer = self.particle_timer.wrapping_add(1);
             if self.particle_timer.is_multiple_of(4) {
                 effect_manager(|m| {
-                    m.spawn_particles(
+                    m.SpawnParticles(
                         PARTICLE_BOMB_FLASH,
                         enemy_position,
                         1,
@@ -991,24 +991,24 @@ impl Player {
 
         let particle_position = (self.position + *grazed_position) / 2.0;
         effect_manager(|m| {
-            m.spawn_particles(
+            m.SpawnParticles(
                 PARTICLE_SPARK_SMALL,
                 &particle_position,
                 1,
                 crate::core::COLOR_WHITE,
             )
         });
-        game_manager(|g| g.add_score(500));
-        game_manager(|g| g.increase_subrank(6));
+        game_manager(|g| g.AddScore(500));
+        game_manager(|g| g.AddSubRank(6));
         gui(|g| g.redraw_frames.set_graze_counter(2));
-        sound_player(|s| s.PlaySoundId(SOUND_GRAZE, 0));
+        sound_player(|s| s.QueueSound(SOUND_GRAZE, 0));
     }
 
     /// `void Die()` (Player.cpp:684).
     pub fn Die(&mut self) {
         enemy_manager(|m| m.spellcard.is_capturing = FALSE);
         effect_manager(|m| {
-            m.spawn_particles(
+            m.SpawnParticles(
                 PARTICLE_FLASH,
                 &self.position,
                 1,
@@ -1016,7 +1016,7 @@ impl Player {
             )
         });
         effect_manager(|m| {
-            m.spawn_particles(
+            m.SpawnParticles(
                 PARTICLE_SPARK_GREEN,
                 &self.position,
                 16,
@@ -1024,20 +1024,20 @@ impl Player {
             )
         });
         self.player_state = PlayerState::PLAYER_STATE_DEAD as i8;
-        self.state_timer.set_current(0);
-        sound_player(|s| s.PlaySoundId(SOUND_PICHUN, 0));
+        self.state_timer.set(0);
+        sound_player(|s| s.QueueSound(SOUND_PICHUN, 0));
         game_manager(|g| {
             g.deaths += 1;
         });
         for timer in &mut self.shot_timer {
-            timer.set_current(2);
+            timer.set(2);
         }
     }
 
     /// The `spawning:` label in `OnUpdate` (Player.cpp:1129).
     fn spawning_step(&mut self) {
         self.bullet_grace_period = 90;
-        let scale_factor = 1.0 - self.state_timer.value_f32() / 30.0;
+        let scale_factor = 1.0 - self.state_timer.as_float() / 30.0;
         self.vm.scale_y = 2.0 * scale_factor + 1.0;
         self.vm.scale_x = 1.0 - scale_factor;
         self.vm.flags.set_blend_mode_bit(true);
@@ -1054,7 +1054,7 @@ impl Player {
             self.vm.scale_x = 1.0;
             self.vm.color = crate::core::COLOR_WHITE;
             self.vm.flags.set_blend_mode_bit(false);
-            self.state_timer.set_current(240);
+            self.state_timer.set(240);
             self.respawn_timer = 6;
         }
     }
@@ -1144,7 +1144,7 @@ pub use crate::combat::bomb_data::{BombData, BOMB_DATA as G_BOMB_DATA};
 // ---------------------------------------------------------------------------
 
 fn fire_single_bullet_fields(
-    shot_timer: &mut [ZunTimer; PLAYER_SHOT_TIMER_COUNT],
+    shot_timer: &mut [Timer; PLAYER_SHOT_TIMER_COUNT],
     player_pos: D3DXVECTOR3,
     option_position: &[D3DXVECTOR3; MAX_PLAYER_OPTION_COUNT],
     bullet: &mut PlayerBullet,
@@ -1175,7 +1175,7 @@ fn fire_single_bullet_fields(
     if sht_entry.bullet_type == PlayerBulletType::PLAYER_LASER as u8 {
         let delay_timer_idx = sht_entry.delay as usize;
         if delay_timer_idx < PLAYER_SHOT_TIMER_COUNT && shot_timer[delay_timer_idx] == 0 {
-            shot_timer[delay_timer_idx].set_current(sht_entry.fire_rate as i32);
+            shot_timer[delay_timer_idx].set(sht_entry.fire_rate as i32);
             bullet.delay_timer_idx = sht_entry.delay;
             bullet.spawn_position_idx = sht_entry.spawn_position_idx as i16;
             bullet.offset.x = sht_entry.offset.x;
@@ -1187,7 +1187,7 @@ fn fire_single_bullet_fields(
     }
 
     if shoot_bullet {
-        anm_manager(|m| m.set_script(&mut bullet.vm, sht_entry.anm_script as i32));
+        anm_manager(|m| m.SetScript(&mut bullet.vm, sht_entry.anm_script as i32));
 
         if sht_entry.spawn_position_idx == PlayerBulletSpawnIndex::BULLET_SPAWN_PLAYER as u8 {
             bullet.position = player_pos;
@@ -1210,11 +1210,11 @@ fn fire_single_bullet_fields(
         bullet.velocity.x = sht_entry.angle.cos() * sht_entry.speed;
         bullet.velocity.y = sht_entry.angle.sin() * sht_entry.speed;
 
-        bullet.lifetime.set_current(0);
+        bullet.lifetime.set(0);
         bullet.bullet_type = sht_entry.bullet_type as i16;
         bullet.damage = sht_entry.damage as i16;
         if is_valid_sfx(sht_entry.shoot_sfx) {
-            sound_player(|s| s.PlaySoundId(sht_entry.shoot_sfx as i32, 0));
+            sound_player(|s| s.QueueSound(sht_entry.shoot_sfx as i32, 0));
         }
         return (entry_idx >= level.num_entries - 1) as FireBulletResult;
     }
@@ -1402,7 +1402,7 @@ pub fn FireShots(player: &mut Player, fire_timer: i32) {
 pub fn UpdateBullets(player: &mut Player) {
     for timer in &mut player.shot_timer {
         if timer.current != 0 {
-            timer.decrement(1);
+            timer.sub(1);
         }
     }
 
@@ -1479,13 +1479,13 @@ pub fn UpdateBullets(player: &mut Player) {
         if bullet.bullet_type != PlayerBulletType::PLAYER_LASER as i16 {
             let (width, height) = sprite_size(&bullet.vm);
             let in_bounds = game_manager(|g| {
-                g.is_in_bounds(bullet.position.x, bullet.position.y, width, height)
+                g.IsInPlayArea(bullet.position.x, bullet.position.y, width, height)
             });
             if in_bounds == FALSE {
                 bullet.bullet_state = PlayerBulletState::PLAYER_BULLET_STATE_INACTIVE as i16;
             }
         }
-        if anm_manager(|m| m.run_anm(&mut bullet.vm)) != SCRIPT_RUNNING {
+        if anm_manager(|m| m.RunAnm(&mut bullet.vm)) != SCRIPT_RUNNING {
             bullet.bullet_state = PlayerBulletState::PLAYER_BULLET_STATE_INACTIVE as i16;
         }
         bullet.lifetime.tick();
@@ -1501,7 +1501,7 @@ pub fn DrawBullets(player: &mut Player) {
         if bullet.vm.auto_rotate != AnmAutoRotate::AnmAutoRotateOff as i16 {
             bullet.vm.rotation.z = radians(90.0) - reduce_angle_add(bullet.angle, radians(180.0));
         }
-        anm_manager(|m| m.draw_3d(&bullet.vm));
+        anm_manager(|m| m.Draw3D(&bullet.vm));
     }
 }
 
@@ -1515,7 +1515,7 @@ pub fn DrawHitBullets(player: &mut Player) {
             bullet.vm.rotation.z = radians(90.0) - reduce_angle_add(bullet.angle, radians(180.0));
         }
         bullet.vm.pos.z = 0.4;
-        anm_manager(|m| m.draw_3d(&bullet.vm));
+        anm_manager(|m| m.Draw3D(&bullet.vm));
     }
 }
 
@@ -1535,7 +1535,7 @@ pub fn UpdateFiring(player: &mut Player) -> ZunResult {
         || player.player_state == PlayerState::PLAYER_STATE_DEAD as i8
         || player.player_state == PlayerState::PLAYER_STATE_SPAWNING as i8
     {
-        player.fire_bullet_timer.set_current(-1);
+        player.fire_bullet_timer.set(-1);
     }
     ZunResult::ZunSuccess
 }
@@ -1543,7 +1543,7 @@ pub fn UpdateFiring(player: &mut Player) -> ZunResult {
 /// `static void StartFiring(Player *player)` (Player.cpp:699).
 pub fn StartFiring(player: &mut Player) {
     if player.fire_bullet_timer.current < 0 {
-        player.fire_bullet_timer.set_current(0);
+        player.fire_bullet_timer.set(0);
     }
 }
 
@@ -1569,7 +1569,7 @@ pub fn OnUpdate(player: &mut Player) -> ChainCallbackResult {
             // player pointer installed by `RegisterChain`.
             calc(player);
         }
-    } else if gui(|g| g.is_msg_active()) == FALSE
+    } else if gui(|g| g.IsMsgRunning()) == FALSE
         && player.respawn_timer != 0
         && game_manager(|g| g.bombs_remaining) > 0
         && crate::core::was_pressed(button::TH_BUTTON_BOMB)
@@ -1581,13 +1581,13 @@ pub fn OnUpdate(player: &mut Player) -> ChainCallbackResult {
         });
         gui(|g| g.redraw_frames.set_bomb_icons(2));
         player.bomb.is_active = TRUE;
-        player.bomb.timer.set_current(0);
+        player.bomb.timer.set(0);
         player.bomb.duration = 999;
         if let Some(calc) = player.bomb.calc {
             calc(player);
         }
         enemy_manager(|m| m.spellcard.is_capturing = FALSE);
-        game_manager(|g| g.decrease_subrank(200));
+        game_manager(|g| g.SubSubRank(200));
         let (ticks_active, capturing) =
             enemy_manager(|m| (m.spellcard.ticks_active, m.spellcard.is_capturing));
         let _ = capturing;
@@ -1603,9 +1603,9 @@ pub fn OnUpdate(player: &mut Player) -> ChainCallbackResult {
                 if lives > 0 {
                     let pos = player.position;
                     item_manager(|m| {
-                        m.spawn_item(&pos, ITEM_POWER_BIG, ITEM_STATE_SPAWNED_BY_PLAYER_DEATH);
+                        m.SpawnItem(&pos, ITEM_POWER_BIG, ITEM_STATE_SPAWNED_BY_PLAYER_DEATH);
                         for _ in 0..5 {
-                            m.spawn_item(
+                            m.SpawnItem(
                                 &pos,
                                 ITEM_POWER_SMALL,
                                 ITEM_STATE_SPAWNED_BY_PLAYER_DEATH,
@@ -1624,7 +1624,7 @@ pub fn OnUpdate(player: &mut Player) -> ChainCallbackResult {
                     let pos = player.position;
                     item_manager(|m| {
                         for _ in 0..5 {
-                            m.spawn_item(&pos, ITEM_FULL_POWER, ITEM_STATE_SPAWNED_BY_PLAYER_DEATH);
+                            m.SpawnItem(&pos, ITEM_FULL_POWER, ITEM_STATE_SPAWNED_BY_PLAYER_DEATH);
                         }
                     });
                     game_manager(|g| {
@@ -1634,15 +1634,15 @@ pub fn OnUpdate(player: &mut Player) -> ChainCallbackResult {
                     });
                     gui(|g| g.redraw_frames.set_power_gauge(2));
                 }
-                game_manager(|g| g.decrease_subrank(1600));
+                game_manager(|g| g.SubSubRank(1600));
             }
         } else {
-            let scale_factor = player.state_timer.value_f32() / 30.0;
+            let scale_factor = player.state_timer.as_float() / 30.0;
             player.vm.scale_y = 3.0 * scale_factor + 1.0;
             player.vm.scale_x = 1.0 - scale_factor;
             player.vm.color = color_set_alpha(
                 crate::core::COLOR_WHITE,
-                ramp_down(255.0, player.state_timer.value_f32(), 30.0) as u32,
+                ramp_down(255.0, player.state_timer.as_float(), 30.0) as u32,
             );
             player.vm.flags.set_blend_mode_bit(true);
             player.previous_speed.x = 0.0;
@@ -1653,11 +1653,11 @@ pub fn OnUpdate(player: &mut Player) -> ChainCallbackResult {
                 player.position.x = region_size.x / 2.0;
                 player.position.y = region_size.y - 64.0;
                 player.position.z = 0.2;
-                player.state_timer.set_current(0);
+                player.state_timer.set(0);
                 player.vm.scale_y = 3.0;
                 player.vm.scale_x = 3.0;
                 anm_manager(|m| {
-                    m.set_script(&mut player.vm, AnmScriptPlayer::AnmScriptPlayerIdle as i32)
+                    m.SetScript(&mut player.vm, AnmScriptPlayer::AnmScriptPlayerIdle as i32)
                 });
                 let lives = game_manager(|g| g.lives_remaining);
                 if lives <= 0 {
@@ -1691,13 +1691,13 @@ pub fn OnUpdate(player: &mut Player) -> ChainCallbackResult {
 
     if player.bullet_grace_period != 0 {
         player.bullet_grace_period -= 1;
-        bullet_manager(|m| m.DespawnBullets(BULLET_CLEAR));
+        bullet_manager(|m| m.ClearAll(BULLET_CLEAR));
     }
     if player.player_state == PlayerState::PLAYER_STATE_INVULNERABLE as i8 {
-        player.state_timer.decrement(1);
+        player.state_timer.sub(1);
         if player.state_timer.current <= 0 {
             player.player_state = PlayerState::PLAYER_STATE_ALIVE as i8;
-            player.state_timer.set_current(0);
+            player.state_timer.set(0);
             player.vm.flags.set_color_op_bit(false);
             player.vm.color = crate::core::COLOR_WHITE;
         } else if player.state_timer.current % 8 < 2 {
@@ -1716,12 +1716,12 @@ pub fn OnUpdate(player: &mut Player) -> ChainCallbackResult {
     {
         player.HandleInput();
     }
-    anm_manager(|m| m.run_anm(&mut player.vm));
+    anm_manager(|m| m.RunAnm(&mut player.vm));
     UpdateBullets(player);
     if player.orb_state != OptionState::OPTION_HIDDEN as i8 {
         anm_manager(|m| {
-            let _ = m.run_anm(&mut player.option_vms[0]);
-            let _ = m.run_anm(&mut player.option_vms[1]);
+            let _ = m.RunAnm(&mut player.option_vms[0]);
+            let _ = m.RunAnm(&mut player.option_vms[1]);
         });
     }
     player.position_of_last_enemy_hit = D3DXVECTOR3::new(-999.0, -999.0, 0.0);
@@ -1742,7 +1742,7 @@ pub fn OnDraw(player: &mut Player) -> ChainCallbackResult {
     player.vm.pos.y = region_pos.y + player.position.y;
     player.vm.pos.z = 0.49;
     if game_manager(|g| g.is_in_retry_menu) == 0 {
-        anm_manager(|m| m.draw_2d(&player.vm));
+        anm_manager(|m| m.Draw2D(&player.vm));
         if player.orb_state != OptionState::OPTION_HIDDEN as i8
             && (player.player_state == PlayerState::PLAYER_STATE_ALIVE as i8
                 || player.player_state == PlayerState::PLAYER_STATE_INVULNERABLE as i8)
@@ -1756,8 +1756,8 @@ pub fn OnDraw(player: &mut Player) -> ChainCallbackResult {
             player.option_vms[0].pos.z = 0.491;
             player.option_vms[1].pos.z = 0.491;
             anm_manager(|m| {
-                m.draw_2d_rotated(&player.option_vms[0]);
-                m.draw_2d_rotated(&player.option_vms[1]);
+                m.Draw2DRotated(&player.option_vms[0]);
+                m.Draw2DRotated(&player.option_vms[1]);
             });
         }
     }
@@ -1776,27 +1776,27 @@ pub fn AddedCallback(player: &mut Player) -> ZunResult {
         x if x == Character::REIMU as i32 => {
             if supervisor(|s| s.is_not_loading_next_stage()) != FALSE
                 && anm_manager(|m| {
-                    m.load_anm(ANM_FILE_PLAYER, "data/player00.anm", ANM_OFFSET_PLAYER)
+                    m.LoadAnm(ANM_FILE_PLAYER, "data/player00.anm", ANM_OFFSET_PLAYER)
                 })
                 .is_error()
             {
                 return ZunResult::ZunError;
             }
             anm_manager(|m| {
-                m.set_script(&mut player.vm, AnmScriptPlayer::AnmScriptPlayerIdle as i32)
+                m.SetScript(&mut player.vm, AnmScriptPlayer::AnmScriptPlayerIdle as i32)
             });
         }
         x if x == Character::MARISA as i32 => {
             if supervisor(|s| s.is_not_loading_next_stage()) != FALSE
                 && anm_manager(|m| {
-                    m.load_anm(ANM_FILE_PLAYER, "data/player01.anm", ANM_OFFSET_PLAYER)
+                    m.LoadAnm(ANM_FILE_PLAYER, "data/player01.anm", ANM_OFFSET_PLAYER)
                 })
                 .is_error()
             {
                 return ZunResult::ZunError;
             }
             anm_manager(|m| {
-                m.set_script(&mut player.vm, AnmScriptPlayer::AnmScriptPlayerIdle as i32)
+                m.SetScript(&mut player.vm, AnmScriptPlayer::AnmScriptPlayerIdle as i32)
             });
         }
         _ => {}
@@ -1834,14 +1834,14 @@ pub fn AddedCallback(player: &mut Player) -> ZunResult {
     player.fire_bullet_callback = player.character_data.fire_bullet_callback;
     player.fire_bullet_focus_callback = player.character_data.fire_bullet_focus_callback;
     player.player_state = PlayerState::PLAYER_STATE_SPAWNING as i8;
-    player.state_timer.set_current(120);
+    player.state_timer.set(120);
     player.orb_state = OptionState::OPTION_HIDDEN as i8;
     anm_manager(|m| {
-        m.set_script(
+        m.SetScript(
             &mut player.option_vms[0],
             AnmScriptPlayerOption::AnmScriptPlayerOptionLeft as i32,
         );
-        m.set_script(
+        m.SetScript(
             &mut player.option_vms[1],
             AnmScriptPlayerOption::AnmScriptPlayerOptionRight as i32,
         );
@@ -1849,12 +1849,12 @@ pub fn AddedCallback(player: &mut Player) -> ZunResult {
     for bullet in &mut player.bullets {
         bullet.bullet_state = PlayerBulletState::PLAYER_BULLET_STATE_INACTIVE as i16;
     }
-    player.fire_bullet_timer.set_current(-1);
+    player.fire_bullet_timer.set(-1);
     player.bomb.calc = G_BOMB_DATA[shottype].calc;
     player.bomb.draw = G_BOMB_DATA[shottype].draw;
     player.bomb.is_active = FALSE;
     for timer in &mut player.shot_timer {
-        timer.set_current(0);
+        timer.set(0);
     }
     player.speed_multiplier_during_bomb.x = 1.0;
     player.speed_multiplier_during_bomb.y = 1.0;
@@ -1865,7 +1865,7 @@ pub fn AddedCallback(player: &mut Player) -> ZunResult {
 /// `static ZunResult DeletedCallback(Player *player)`.
 pub fn DeletedCallback(_player: &mut Player) -> ZunResult {
     if supervisor(|s| s.is_not_loading_next_stage()) != FALSE {
-        anm_manager(|m| m.unload_anm(ANM_FILE_PLAYER));
+        anm_manager(|m| m.ReleaseAnm(ANM_FILE_PLAYER));
     }
     ZunResult::ZunSuccess
 }
@@ -1905,7 +1905,7 @@ pub fn RegisterChain(unk: u8) -> ZunResult {
     let chain = crate::core::func_chain();
     let (calc_chain, draw_chain, draw_effects_chain) = with_player(|player| {
         *player = Player::new(); // ZERO_MEMORY(player)
-        player.state_timer.set_current(0);
+        player.state_timer.set(0);
         player.unk_9e1 = unk;
 
         player.calc_chain = chain.create_elem_with(
@@ -1957,89 +1957,9 @@ pub fn RemoveChain() {
         player.draw_effects_chain = std::ptr::null_mut();
         handles
     });
-    chain.cut(calc_chain);
-    chain.cut(draw_chain);
-    chain.cut(draw_effects_chain);
-}
-
-/// Gensokyo-era `Player` method aliases kept while call sites migrate.
-impl Player {
-    pub fn HandlePlayerInputs(&mut self) -> ZunResult {
-        self.HandleInput()
-    }
-    #[must_use]
-    pub fn AngleFromPlayer(&self, pos: &D3DXVECTOR3) -> f32 {
-        self.AngleFrom(pos)
-    }
-    #[must_use]
-    pub fn AngleToPlayer(&self, pos: &D3DXVECTOR3) -> f32 {
-        self.AngleTo(pos)
-    }
-    pub fn CheckCollision(
-        &mut self,
-        position: &D3DXVECTOR3,
-        size: &D3DXVECTOR3,
-    ) -> CollisionResult {
-        self.CheckHit(position, size)
-    }
-    pub fn CalcLaserHitbox(
-        &mut self,
-        laser_center: &D3DXVECTOR3,
-        laser_size: &D3DXVECTOR3,
-        laser_position: &D3DXVECTOR3,
-        angle: f32,
-        can_graze: BOOL,
-    ) -> CollisionResult {
-        self.CheckLaserHit(laser_center, laser_size, laser_position, angle, can_graze)
-    }
-    pub fn CalcDamageToEnemy(
-        &mut self,
-        enemy_position: &D3DXVECTOR3,
-        enemy_size: &D3DXVECTOR3,
-        hit_by_bomb: &mut BOOL,
-    ) -> i32 {
-        self.CalcDamage(enemy_position, enemy_size, hit_by_bomb)
-    }
-    pub fn ScoreGraze(&mut self, grazed_position: &D3DXVECTOR3) {
-        self.Graze(grazed_position);
-    }
-}
-
-pub fn Player_OnUpdate(player: &mut Player) -> ChainCallbackResult {
-    OnUpdate(player)
-}
-pub fn Player_OnDraw(player: &mut Player) -> ChainCallbackResult {
-    OnDraw(player)
-}
-pub fn Player_OnDrawEffects(player: &mut Player) -> ChainCallbackResult {
-    OnDraw2(player)
-}
-pub fn Player_AddedCallback(player: &mut Player) -> ZunResult {
-    AddedCallback(player)
-}
-pub fn Player_DeletedCallback(player: &mut Player) -> ZunResult {
-    DeletedCallback(player)
-}
-pub fn Player_RegisterChain(unk: u8) -> ZunResult {
-    RegisterChain(unk)
-}
-pub fn Player_CutChain() {
-    RemoveChain();
-}
-pub fn UpdatePlayerBullets(player: &mut Player) {
-    UpdateBullets(player);
-}
-pub fn UpdateFireBulletsTimer(player: &mut Player) -> ZunResult {
-    UpdateFiring(player)
-}
-pub fn SpawnBullets(player: &mut Player, fire_timer: i32) {
-    FireShots(player, fire_timer);
-}
-pub fn StartFireBulletTimer(player: &mut Player) {
-    StartFiring(player);
-}
-pub fn DrawBulletExplosions(player: &mut Player) {
-    DrawHitBullets(player);
+    chain.remove(calc_chain);
+    chain.remove(draw_chain);
+    chain.remove(draw_effects_chain);
 }
 
 // ---------------------------------------------------------------------------

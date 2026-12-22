@@ -36,7 +36,7 @@ pub(crate) fn system_time_to_file_time(time: SystemTime) -> FILETIME {
     }
 }
 
-/// `GetSystemTime` + `SystemTimeToFileTime` stand-in used by `Pbg3Reader`.
+/// `GetSystemTime` + `SystemTimeToFileTime` stand-in used by `FileBitStream`.
 pub(crate) fn now_as_file_time() -> FILETIME {
     system_time_to_file_time(SystemTime::now())
 }
@@ -56,9 +56,6 @@ pub struct File {
     file: Option<StdFile>,
     access: DWORD,
 }
-
-/// Cirno `file.cpp` type name; `File` is kept as the Gensokyo alias.
-pub type FileAbstraction = File;
 
 impl File {
     #[must_use]

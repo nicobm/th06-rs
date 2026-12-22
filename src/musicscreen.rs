@@ -113,9 +113,6 @@ impl Default for MusicScreen {
     }
 }
 
-/// Gensokyo-era name for the Cirno `MusicScreen` type.
-pub type MusicRoom = MusicScreen;
-
 // `static MusicScreen g_MusicScreen;`
 thread_local! {
     static G_MUSIC_ROOM: std::cell::RefCell<MusicScreen> =
@@ -267,7 +264,7 @@ pub fn OnUpdate(music_room: &mut MusicScreen) -> ChainCallbackResult {
     } else {
         music_room.wait_frames_count += 1;
     }
-    anm_manager(|m| m.run_anm(&mut music_room.main_vm[0]));
+    anm_manager(|m| m.RunAnm(&mut music_room.main_vm[0]));
     ChainCallbackResult::Continue
 }
 
@@ -281,9 +278,9 @@ pub fn OnDraw(music_room: &mut MusicScreen) -> ChainCallbackResult {
     let right_arrow_str = [TEXT_RIGHT_ARROW, 0u8];
 
     anm_manager(|anm| {
-        anm.clear_texture();
-        anm.copy_surface_to_back_buffer(0, 0, 0, 0, 0);
-        anm.draw_2d(&music_room.main_vm[0]);
+        anm.ClearTexture();
+        anm.CopySurfaceToBackBuffer(0, 0, 0, 0, 0);
+        anm.Draw2D(&music_room.main_vm[0]);
     });
 
     // Draw the 10 songs in the song select window, and list indices.
@@ -296,16 +293,16 @@ pub fn OnDraw(music_room: &mut MusicScreen) -> ChainCallbackResult {
 
         if music_room.cursor != i {
             vm.color = color_set_alpha(COLOR_GREY, 0xe0);
-            ascii_manager(|m| m.set_color(color_set_alpha(COLOR_GREY, 0xe0)));
+            ascii_manager(|m| m.SetColor(color_set_alpha(COLOR_GREY, 0xe0)));
         } else {
             vm.color = COLOR_WHITE;
-            ascii_manager(|m| m.set_color(COLOR_WHITE));
+            ascii_manager(|m| m.SetColor(COLOR_WHITE));
         }
 
         vm.pos.x = 93.0;
         vm.pos.y = 104.0 + (((i + 1) - music_room.listing_offset) * 18) as f32 - 20.0;
         vm.pos.z = 0.0;
-        anm_manager(|m| m.draw_2d(vm));
+        anm_manager(|m| m.Draw2D(vm));
 
         let mut text_pos = vm.pos;
         text_pos.x -= 60.0;
@@ -316,7 +313,7 @@ pub fn OnDraw(music_room: &mut MusicScreen) -> ChainCallbackResult {
 
         text_pos.x += 15.0;
         ascii_manager(|m| {
-            m.add_format_text(
+            m.AddFormat(
                 &text_pos,
                 "%2d.",
                 &[crate::ui::shims::FormatArg::from(i + 1)],
@@ -330,10 +327,10 @@ pub fn OnDraw(music_room: &mut MusicScreen) -> ChainCallbackResult {
     let _ = i;
 
     for vm in &music_room.description_sprites {
-        anm_manager(|m| m.draw_2d(vm));
+        anm_manager(|m| m.Draw2D(vm));
     }
 
-    ascii_manager(|m| m.set_color(COLOR_WHITE));
+    ascii_manager(|m| m.SetColor(COLOR_WHITE));
     ChainCallbackResult::Continue
 }
 
@@ -431,10 +428,10 @@ pub fn parse_musiccmt(data: &[u8], descriptors: &mut [TrackDescriptor]) -> i32 {
 #[must_use]
 pub fn AddedCallback(music_room: &mut MusicScreen) -> ZunResult {
     let load_result = anm_manager(|anm| {
-        if anm.load_surface(0, "data/result/music.jpg") != ZunResult::ZunSuccess {
+        if anm.LoadSurface(0, "data/result/music.jpg") != ZunResult::ZunSuccess {
             return ZunResult::ZunError;
         }
-        if anm.load_anm(
+        if anm.LoadAnm(
             AnmFileIdx::AnmFileMusic00 as i32,
             "data/music00.anm",
             ANM_OFFSET_MUSIC00,
@@ -442,7 +439,7 @@ pub fn AddedCallback(music_room: &mut MusicScreen) -> ZunResult {
         {
             return ZunResult::ZunError;
         }
-        if anm.load_anm(
+        if anm.LoadAnm(
             AnmFileIdx::AnmFileMusic01 as i32,
             "data/music01.anm",
             ANM_OFFSET_MUSIC01,
@@ -450,7 +447,7 @@ pub fn AddedCallback(music_room: &mut MusicScreen) -> ZunResult {
         {
             return ZunResult::ZunError;
         }
-        if anm.load_anm(
+        if anm.LoadAnm(
             AnmFileIdx::AnmFileMusic02 as i32,
             "data/music02.anm",
             ANM_OFFSET_MUSIC02,
@@ -459,7 +456,7 @@ pub fn AddedCallback(music_room: &mut MusicScreen) -> ZunResult {
             return ZunResult::ZunError;
         }
 
-        anm.set_script(&mut music_room.main_vm[0], ANM_OFFSET_MUSIC00);
+        anm.SetScript(&mut music_room.main_vm[0], ANM_OFFSET_MUSIC00);
         ZunResult::ZunSuccess
     });
     if load_result != ZunResult::ZunSuccess {
@@ -531,13 +528,13 @@ pub fn DeletedCallback(music_room: &mut MusicScreen) -> ZunResult {
     music_room.track_descriptors = None;
 
     anm_manager(|anm| {
-        anm.unload_surface(0);
-        anm.unload_anm(AnmFileIdx::AnmFileMusic00 as i32);
-        anm.unload_anm(AnmFileIdx::AnmFileMusic01 as i32);
-        anm.unload_anm(AnmFileIdx::AnmFileMusic02 as i32);
+        anm.ReleaseSurface(0);
+        anm.ReleaseAnm(AnmFileIdx::AnmFileMusic00 as i32);
+        anm.ReleaseAnm(AnmFileIdx::AnmFileMusic01 as i32);
+        anm.ReleaseAnm(AnmFileIdx::AnmFileMusic02 as i32);
     });
 
-    func_chain().cut(music_room.draw_chain);
+    func_chain().remove(music_room.draw_chain);
     music_room.draw_chain = ptr::null_mut();
 
     ZunResult::ZunSuccess
@@ -578,35 +575,6 @@ pub fn RegisterChain() -> ZunResult {
     func_chain().add_to_draw_chain(draw, crate::core::TH_CHAIN_PRIO_DRAW_MAINMENU);
 
     ZunResult::ZunSuccess
-}
-
-/// Gensokyo-era function names kept as compatibility aliases.
-pub fn check_input_enable(music_room: &mut MusicScreen) -> ZunResult {
-    UpdateIntro(music_room)
-}
-
-pub fn process_input(music_room: &mut MusicScreen) -> BOOL {
-    UpdateList(music_room)
-}
-
-pub fn music_room_on_update(music_room: &mut MusicScreen) -> ChainCallbackResult {
-    OnUpdate(music_room)
-}
-
-pub fn music_room_on_draw(music_room: &mut MusicScreen) -> ChainCallbackResult {
-    OnDraw(music_room)
-}
-
-pub fn music_room_added_callback(music_room: &mut MusicScreen) -> ZunResult {
-    AddedCallback(music_room)
-}
-
-pub fn music_room_deleted_callback(music_room: &mut MusicScreen) -> ZunResult {
-    DeletedCallback(music_room)
-}
-
-pub fn music_room_register_chain() -> ZunResult {
-    RegisterChain()
 }
 
 #[cfg(test)]
@@ -703,6 +671,6 @@ mod tests {
     #[test]
     fn original_sizes() {
         assert_eq!(size_of::<TrackDescriptor>(), 0x272);
-        assert_eq!(size_of::<MusicRoom>(), 0x3434);
+        assert_eq!(size_of::<MusicScreen>(), 0x3434);
     }
 }

@@ -9,7 +9,7 @@
 use std::ops::{Deref, DerefMut};
 
 use crate::compat::{BOOL, D3DCOLOR, D3DXMATRIX, D3DXVECTOR3};
-use crate::core::{Float2, Float3, FloatRect, ZunTimer, COLOR_WHITE};
+use crate::core::{Float2, Float3, FloatRect, Timer, COLOR_WHITE};
 
 pub const NO_TEXTURE: i32 = -1;
 
@@ -481,7 +481,7 @@ impl AnmVmFlags {
 }
 
 /// `struct AnmVmBase` (0x90 bytes on the original 32-bit build).
-// Note: no `PartialEq` derive — `ZunTimer` implements `PartialEq<i32>` only,
+// Note: no `PartialEq` derive — `Timer` implements `PartialEq<i32>` only,
 // so a struct containing one cannot derive `PartialEq` against itself.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
@@ -493,7 +493,7 @@ pub struct AnmVmBase {
     pub scale_interp_final_y: f32,
     pub scale_interp_final_x: f32,
     pub uv_scroll: Float2,
-    pub script_time: ZunTimer,
+    pub script_time: Timer,
     pub matrix: D3DXMATRIX,
     pub color: D3DCOLOR,
     pub flags: AnmVmFlags,
@@ -516,7 +516,7 @@ impl AnmVmBase {
         scale_interp_final_y: 0.0,
         scale_interp_final_x: 0.0,
         uv_scroll: Float2 { x: 0.0, y: 0.0 },
-        script_time: ZunTimer { previous: 0, sub_frame: 0.0, current: 0 },
+        script_time: Timer { previous: 0, sub_frame: 0.0, current: 0 },
         matrix: D3DXMATRIX { m: [[0.0; 4]; 4] },
         color: 0,
         flags: AnmVmFlags { bits: 0 },
@@ -594,7 +594,7 @@ pub struct AnmVm {
     pub pos: D3DXVECTOR3,
     pub scale_interp_initial_y: f32,
     pub scale_interp_initial_x: f32,
-    pub scale_interp_time: ZunTimer,
+    pub scale_interp_time: Timer,
     pub sprite_id: i16,
     pub base_sprite_id: i16,
     pub script_id: i16,
@@ -609,9 +609,9 @@ pub struct AnmVm {
     pub pos_interp_initial: D3DXVECTOR3,
     pub pos_interp_final: D3DXVECTOR3,
     pub offset: D3DXVECTOR3,
-    pub pos_interp_time: ZunTimer,
+    pub pos_interp_time: Timer,
     pub time_of_last_sprite_set: i32,
-    pub color_interp_time: ZunTimer,
+    pub color_interp_time: Timer,
     pub font_width: u8,
     pub font_height: u8,
     /// `alignment_padding(0x2)` in the C++ struct.
@@ -624,7 +624,7 @@ impl AnmVm {
         pos: D3DXVECTOR3::new(0.0, 0.0, 0.0),
         scale_interp_initial_y: 0.0,
         scale_interp_initial_x: 0.0,
-        scale_interp_time: ZunTimer { previous: 0, sub_frame: 0.0, current: 0 },
+        scale_interp_time: Timer { previous: 0, sub_frame: 0.0, current: 0 },
         sprite_id: 0,
         base_sprite_id: 0,
         script_id: 0,
@@ -637,9 +637,9 @@ impl AnmVm {
         pos_interp_initial: D3DXVECTOR3::new(0.0, 0.0, 0.0),
         pos_interp_final: D3DXVECTOR3::new(0.0, 0.0, 0.0),
         offset: D3DXVECTOR3::new(0.0, 0.0, 0.0),
-        pos_interp_time: ZunTimer { previous: 0, sub_frame: 0.0, current: 0 },
+        pos_interp_time: Timer { previous: 0, sub_frame: 0.0, current: 0 },
         time_of_last_sprite_set: 0,
-        color_interp_time: ZunTimer { previous: 0, sub_frame: 0.0, current: 0 },
+        color_interp_time: Timer { previous: 0, sub_frame: 0.0, current: 0 },
         font_width: 0,
         font_height: 0,
         font_alignment_padding: [0; 2],
@@ -655,7 +655,7 @@ impl Default for AnmVm {
             pos: D3DXVECTOR3::default(),
             scale_interp_initial_y: 0.0,
             scale_interp_initial_x: 0.0,
-            scale_interp_time: ZunTimer::default(),
+            scale_interp_time: Timer::default(),
             sprite_id: NO_SPRITE as i16,
             base_sprite_id: 0,
             script_id: 0,
@@ -668,9 +668,9 @@ impl Default for AnmVm {
             pos_interp_initial: D3DXVECTOR3::default(),
             pos_interp_final: D3DXVECTOR3::default(),
             offset: D3DXVECTOR3::default(),
-            pos_interp_time: ZunTimer::default(),
+            pos_interp_time: Timer::default(),
             time_of_last_sprite_set: 0,
-            color_interp_time: ZunTimer::default(),
+            color_interp_time: Timer::default(),
             font_width: 0,
             font_height: 0,
             font_alignment_padding: [0; 2],

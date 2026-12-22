@@ -9,9 +9,9 @@
 #![allow(non_snake_case)]
 
 use crate::compat::{BOOL, FALSE, PBG3_MAGIC, TRUE};
-use crate::bitstream::IPbg3ReaderOps;
-use crate::filebitstream::Pbg3Reader;
-use crate::archive::Pbg3Entry;
+use crate::bitstream::BitStreamOps;
+use crate::filebitstream::FileBitStream;
+use crate::archive::DatArchiveEntry;
 use std::ffi::CStr;
 
 const LZSS_DICTSIZE: usize = 0x2000;
@@ -19,16 +19,14 @@ const LZSS_DICTSIZE_MASK: u32 = 0x1fff;
 const LZSS_MIN_MATCH: i32 = 3;
 
 pub struct DatArchive {
-    /// `IPbg3Reader *reader`; a boxed trait object stands in for the vtable.
-    reader: Option<Box<dyn IPbg3ReaderOps>>,
+    /// `BitStream *reader`; a boxed trait object stands in for the vtable.
+    reader: Option<Box<dyn BitStreamOps>>,
     numOfEntries: u32,
     fileTableOffset: u32,
     /// `DatArchiveEntry *entries`; empty is the C++ `NULL`.
-    entries: Vec<Pbg3Entry>,
+    entries: Vec<DatArchiveEntry>,
 }
 
-/// Gensokyo-era alias kept while unmigrated call sites move to `DatArchive`.
-pub type Pbg3Archive = DatArchive;
 
 impl Default for DatArchive {
     fn default() -> Self {
@@ -150,7 +148,7 @@ impl DatArchive {
         if self.Release() == FALSE {
             return FALSE;
         }
-        let mut reader = Box::new(Pbg3Reader::new());
+        let mut reader = Box::new(FileBitStream::new());
         if reader.OpenArchive(path) == FALSE {
             return FALSE;
         }
@@ -193,7 +191,7 @@ impl DatArchive {
 
         let mut entries = Vec::with_capacity(self.numOfEntries as usize);
         for _ in 0..self.numOfEntries {
-            let mut entry = Pbg3Entry::default();
+            let mut entry = DatArchiveEntry::default();
             entry.lastWriteTime.dwHighDateTime = reader.ReadVarInt();
             entry.lastWriteTime.dwLowDateTime = reader.ReadVarInt();
             entry.checksum = reader.ReadVarInt();
@@ -224,7 +222,7 @@ impl DatArchive {
         self.numOfEntries
     }
 
-    fn entry(&self, entryIdx: u32) -> Option<&Pbg3Entry> {
+    fn entry(&self, entryIdx: u32) -> Option<&DatArchiveEntry> {
         if entryIdx >= self.numOfEntries {
             return None;
         }
@@ -410,6 +408,6 @@ mod tests {
     #[test]
     fn filetime_has_expected_layout() {
         assert_eq!(std::mem::size_of::<FILETIME>(), 8);
-        assert_eq!(std::mem::size_of::<Pbg3Entry>(), 0x114);
+        assert_eq!(std::mem::size_of::<DatArchiveEntry>(), 0x114);
     }
 }

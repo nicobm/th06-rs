@@ -15,9 +15,6 @@ pub struct DatArchiveEntry {
     pub filename: [u8; 256],
 }
 
-/// Gensokyo-era alias kept while call sites migrate to `DatArchiveEntry`.
-pub type Pbg3Entry = DatArchiveEntry;
-
 impl DatArchiveEntry {
     /// The filename up to its terminating NUL.
     #[must_use]

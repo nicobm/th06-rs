@@ -1,19 +1,21 @@
 //! Placeholders for the game-wide objects the UI modules talk to.
 //!
-//! Only `src/ui/` may be edited by this port, so `AnmManager`, `Sprite`,
-//! `Pbg3Archive`, `GameManager`, `Supervisor`, `SoundPlayer` and `Stage` are
+//! Only `src/ui/` may be edited by this port, so `SpriteEngine`, `Sprite`,
+//! `DatArchive`, `GameManager`, `Supervisor`, `SoundPlayer` and `Stage` are
 //! represented here by small, documented stand-ins. Every DirectX call is a
 //! no-op on [`D3dDeviceShim`]; the surrounding game logic is kept faithful.
 //!
 //! TODO(port): replace each shim with the real module when that module is
 //! ported, then delete the duplicate definitions in this file.
 
+#![allow(non_snake_case)]
+
 use crate::compat::{BOOL, D3DCOLOR, D3DVIEWPORT8, FALSE, TRUE};
 use crate::core::{built_since, color_rgb, Float2, ZunResult, BUILD_ORDER_102G};
 use crate::game::AnmVm;
 
 // ---------------------------------------------------------------------------
-// Layout/constants from Supervisor.hpp, GameManager.hpp and AnmManager.hpp
+// Layout/constants from Supervisor.hpp, GameManager.hpp and SpriteEngine.hpp
 // ---------------------------------------------------------------------------
 
 pub const GAME_WINDOW_WIDTH: i32 = 640;
@@ -38,7 +40,7 @@ pub const TH_SONG_NAME: &str = "♪%s";
 pub const TH_ERR_GUI_MSG_FILE_CORRUPTED: &str =
     "error : メッセージファイル %s が読み込めませんでした\n";
 
-/// `alignof(Gui)/alignof(AsciiManager)` on the original build.
+/// `alignof(Gui)/alignof(AsciiText)` on the original build.
 pub const UI_ALIGNMENT: usize = 4;
 
 #[repr(i32)]
@@ -393,15 +395,15 @@ pub struct Sprite {
     pub unused: u8,
 }
 
-/// TODO(port): use `crate::archive::Pbg3Archive`; this is only a name placeholder.
+/// TODO(port): use `crate::archive::DatArchive`; this is only a name placeholder.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
-pub struct Pbg3Archive {
+pub struct DatArchive {
     /// TODO(port): real fields.
     pub unused: u8,
 }
 
-/// `VertexDiffuseXyzrwh` from `AnmManager.hpp` (0x14 bytes).
+/// `VertexDiffuseXyzrwh` from `SpriteEngine.hpp` (0x14 bytes).
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct VertexDiffuseXyzrwh {
@@ -434,20 +436,20 @@ impl AnmManagerShim {
         }
     }
 
-    pub fn load_anm(&self, idx: i32, path: &str, offset: i32) -> ZunResult {
-        crate::spriteengine::anm_manager(|m| m.load_anm(idx, path, offset))
+    pub fn LoadAnm(&self, idx: i32, path: &str, offset: i32) -> ZunResult {
+        crate::spriteengine::anm_manager(|m| m.LoadAnm(idx, path, offset))
     }
 
-    pub fn unload_anm(&self, idx: i32) {
-        crate::spriteengine::anm_manager(|m| m.unload_anm(idx));
+    pub fn ReleaseAnm(&self, idx: i32) {
+        crate::spriteengine::anm_manager(|m| m.ReleaseAnm(idx));
     }
 
-    pub fn set_script(&self, vm: &mut AnmVm, script: i32) {
-        crate::spriteengine::anm_manager(|m| m.set_script(vm, script));
+    pub fn SetScript(&self, vm: &mut AnmVm, script: i32) {
+        crate::spriteengine::anm_manager(|m| m.SetScript(vm, script));
     }
 
-    pub fn set_sprite(&self, vm: &mut AnmVm, sprite: i32) {
-        let _ = crate::spriteengine::anm_manager(|m| m.set_sprite(vm, sprite));
+    pub fn SetSprite(&self, vm: &mut AnmVm, sprite: i32) {
+        let _ = crate::spriteengine::anm_manager(|m| m.SetSprite(vm, sprite));
     }
 
     pub fn set_new_sprite(&self, vm: &mut AnmVm, sprite: i32) {
@@ -459,18 +461,18 @@ impl AnmManagerShim {
         crate::spriteengine::anm_manager(|m| m.get_sprite(sprite))
     }
 
-    pub fn run_anm(&self, vm: &mut AnmVm) -> i32 {
-        crate::spriteengine::anm_manager(|m| m.run_anm(vm))
+    pub fn RunAnm(&self, vm: &mut AnmVm) -> i32 {
+        crate::spriteengine::anm_manager(|m| m.RunAnm(vm))
     }
 
-    pub fn draw_2d(&self, vm: &AnmVm) -> ZunResult {
-        crate::spriteengine::anm_manager(|m| m.draw_2d(vm))
+    pub fn Draw2D(&self, vm: &AnmVm) -> ZunResult {
+        crate::spriteengine::anm_manager(|m| m.Draw2D(vm))
     }
-    pub fn draw_2d_rotated(&self, vm: &AnmVm) -> ZunResult {
-        crate::spriteengine::anm_manager(|m| m.draw_2d_rotated(vm))
+    pub fn Draw2DRotated(&self, vm: &AnmVm) -> ZunResult {
+        crate::spriteengine::anm_manager(|m| m.Draw2DRotated(vm))
     }
-    pub fn draw_3d(&self, vm: &AnmVm) -> ZunResult {
-        crate::spriteengine::anm_manager(|m| m.draw_3d(vm))
+    pub fn Draw3D(&self, vm: &AnmVm) -> ZunResult {
+        crate::spriteengine::anm_manager(|m| m.Draw3D(vm))
     }
 
     pub fn draw_text_to_texture_left(
@@ -511,23 +513,23 @@ impl AnmManagerShim {
         });
     }
 
-    pub fn request_back_buffer_copy(&self, file: i32, x: f32, y: f32, width: f32, height: f32) {
+    pub fn SetPendingCopy(&self, file: i32, x: f32, y: f32, width: f32, height: f32) {
         crate::spriteengine::anm_manager(|m| {
-            m.request_back_buffer_copy(file, x as i32, y as i32, width as i32, height as i32)
+            m.SetPendingCopy(file, x as i32, y as i32, width as i32, height as i32)
         });
     }
 
-    pub fn clear_vertex_shader(&self) {
-        crate::spriteengine::anm_manager(|m| m.clear_vertex_shader());
+    pub fn ClearVertexFormat(&self) {
+        crate::spriteengine::anm_manager(|m| m.ClearVertexFormat());
     }
-    pub fn clear_color_op(&self) {
-        crate::spriteengine::anm_manager(|m| m.clear_color_op());
+    pub fn ClearColorOp(&self) {
+        crate::spriteengine::anm_manager(|m| m.ClearColorOp());
     }
-    pub fn clear_blend_mode(&self) {
-        crate::spriteengine::anm_manager(|m| m.clear_blend_mode());
+    pub fn ClearBlendMode(&self) {
+        crate::spriteengine::anm_manager(|m| m.ClearBlendMode());
     }
-    pub fn clear_z_write(&self) {
-        crate::spriteengine::anm_manager(|m| m.clear_z_write());
+    pub fn ClearZWrite(&self) {
+        crate::spriteengine::anm_manager(|m| m.ClearZWrite());
     }
 }
 
@@ -612,7 +614,7 @@ impl GameManagerShim {
         i32::from(self.bombs_remaining)
     }
 
-    pub fn add_score(&mut self, points: i32) {
+    pub fn AddScore(&mut self, points: i32) {
         self.score = self.score.wrapping_add(points as u32);
     }
 }
@@ -729,14 +731,15 @@ impl Default for SupervisorShim {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct SoundPlayerShim;
 
+#[allow(non_snake_case)]
 impl SoundPlayerShim {
     #[must_use]
     pub const fn new() -> Self {
         Self
     }
 
-    pub fn play_sound_id(&self, sound: i32) {
-        crate::sound::sound_player::with_sound_player(|sp| sp.PlaySoundId(sound, 0));
+    pub fn QueueSound(&self, sound: i32, _unused: i32) {
+        crate::sound::sound_player::with_sound_player(|sp| sp.QueueSound(sound, 0));
     }
 }
 
@@ -917,7 +920,7 @@ mod tests {
         assert!(!sup.should_force_redraw_frames());
         let anm = AnmManagerShim::new();
         let mut vm = AnmVm::default();
-        assert_eq!(anm.run_anm(&mut vm), SCRIPT_STOPPED);
+        assert_eq!(anm.RunAnm(&mut vm), SCRIPT_STOPPED);
     }
 
     #[test]

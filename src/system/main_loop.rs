@@ -348,7 +348,7 @@ pub fn game_window_render() -> RenderResult {
                 }
             });
             let res = func_chain().run_calc_chain();
-            shims::sound_player(|player| player.play_sounds());
+            shims::sound_player(|player| player.PlayQueuedSounds());
             if res == 0 {
                 return RenderResult::ExitSuccess;
             }
@@ -776,7 +776,7 @@ pub fn game_window_init_d3d_rendering() -> i32 {
         return init_res;
     }
     game_window_init_d3d_device();
-    shims::screen_effect_set_viewport(COLOR_NONE);
+    shims::ClearViewport(COLOR_NONE);
     with_game_window(|w| w.is_app_closing = FALSE);
     with_supervisor(|s| {
         s.last_frame_time = 0;
@@ -922,10 +922,10 @@ pub fn game_window_init_d3d_device() {
         return;
     }
     shims::anm_manager(|anm| {
-        anm.clear_blend_mode();
-        anm.clear_color_op();
-        anm.clear_vertex_shader();
-        anm.clear_texture();
+        anm.ClearBlendMode();
+        anm.ClearColorOp();
+        anm.ClearVertexFormat();
+        anm.ClearTexture();
     });
     shims::stage(|stage| stage.sky_needs_setup = TRUE);
 }
@@ -1022,10 +1022,10 @@ pub fn win_main(
             return 1;
         }
         let hwnd = with_game_window(|w| w.window);
-        shims::sound_player(|player| player.initialize_dsound(hwnd));
+        shims::sound_player(|player| player.Initialize(hwnd));
         let _ = shims::controller_get_joystick_caps();
         shims::controller_reset_keyboard();
-        // TODO(port): `g_AnmManager = ZUN_NEW(AnmManager)` — the shim is a
+        // TODO(port): `g_AnmManager = ZUN_NEW(SpriteEngine)` — the shim is a
         // thread-local default object and needs no allocation here.
 
         if supervisor_register_chain().is_success() {
@@ -1068,7 +1068,7 @@ pub fn win_main(
         }
 
         func_chain().release();
-        shims::sound_player(|player| player.release());
+        shims::sound_player(|player| player.Release());
         // TODO(port): delete `g_AnmManager` once it is heap allocated.
         with_supervisor(|s| s.d3d_device = None);
         {

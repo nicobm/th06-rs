@@ -4,7 +4,7 @@
 //! The 0x10f34-byte struct is mirrored with `#[repr(C)]`. Every cursor move,
 //! state transition, score-table load and config change is kept; ANM/ASCII/D3D
 //! calls go through the documented no-op shims in [`crate::screens::shims`].
-//! TODO(port): real `AnmManager`, `AsciiManager`, `SoundPlayer`, `GameManager`,
+//! TODO(port): real `SpriteEngine`, `AsciiText`, `SoundPlayer`, `GameManager`,
 //! `Supervisor`, `Controller` and `ScreenEffect` implementations.
 
 #![allow(non_snake_case)]
@@ -35,7 +35,7 @@ use crate::game::{
 };
 use crate::replay::STAGE_COUNT;
 
-use crate::resultscreen::{open_score, parse_clrd, parse_pscr, release_score_dat};
+use crate::resultscreen::{LoadScoreDat, LoadClears, LoadPracticeScores, ReleaseScoreDat};
 use crate::screens::shims::{
     self, anm_manager, ascii_manager, controller_get_state, sound_player, time_begin_period,
     time_end_period, time_get_time, with_game_manager, with_supervisor, FormatArg,
@@ -282,7 +282,7 @@ pub fn with_main_menu<R>(f: impl FnOnce(&mut MainMenu) -> R) -> R {
 fn MoveMenuCursor(menu: &mut MainMenu, menu_length: i32) -> CursorMovement {
     if was_pressed_repeating(button::TH_BUTTON_UP) {
         menu.cursor -= 1;
-        sound_player().play_sound_id(SOUND_MOVE_CURSOR);
+        sound_player().QueueSound(SOUND_MOVE_CURSOR, 0);
         if menu.cursor < 0 {
             menu.cursor = menu_length - 1;
         }
@@ -293,7 +293,7 @@ fn MoveMenuCursor(menu: &mut MainMenu, menu_length: i32) -> CursorMovement {
     }
     if was_pressed_repeating(button::TH_BUTTON_DOWN) {
         menu.cursor += 1;
-        sound_player().play_sound_id(SOUND_MOVE_CURSOR);
+        sound_player().QueueSound(SOUND_MOVE_CURSOR, 0);
         if menu.cursor < 0 {
             menu.cursor = menu_length - 1;
         }
@@ -351,7 +351,7 @@ fn HighlightMenuEntry(
         if !sw_tex {
             vm.color = active_color;
         } else {
-            anm_manager().set_sprite(vm, vm.base_sprite_id as i32 + sprite);
+            anm_manager().SetSprite(vm, vm.base_sprite_id as i32 + sprite);
             vm.color = crate::core::color_combine_alpha(COLOR_WHITE, active_color);
         }
         vm.offset = D3DXVECTOR3::new(-4.0, -4.0, 0.0);
@@ -359,7 +359,7 @@ fn HighlightMenuEntry(
         if !sw_tex {
             vm.color = inactive_color;
         } else {
-            anm_manager().set_sprite(vm, vm.base_sprite_id as i32);
+            anm_manager().SetSprite(vm, vm.base_sprite_id as i32);
             vm.color = crate::core::color_combine_alpha(COLOR_WHITE, inactive_color);
         }
         vm.offset = D3DXVECTOR3::new(0.0, 0.0, 0.0);
@@ -438,7 +438,7 @@ fn start_gameplay(menu: &mut MainMenu) -> ChainCallbackResult {
         gm.is_in_replay = FALSE;
     });
     with_supervisor(|s| s.cur_state = SUPERVISOR_STATE_GAMEMANAGER);
-    sound_player().play_sound_id(SOUND_MENU_SELECT);
+    sound_player().QueueSound(SOUND_MENU_SELECT, 0);
 
     let mut average = 0.0f32;
     if menu.time_related_arr_size >= 2 {
@@ -530,10 +530,10 @@ impl MainMenu {
         let movement = MoveMenuCursor(self, 8).as_i32();
         if self.cursor == TitleScreenCursor::ExtraStart as i32 {
             let locked = with_game_manager(|gm| {
-                !gm.has_extra_unlocked(0, 0)
-                    && !gm.has_extra_unlocked(0, 1)
-                    && !gm.has_extra_unlocked(1, 0)
-                    && !gm.has_extra_unlocked(1, 1)
+                !gm.IsExtraUnlocked(0, 0)
+                    && !gm.IsExtraUnlocked(0, 1)
+                    && !gm.IsExtraUnlocked(1, 0)
+                    && !gm.IsExtraUnlocked(1, 1)
             });
             if locked {
                 self.cursor += movement;
@@ -573,14 +573,14 @@ impl MainMenu {
                     self.menu_text_color = COLOR_BLACK;
                     self.num_frames_since_active = 0;
                     self.frames_active = 60;
-                    sound_player().play_sound_id(SOUND_MENU_SELECT);
+                    sound_player().QueueSound(SOUND_MENU_SELECT, 0);
                 }
                 Some(TitleScreenCursor::ExtraStart) => {
                     let unlocked = with_game_manager(|gm| {
-                        gm.has_extra_unlocked(0, 0)
-                            || gm.has_extra_unlocked(0, 1)
-                            || gm.has_extra_unlocked(1, 0)
-                            || gm.has_extra_unlocked(1, 1)
+                        gm.IsExtraUnlocked(0, 0)
+                            || gm.IsExtraUnlocked(0, 1)
+                            || gm.IsExtraUnlocked(1, 0)
+                            || gm.IsExtraUnlocked(1, 1)
                     });
                     if unlocked {
                         set_all_interrupts(self, 4);
@@ -594,9 +594,9 @@ impl MainMenu {
                         self.menu_text_color = COLOR_BLACK;
                         self.num_frames_since_active = 0;
                         self.frames_active = 60;
-                        sound_player().play_sound_id(SOUND_MENU_SELECT);
+                        sound_player().QueueSound(SOUND_MENU_SELECT, 0);
                     } else {
-                        sound_player().play_sound_id(SOUND_MENU_CANCEL);
+                        sound_player().QueueSound(SOUND_MENU_CANCEL, 0);
                     }
                 }
                 Some(TitleScreenCursor::PracticeStart) => {
@@ -618,7 +618,7 @@ impl MainMenu {
                     self.menu_text_color = COLOR_BLACK;
                     self.num_frames_since_active = 0;
                     self.frames_active = 60;
-                    sound_player().play_sound_id(SOUND_MENU_SELECT);
+                    sound_player().QueueSound(SOUND_MENU_SELECT, 0);
                 }
                 Some(TitleScreenCursor::Replay) => {
                     set_all_interrupts(self, 4);
@@ -629,7 +629,7 @@ impl MainMenu {
                     self.menu_text_color = COLOR_BLACK;
                     self.num_frames_since_active = 0;
                     self.frames_active = 60;
-                    sound_player().play_sound_id(SOUND_MENU_SELECT);
+                    sound_player().QueueSound(SOUND_MENU_SELECT, 0);
                 }
                 Some(TitleScreenCursor::Score) => {
                     set_all_interrupts(self, 4);
@@ -639,13 +639,13 @@ impl MainMenu {
                     self.menu_text_color = COLOR_BLACK;
                     self.num_frames_since_active = 0;
                     self.frames_active = 60;
-                    sound_player().play_sound_id(SOUND_MENU_SELECT);
+                    sound_player().QueueSound(SOUND_MENU_SELECT, 0);
                 }
                 Some(TitleScreenCursor::MusicRoom) => {
                     self.game_state = MenuState::MusicRoom as i32;
                     self.state_timer = 0;
                     set_all_interrupts(self, 4);
-                    sound_player().play_sound_id(SOUND_MENU_SELECT);
+                    sound_player().QueueSound(SOUND_MENU_SELECT, 0);
                 }
                 Some(TitleScreenCursor::Option) => {
                     self.game_state = MenuState::Options as i32;
@@ -657,13 +657,13 @@ impl MainMenu {
                         self.windowed = sup.cfg.windowed;
                         self.frameskip_config = sup.cfg.frameskip_config;
                     });
-                    sound_player().play_sound_id(SOUND_MENU_SELECT);
+                    sound_player().QueueSound(SOUND_MENU_SELECT, 0);
                 }
                 Some(TitleScreenCursor::Quit) => {
                     self.game_state = MenuState::Quit as i32;
                     self.state_timer = 0;
                     set_all_interrupts(self, 4);
-                    sound_player().play_sound_id(SOUND_MENU_CANCEL);
+                    sound_player().QueueSound(SOUND_MENU_CANCEL, 0);
                 }
                 None => {}
             }
@@ -672,11 +672,11 @@ impl MainMenu {
             self.game_state = MenuState::Quit as i32;
             self.state_timer = 0;
             set_all_interrupts(self, 4);
-            sound_player().play_sound_id(SOUND_MENU_CANCEL);
+            sound_player().QueueSound(SOUND_MENU_CANCEL, 0);
         }
         if was_pressed(button::TH_BUTTON_RETURNMENU) {
             self.cursor = TitleScreenCursor::Quit as i32;
-            sound_player().play_sound_id(SOUND_MENU_CANCEL);
+            sound_player().QueueSound(SOUND_MENU_CANCEL, 0);
         }
         ZunResult::ZunSuccess
     }
@@ -761,7 +761,7 @@ impl MainMenu {
                         }
                         self.state_timer = 0;
                         self.cursor = 0;
-                        sound_player().play_sound_id(SOUND_MENU_SELECT);
+                        sound_player().QueueSound(SOUND_MENU_SELECT, 0);
 
                         let path = c_str(&self.replay_file_paths[self.chosen_replay as usize]);
                         if let Some(mut buffer) = shims::ReplayFileBuffer::open(&path)
@@ -789,7 +789,7 @@ impl MainMenu {
                     self.game_state = MenuState::ReplayUnload as i32;
                     self.state_timer = 0;
                     set_all_interrupts(self, 4);
-                    sound_player().play_sound_id(SOUND_MENU_CANCEL);
+                    sound_player().QueueSound(SOUND_MENU_CANCEL, 0);
                     self.cursor = TitleScreenCursor::Start as i32;
                 }
             }
@@ -880,7 +880,7 @@ impl MainMenu {
                     self.game_state = MenuState::ReplayAnim as i32;
                     self.state_timer = 0;
                     set_all_interrupts(self, 4);
-                    sound_player().play_sound_id(SOUND_MENU_CANCEL);
+                    sound_player().QueueSound(SOUND_MENU_CANCEL, 0);
                     set_all_interrupts(self, 15);
                     self.cursor = self.chosen_replay;
                 }
@@ -898,7 +898,7 @@ impl MainMenu {
         const SHORT_CHARACTER_LIST: [&str; 4] = ["ReimuA ", "ReimuB ", "MarisaA", "MarisaB"];
         const DIFFICULTY_LIST: [&str; 5] = ["Easy   ", "Normal ", "Hard   ", "Lunatic", "Extra  "];
         let mut vm_index = MENU_VMS_REPLAY + 2;
-        ascii_manager().add_format_text(
+        ascii_manager().AddFormat(
             &self.vms[vm_index].pos,
             "No.   Name      Date     Player   Rank",
             &[],
@@ -912,14 +912,14 @@ impl MainMenu {
             vm_index += 1;
             let selected = i == self.chosen_replay as usize;
             if !sw_tex {
-                ascii_manager().set_color(if selected {
+                ascii_manager().SetColor(if selected {
                     crate::core::COLOR_LIGHT_RED
                 } else {
                     crate::core::COLOR_GREY
                 });
             } else {
-                ascii_manager().set_is_selected(selected as BOOL);
-                ascii_manager().set_color(if selected {
+                ascii_manager().SetHighlight(selected as BOOL);
+                ascii_manager().SetColor(if selected {
                     COLOR_WHITE
                 } else {
                     crate::core::COLOR_GREY
@@ -928,7 +928,7 @@ impl MainMenu {
             let replay = &self.replay_file_data[i];
             let shot = replay.shottype_id as usize;
             let diff = replay.difficulty as usize;
-            ascii_manager().add_format_text(
+            ascii_manager().AddFormat(
                 &self.vms[vm_index].pos,
                 "%s %8s  %8s %7s  %7s",
                 &[
@@ -942,34 +942,34 @@ impl MainMenu {
         }
         if self.game_state == MenuState::ReplaySelect as i32
             && let Some(replay) = self.current_replay.as_deref() {
-                ascii_manager().set_color(COLOR_WHITE);
-                ascii_manager().set_is_selected(FALSE);
-                ascii_manager().add_format_text(
+                ascii_manager().SetColor(COLOR_WHITE);
+                ascii_manager().SetHighlight(FALSE);
+                ascii_manager().AddFormat(
                     &self.vms[MENU_VMS_REPLAY + 1].pos,
                     "       %2.3f%%",
                     &[FormatArg::Float(replay.slowdown_rate)],
                 );
                 vm_index = MENU_VMS_REPLAY + 18;
-                ascii_manager().add_format_text(&self.vms[vm_index].pos, "Stage  LastScore", &[]);
+                ascii_manager().AddFormat(&self.vms[vm_index].pos, "Stage  LastScore", &[]);
                 for i in 0..7 {
                     vm_index += 1;
                     let selected = i == self.cursor as usize;
                     if !sw_tex {
-                        ascii_manager().set_color(if selected {
+                        ascii_manager().SetColor(if selected {
                             crate::core::COLOR_LIGHT_RED
                         } else {
                             crate::core::COLOR_GREY
                         });
                     } else {
-                        ascii_manager().set_is_selected(selected as BOOL);
-                        ascii_manager().set_color(if selected {
+                        ascii_manager().SetHighlight(selected as BOOL);
+                        ascii_manager().SetColor(if selected {
                             COLOR_WHITE
                         } else {
                             crate::core::COLOR_GREY
                         });
                     }
                     if let Some(stage) = shims::get_replay_stage(replay.stage_replay_data[i]) {
-                        ascii_manager().add_format_text(
+                        ascii_manager().AddFormat(
                             &self.vms[vm_index].pos,
                             "%s %9d",
                             &[
@@ -978,7 +978,7 @@ impl MainMenu {
                             ],
                         );
                     } else {
-                        ascii_manager().add_format_text(
+                        ascii_manager().AddFormat(
                             &self.vms[vm_index].pos,
                             "%s ---------",
                             &[FormatArg::Str(STAGE_LIST[i].as_bytes().to_vec())],
@@ -986,8 +986,8 @@ impl MainMenu {
                     }
                 }
             }
-        ascii_manager().set_color(COLOR_WHITE);
-        ascii_manager().set_is_selected(FALSE);
+        ascii_manager().SetColor(COLOR_WHITE);
+        ascii_manager().SetHighlight(FALSE);
         ZunResult::ZunSuccess
     }
 
@@ -1005,7 +1005,7 @@ impl MainMenu {
             if !sw_tex {
                 vm.color = crate::core::COLOR_MENU_ITEM_DEFAULT;
             } else {
-                anm_manager().set_sprite(vm, vm.base_sprite_id as i32);
+                anm_manager().SetSprite(vm, vm.base_sprite_id as i32);
             }
             vm.base.scale_x = 1.0;
             vm.base.scale_y = 1.0;
@@ -1014,13 +1014,13 @@ impl MainMenu {
             if !sw_tex {
                 vm.color = crate::core::COLOR_MENU_ITEM_HIGHLIGHT;
             } else if vm.base_sprite_id < crate::game::ANM_OFFSET_TITLE04 as i16 {
-                anm_manager().set_sprite(
+                anm_manager().SetSprite(
                     vm,
                     vm.base_sprite_id as i32
                         + (crate::game::ANM_OFFSET_TITLE01S - crate::game::ANM_OFFSET_TITLE01),
                 );
             } else {
-                anm_manager().set_sprite(
+                anm_manager().SetSprite(
                     vm,
                     vm.base_sprite_id as i32
                         + (crate::game::ANM_OFFSET_TITLE04S - crate::game::ANM_OFFSET_TITLE04),
@@ -1121,7 +1121,7 @@ impl MainMenu {
         if was_pressed_repeating(button::TH_BUTTON_LEFT) {
             match OptionsCursor::try_from_i32(self.cursor) {
                 Some(OptionsCursor::Lifecount) => {
-                    sound_player().play_sound_id(SOUND_MOVE_CURSOR);
+                    sound_player().QueueSound(SOUND_MOVE_CURSOR, 0);
                     with_supervisor(|sup| {
                         if sup.cfg.life_count == 0 {
                             sup.cfg.life_count = 5;
@@ -1130,7 +1130,7 @@ impl MainMenu {
                     });
                 }
                 Some(OptionsCursor::Bombcount) => {
-                    sound_player().play_sound_id(SOUND_MOVE_CURSOR);
+                    sound_player().QueueSound(SOUND_MOVE_CURSOR, 0);
                     with_supervisor(|sup| {
                         if sup.cfg.bomb_count == 0 {
                             sup.cfg.bomb_count = 4;
@@ -1139,7 +1139,7 @@ impl MainMenu {
                     });
                 }
                 Some(OptionsCursor::Colormode) => {
-                    sound_player().play_sound_id(SOUND_MOVE_CURSOR);
+                    sound_player().QueueSound(SOUND_MOVE_CURSOR, 0);
                     with_supervisor(|sup| {
                         if sup.cfg.color_mode_16bit == 0 {
                             sup.cfg.color_mode_16bit = 2;
@@ -1148,7 +1148,7 @@ impl MainMenu {
                     });
                 }
                 Some(OptionsCursor::Musicmode) => {
-                    sound_player().play_sound_id(SOUND_MOVE_CURSOR);
+                    sound_player().QueueSound(SOUND_MOVE_CURSOR, 0);
                     crate::system::supervisor::stop_audio();
                     with_supervisor(|sup| {
                         if sup.cfg.music_mode as i32 <= MUSIC_MODE_OFF {
@@ -1160,7 +1160,7 @@ impl MainMenu {
                     crate::system::supervisor::play_audio("bgm/th06_01.mid");
                 }
                 Some(OptionsCursor::Playsounds) => {
-                    sound_player().play_sound_id(SOUND_MOVE_CURSOR);
+                    sound_player().QueueSound(SOUND_MOVE_CURSOR, 0);
                     with_supervisor(|sup| {
                         if sup.cfg.play_sounds == 0 {
                             sup.cfg.play_sounds = 2;
@@ -1169,7 +1169,7 @@ impl MainMenu {
                     });
                 }
                 Some(OptionsCursor::Screenmode) => {
-                    sound_player().play_sound_id(SOUND_MOVE_CURSOR);
+                    sound_player().QueueSound(SOUND_MOVE_CURSOR, 0);
                     if self.windowed == 0 {
                         self.windowed = 2;
                     }
@@ -1183,12 +1183,12 @@ impl MainMenu {
         }
         if was_pressed(button::TH_BUTTON_MENU | button::TH_BUTTON_BOMB) {
             self.cursor = OptionsCursor::Exit as i32;
-            sound_player().play_sound_id(SOUND_MENU_CANCEL);
+            sound_player().QueueSound(SOUND_MENU_CANCEL, 0);
         }
         if was_pressed_repeating(button::TH_BUTTON_RIGHT) {
             match OptionsCursor::try_from_i32(self.cursor) {
                 Some(OptionsCursor::Lifecount) => {
-                    sound_player().play_sound_id(SOUND_MOVE_CURSOR);
+                    sound_player().QueueSound(SOUND_MOVE_CURSOR, 0);
                     with_supervisor(|sup| {
                         sup.cfg.life_count += 1;
                         if sup.cfg.life_count >= 5 {
@@ -1197,7 +1197,7 @@ impl MainMenu {
                     });
                 }
                 Some(OptionsCursor::Bombcount) => {
-                    sound_player().play_sound_id(SOUND_MOVE_CURSOR);
+                    sound_player().QueueSound(SOUND_MOVE_CURSOR, 0);
                     with_supervisor(|sup| {
                         sup.cfg.bomb_count += 1;
                         if sup.cfg.bomb_count >= 4 {
@@ -1206,7 +1206,7 @@ impl MainMenu {
                     });
                 }
                 Some(OptionsCursor::Colormode) => {
-                    sound_player().play_sound_id(SOUND_MOVE_CURSOR);
+                    sound_player().QueueSound(SOUND_MOVE_CURSOR, 0);
                     with_supervisor(|sup| {
                         sup.cfg.color_mode_16bit += 1;
                         if sup.cfg.color_mode_16bit >= 2 {
@@ -1215,7 +1215,7 @@ impl MainMenu {
                     });
                 }
                 Some(OptionsCursor::Musicmode) => {
-                    sound_player().play_sound_id(SOUND_MOVE_CURSOR);
+                    sound_player().QueueSound(SOUND_MOVE_CURSOR, 0);
                     crate::system::supervisor::stop_audio();
                     with_supervisor(|sup| {
                         sup.cfg.music_mode += 1;
@@ -1227,7 +1227,7 @@ impl MainMenu {
                     crate::system::supervisor::play_audio("bgm/th06_01.mid");
                 }
                 Some(OptionsCursor::Playsounds) => {
-                    sound_player().play_sound_id(SOUND_MOVE_CURSOR);
+                    sound_player().QueueSound(SOUND_MOVE_CURSOR, 0);
                     with_supervisor(|sup| {
                         sup.cfg.play_sounds += 1;
                         if sup.cfg.play_sounds >= 2 {
@@ -1236,7 +1236,7 @@ impl MainMenu {
                     });
                 }
                 Some(OptionsCursor::Screenmode) => {
-                    sound_player().play_sound_id(SOUND_MOVE_CURSOR);
+                    sound_player().QueueSound(SOUND_MOVE_CURSOR, 0);
                     self.windowed += 1;
                     if self.windowed >= 2 {
                         self.windowed = 0;
@@ -1251,7 +1251,7 @@ impl MainMenu {
         if was_pressed(button::TH_BUTTON_SELECTMENU) {
             match OptionsCursor::try_from_i32(self.cursor) {
                 Some(OptionsCursor::Screenmode) => {
-                    sound_player().play_sound_id(SOUND_MOVE_CURSOR);
+                    sound_player().QueueSound(SOUND_MOVE_CURSOR, 0);
                     self.windowed = if self.windowed == 0 { 1 } else { 0 };
                     with_supervisor(|s| s.cfg.windowed = self.windowed);
                     #[cfg(feature = "vulkan")]
@@ -1262,7 +1262,7 @@ impl MainMenu {
                     self.state_timer = 0;
                     set_all_interrupts(self, 5);
                     self.cursor = TH_BUTTON_SHOOT_IDX;
-                    sound_player().play_sound_id(SOUND_MENU_SELECT);
+                    sound_player().QueueSound(SOUND_MENU_SELECT, 0);
                     self.control_mapping = game_manager_mapping();
                     clear_mapping_directions();
                 }
@@ -1291,7 +1291,7 @@ impl MainMenu {
                     self.state_timer = 0;
                     set_all_interrupts(self, 2);
                     self.cursor = TitleScreenCursor::Option as i32;
-                    sound_player().play_sound_id(SOUND_MENU_CANCEL);
+                    sound_player().QueueSound(SOUND_MENU_CANCEL, 0);
                     let should_exit = with_supervisor(|sup| {
                         if self.color_mode_16bit != sup.cfg.color_mode_16bit
                             || self.frameskip_config != sup.cfg.frameskip_config
@@ -1339,61 +1339,20 @@ impl MainMenu {
             (reached, scores)
         });
         for i in 0..reached {
-            ascii_manager().set_color(if i == self.cursor {
+            ascii_manager().SetColor(if i == self.cursor {
                 color_set_alpha(0x00c0_f0f0, alpha)
             } else {
                 color_set_alpha(0x0080_c0c0, alpha >> 1)
             });
-            ascii_manager().add_format_text(
+            ascii_manager().AddFormat(
                 &text_pos,
                 "STAGE %d  %.9d",
                 &[FormatArg::Int(i + 1), FormatArg::Int(scores[i as usize])],
             );
             text_pos.y += 24.0;
         }
-        ascii_manager().set_color(COLOR_WHITE);
+        ascii_manager().SetColor(COLOR_WHITE);
         ZunResult::ZunSuccess
-    }
-}
-
-/// Gensokyo-era method names kept as compatibility aliases.
-impl MainMenu {
-    pub fn begin_startup(&mut self) -> ZunResult {
-        self.StartTitle()
-    }
-
-    pub fn weird_second_input_check(&mut self) -> BOOL {
-        self.WaitForKey()
-    }
-
-    pub fn draw_start_menu(&mut self) -> ZunResult {
-        self.UpdateTitleMenu()
-    }
-
-    pub fn replay_handling(&mut self) -> BOOL {
-        self.UpdateReplayMenu()
-    }
-
-    pub fn draw_replay_menu(&mut self) -> ZunResult {
-        self.DrawReplayMenu()
-    }
-
-    pub fn color_menu_item(
-        &mut self,
-        vm_index: usize,
-        item: i32,
-        sub_item: i32,
-        sub_selected: i32,
-    ) {
-        self.HighlightOption(vm_index, item, sub_item, sub_selected);
-    }
-
-    pub fn on_update_options_menu(&mut self) -> BOOL {
-        self.UpdateOptions()
-    }
-
-    pub fn choose_practice_level(&mut self) -> ZunResult {
-        self.DrawPracticeScores()
     }
 }
 
@@ -1525,18 +1484,18 @@ fn keyconfig_case(menu: &mut MainMenu) {
             } else {
                 0xffb0_b0b0
             };
-            ascii.set_color(color);
-            ascii.add_string(&pos, label.as_bytes());
+            ascii.SetColor(color);
+            ascii.AddString(&pos, label.as_bytes());
         }
-        ascii.set_color(COLOR_WHITE);
+        ascii.SetColor(COLOR_WHITE);
 
         if let Some(row) = rebinding {
             if let Some(code) = crate::platform::poll_captured_key() {
                 if code != winit::keyboard::KeyCode::Escape {
                     crate::platform::set_primary_key(row, code);
-                    sound_player().play_sound_id(SOUND_MENU_SELECT);
+                    sound_player().QueueSound(SOUND_MENU_SELECT, 0);
                 } else {
-                    sound_player().play_sound_id(SOUND_MENU_CANCEL);
+                    sound_player().QueueSound(SOUND_MENU_CANCEL, 0);
                 }
                 KEY_REBIND_ROW.with(|c| c.set(None));
             }
@@ -1583,12 +1542,12 @@ fn keyconfig_case(menu: &mut MainMenu) {
             menu.vms[vm_index].base.flags.set_is_visible_override(true);
             let mapping = buttons[i / 2];
             if i % 2 == 0 {
-                anm_manager().set_sprite(
+                anm_manager().SetSprite(
                     &mut menu.vms[vm_index],
                     mapping as i32 / 10 + ANM_SPRITE_TITLE01_START,
                 );
             } else {
-                anm_manager().set_sprite(
+                anm_manager().SetSprite(
                     &mut menu.vms[vm_index],
                     mapping as i32 % 10 + ANM_SPRITE_TITLE01_START,
                 );
@@ -1617,7 +1576,7 @@ fn keyconfig_case(menu: &mut MainMenu) {
             idx += 1;
         }
         if idx < 32 && last_joystick_input != idx as ControllerButton {
-            sound_player().play_sound_id(SOUND_MENU_SELECT);
+            sound_player().QueueSound(SOUND_MENU_SELECT, 0);
             let button_pressed = idx as ControllerButton;
             match menu.cursor {
                 c if c == TH_BUTTON_SHOOT_IDX => {
@@ -1678,7 +1637,7 @@ fn keyconfig_case(menu: &mut MainMenu) {
             menu.state_timer = 0;
             set_all_interrupts(menu, 3);
             menu.cursor = OptionsCursor::Keyconfig as i32;
-            sound_player().play_sound_id(SOUND_MENU_CANCEL);
+            sound_player().QueueSound(SOUND_MENU_CANCEL, 0);
             shims::set_controller_mapping(menu.control_mapping);
             with_supervisor(|s| s.cfg.controller_mapping = menu.control_mapping);
             return;
@@ -1689,10 +1648,10 @@ fn keyconfig_case(menu: &mut MainMenu) {
                 c if (0..KEY_CONFIG_BUTTON_COUNT as i32).contains(&c) => {
                     KEY_REBIND_ROW.with(|cell| cell.set(Some(c as usize)));
                     crate::platform::begin_key_capture();
-                    sound_player().play_sound_id(SOUND_MENU_SELECT);
+                    sound_player().QueueSound(SOUND_MENU_SELECT, 0);
                 }
                 c if c == KEY_CONFIG_BUTTON_COUNT as i32 => {
-                    sound_player().play_sound_id(SOUND_MENU_SELECT);
+                    sound_player().QueueSound(SOUND_MENU_SELECT, 0);
                     #[cfg(feature = "vulkan")]
                     crate::platform::reset_default_keys();
                     menu.control_mapping = crate::system::controller::default_xbox_mapping();
@@ -1702,7 +1661,7 @@ fn keyconfig_case(menu: &mut MainMenu) {
                     menu.state_timer = 0;
                     set_all_interrupts(menu, 3);
                     menu.cursor = OptionsCursor::Keyconfig as i32;
-                    sound_player().play_sound_id(SOUND_MENU_CANCEL);
+                    sound_player().QueueSound(SOUND_MENU_CANCEL, 0);
                     shims::set_controller_mapping(menu.control_mapping);
                     with_supervisor(|s| s.cfg.controller_mapping = menu.control_mapping);
                 }
@@ -1756,7 +1715,7 @@ fn difficulty_select_case(menu: &mut MainMenu) {
         menu.game_state = MenuState::CharacterLoad as i32;
         menu.state_timer = 0;
         set_all_interrupts(menu, 4);
-        sound_player().play_sound_id(SOUND_MENU_CANCEL);
+        sound_player().QueueSound(SOUND_MENU_CANCEL, 0);
         if !extra {
             with_supervisor(|s| s.cfg.default_difficulty = menu.cursor as u8);
             menu.cursor = if with_game_manager(|gm| gm.is_in_practice_mode == 0) {
@@ -1773,7 +1732,7 @@ fn difficulty_select_case(menu: &mut MainMenu) {
         menu.game_state = MenuState::CharacterSelect as i32;
         menu.state_timer = 0;
         set_all_interrupts(menu, 7);
-        sound_player().play_sound_id(SOUND_MENU_SELECT);
+        sound_player().QueueSound(SOUND_MENU_SELECT, 0);
         let difficulty = if !extra {
             menu.vms[MENU_VMS_DIFFICULTY_SELECT + menu.cursor as usize].pending_interrupt = 8;
             let chosen = menu.cursor;
@@ -1787,8 +1746,8 @@ fn difficulty_select_case(menu: &mut MainMenu) {
             with_game_manager(|gm| {
                 gm.difficulty = 4;
                 let character = gm.character as i32;
-                menu.cursor = if gm.has_extra_unlocked(character, 0)
-                    || gm.has_extra_unlocked(character, 1)
+                menu.cursor = if gm.IsExtraUnlocked(character, 0)
+                    || gm.IsExtraUnlocked(character, 1)
                 {
                     character
                 } else {
@@ -1821,8 +1780,8 @@ fn character_select_case(menu: &mut MainMenu) {
             }
             let locked = with_game_manager(|gm| {
                 gm.difficulty == 4
-                    && !gm.has_extra_unlocked(menu.cursor, 0)
-                    && !gm.has_extra_unlocked(menu.cursor, 1)
+                    && !gm.IsExtraUnlocked(menu.cursor, 0)
+                    && !gm.IsExtraUnlocked(menu.cursor, 1)
             });
             if locked {
                 menu.cursor -= 1;
@@ -1831,7 +1790,7 @@ fn character_select_case(menu: &mut MainMenu) {
                 }
                 break 'here;
             }
-            sound_player().play_sound_id(SOUND_MOVE_CURSOR);
+            sound_player().QueueSound(SOUND_MOVE_CURSOR, 0);
             let mut vm_index = MENU_VMS_CHARACTER_SELECT;
             for i in 0..2 {
                 let interrupt = if i == menu.cursor { 9 } else { 12 };
@@ -1847,8 +1806,8 @@ fn character_select_case(menu: &mut MainMenu) {
             }
             let locked = with_game_manager(|gm| {
                 gm.difficulty == 4
-                    && !gm.has_extra_unlocked(menu.cursor, 0)
-                    && !gm.has_extra_unlocked(menu.cursor, 1)
+                    && !gm.IsExtraUnlocked(menu.cursor, 0)
+                    && !gm.IsExtraUnlocked(menu.cursor, 1)
             });
             if locked {
                 menu.cursor += 1;
@@ -1857,7 +1816,7 @@ fn character_select_case(menu: &mut MainMenu) {
                 }
                 break 'here;
             }
-            sound_player().play_sound_id(SOUND_MOVE_CURSOR);
+            sound_player().QueueSound(SOUND_MOVE_CURSOR, 0);
             let mut vm_index = MENU_VMS_CHARACTER_SELECT;
             for i in 0..2 {
                 let interrupt = if i == menu.cursor { 10 } else { 11 };
@@ -1877,7 +1836,7 @@ fn character_select_case(menu: &mut MainMenu) {
         } else {
             with_supervisor(|s| s.cfg.default_difficulty as i32)
         };
-        sound_player().play_sound_id(SOUND_MENU_CANCEL);
+        sound_player().QueueSound(SOUND_MENU_CANCEL, 0);
         return;
     }
     if was_pressed(button::TH_BUTTON_SELECTMENU) {
@@ -1909,21 +1868,21 @@ fn character_select_case(menu: &mut MainMenu) {
             } else {
                 let character = gm.character as i32;
                 let shot = gm.shot_type as i32;
-                menu.cursor = if gm.has_extra_unlocked(character, shot) {
+                menu.cursor = if gm.IsExtraUnlocked(character, shot) {
                     shot
                 } else {
                     1 - shot
                 };
             }
         });
-        sound_player().play_sound_id(SOUND_MENU_SELECT);
+        sound_player().QueueSound(SOUND_MENU_SELECT, 0);
     }
 }
 
 fn shot_select_case(menu: &mut MainMenu) -> ChainCallbackResult {
     MoveMenuCursor(menu, 2);
     let character = with_game_manager(|gm| {
-        if gm.difficulty == 4 && !gm.has_extra_unlocked(gm.character as i32, menu.cursor) {
+        if gm.difficulty == 4 && !gm.IsExtraUnlocked(gm.character as i32, menu.cursor) {
             menu.cursor = 1 - menu.cursor;
         }
         gm.character as usize
@@ -1976,7 +1935,7 @@ fn shot_select_case(menu: &mut MainMenu) -> ChainCallbackResult {
             vm_index += 2;
         }
         menu.vms[MENU_VMS_DIFFICULTY_SELECT + difficulty].pending_interrupt = 0;
-        sound_player().play_sound_id(SOUND_MENU_CANCEL);
+        sound_player().QueueSound(SOUND_MENU_CANCEL, 0);
         menu.cursor = character;
         let mut vm_index = MENU_VMS_CHARACTER_SELECT;
         for i in 0..2 {
@@ -2082,7 +2041,7 @@ fn practice_level_case(menu: &mut MainMenu) -> ChainCallbackResult {
             vm_index += 2;
         }
         menu.cursor = shot_type;
-        sound_player().play_sound_id(SOUND_MENU_SELECT);
+        sound_player().QueueSound(SOUND_MENU_SELECT, 0);
         return ChainCallbackResult::Continue;
     }
     if was_pressed(button::TH_BUTTON_SELECTMENU) {
@@ -2210,7 +2169,7 @@ fn finish_update(menu: &mut MainMenu) -> ChainCallbackResult {
     menu.state_timer += 1;
     for i in 0..menu.vms.len() {
         if anm_manager().should_draw(&menu.vms[i]) != FALSE {
-            let _ = anm_manager().run_anm(&mut menu.vms[i]);
+            let _ = anm_manager().RunAnm(&mut menu.vms[i]);
         }
     }
     ChainCallbackResult::Continue
@@ -2262,12 +2221,12 @@ fn pre_input_case(menu: &mut MainMenu) -> bool {
 // ANM loading helpers and draw chain.
 // ---------------------------------------------------------------------------
 
-fn set_new_script(vm: &mut AnmVm, script: i32) {
-    anm_manager().set_new_script(vm, script);
+fn SetNewScript(vm: &mut AnmVm, script: i32) {
+    anm_manager().SetNewScript(vm, script);
 }
 
 fn initialize_menu_vm(vm: &mut AnmVm, script: i32) {
-    set_new_script(vm, script);
+    SetNewScript(vm, script);
     vm.base.flags.set_is_visible(false);
     vm.base.flags.set_color_op_bit(true);
     vm.color = if with_supervisor(|s| s.is_hardware_blending_disabled() == FALSE) {
@@ -2286,10 +2245,10 @@ pub fn LoadTitleResources(menu: &mut MainMenu) -> bool {
     let start = AnmFileIdx::AnmFileSelect01 as i32;
     let end = AnmFileIdx::AnmFileReplay as i32;
     for i in start..=end {
-        anm_manager().unload_anm(i);
+        anm_manager().ReleaseAnm(i);
     }
     let anm = anm_manager();
-    if anm.load_anm(
+    if anm.LoadAnm(
         AnmFileIdx::AnmFileTitle01 as i32,
         "data/title01.anm",
         ANM_OFFSET_TITLE01,
@@ -2297,7 +2256,7 @@ pub fn LoadTitleResources(menu: &mut MainMenu) -> bool {
     {
         return false;
     }
-    if anm.load_anm(
+    if anm.LoadAnm(
         AnmFileIdx::AnmFileTitle02 as i32,
         "data/title02.anm",
         ANM_OFFSET_TITLE02,
@@ -2305,7 +2264,7 @@ pub fn LoadTitleResources(menu: &mut MainMenu) -> bool {
     {
         return false;
     }
-    if anm.load_anm(
+    if anm.LoadAnm(
         AnmFileIdx::AnmFileTitle03 as i32,
         "data/title03.anm",
         ANM_OFFSET_TITLE03,
@@ -2313,7 +2272,7 @@ pub fn LoadTitleResources(menu: &mut MainMenu) -> bool {
     {
         return false;
     }
-    if anm.load_anm(
+    if anm.LoadAnm(
         AnmFileIdx::AnmFileTitle04 as i32,
         "data/title04.anm",
         ANM_OFFSET_TITLE04,
@@ -2321,7 +2280,7 @@ pub fn LoadTitleResources(menu: &mut MainMenu) -> bool {
     {
         return false;
     }
-    if anm.load_anm(
+    if anm.LoadAnm(
         AnmFileIdx::AnmFileTitle01S as i32,
         "data/title01s.anm",
         ANM_OFFSET_TITLE01S,
@@ -2329,7 +2288,7 @@ pub fn LoadTitleResources(menu: &mut MainMenu) -> bool {
     {
         return false;
     }
-    if anm.load_anm(
+    if anm.LoadAnm(
         AnmFileIdx::AnmFileTitle04S as i32,
         "data/title04s.anm",
         ANM_OFFSET_TITLE04S,
@@ -2338,21 +2297,21 @@ pub fn LoadTitleResources(menu: &mut MainMenu) -> bool {
         return false;
     }
     for (i, vm) in menu.vms[..MENU_VMS_TITLE_COUNT].iter_mut().enumerate() {
-        set_new_script(vm, ANM_SCRIPT_TITLE01_START + i as i32);
+        SetNewScript(vm, ANM_SCRIPT_TITLE01_START + i as i32);
         vm.base.flags.set_is_visible(false);
         vm.base_sprite_id = vm.sprite_id;
         vm.base.flags.set_z_write_disable(true);
     }
-    anm.load_surface(0, "data/title/title00.jpg") == ZunResult::ZunSuccess
+    anm.LoadSurface(0, "data/title/title00.jpg") == ZunResult::ZunSuccess
 }
 
 /// `LoadDiffCharSelect`
 pub fn LoadSelectResources(menu: &mut MainMenu) -> bool {
     let anm = anm_manager();
     for i in AnmFileIdx::AnmFileTitle01 as i32..=AnmFileIdx::AnmFileTitle04 as i32 {
-        anm.unload_anm(i);
+        anm.ReleaseAnm(i);
     }
-    if anm.load_surface(0, "data/title/select00.jpg") != ZunResult::ZunSuccess {
+    if anm.LoadSurface(0, "data/title/select00.jpg") != ZunResult::ZunSuccess {
         return false;
     }
     let archives = [
@@ -2403,7 +2362,7 @@ pub fn LoadSelectResources(menu: &mut MainMenu) -> bool {
         ),
     ];
     for (file, path, offset) in archives {
-        if anm.load_anm(file as i32, path, offset) != ZunResult::ZunSuccess {
+        if anm.LoadAnm(file as i32, path, offset) != ZunResult::ZunSuccess {
             return false;
         }
     }
@@ -2419,12 +2378,12 @@ pub fn LoadSelectResources(menu: &mut MainMenu) -> bool {
 pub fn LoadReplayMenuResources(menu: &mut MainMenu) -> bool {
     let anm = anm_manager();
     for i in AnmFileIdx::AnmFileTitle01 as i32..=AnmFileIdx::AnmFileTitle04 as i32 {
-        anm.unload_anm(i);
+        anm.ReleaseAnm(i);
     }
-    if anm.load_surface(0, "data/title/select00.jpg") != ZunResult::ZunSuccess {
+    if anm.LoadSurface(0, "data/title/select00.jpg") != ZunResult::ZunSuccess {
         return false;
     }
-    if anm.load_anm(
+    if anm.LoadAnm(
         AnmFileIdx::AnmFileReplay as i32,
         "data/replay00.anm",
         ANM_OFFSET_REPLAY,
@@ -2445,8 +2404,8 @@ fn OnDraw(menu: &mut MainMenu) -> ChainCallbackResult {
         return ChainCallbackResult::Continue;
     }
     let anm = anm_manager();
-    anm.clear_texture();
-    anm.copy_surface_to_back_buffer(0, 0, 0, 0, 0);
+    anm.ClearTexture();
+    anm.CopySurfaceToBackBuffer(0, 0, 0, 0, 0);
     if menu.frames_active != 0 {
         if menu.num_frames_since_active < menu.frames_active as i32 {
             menu.num_frames_since_active += 1;
@@ -2456,7 +2415,7 @@ fn OnDraw(menu: &mut MainMenu) -> ChainCallbackResult {
         let alpha = (target.wrapping_mul(menu.num_frames_since_active as u32)
             / menu.frames_active)
             .wrapping_add(color_alpha(menu.minimum_opacity));
-        shims::screen_effect_draw_rect(
+        shims::DrawColorRect(
             &crate::core::FloatRect {
                 left: 0.0,
                 top: 0.0,
@@ -2472,7 +2431,7 @@ fn OnDraw(menu: &mut MainMenu) -> ChainCallbackResult {
         let alpha = (target.wrapping_mul(menu.num_frames_since_active as u32)
             / menu.frames_inactive)
             .wrapping_add(color_alpha(menu.minimum_opacity));
-        shims::screen_effect_draw_rect(
+        shims::DrawColorRect(
             &crate::core::FloatRect {
                 left: 0.0,
                 top: 0.0,
@@ -2486,7 +2445,7 @@ fn OnDraw(menu: &mut MainMenu) -> ChainCallbackResult {
         if anm.should_draw(vm) != FALSE {
             let backup = vm.pos;
             vm.pos += vm.offset;
-            anm.draw_2d_rotated(vm);
+            anm.Draw2DRotated(vm);
             vm.pos = backup;
         }
     }
@@ -2540,12 +2499,12 @@ fn AddedCallback(menu: &mut MainMenu) -> ZunResult {
     menu.frames_active = 0;
     menu.unk_10f28 = 0x10;
     menu.current_replay = None;
-    let scoredat = open_score("score.dat");
+    let scoredat = LoadScoreDat("score.dat");
     with_game_manager(|gm| {
-        parse_clrd(&scoredat, &mut gm.clrd);
-        parse_pscr(&scoredat, &mut gm.pscr);
+        LoadClears(&scoredat, &mut gm.clrd);
+        LoadPracticeScores(&scoredat, &mut gm.pscr);
     });
-    release_score_dat(Some(scoredat));
+    ReleaseScoreDat(Some(scoredat));
     if with_game_manager(|gm| gm.demo_mode == 0) {
         if with_supervisor(|s| s.startup_time_before_menu_music == 0) {
             crate::system::supervisor::play_audio("bgm/th06_01.mid");
@@ -2569,14 +2528,14 @@ fn DeletedCallback(menu: &mut MainMenu) -> ZunResult {
     });
     let anm = anm_manager();
     for i in AnmFileIdx::AnmFileTitle01 as i32..=AnmFileIdx::AnmFileSelect01 as i32 {
-        anm.unload_anm(i);
+        anm.ReleaseAnm(i);
     }
     for i in AnmFileIdx::AnmFileSelect01 as i32..=AnmFileIdx::AnmFileReplay as i32 {
-        anm.unload_anm(i);
+        anm.ReleaseAnm(i);
     }
-    anm.unload_surface(0);
+    anm.ReleaseSurface(0);
     anm.clear_script_range(ANM_OFFSET_TITLE01, ANM_OFFSET_TITLE01S - ANM_OFFSET_TITLE01);
-    func_chain().cut(menu.draw_chain);
+    func_chain().remove(menu.draw_chain);
     menu.draw_chain = ptr::null_mut();
     menu.current_replay = None;
     REPLAY_BUFFERS.with(|c| c.borrow_mut().clear());
@@ -2638,23 +2597,6 @@ pub fn SetUpTitleScene(is_demo: BOOL) -> ZunResult {
         menu.frame_count_for_refresh_rate_calc = 0;
     });
     ZunResult::ZunSuccess
-}
-
-/// Gensokyo-era helper names kept as compatibility aliases.
-pub fn load_title_anm(menu: &mut MainMenu) -> bool {
-    LoadTitleResources(menu)
-}
-
-pub fn load_diff_char_select(menu: &mut MainMenu) -> bool {
-    LoadSelectResources(menu)
-}
-
-pub fn load_replay_menu(menu: &mut MainMenu) -> bool {
-    LoadReplayMenuResources(menu)
-}
-
-pub fn main_menu_register_chain(is_demo: BOOL) -> ZunResult {
-    SetUpTitleScene(is_demo)
 }
 
 #[cfg(test)]

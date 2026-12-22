@@ -241,7 +241,7 @@ extern "C" fn PlayOnUpdate2(_arg: *mut c_void) -> ChainCallbackResult {
             return false;
         }
         let skippable = crate::gui::with_gui(|gui| {
-            gui.is_msg_active() != 0 && gui.is_dialogue_skippable() != 0
+            gui.IsMsgRunning() != 0 && gui.IsMsgSkippable() != 0
         });
         skippable && state.manager.frame_num % 3 != 2
     })
@@ -452,10 +452,10 @@ extern "C" fn PlayAddedCallback(_arg: *mut c_void) -> ZunResult {
 
 extern "C" fn DeletedCallback(_arg: *mut c_void) -> ZunResult {
     with_replay_state(|state| {
-        func_chain().cut(state.manager.draw_chain);
+        func_chain().remove(state.manager.draw_chain);
         state.manager.draw_chain = std::ptr::null_mut();
         if !state.manager.calc_chain_playback_skip_dialog.is_null() {
-            func_chain().cut(state.manager.calc_chain_playback_skip_dialog);
+            func_chain().remove(state.manager.calc_chain_playback_skip_dialog);
             state.manager.calc_chain_playback_skip_dialog = std::ptr::null_mut();
         }
     });
@@ -552,15 +552,6 @@ impl ReplayManager {
     }
 }
 
-/// Gensokyo-era replay function names kept as compatibility aliases.
-pub fn register_chain(replay_mode: i32, replay_path: &str) -> ZunResult {
-    ReplayManager::RegisterChain(replay_mode, replay_path)
-}
-
-pub fn stop_recording_replay() {
-    ReplayManager::EndStage();
-}
-
 /// `SaveReplay`: writes the same obfuscated/checksummed file layout.
 pub fn SaveReplay(replay_path: &str, replay_name: &[u8]) {
     let calc_chain = with_replay_state(|state| {
@@ -646,24 +637,8 @@ pub fn SaveReplay(replay_path: &str, replay_name: &[u8]) {
         // Matches `ReplayManager.cpp`: always cut the replay chain (both
         // recording and demo/replay playback) so a subsequent normal run never
         // inherits a leftover playback chain.
-        func_chain().cut(calc_chain);
+        func_chain().remove(calc_chain);
     }
-}
-
-/// Gensokyo-era replay function names kept as compatibility aliases.
-pub fn validate_replay_data(bytes: &mut [u8]) -> ZunResult {
-    ValidateReplay(bytes)
-}
-
-impl ReplayManager {
-    #[must_use]
-    pub const fn get_mode(&self) -> i32 {
-        self.GetMode()
-    }
-}
-
-pub fn save_replay(replay_path: &str, replay_name: &[u8]) {
-    SaveReplay(replay_path, replay_name);
 }
 
 #[cfg(test)]

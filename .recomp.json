@@ -7,7 +7,7 @@
   "project": "th06-rs",
   "status": "complete",
   "targets": ["Linux"],
-  "approach": "Faithful Rust translation of GensokyoClub/th06's 100% byte-matching C++ decompilation. Native 64-bit Linux, Wayland + Vulkan (OpenGL/Zink fallback), pure-Rust oxisound-pulse audio, no SDL/X11/C.",
+  "approach": "Faithful Rust translation of the th06 C++ decompilation from Cirno-Labs/th06. Native 64-bit Linux, Wayland + Vulkan (OpenGL/Zink fallback), pure-Rust oxisound-pulse audio, no SDL/X11/C.",
   "original": {
     "region": "Japan",
     "revision": "1.02h"

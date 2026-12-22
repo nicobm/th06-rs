@@ -1,6 +1,6 @@
 //! Compatibility facade for the old `ui` module grouping.
 //!
-//! Cirno's `/src` layout puts `Gui` in `gui.cpp` and `AsciiManager` in
+//! Cirno's `/src` layout puts `Gui` in `gui.cpp` and `AsciiText` in
 //! `ascii.cpp`; those implementations now live in [`crate::gui`] and
 //! [`crate::ascii`]. The winsys/DirectInput helper shims stay here.
 

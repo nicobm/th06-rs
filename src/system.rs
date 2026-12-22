@@ -1,8 +1,8 @@
 //! `system.cpp` and the rest of the supervisor, GameManager and window loop.
 //!
 //! The globals/input/file/log helpers from Cirno's `system.cpp` live in
-//! [`global`]; the remaining submodules are the Gensokyo-derived Rust modules
-//! still being migrated into the Cirno `/src` structure.
+//! [`global`]; the remaining submodules keep the supervisor, controller,
+//! window loop and shim layers in the Cirno `/src` structure.
 
 pub mod global;
 pub mod controller;

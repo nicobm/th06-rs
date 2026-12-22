@@ -3,7 +3,6 @@
 //! These are the boss-specific helpers called by `ECL_OPCODE_EX_INS_CALL` and
 //! once per frame by `ECL_OPCODE_EX_INS_REPEAT` (`funcSetFunc`). The original
 //! control flow, per-difficulty branches and documented bugs are preserved.
-//! Gensokyo `ExIns*` names remain as aliases below.
 
 #![allow(non_snake_case)]
 
@@ -116,7 +115,7 @@ pub fn ScriptFreezeBullets(
                 1 => {
                     bullet.ex_flags |= EX_ACCELERATION as u16;
                     bullet.ex_duration = 220;
-                    bullet.timer.set_current(0);
+                    bullet.timer.set(0);
                     let angle = with_rng(|rng| rng.get_random_f32_in_range(ZUN_2PI)) - ZUN_PI;
                     sincosmul(&mut bullet.ex_acceleration, angle, 0.01);
                 }
@@ -144,7 +143,7 @@ pub fn ScriptShootFromRandomPoint(
     enemy.bullet_props.position.x = x;
     enemy.bullet_props.position.y = y;
     let _ = shoot_offset;
-    bullet_manager(|mgr| mgr.SpawnBulletPattern(&enemy.bullet_props));
+    bullet_manager(|mgr| mgr.FirePattern(&enemy.bullet_props));
 }
 
 /// `void ScriptStarPattern(Enemy *, EclRawInstr *)`.
@@ -213,12 +212,12 @@ pub fn ScriptStarPattern(
                 with_rng(|rng| rng.get_random_f32_in_range(enemy.bullet_props.speed2));
             let props = enemy.bullet_props;
             bullet_manager(|mgr| {
-                mgr.SpawnBulletPattern(&props);
+                mgr.FirePattern(&props);
             });
             enemy.bullet_props.speed1 = backup;
             enemy.bullet_props.angle1 -= (ZUN_PI / 6.0) * pattern_position;
         }
-        sound_player(|s| s.PlaySoundId(SOUND_BULLET_4, 0));
+        sound_player(|s| s.QueueSound(SOUND_BULLET_4, 0));
     }
     enemy.current_context.int2 += 1;
 }
@@ -284,7 +283,7 @@ pub fn ScriptFreezeOrSendOff(enemy: &mut Enemy, cur_instr: usize) {
                         with_rng(|rng| rng.get_random_f32_in_range(ZUN_2PI))
                     }
                 } else {
-                    let angle = player(|p| p.AngleFromPlayer(&bullet.pos));
+                    let angle = player(|p| p.AngleFrom(&bullet.pos));
                     angle + ZUN_HALF_PI + with_rng(|rng| rng.get_random_f32_in_range(ZUN_2PI))
                 };
                 sincosmul(&mut bullet.velocity, bullet.angle, bullet.speed);
@@ -359,11 +358,11 @@ pub fn ScriptSideArcFans(enemy: &mut Enemy, _cur_instr: usize) {
             props.angle1 = bullet_angle;
         }
         bullet_manager(|mgr| {
-            mgr.SpawnBulletPattern(&props);
+            mgr.FirePattern(&props);
         });
         bullet_angle += ZUN_PI / 18.0;
     }
-    sound_player(|s| s.PlaySoundId(SOUND_BULLET, 0));
+    sound_player(|s| s.QueueSound(SOUND_BULLET, 0));
     enemy.current_context.int2 += 1;
 }
 
@@ -473,11 +472,11 @@ pub fn ScriptTwoRingShots(enemy: &mut Enemy, cur_instr: usize) {
                     props.flags = bullet::LASER_FLAG_UNUSED;
                     props.aim_mode = LaserAimMode::Unaimed as u16;
                     bullet_manager(|mgr| {
-                        mgr.SpawnLaserPattern(&props);
+                        mgr.SpawnLaser(&props);
                     });
                 } else {
                     enemy.bullet_props.position = props.position;
-                    bullet_manager(|mgr| mgr.SpawnBulletPattern(&enemy.bullet_props));
+                    bullet_manager(|mgr| mgr.FirePattern(&enemy.bullet_props));
                 }
                 pos.x += laser_angle.cos() * length_multiplier;
                 pos.y += laser_angle.sin() * length_multiplier;
@@ -512,7 +511,7 @@ pub fn ScriptShootFromLargeBullets(enemy: &mut Enemy, _cur_instr: usize) {
                 aim_mode: BulletAimMode::Fan as u16,
                 ..Default::default()
             };
-            mgr.SpawnBulletPattern(&props);
+            mgr.FirePattern(&props);
             changed_bullets += 1;
         }
     });
@@ -544,7 +543,7 @@ pub fn ScriptSwirlStoppedBullets(enemy: &mut Enemy, _cur_instr: usize) {
                 anm.SetSprite(&mut bullet.vm, sprite);
             });
             bullet.speed = 0.01;
-            bullet.timer.set_current(0);
+            bullet.timer.set(0);
             bullet.ex_duration = 120;
             let distance =
                 zun_square(enemy_pos.x - bullet.pos.x) + zun_square(enemy_pos.y - bullet.pos.y);
@@ -586,7 +585,7 @@ pub fn ScriptScatterStoppedBullets(enemy: &mut Enemy, _cur_instr: usize) {
                 anm.SetSprite(&mut bullet.vm, sprite);
             });
             bullet.speed = 0.01;
-            bullet.timer.set_current(0);
+            bullet.timer.set(0);
             bullet.ex_duration = 120;
             let angle = with_rng(|rng| rng.get_random_f32_in_range(ZUN_2PI)) - ZUN_PI;
             sincosmul(&mut bullet.ex_acceleration, angle, 0.01);
@@ -610,9 +609,9 @@ pub fn ScriptSparksAndBombShield(
             enemy.anm_pose_left = NO_SCRIPT as i16;
         }
         enemy.flags.set_is_interactable(false);
-        enemy.transform_timer.set_current(60);
+        enemy.transform_timer.set(60);
     } else if enemy.transform_timer.current > 0 {
-        enemy.transform_timer.decrement(1);
+        enemy.transform_timer.sub(1);
         if enemy.transform_timer.current == 0 {
             if !is_valid_script_id(enemy.anm_pose_left as i32) {
                 anm_manager(|anm| anm.SetScript(&mut enemy.primary_vm, 0x100 + 160));
@@ -640,7 +639,7 @@ pub fn ScriptShootFromLasers(enemy: &mut Enemy, _cur_instr: usize) {
         rotate_point_in_place(&mut pos, angle);
         pos += enemy.position;
         enemy.bullet_props.position = pos;
-        bullet_manager(|mgr| mgr.SpawnBulletPattern(&enemy.bullet_props));
+        bullet_manager(|mgr| mgr.FirePattern(&enemy.bullet_props));
     }
 }
 
@@ -659,7 +658,7 @@ pub fn ScriptArenaCircleShots(enemy: &mut Enemy, cur_instr: usize) {
             props.position.y += GAME_REGION_CENTER_Y;
             props.angle1 = base_angle + enemy.current_context.float1;
             bullet_manager(|mgr| {
-                mgr.SpawnBulletPattern(&props);
+                mgr.FirePattern(&props);
             });
             base_angle += ZUN_2PI / num_patterns as f32;
         }
@@ -686,7 +685,7 @@ pub fn ScriptShootAlongLasers(enemy: &mut Enemy, _cur_instr: usize) {
                 0.0,
             );
             enemy.bullet_props.position = bullet_position;
-            bullet_manager(|mgr| mgr.SpawnBulletPattern(&enemy.bullet_props));
+            bullet_manager(|mgr| mgr.FirePattern(&enemy.bullet_props));
             offset += 48.0;
         }
         enemy.current_context.int3 += 1;
@@ -729,7 +728,7 @@ pub fn ScriptBurstAroundLargeBullets(enemy: &mut Enemy, cur_instr: usize) {
                 }
                 inner.ex_flags |= EX_ACCELERATION as u16;
                 inner.speed = 0.01;
-                inner.timer.set_current(0);
+                inner.timer.set(0);
                 inner.ex_duration = 120;
                 let bullets_angle = (inner.pos.y - enemy_pos.y).atan2(inner.pos.x - enemy_pos.x);
                 inner.angle = (bullets_angle - enemy_angle) * 2.2 + enemy_angle;
@@ -773,59 +772,6 @@ pub fn ScriptFollowLife(
         ctx.float3 = with_rng(|rng| rng.get_random_f32_in_range(range_modifier))
             + (96.0 - range_modifier / 2.0);
     }
-}
-
-/// Gensokyo-era `ExIns*` aliases for the Cirno `Script*` instruction names.
-pub fn ExInsCirnoRainbowBallJank(enemy: &mut Enemy, cur_instr: usize) {
-    ScriptFreezeBullets(enemy, cur_instr);
-}
-pub fn ExInsShootAtRandomArea(enemy: &mut Enemy, cur_instr: usize) {
-    ScriptShootFromRandomPoint(enemy, cur_instr);
-}
-pub fn ExInsShootStarPattern(enemy: &mut Enemy, cur_instr: usize) {
-    ScriptStarPattern(enemy, cur_instr);
-}
-pub fn ExInsPatchouliShottypeSetVars(enemy: &mut Enemy, cur_instr: usize) {
-    ScriptGetShotTypeValues(enemy, cur_instr);
-}
-pub fn ExInsStage56Func4(enemy: &mut Enemy, cur_instr: usize) {
-    ScriptFreezeOrSendOff(enemy, cur_instr);
-}
-pub fn ExInsStage5Func5(enemy: &mut Enemy, cur_instr: usize) {
-    ScriptSideArcFans(enemy, cur_instr);
-}
-pub fn ExInsBatWingEffect(enemy: &mut Enemy, cur_instr: usize) {
-    ScriptSparkCircle(enemy, cur_instr);
-}
-pub fn ExInsStage6Func7(enemy: &mut Enemy, cur_instr: usize) {
-    ScriptTwoRingShots(enemy, cur_instr);
-}
-pub fn ExInsStage6Func8(enemy: &mut Enemy, cur_instr: usize) {
-    ScriptShootFromLargeBullets(enemy, cur_instr);
-}
-pub fn ExInsStage6Func9(enemy: &mut Enemy, cur_instr: usize) {
-    ScriptSwirlStoppedBullets(enemy, cur_instr);
-}
-pub fn ExInsBatTransformation(enemy: &mut Enemy, cur_instr: usize) {
-    ScriptSparksAndBombShield(enemy, cur_instr);
-}
-pub fn ExInsStage6Func11(enemy: &mut Enemy, cur_instr: usize) {
-    ScriptScatterStoppedBullets(enemy, cur_instr);
-}
-pub fn ExInsStage4Func12(enemy: &mut Enemy, cur_instr: usize) {
-    ScriptShootFromLasers(enemy, cur_instr);
-}
-pub fn ExInsStageXFunc13(enemy: &mut Enemy, cur_instr: usize) {
-    ScriptArenaCircleShots(enemy, cur_instr);
-}
-pub fn ExInsStageXFunc14(enemy: &mut Enemy, cur_instr: usize) {
-    ScriptShootAlongLasers(enemy, cur_instr);
-}
-pub fn ExInsStageXFunc15(enemy: &mut Enemy, cur_instr: usize) {
-    ScriptBurstAroundLargeBullets(enemy, cur_instr);
-}
-pub fn ExInsFlandreFinalContextUpdate(enemy: &mut Enemy, cur_instr: usize) {
-    ScriptFollowLife(enemy, cur_instr);
 }
 
 #[cfg(test)]

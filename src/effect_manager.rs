@@ -127,11 +127,11 @@ impl EffectManager {
                 effect.effect_id = effect_id as i8;
                 effect.position = *pos;
 
-                anm_manager(|m| m.set_script(&mut effect.vm, info.anm_script));
+                anm_manager(|m| m.SetScript(&mut effect.vm, info.anm_script));
                 effect.vm.color = tint;
                 effect.update_callback = info.update_callback;
-                // `effect->timer = 0` invokes `ZunTimer::SetCurrent(0)`.
-                effect.timer.set_current(0);
+                // `effect->timer = 0` invokes `Timer::SetCurrent(0)`.
+                effect.timer.set(0);
                 effect.is_fading_out = 0;
                 effect.fade_out_timer = 0;
             }
@@ -158,24 +158,9 @@ impl EffectManager {
     }
 }
 
-/// Gensokyo-era method and callback names kept as compatibility aliases.
+/// Cirno `EffectManager` chain entry points.
 #[allow(non_snake_case)]
 impl EffectManager {
-    pub fn reset(&mut self) {
-        self.Reset();
-    }
-
-    #[must_use]
-    pub fn spawn_particles(
-        &mut self,
-        effect_id: i32,
-        pos: &D3DXVECTOR3,
-        count: i32,
-        tint: D3DCOLOR,
-    ) -> usize {
-        self.SpawnParticles(effect_id, pos, count, tint)
-    }
-
     pub fn OnUpdate(mgr: &mut Self) -> ChainCallbackResult {
         effect_manager_on_update(mgr)
     }
@@ -199,30 +184,6 @@ impl EffectManager {
     pub fn RemoveChain() {
         effect_manager_cut_chain();
     }
-}
-
-pub fn effect_random_spray(effect: &mut Effect) -> EffectCallbackResult {
-    EffectUpdateDrift(effect)
-}
-
-pub fn effect_random_spray_large(effect: &mut Effect) -> EffectCallbackResult {
-    EffectUpdateDriftFast(effect)
-}
-
-pub fn effect_move(effect: &mut Effect) -> EffectCallbackResult {
-    EffectUpdateMove(effect)
-}
-
-pub fn effect_spell_orbit(effect: &mut Effect) -> EffectCallbackResult {
-    EffectUpdateOrbit(effect)
-}
-
-pub fn effect_random_attract(effect: &mut Effect) -> EffectCallbackResult {
-    EffectUpdateConverge(effect)
-}
-
-pub fn effect_random_attract_slow(effect: &mut Effect) -> EffectCallbackResult {
-    EffectUpdateConvergeSlow(effect)
 }
 
 pub fn with_effect<R>(handle: usize, f: impl FnOnce(&mut Effect) -> R) -> Option<R> {
@@ -375,7 +336,7 @@ pub fn EffectUpdateConverge(effect: &mut Effect) -> EffectCallbackResult {
         effect.direction.z = 0.0;
     }
 
-    let temp = ramp_down(256.0, effect.timer.value_f32(), 60.0);
+    let temp = ramp_down(256.0, effect.timer.as_float(), 60.0);
     effect.position = effect.direction * temp + effect.offset;
 
     EffectCallbackResult::EffectCallbackResultDone
@@ -393,7 +354,7 @@ pub fn EffectUpdateConvergeSlow(effect: &mut Effect) -> EffectCallbackResult {
         effect.direction.z = 0.0;
     }
 
-    let temp = ramp_down(256.0, effect.timer.value_f32(), 240.0);
+    let temp = ramp_down(256.0, effect.timer.as_float(), 240.0);
     effect.position = effect.direction * temp + effect.offset;
 
     EffectCallbackResult::EffectCallbackResultDone
@@ -502,11 +463,11 @@ pub fn effect_manager_on_update(mgr: &mut EffectManager) -> ChainCallbackResult 
                 effect.in_use_flag = 0;
             }
 
-        if anm_manager(|m| m.run_anm(&mut effect.vm)) != SCRIPT_RUNNING {
+        if anm_manager(|m| m.RunAnm(&mut effect.vm)) != SCRIPT_RUNNING {
             effect.in_use_flag = 0;
         }
 
-        // C++ `effect->timer++` calls `ZunTimer::Tick`, which also updates
+        // C++ `effect->timer++` calls `Timer::Tick`, which also updates
         // `previous` (unlike `Increment` in fixed-framerate mode).
         effect.timer.tick();
     }
@@ -527,7 +488,7 @@ pub fn effect_manager_on_draw(mgr: &mut EffectManager) -> ChainCallbackResult {
         }
 
         effect.vm.pos = effect.position;
-        anm_manager(|m| m.draw_3d_rotated(&effect.vm));
+        anm_manager(|m| m.Draw3DRotated(&effect.vm));
     }
 
     ChainCallbackResult::Continue
@@ -560,7 +521,7 @@ pub fn effect_manager_added_callback(mgr: &mut EffectManager) -> ZunResult {
 
     match path {
         Some(path) => {
-            anm_manager(|m| m.load_anm(AnmFileIdx::AnmFileEffects as i32, path, ANM_OFFSET_EFFECTS))
+            anm_manager(|m| m.LoadAnm(AnmFileIdx::AnmFileEffects as i32, path, ANM_OFFSET_EFFECTS))
         }
         None => ZunResult::ZunSuccess,
     }
@@ -573,7 +534,7 @@ extern "C" fn effect_manager_added_callback_chain(_arg: *mut c_void) -> ZunResul
 /// `ZunResult EffectManager_DeletedCallback(EffectManager *p)`
 #[must_use]
 pub fn effect_manager_deleted_callback() -> ZunResult {
-    anm_manager(|m| m.unload_anm(AnmFileIdx::AnmFileEffects as i32));
+    anm_manager(|m| m.ReleaseAnm(AnmFileIdx::AnmFileEffects as i32));
     ZunResult::ZunSuccess
 }
 
@@ -622,8 +583,8 @@ pub fn effect_manager_register_chain() -> ZunResult {
 /// `void EffectManager_CutChain()`
 pub fn effect_manager_cut_chain() {
     let chain = func_chain();
-    chain.cut(EFFECT_EXEC_HANDLE.with(|c| c.replace(std::ptr::null_mut())));
-    chain.cut(EFFECT_DRAW_HANDLE.with(|c| c.replace(std::ptr::null_mut())));
+    chain.remove(EFFECT_EXEC_HANDLE.with(|c| c.replace(std::ptr::null_mut())));
+    chain.remove(EFFECT_DRAW_HANDLE.with(|c| c.replace(std::ptr::null_mut())));
 }
 
 #[cfg(test)]

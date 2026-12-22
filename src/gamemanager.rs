@@ -352,7 +352,7 @@ impl GameManager {
     }
     #[must_use]
     pub fn IsInPlayArea(&self, x: f32, y: f32, width: f32, height: f32) -> BOOL {
-        is_in_bounds(
+        is_in_play_area(
             self.game_region_size.x,
             self.game_region_size.y,
             x,
@@ -392,69 +392,15 @@ impl GameManager {
     }
 }
 
-/// Gensokyo-era method and helper names kept for existing call sites.
-#[allow(non_snake_case)]
-impl GameManager {
-    #[must_use]
-    pub fn has_extra_unlocked(&self, character: i32, shottype: i32) -> bool {
-        self.IsExtraUnlocked(character, shottype)
-    }
-
-    pub fn add_score(&mut self, points: i32) {
-        self.AddScore(points);
-    }
-
-    pub fn increase_subrank(&mut self, amount: i32) {
-        self.AddSubRank(amount);
-    }
-
-    pub fn decrease_subrank(&mut self, amount: i32) {
-        self.SubSubRank(amount);
-    }
-
-    pub fn IncreaseSubrank(&mut self, amount: i32) {
-        self.AddSubRank(amount);
-    }
-
-    pub fn DecreaseSubrank(&mut self, amount: i32) {
-        self.SubSubRank(amount);
-    }
-
-    #[must_use]
-    pub const fn GetLives(&self) -> i32 {
-        self.lives_remaining as i32
-    }
-
-    #[must_use]
-    pub fn IsInBounds(&self, x: f32, y: f32, width: f32, height: f32) -> BOOL {
-        self.IsInPlayArea(x, y, width, height)
-    }
-
-    #[must_use]
-    pub fn is_in_bounds(&self, x: f32, y: f32, width: f32, height: f32) -> BOOL {
-        self.IsInPlayArea(x, y, width, height)
-    }
-
-    #[must_use]
-    pub const fn rank_lerp_int(&self, min_val: i32, max_val: i32) -> i32 {
-        self.RankLerpInt(min_val, max_val)
-    }
-
-    #[must_use]
-    pub fn rank_lerp_float(&self, min_val: f32, max_val: f32) -> f32 {
-        self.RankLerpFloat(min_val, max_val)
-    }
-}
-
 impl Default for GameManager {
     fn default() -> Self {
         Self::new()
     }
 }
 
-/// Pure form of `GameManager::IsInBounds`.
+/// Pure form of `GameManager::IsInPlayArea`.
 #[must_use]
-pub fn is_in_bounds(region_w: f32, region_h: f32, x: f32, y: f32, width: f32, height: f32) -> BOOL {
+pub fn is_in_play_area(region_w: f32, region_h: f32, x: f32, y: f32, width: f32, height: f32) -> BOOL {
     if width / 2.0 + x < 0.0 {
         return FALSE;
     }
@@ -507,11 +453,11 @@ impl GameManager {
     }
 
     pub fn RegisterChain() -> ZunResult {
-        register_chain()
+        register_chain_impl()
     }
 
     pub fn RemoveChain() {
-        cut_chain();
+        cut_chain_impl();
     }
 }
 
@@ -641,7 +587,7 @@ pub extern "C" fn game_manager_on_update(arg: *mut c_void) -> ChainCallbackResul
                     }
                     redraw_lives = true;
                     mgr.lives_earned += 1;
-                    mgr.increase_subrank(200);
+                    mgr.AddSubRank(200);
                 }
             }
             if mgr.high_score < mgr.gui_score {
@@ -652,7 +598,7 @@ pub extern "C" fn game_manager_on_update(arg: *mut c_void) -> ChainCallbackResul
         (play_extend, redraw_lives)
     });
     if play_extend {
-        shims::sound_player(|player| player.play_sound_id(crate::game::shims::SOUND_EXTEND));
+        shims::sound_player(|player| player.QueueSound(crate::game::shims::SOUND_EXTEND, 0));
     }
     if redraw_lives {
         crate::gui::with_gui(|g| g.redraw_frames.set_life_icons(2));
@@ -794,18 +740,18 @@ pub extern "C" fn game_manager_added_callback(_arg: *mut c_void) -> ZunResult {
                     entry.captures = 0;
                 }
 
-                let scoredat = crate::resultscreen::open_score("score.dat");
+                let scoredat = crate::resultscreen::LoadScoreDat("score.dat");
                 let shottype = mgr.current_shottype();
                 let difficulty = mgr.difficulty as usize;
-                mgr.high_score = crate::resultscreen::get_high_score(
+                mgr.high_score = crate::resultscreen::LoadHighScores(
                     &scoredat,
                     None,
                     shottype as u32,
                     mgr.difficulty as u32,
                 );
-                crate::resultscreen::parse_catk(&scoredat, &mut mgr.catk);
-                crate::resultscreen::parse_clrd(&scoredat, &mut mgr.clrd);
-                crate::resultscreen::parse_pscr(&scoredat, &mut mgr.pscr);
+                crate::resultscreen::LoadSpellCards(&scoredat, &mut mgr.catk);
+                crate::resultscreen::LoadClears(&scoredat, &mut mgr.clrd);
+                crate::resultscreen::LoadPracticeScores(&scoredat, &mut mgr.pscr);
                 if mgr.is_in_practice_mode != 0 {
                     let stage = mgr.current_stage as usize;
                     if let Some(score) = mgr
@@ -817,7 +763,7 @@ pub extern "C" fn game_manager_added_callback(_arg: *mut c_void) -> ZunResult {
                         mgr.high_score = score.score as u32;
                     }
                 }
-                crate::resultscreen::release_score_dat(Some(scoredat));
+                crate::resultscreen::ReleaseScoreDat(Some(scoredat));
                 mgr.reset_rank(difficulty.min(4) as i32);
                 mgr.deaths = 0;
                 mgr.bombs_used = 0;
@@ -952,7 +898,7 @@ pub extern "C" fn game_manager_added_callback(_arg: *mut c_void) -> ZunResult {
             s.target_total_frame_time = 0.0;
         }
     });
-    crate::ascii::with_ascii_manager(|am| am.initialize_vms());
+    crate::ascii::with_ascii_manager(|am| am.Initialize());
     if crate::core::built_since(crate::core::BUILD_ORDER_102G) {
         with_supervisor(|s| {
             if failed_to_load_replay {
@@ -991,12 +937,12 @@ pub extern "C" fn game_manager_deleted_callback(_arg: *mut c_void) -> ZunResult 
     shims::bullet_manager_cut_chain();
     shims::player_cut_chain();
     shims::enemy_manager_cut_chain();
-    shims::ecl_manager(|manager| manager.Unload());
+    shims::ecl_manager(|manager| manager.Release());
     shims::effect_manager_cut_chain();
     shims::gui_cut_chain();
-    crate::replay::stop_recording_replay();
+    crate::replay::ReplayManager::EndStage();
     with_game_manager(|mgr| mgr.is_in_gameplay = 0);
-    crate::ascii::with_ascii_manager(|am| am.initialize_vms());
+    crate::ascii::with_ascii_manager(|am| am.Initialize());
     ZunResult::ZunSuccess
 }
 
@@ -1008,7 +954,7 @@ thread_local! {
 }
 
 /// `GameManager_RegisterChain`.
-pub fn register_chain() -> ZunResult {
+fn register_chain_impl() -> ZunResult {
     with_game_manager(|mgr| mgr.game_frames = 0);
     let sentinel = std::ptr::dangling_mut::<c_void>();
 
@@ -1038,19 +984,10 @@ pub fn register_chain() -> ZunResult {
 }
 
 /// `GameManager_CutChain`.
-pub fn cut_chain() {
+fn cut_chain_impl() {
     let chain_mgr = func_chain();
-    chain_mgr.cut(GM_CALC_HANDLE.with(|c| c.replace(std::ptr::null_mut())));
-    chain_mgr.cut(GM_DRAW_HANDLE.with(|c| c.replace(std::ptr::null_mut())));
-}
-
-/// Gensokyo-era helper names kept as compatibility aliases.
-pub fn setup_camera(extra_render_distance: f32) {
-    SetupCamera(extra_render_distance);
-}
-
-pub fn setup_camera_stage_background(extra_render_distance: f32) {
-    SetupCameraStageBackground(extra_render_distance);
+    chain_mgr.remove(GM_CALC_HANDLE.with(|c| c.replace(std::ptr::null_mut())));
+    chain_mgr.remove(GM_DRAW_HANDLE.with(|c| c.replace(std::ptr::null_mut())));
 }
 
 #[cfg(test)]
@@ -1087,10 +1024,10 @@ mod tests {
 
     #[test]
     fn bounds_and_score_helpers() {
-        assert_eq!(is_in_bounds(384.0, 448.0, 100.0, 100.0, 10.0, 10.0), TRUE);
-        assert_eq!(is_in_bounds(384.0, 448.0, 0.0, 0.0, 10.0, 10.0), TRUE);
-        assert_eq!(is_in_bounds(384.0, 448.0, 400.0, 100.0, 10.0, 10.0), FALSE);
-        assert_eq!(is_in_bounds(384.0, 448.0, 100.0, 500.0, 10.0, 10.0), FALSE);
+        assert_eq!(is_in_play_area(384.0, 448.0, 100.0, 100.0, 10.0, 10.0), TRUE);
+        assert_eq!(is_in_play_area(384.0, 448.0, 0.0, 0.0, 10.0, 10.0), TRUE);
+        assert_eq!(is_in_play_area(384.0, 448.0, 400.0, 100.0, 10.0, 10.0), FALSE);
+        assert_eq!(is_in_play_area(384.0, 448.0, 100.0, 500.0, 10.0, 10.0), FALSE);
         assert_eq!(gui_score_increment(0), 10);
         assert_eq!(gui_score_increment(1000), 30);
         assert_eq!(gui_score_increment(100_000), 3120);
@@ -1103,18 +1040,18 @@ mod tests {
         mgr.rank = 16;
         mgr.max_rank = 20;
         mgr.min_rank = 10;
-        assert_eq!(mgr.rank_lerp_int(0, 32), 16);
-        assert!((mgr.rank_lerp_float(0.0, 32.0) - 16.0).abs() < 1e-6);
-        mgr.increase_subrank(180);
+        assert_eq!(mgr.RankLerpInt(0, 32), 16);
+        assert!((mgr.RankLerpFloat(0.0, 32.0) - 16.0).abs() < 1e-6);
+        mgr.AddSubRank(180);
         assert_eq!(mgr.sub_rank, 80);
         assert_eq!(mgr.rank, 17);
-        mgr.increase_subrank(200);
+        mgr.AddSubRank(200);
         assert_eq!(mgr.rank, 19);
         assert_eq!(mgr.sub_rank, 80);
-        mgr.decrease_subrank(250);
+        mgr.SubSubRank(250);
         assert_eq!(mgr.rank, 17);
         assert_eq!(mgr.sub_rank, 30);
-        mgr.decrease_subrank(1000);
+        mgr.SubSubRank(1000);
         assert_eq!(mgr.rank, 10);
     }
 

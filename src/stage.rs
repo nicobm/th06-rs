@@ -16,7 +16,7 @@ use crate::compat::{
 };
 use crate::core::{
     color_channel, color_set_alpha, ramp_up, zun_lerp, ChainAddedCallback, ChainCallback,
-    ChainCallbackResult, ChainDeletedCallback, ChainElem, Float2, FloatRect, ZunResult, ZunTimer,
+    ChainCallbackResult, ChainDeletedCallback, ChainElem, Float2, FloatRect, ZunResult, Timer,
     COLOR_BLACK, TH_CHAIN_PRIO_CALC_STAGE, TH_CHAIN_PRIO_DRAW_HIGH_PRIO_STAGE,
     TH_CHAIN_PRIO_DRAW_LOW_PRIO_STAGE,
 };
@@ -215,17 +215,17 @@ pub struct Stage {
     pub objects: *mut *mut StdRawObject,
     pub instances: *mut StdRawInstance,
     pub script: *mut StdRawInstr,
-    pub script_time: ZunTimer,
+    pub script_time: Timer,
     pub instruction_index: i32,
     /// Not really used; changes to i32 in PCB.
-    pub tick_count: ZunTimer,
+    pub tick_count: Timer,
     pub stage: u32,
     pub position: D3DXVECTOR3,
     pub sky: StageSky,
     pub sky_interp_initial: StageSky,
     pub sky_interp_final: StageSky,
     pub sky_interp_duration: i32,
-    pub sky_interp_time: ZunTimer,
+    pub sky_interp_time: Timer,
     pub sky_needs_setup: i8,
     /// `alignment_padding(0x3)` in the C++ struct.
     pub sky_alignment_padding: [u8; 3],
@@ -240,7 +240,7 @@ pub struct Stage {
     pub facing_interp_initial: D3DXVECTOR3,
     pub facing_interp_final: D3DXVECTOR3,
     pub facing_interp_duration: i32,
-    pub facing_interp_time: ZunTimer,
+    pub facing_interp_time: Timer,
     pub position_interp_final: D3DXVECTOR3,
     pub position_interp_end_time: i32,
     pub position_interp_initial: D3DXVECTOR3,
@@ -265,16 +265,16 @@ impl Stage {
             objects: std::ptr::null_mut(),
             instances: std::ptr::null_mut(),
             script: std::ptr::null_mut(),
-            script_time: ZunTimer::ZERO,
+            script_time: Timer::ZERO,
             instruction_index: 0,
-            tick_count: ZunTimer::ZERO,
+            tick_count: Timer::ZERO,
             stage: 0,
             position: D3DXVECTOR3::default(),
             sky: StageSky::default(),
             sky_interp_initial: StageSky::default(),
             sky_interp_final: StageSky::default(),
             sky_interp_duration: 0,
-            sky_interp_time: ZunTimer::ZERO,
+            sky_interp_time: Timer::ZERO,
             sky_needs_setup: 0,
             sky_alignment_padding: [0; 3],
             spellcard_state: 0,
@@ -286,7 +286,7 @@ impl Stage {
             facing_interp_initial: D3DXVECTOR3::default(),
             facing_interp_final: D3DXVECTOR3::default(),
             facing_interp_duration: 0,
-            facing_interp_time: ZunTimer::ZERO,
+            facing_interp_time: Timer::ZERO,
             position_interp_final: D3DXVECTOR3::default(),
             position_interp_end_time: 0,
             position_interp_initial: D3DXVECTOR3::default(),
@@ -467,7 +467,7 @@ impl Stage {
     /// `ZunResult Load(const char *anmpath, const char *stdpath)`
     /// (Stage.cpp:357).
     pub fn Load(&mut self, anm_path: &str, std_path: &str) -> ZunResult {
-        if anm_manager(|m| m.load_anm(ANM_FILE_STAGEBG, anm_path, ANM_OFFSET_STAGEBG)).is_error() {
+        if anm_manager(|m| m.LoadAnm(ANM_FILE_STAGEBG, anm_path, ANM_OFFSET_STAGEBG)).is_error() {
             return ZunResult::ZunError;
         }
         let bytes = match crate::system::global::file_system::open_path(std_path, FALSE) {
@@ -499,7 +499,7 @@ impl Stage {
                 let step = q.byte_size as isize;
                 q.vm_idx = vm_idx as i16;
                 if let Some(vm) = loaded.quad_vms.get_mut(vm_idx as usize) {
-                    anm_manager(|m| m.set_new_script(vm, script));
+                    anm_manager(|m| m.SetNewScript(vm, script));
                 }
                 vm_idx += 1;
                 if step <= 0 {
@@ -536,7 +536,7 @@ impl Stage {
                                 0 | 1 => {
                                     // Type 1 is dead code in 1.02h but ran ANM too.
                                     anm_manager(|m| {
-                                        let _ = m.run_anm(vm);
+                                        let _ = m.RunAnm(vm);
                                     });
                                 }
                                 _ => {}
@@ -757,7 +757,7 @@ impl Stage {
                                         vm.pos = quad_pos;
                                         anm_manager(|m| m.draw_2d_smooth(vm));
                                     } else {
-                                        anm_manager(|m| m.draw_3d_rotated(vm));
+                                        anm_manager(|m| m.Draw3DRotated(vm));
                                     }
                                 }
                             }
@@ -775,21 +775,6 @@ impl Stage {
         // The original computes both values but never reads them.
         let _ = (did_draw, instances_drawn);
         ZunResult::ZunSuccess
-    }
-}
-
-/// Gensokyo-era `Stage` method names kept as compatibility aliases.
-impl Stage {
-    pub fn LoadStageData(&mut self, anm_path: &str, std_path: &str) -> ZunResult {
-        self.Load(anm_path, std_path)
-    }
-
-    pub fn UpdateObjects(&mut self) -> ZunResult {
-        self.StepObjects()
-    }
-
-    pub fn RenderObjects(&mut self, layer: i32) -> ZunResult {
-        self.DrawLayer(layer)
     }
 }
 
@@ -928,7 +913,7 @@ pub fn Stage_OnUpdate(stage: &mut Stage) -> ChainCallbackResult {
                 if stage.script_time >= time {
                     stage.sky_interp_initial = stage.sky;
                     stage.sky_interp_duration = get_int_arg(&cur_instr, 0);
-                    stage.sky_interp_time.set_current(0);
+                    stage.sky_interp_time.set(0);
                     stage.instruction_index += 1;
                     continue;
                 }
@@ -946,7 +931,7 @@ pub fn Stage_OnUpdate(stage: &mut Stage) -> ChainCallbackResult {
                 let time = cur_instr.time;
                 if stage.script_time >= time {
                     stage.facing_interp_duration = get_int_arg(&cur_instr, 0);
-                    stage.facing_interp_time.set_current(0);
+                    stage.facing_interp_time.set(0);
                     stage.instruction_index += 1;
                     continue;
                 }
@@ -963,7 +948,7 @@ pub fn Stage_OnUpdate(stage: &mut Stage) -> ChainCallbackResult {
         // Common interpolation / per-frame work. Reached by CAMERA_POSITION_KEY
         // and by any instruction whose time has not arrived yet.
         if cur_instr.time != -1 {
-            let pos_interp_ratio = (stage.script_time.value_f32()
+            let pos_interp_ratio = (stage.script_time.as_float()
                 - stage.position_interp_start_time as f32)
                 / (stage.position_interp_end_time - stage.position_interp_start_time) as f32;
             let pos = stage.position_interp_final;
@@ -977,10 +962,10 @@ pub fn Stage_OnUpdate(stage: &mut Stage) -> ChainCallbackResult {
             } else {
                 stage
                     .facing_interp_time
-                    .set_current(stage.facing_interp_duration);
+                    .set(stage.facing_interp_duration);
             }
             let pos = stage.facing_interp_final - stage.facing_interp_initial;
-            let ratio = stage.facing_interp_time.value_f32() / stage.facing_interp_duration as f32;
+            let ratio = stage.facing_interp_time.as_float() / stage.facing_interp_duration as f32;
             game_manager(|g| {
                 g.stage_camera_facing_dir.x = pos.x * ratio + stage.facing_interp_initial.x;
                 g.stage_camera_facing_dir.y = pos.y * ratio + stage.facing_interp_initial.y;
@@ -989,7 +974,7 @@ pub fn Stage_OnUpdate(stage: &mut Stage) -> ChainCallbackResult {
         }
         if stage.sky_interp_duration != 0 {
             stage.sky_interp_time.tick();
-            let mut ratio = stage.sky_interp_time.value_f32() / stage.sky_interp_duration as f32;
+            let mut ratio = stage.sky_interp_time.as_float() / stage.sky_interp_duration as f32;
             if ratio >= 1.0 {
                 ratio = 1.0;
             }
@@ -1030,7 +1015,7 @@ pub fn Stage_OnUpdate(stage: &mut Stage) -> ChainCallbackResult {
                 stage.spellcard_state += 1; // SPELL_STATE_ACTIVE
             }
             stage.spellcard_ticks += 1;
-            anm_manager(|m| m.run_anm(&mut stage.spellcard_background));
+            anm_manager(|m| m.RunAnm(&mut stage.spellcard_background));
         }
         return ChainCallbackResult::Continue;
     }
@@ -1050,7 +1035,7 @@ pub fn Stage_OnDrawHighPrio(stage: &mut Stage) -> ChainCallbackResult {
 
     // Stop drawing the background after the spell background has faded in.
     if stage.spellcard_state <= SpellcardState::SPELL_STATE_FADING_IN as i32
-        && gui(|g| g.is_stage_finished()) == FALSE
+        && gui(|g| g.IsLoadingShown()) == FALSE
     {
         let _ = stage.DrawLayer(0);
         let _ = stage.DrawLayer(1);
@@ -1061,7 +1046,7 @@ pub fn Stage_OnDrawHighPrio(stage: &mut Stage) -> ChainCallbackResult {
 /// `ChainCallbackResult Stage_OnDrawLowPrio(Stage *stage)` (Stage.cpp:223).
 pub fn Stage_OnDrawLowPrio(stage: &mut Stage) -> ChainCallbackResult {
     if stage.spellcard_state <= SpellcardState::SPELL_STATE_FADING_IN as i32
-        && gui(|g| g.is_stage_finished()) == FALSE
+        && gui(|g| g.IsLoadingShown()) == FALSE
     {
         let _ = stage.DrawLayer(2);
         let _ = stage.DrawLayer(3);
@@ -1077,19 +1062,19 @@ pub fn Stage_OnDrawLowPrio(stage: &mut Stage) -> ChainCallbackResult {
                 stage.spellcard_ticks as f32,
                 SPELL_BACKGROUND_FADE_IN_DURATION as f32,
             ) as i32;
-            screen_effect_draw_rect(&game_region, color_set_alpha(COLOR_BLACK, alpha as u32));
+            DrawColorRect(&game_region, color_set_alpha(COLOR_BLACK, alpha as u32));
         }
     }
     if stage.spellcard_state >= SpellcardState::SPELL_STATE_FADING_IN as i32 {
         if stage.spellcard_ticks <= supervisor(|s| s.cfg.frameskip_config as i32) {
             anm_manager(|m| {
-                m.set_script(
+                m.SetScript(
                     &mut stage.spellcard_background,
                     ANM_SCRIPT_EFFECTS_SPELLCARD_BACKGROUND,
                 )
             });
         }
-        anm_manager(|m| m.draw_2d_rotated(&stage.spellcard_background));
+        anm_manager(|m| m.Draw2DRotated(&stage.spellcard_background));
     }
     supervisor(|sup| {
         sup.viewport.minZ = 0.0;
@@ -1107,7 +1092,7 @@ pub fn Stage_OnDrawLowPrio(stage: &mut Stage) -> ChainCallbackResult {
 
 /// `ZunResult Stage_AddedCallback(Stage *stage)` (Stage.cpp:269).
 pub fn Stage_AddedCallback(stage: &mut Stage) -> ZunResult {
-    stage.script_time.set_current(0);
+    stage.script_time.set(0);
     stage.instruction_index = 0;
     stage.position = D3DXVECTOR3::new(0.0, 0.0, 0.0);
     stage.spellcard_state = SpellcardState::SPELL_STATE_NOT_ACTIVE as i32;
@@ -1128,7 +1113,7 @@ pub fn Stage_AddedCallback(stage: &mut Stage) -> ZunResult {
     stage.facing_interp_final = D3DXVECTOR3::new(0.0, 0.0, 1.0);
     stage.facing_interp_initial = D3DXVECTOR3::new(0.0, 0.0, 1.0);
     stage.facing_interp_duration = 1;
-    stage.facing_interp_time.set_current(0);
+    stage.facing_interp_time.set(0);
     stage.unpause_flag = 0;
 
     let fog_color = stage.sky.fog_color;
@@ -1183,7 +1168,7 @@ pub fn Stage_RegisterChain(stage: u32) -> ZunResult {
     with_stage(|stg| {
         *stg = Stage::new(); // ZERO_MEMORY(stg)
         stg.std_file = std::ptr::null_mut();
-        stg.tick_count.set_current(0);
+        stg.tick_count.set(0);
         stg.stage = stage;
     });
 
@@ -1223,7 +1208,7 @@ pub fn Stage_RegisterChain(stage: u32) -> ZunResult {
 
 /// `ZunResult Stage_DeletedCallback(Stage *s)` (Stage.cpp:341).
 pub fn Stage_DeletedCallback(s: &mut Stage) -> ZunResult {
-    anm_manager(|m| m.unload_anm(ANM_FILE_STAGEBG));
+    anm_manager(|m| m.ReleaseAnm(ANM_FILE_STAGEBG));
     LOADED_STAGE.with(|cell| {
         *cell.borrow_mut() = None;
     });
@@ -1238,9 +1223,9 @@ pub fn Stage_DeletedCallback(s: &mut Stage) -> ZunResult {
 /// `void Stage_CutChain()` (Stage.cpp:349).
 pub fn Stage_CutChain() {
     let chain = crate::core::func_chain();
-    chain.cut(STAGE_CALC_HANDLE.with(|c| c.replace(std::ptr::null_mut())));
-    chain.cut(STAGE_HIGH_HANDLE.with(|c| c.replace(std::ptr::null_mut())));
-    chain.cut(STAGE_LOW_HANDLE.with(|c| c.replace(std::ptr::null_mut())));
+    chain.remove(STAGE_CALC_HANDLE.with(|c| c.replace(std::ptr::null_mut())));
+    chain.remove(STAGE_HIGH_HANDLE.with(|c| c.replace(std::ptr::null_mut())));
+    chain.remove(STAGE_LOW_HANDLE.with(|c| c.replace(std::ptr::null_mut())));
 }
 
 /// Cirno `Stage` static chain callbacks and registration entry points.

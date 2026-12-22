@@ -1040,7 +1040,7 @@ mod tests {
         assert_eq!(super::shift_jis_byte_len("ｱｲｳ"), 3);
         assert_eq!(super::shift_jis_byte_len("♪"), 2);
         assert_eq!(super::shift_jis_byte_len("紅魔郷"), 6);
-        // Bomb names used by Gui::ShowBombNamePortrait.
+        // Bomb names used by Gui::ShowBombName.
         assert_eq!(super::shift_jis_byte_len("霊符「夢想封印」"), 16);
         assert_eq!(super::shift_jis_byte_len("夢符「封魔陣」"), 14);
         assert_eq!(super::shift_jis_byte_len("魔符「スターダストレヴァリエ」"), 30);

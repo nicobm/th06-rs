@@ -5,7 +5,7 @@
 //! struct is a single `u32` with accessors (Rust bitfields are not stable).
 //! DirectX calls go through the no-op device in [`crate::ui::shims`].
 //!
-//! TODO(port): real `AnmManager`, `Stage`, `GameManager`, `Supervisor` and
+//! TODO(port): real `SpriteEngine`, `Stage`, `GameManager`, `Supervisor` and
 //! `SoundPlayer` implementations; MSG script execution; ANM rendering.
 
 #![allow(non_snake_case)]
@@ -19,7 +19,7 @@ use crate::compat::{BOOL, D3DCOLOR, D3DXVECTOR3, FALSE, TRUE};
 use crate::core::{
     button, color_combine_alpha, color_rgb, color_set_alpha, color_set_unmasked, func_chain,
     is_pressed, ramp_up, was_pressed, ChainAddedCallback, ChainCallbackResult,
-    ChainDeletedCallback, ChainElem, ZunResult, ZunTimer, COLOR_BLACK, COLOR_GUI_1, COLOR_GUI_2,
+    ChainDeletedCallback, ChainElem, ZunResult, Timer, COLOR_BLACK, COLOR_GUI_1, COLOR_GUI_2,
     COLOR_LAVENDER, COLOR_LIGHTBLUE, COLOR_LIGHT_RED, COLOR_LIGHT_YELLOW, COLOR_PALEBLUE,
     COLOR_RED, COLOR_SUNSHINEYELLOW, COLOR_WHITE, TH_CHAIN_PRIO_CALC_GUI, TH_CHAIN_PRIO_DRAW_GUI,
 };
@@ -201,7 +201,7 @@ pub struct MsgVm {
     /// Byte offset of the current instruction in `MSG_FILE_DATA` (0 = none).
     pub current_instr: usize,
     pub current_msg_id: i32,
-    pub script_timer: ZunTimer,
+    pub script_timer: Timer,
     pub frames_elapsed_during_pause: i32,
     pub portraits: [AnmVm; 2],
     pub dialogue_lines: [AnmVm; 2],
@@ -225,7 +225,7 @@ pub struct GuiFormattedText {
     pub pos: D3DXVECTOR3,
     pub fmt_arg: i32,
     pub is_shown: BOOL,
-    pub timer: ZunTimer,
+    pub timer: Timer,
 }
 
 #[cfg(target_pointer_width = "32")]
@@ -292,7 +292,7 @@ pub struct Gui {
 const _: () = assert!(size_of::<Gui>() == 0x2c);
 
 /// `strlen(name) * DEFAULT_ANM_FONT_SIZE / 2.0f + 16.0f` for Shift-JIS
-/// byte strings (`Gui::ShowBombNamePortrait` / `Gui::ShowSpellcard`).
+/// byte strings (`Gui::ShowBombName` / `Gui::ShowSpellcard`).
 #[must_use]
 fn spell_name_bar_length(name: &str) -> f32 {
     crate::compat::shift_jis_byte_len(name) as f32 * DEFAULT_ANM_FONT_SIZE as f32 / 2.0 + 16.0
@@ -372,8 +372,8 @@ impl Gui {
         let text = &mut self.imp().bonus_score;
         text.pos = D3DXVECTOR3::new(416.0, 32.0, 0.0);
         text.is_shown = TRUE;
-        // C++ `timer = 0` invokes `ZunTimer::SetCurrent(0)`.
-        text.timer.set_current(0);
+        // C++ `timer = 0` invokes `Timer::SetCurrent(0)`.
+        text.timer.set(0);
         text.fmt_arg = bonus_score;
     }
 
@@ -384,7 +384,7 @@ impl Gui {
         let text = &mut self.imp().full_power_mode;
         text.pos = D3DXVECTOR3::new(416.0, 232.0, 0.0);
         text.is_shown = TRUE;
-        text.timer.set_current(0);
+        text.timer.set(0);
         text.fmt_arg = fmt_arg;
     }
 
@@ -395,7 +395,7 @@ impl Gui {
         let text = &mut self.imp().spell_card_bonus;
         text.pos = D3DXVECTOR3::new(224.0, 16.0, 0.0);
         text.is_shown = TRUE;
-        text.timer.set_current(0);
+        text.timer.set(0);
         text.fmt_arg = spellcard_score;
     }
 
@@ -405,12 +405,12 @@ impl Gui {
         }
         let anm = shims::anm_manager();
         let imp = self.imp();
-        anm.set_script(
+        anm.SetScript(
             &mut imp.player_spellcard_portrait,
             AnmScriptFace::AnmScriptFaceBombPortrait as i32,
         );
-        anm.set_sprite(&mut imp.player_spellcard_portrait, sprite);
-        anm.set_script(
+        anm.SetSprite(&mut imp.player_spellcard_portrait, sprite);
+        anm.SetScript(
             &mut imp.bomb_spellcard_name,
             AnmScriptText::AnmScriptTextBombName as i32,
         );
@@ -425,7 +425,7 @@ impl Gui {
         if crate::core::built_since(crate::core::BUILD_ORDER_102G) {
             with_supervisor(|s| s.force_redraw_frames = 3);
         }
-        sound_player().play_sound_id(SoundIdx::SoundSpellcard as i32);
+        sound_player().QueueSound(SoundIdx::SoundSpellcard as i32, 0);
     }
 
     pub fn ShowSpellCardName(&mut self, spellcard_sprite: i32, spellcard_name: &str) {
@@ -434,15 +434,15 @@ impl Gui {
         }
         let anm = shims::anm_manager();
         let imp = self.imp();
-        anm.set_script(
+        anm.SetScript(
             &mut imp.enemy_spellcard_portrait,
             AnmScriptFace::AnmScriptFaceEnemySpellcardPortrait as i32,
         );
-        anm.set_sprite(
+        anm.SetSprite(
             &mut imp.enemy_spellcard_portrait,
             ANM_SPRITE_FACE_STAGE_START + spellcard_sprite,
         );
-        anm.set_script(
+        anm.SetScript(
             &mut imp.enemy_spellcard_name,
             AnmScriptText::AnmScriptTextEnemySpellcardName as i32,
         );
@@ -454,7 +454,7 @@ impl Gui {
             &[],
         );
         self.spellcard_name_bar_length = spell_name_bar_length(spellcard_name);
-        sound_player().play_sound_id(SoundIdx::SoundSpellcard as i32);
+        sound_player().QueueSound(SoundIdx::SoundSpellcard as i32, 0);
     }
 
     /// `Gui::ActualAddedCallback()` — load all ANM/MSG data for this stage.
@@ -465,7 +465,7 @@ impl Gui {
         if not_loading_next {
             self.ensure_impl();
             *self.imp() = GuiImpl::default();
-            if anm.load_anm(
+            if anm.LoadAnm(
                 AnmFileIdx::AnmFileFront as i32,
                 "data/front.anm",
                 ANM_OFFSET_FRONT,
@@ -473,7 +473,7 @@ impl Gui {
             {
                 return ZunResult::ZunError;
             }
-            if anm.load_anm(
+            if anm.LoadAnm(
                 AnmFileIdx::AnmFileLoading as i32,
                 "data/loading.anm",
                 ANM_OFFSET_LOADING,
@@ -484,7 +484,7 @@ impl Gui {
             self.imp().stage_result_screen.sprite_id = NO_SPRITE as i16;
             match character {
                 value if value == Character::Reimu as i32 => {
-                    if anm.load_anm(
+                    if anm.LoadAnm(
                         AnmFileIdx::AnmFileFaceCharaA as i32,
                         "data/face00a.anm",
                         ANM_OFFSET_FACE_CHARA_A,
@@ -492,7 +492,7 @@ impl Gui {
                     {
                         return ZunResult::ZunError;
                     }
-                    if anm.load_anm(
+                    if anm.LoadAnm(
                         AnmFileIdx::AnmFileFaceCharaB as i32,
                         "data/face00b.anm",
                         ANM_OFFSET_FACE_CHARA_B,
@@ -500,7 +500,7 @@ impl Gui {
                     {
                         return ZunResult::ZunError;
                     }
-                    if anm.load_anm(
+                    if anm.LoadAnm(
                         AnmFileIdx::AnmFileFaceCharaC as i32,
                         "data/face00c.anm",
                         ANM_OFFSET_FACE_CHARA_C,
@@ -510,7 +510,7 @@ impl Gui {
                     }
                 }
                 value if value == Character::Marisa as i32 => {
-                    if anm.load_anm(
+                    if anm.LoadAnm(
                         AnmFileIdx::AnmFileFaceCharaA as i32,
                         "data/face01a.anm",
                         ANM_OFFSET_FACE_CHARA_A,
@@ -518,7 +518,7 @@ impl Gui {
                     {
                         return ZunResult::ZunError;
                     }
-                    if anm.load_anm(
+                    if anm.LoadAnm(
                         AnmFileIdx::AnmFileFaceCharaB as i32,
                         "data/face01b.anm",
                         ANM_OFFSET_FACE_CHARA_B,
@@ -526,7 +526,7 @@ impl Gui {
                     {
                         return ZunResult::ZunError;
                     }
-                    if anm.load_anm(
+                    if anm.LoadAnm(
                         AnmFileIdx::AnmFileFaceCharaC as i32,
                         "data/face01c.anm",
                         ANM_OFFSET_FACE_CHARA_C,
@@ -538,7 +538,7 @@ impl Gui {
                 _ => {}
             }
         } else {
-            anm.set_script(
+            anm.SetScript(
                 &mut self.imp().stage_result_screen,
                 ANM_SCRIPT_LOADING_SHOW_LOADING_SCREEN,
             );
@@ -547,7 +547,7 @@ impl Gui {
 
         match stage_num {
             value if value == StageNumber::Stage1 as i32 => {
-                if anm.load_anm(
+                if anm.LoadAnm(
                     AnmFileIdx::AnmFileFaceStageA as i32,
                     "data/face03a.anm",
                     ANM_OFFSET_FACE_STAGE_A,
@@ -555,7 +555,7 @@ impl Gui {
                 {
                     return ZunResult::ZunError;
                 }
-                if anm.load_anm(
+                if anm.LoadAnm(
                     AnmFileIdx::AnmFileFaceStageB as i32,
                     "data/face03b.anm",
                     ANM_OFFSET_FACE_STAGE_B,
@@ -568,7 +568,7 @@ impl Gui {
                 }
             }
             value if value == StageNumber::Stage2 as i32 => {
-                if anm.load_anm(
+                if anm.LoadAnm(
                     AnmFileIdx::AnmFileFaceStageA as i32,
                     "data/face05a.anm",
                     ANM_OFFSET_FACE_STAGE_A,
@@ -581,7 +581,7 @@ impl Gui {
                 }
             }
             value if value == StageNumber::Stage3 as i32 => {
-                if anm.load_anm(
+                if anm.LoadAnm(
                     AnmFileIdx::AnmFileFaceStageA as i32,
                     "data/face06a.anm",
                     ANM_OFFSET_FACE_STAGE_A,
@@ -589,7 +589,7 @@ impl Gui {
                 {
                     return ZunResult::ZunError;
                 }
-                if anm.load_anm(
+                if anm.LoadAnm(
                     AnmFileIdx::AnmFileFaceStageB as i32,
                     "data/face06b.anm",
                     ANM_OFFSET_FACE_STAGE_B,
@@ -602,7 +602,7 @@ impl Gui {
                 }
             }
             value if value == StageNumber::Stage4 as i32 => {
-                if anm.load_anm(
+                if anm.LoadAnm(
                     AnmFileIdx::AnmFileFaceStageA as i32,
                     "data/face08a.anm",
                     ANM_OFFSET_FACE_STAGE_A,
@@ -610,7 +610,7 @@ impl Gui {
                 {
                     return ZunResult::ZunError;
                 }
-                if anm.load_anm(
+                if anm.LoadAnm(
                     AnmFileIdx::AnmFileFaceStageB as i32,
                     "data/face08b.anm",
                     ANM_OFFSET_FACE_STAGE_B,
@@ -623,7 +623,7 @@ impl Gui {
                 }
             }
             value if value == StageNumber::Stage5 as i32 => {
-                if anm.load_anm(
+                if anm.LoadAnm(
                     AnmFileIdx::AnmFileFaceStageA as i32,
                     "data/face09a.anm",
                     ANM_OFFSET_FACE_STAGE_A,
@@ -631,7 +631,7 @@ impl Gui {
                 {
                     return ZunResult::ZunError;
                 }
-                if anm.load_anm(
+                if anm.LoadAnm(
                     AnmFileIdx::AnmFileFaceStageB as i32,
                     "data/face09b.anm",
                     ANM_OFFSET_FACE_STAGE_B,
@@ -644,7 +644,7 @@ impl Gui {
                 }
             }
             value if value == StageNumber::Stage6 as i32 => {
-                if anm.load_anm(
+                if anm.LoadAnm(
                     AnmFileIdx::AnmFileFaceStageA as i32,
                     "data/face09b.anm",
                     ANM_OFFSET_FACE_STAGE_A,
@@ -652,7 +652,7 @@ impl Gui {
                 {
                     return ZunResult::ZunError;
                 }
-                if anm.load_anm(
+                if anm.LoadAnm(
                     AnmFileIdx::AnmFileFaceStageB as i32,
                     "data/face10a.anm",
                     ANM_OFFSET_FACE_STAGE_B,
@@ -660,7 +660,7 @@ impl Gui {
                 {
                     return ZunResult::ZunError;
                 }
-                if anm.load_anm(
+                if anm.LoadAnm(
                     AnmFileIdx::AnmFileFaceStageC as i32,
                     "data/face10b.anm",
                     ANM_OFFSET_FACE_STAGE_C,
@@ -674,7 +674,7 @@ impl Gui {
             }
             _ => {
                 // Default: ExtraStage.
-                if anm.load_anm(
+                if anm.LoadAnm(
                     AnmFileIdx::AnmFileFaceStageA as i32,
                     "data/face08a.anm",
                     ANM_OFFSET_FACE_STAGE_A,
@@ -682,7 +682,7 @@ impl Gui {
                 {
                     return ZunResult::ZunError;
                 }
-                if anm.load_anm(
+                if anm.LoadAnm(
                     AnmFileIdx::AnmFileFaceStageB as i32,
                     "data/face12a.anm",
                     ANM_OFFSET_FACE_STAGE_B,
@@ -690,7 +690,7 @@ impl Gui {
                 {
                     return ZunResult::ZunError;
                 }
-                if anm.load_anm(
+                if anm.LoadAnm(
                     AnmFileIdx::AnmFileFaceStageC as i32,
                     "data/face12b.anm",
                     ANM_OFFSET_FACE_STAGE_C,
@@ -706,7 +706,7 @@ impl Gui {
 
         if with_supervisor(|sup| sup.is_not_loading_next_stage() != FALSE) {
             for (i, vm) in self.imp().vms.iter_mut().enumerate() {
-                anm.set_script(vm, ANM_SCRIPT_FRONT_START + i as i32);
+                anm.SetScript(vm, ANM_SCRIPT_FRONT_START + i as i32);
             }
         }
         self.boss_present = false;
@@ -715,27 +715,27 @@ impl Gui {
         self.boss_health_bar_display = 0.0;
         {
             let imp = self.imp();
-            anm.set_script(
+            anm.SetScript(
                 &mut imp.player_spellcard_portrait,
                 AnmScriptFace::AnmScriptFaceBombPortrait as i32,
             );
-            anm.set_script(
+            anm.SetScript(
                 &mut imp.enemy_spellcard_portrait,
                 AnmScriptFace::AnmScriptFaceEnemySpellcardPortrait as i32,
             );
-            anm.set_script(
+            anm.SetScript(
                 &mut imp.bomb_spellcard_name,
                 AnmScriptText::AnmScriptTextBombName as i32,
             );
-            anm.set_script(
+            anm.SetScript(
                 &mut imp.enemy_spellcard_name,
                 AnmScriptText::AnmScriptTextEnemySpellcardName as i32,
             );
-            anm.set_script(
+            anm.SetScript(
                 &mut imp.bomb_spellcard_background,
                 AnmScriptFront::AnmScriptFrontBombNameBackground as i32,
             );
-            anm.set_script(
+            anm.SetScript(
                 &mut imp.enemy_spellcard_background,
                 AnmScriptFront::AnmScriptFrontEnemySpellcardBackground as i32,
             );
@@ -752,11 +752,11 @@ impl Gui {
             imp.bomb_spellcard_name.font_height = DEFAULT_ANM_FONT_SIZE as u8;
             imp.enemy_spellcard_name.font_width = DEFAULT_ANM_FONT_SIZE as u8;
             imp.enemy_spellcard_name.font_height = DEFAULT_ANM_FONT_SIZE as u8;
-            anm.set_script(
+            anm.SetScript(
                 &mut imp.stage_name_sprite,
                 AnmScriptText::AnmScriptTextStageName as i32,
             );
-            anm.set_script(
+            anm.SetScript(
                 &mut imp.song_name_sprite,
                 AnmScriptText::AnmScriptTextSongName as i32,
             );
@@ -896,11 +896,11 @@ impl Gui {
             if i == 19 && !is_valid_script_id(msg_id) {
                 if self.boss_present {
                     if imp.boss_health_bar_state == BossHealthBarState::Hidden as u8 {
-                        anm.set_script(vm, AnmScriptFront::AnmScriptFrontEnemyTextFadeIn as i32);
+                        anm.SetScript(vm, AnmScriptFront::AnmScriptFrontEnemyTextFadeIn as i32);
                         imp.boss_health_bar_state = BossHealthBarState::FadingIn as u8;
                         self.boss_ui_alpha = 0;
                     } else {
-                        if anm.run_anm(vm) != shims::SCRIPT_RUNNING {
+                        if anm.RunAnm(vm) != shims::SCRIPT_RUNNING {
                             imp.boss_health_bar_state = BossHealthBarState::Shown as u8;
                         }
                         if self.boss_ui_alpha < 256 - 4 {
@@ -911,7 +911,7 @@ impl Gui {
                     }
                 } else if imp.boss_health_bar_state != BossHealthBarState::Hidden as u8 {
                     if imp.boss_health_bar_state <= BossHealthBarState::Shown as u8 {
-                        anm.set_script(vm, AnmScriptFront::AnmScriptFrontEnemyTextFadeOut as i32);
+                        anm.SetScript(vm, AnmScriptFront::AnmScriptFrontEnemyTextFadeOut as i32);
                         imp.boss_health_bar_state = BossHealthBarState::FadingOut as u8;
                     }
                     if self.boss_ui_alpha > 0 {
@@ -919,7 +919,7 @@ impl Gui {
                     } else {
                         self.boss_ui_alpha = 0;
                     }
-                    if anm.run_anm(vm) != shims::SCRIPT_RUNNING {
+                    if anm.RunAnm(vm) != shims::SCRIPT_RUNNING {
                         imp.boss_health_bar_state = BossHealthBarState::Hidden as u8;
                         self.boss_health_bar_display = 0.0;
                         self.boss_ui_alpha = 0;
@@ -939,24 +939,24 @@ impl Gui {
                     }
                 }
             } else {
-                anm.run_anm(vm);
+                anm.RunAnm(vm);
             }
         }
-        anm.run_anm(&mut imp.stage_name_sprite);
-        anm.run_anm(&mut imp.song_name_sprite);
-        anm.run_anm(&mut imp.player_spellcard_portrait);
-        anm.run_anm(&mut imp.bomb_spellcard_name);
-        anm.run_anm(&mut imp.enemy_spellcard_portrait);
-        anm.run_anm(&mut imp.enemy_spellcard_name);
+        anm.RunAnm(&mut imp.stage_name_sprite);
+        anm.RunAnm(&mut imp.song_name_sprite);
+        anm.RunAnm(&mut imp.player_spellcard_portrait);
+        anm.RunAnm(&mut imp.bomb_spellcard_name);
+        anm.RunAnm(&mut imp.enemy_spellcard_portrait);
+        anm.RunAnm(&mut imp.enemy_spellcard_name);
         if is_valid_sprite_id(imp.stage_result_screen.sprite_id as i32)
-            && anm.run_anm(&mut imp.stage_result_screen) != shims::SCRIPT_RUNNING
+            && anm.RunAnm(&mut imp.stage_result_screen) != shims::SCRIPT_RUNNING
         {
             imp.stage_result_screen.sprite_id = NO_SPRITE as i16;
         }
         if imp.bonus_score.is_shown != FALSE {
             if imp.bonus_score.timer.current < 30 {
                 imp.bonus_score.pos.x = shims::GAME_REGION_POS_RIGHT
-                    + ramp_up(-312.0, imp.bonus_score.timer.value_f32(), 30.0);
+                    + ramp_up(-312.0, imp.bonus_score.timer.as_float(), 30.0);
             } else {
                 imp.bonus_score.pos.x = 104.0;
             }
@@ -968,7 +968,7 @@ impl Gui {
         if imp.full_power_mode.is_shown != FALSE {
             if imp.full_power_mode.timer.current < 30 {
                 imp.full_power_mode.pos.x = shims::GAME_REGION_POS_RIGHT
-                    + -312.0 * imp.full_power_mode.timer.value_f32() / 30.0;
+                    + -312.0 * imp.full_power_mode.timer.as_float() / 30.0;
             } else {
                 imp.full_power_mode.pos.x = 104.0;
             }
@@ -996,7 +996,7 @@ impl Gui {
                     gm.difficulty,
                     life_count,
                 );
-                gm.add_score(score);
+                gm.AddScore(score);
                 score
             });
             imp.stage_score = stage_score as u32;
@@ -1019,64 +1019,64 @@ impl Gui {
         if imp.stage_name_sprite.is_visible() != FALSE {
             let mut stage_text_pos = D3DXVECTOR3::new(168.0, 198.0, 0.0);
             if demo_mode == 0 {
-                anm.draw_3d(&imp.stage_name_sprite);
+                anm.Draw3D(&imp.stage_name_sprite);
                 with_ascii_manager(|am| {
-                    am.set_color(color_combine_alpha(
+                    am.SetColor(color_combine_alpha(
                         COLOR_SUNSHINEYELLOW,
                         imp.stage_name_sprite.color,
                     ));
                     if current_stage < StageNumber::Stage6 as i32 {
                         stage_text_pos.x = 168.0;
-                        am.add_format_text(
+                        am.AddFormat(
                             &stage_text_pos,
                             "STAGE %d",
                             &[FormatArg::from(current_stage)],
                         );
                     } else if current_stage == StageNumber::Stage6 as i32 {
                         stage_text_pos.x = 136.0;
-                        am.add_format_text(&stage_text_pos, "FINAL STAGE", &[]);
+                        am.AddFormat(&stage_text_pos, "FINAL STAGE", &[]);
                     } else {
                         stage_text_pos.x = 136.0;
-                        am.add_format_text(&stage_text_pos, "EXTRA STAGE", &[]);
+                        am.AddFormat(&stage_text_pos, "EXTRA STAGE", &[]);
                     }
-                    am.set_color(COLOR_WHITE);
+                    am.SetColor(COLOR_WHITE);
                 });
             } else {
                 with_ascii_manager(|am| {
-                    am.set_color(color_combine_alpha(
+                    am.SetColor(color_combine_alpha(
                         COLOR_SUNSHINEYELLOW,
                         imp.stage_name_sprite.color,
                     ));
                     stage_text_pos.x = 136.0;
-                    am.add_format_text(&stage_text_pos, " DEMO PLAY", &[]);
-                    am.set_color(COLOR_WHITE);
+                    am.AddFormat(&stage_text_pos, " DEMO PLAY", &[]);
+                    am.SetColor(COLOR_WHITE);
                 });
             }
         }
         if imp.song_name_sprite.is_visible() != FALSE && demo_mode == 0 {
-            anm.draw_3d(&imp.song_name_sprite);
+            anm.Draw3D(&imp.song_name_sprite);
         }
         if imp.player_spellcard_portrait.is_visible() != FALSE {
-            anm.draw_2d(&imp.player_spellcard_portrait);
+            anm.Draw2D(&imp.player_spellcard_portrait);
         }
         if imp.enemy_spellcard_portrait.is_visible() != FALSE {
-            anm.draw_2d(&imp.enemy_spellcard_portrait);
+            anm.Draw2D(&imp.enemy_spellcard_portrait);
         }
         if imp.bomb_spellcard_name.is_visible() != FALSE {
             imp.bomb_spellcard_background.pos = imp.bomb_spellcard_name.pos;
             imp.bomb_spellcard_background.pos.x +=
                 self.bomb_name_bar_length * 16.0 / 15.0 / 2.0 - 128.0 - 16.0;
             imp.bomb_spellcard_background.scale_x = self.bomb_name_bar_length / 14.0;
-            anm.draw_2d(&imp.bomb_spellcard_background);
-            anm.draw_2d(&imp.bomb_spellcard_name);
+            anm.Draw2D(&imp.bomb_spellcard_background);
+            anm.Draw2D(&imp.bomb_spellcard_name);
         }
         if imp.enemy_spellcard_name.is_visible() != FALSE {
             imp.enemy_spellcard_background.pos = imp.enemy_spellcard_name.pos;
             imp.enemy_spellcard_background.pos.x +=
                 128.0 - self.spellcard_name_bar_length * 16.0 / 15.0 / 2.0;
             imp.enemy_spellcard_background.scale_x = self.spellcard_name_bar_length / 14.0;
-            anm.draw_2d(&imp.enemy_spellcard_background);
-            anm.draw_2d(&imp.enemy_spellcard_name);
+            anm.Draw2D(&imp.enemy_spellcard_background);
+            anm.Draw2D(&imp.enemy_spellcard_name);
         }
         if is_valid_sprite_id(imp.stage_result_screen.sprite_id as i32) {
             let vp = with_supervisor(|sup| {
@@ -1087,7 +1087,7 @@ impl Gui {
                 sup.viewport
             });
             with_d3d_device(|d| d.set_viewport(&vp));
-            anm.draw_2d(&imp.stage_result_screen);
+            anm.Draw2D(&imp.stage_result_screen);
         }
     }
 
@@ -1110,7 +1110,7 @@ impl Gui {
         if !is_valid_script_id(imp.msg.current_msg_id)
             && (self.boss_present as i32 + imp.boss_health_bar_state as i32) > 0
         {
-            anm.draw_2d(&imp.vms[19]);
+            anm.Draw2D(&imp.vms[19]);
             {
                 let vm = &mut imp.vms[21];
                 vm.base.flags.set_anchor(AnmVmAnchor::AnmVmAnchorTopLeft);
@@ -1118,12 +1118,12 @@ impl Gui {
                 vm.pos.x = 96.0;
                 vm.pos.y = 24.0;
                 vm.pos.z = 0.0;
-                anm.draw_2d(vm);
+                anm.Draw2D(vm);
             }
             let mut text_pos = D3DXVECTOR3::new(80.0, 16.0, 0.0);
             with_ascii_manager(|am| {
-                am.set_color(color_set_alpha(COLOR_LIGHT_YELLOW, self.boss_ui_alpha));
-                am.add_format_text(
+                am.SetColor(color_set_alpha(COLOR_LIGHT_YELLOW, self.boss_ui_alpha));
+                am.AddFormat(
                     &text_pos,
                     "%d",
                     &[FormatArg::from(self.boss_life_count)],
@@ -1147,12 +1147,12 @@ impl Gui {
             if capped < 10
                 && self.last_spellcard_seconds_remaining != self.spellcard_seconds_remaining
             {
-                sound_player().play_sound_id(SoundIdx::SoundTimerWarning as i32);
+                sound_player().QueueSound(SoundIdx::SoundTimerWarning as i32, 0);
             }
             with_ascii_manager(|am| {
-                am.set_color(color_set_unmasked(boss_lives_color, self.boss_ui_alpha));
-                am.add_format_text(&text_pos, "%.2d", &[FormatArg::from(capped)]);
-                am.set_color(COLOR_WHITE);
+                am.SetColor(color_set_unmasked(boss_lives_color, self.boss_ui_alpha));
+                am.AddFormat(&text_pos, "%.2d", &[FormatArg::from(capped)]);
+                am.SetColor(COLOR_WHITE);
             });
             self.last_spellcard_seconds_remaining = self.spellcard_seconds_remaining;
         }
@@ -1177,7 +1177,7 @@ impl Gui {
             let mut y_pos = 0.0f32;
             while y_pos < 464.0 {
                 vm6.pos = D3DXVECTOR3::new(0.0, y_pos, 0.49);
-                anm.draw_2d(vm6);
+                anm.Draw2D(vm6);
                 y_pos += 32.0;
             }
             let mut x_pos = 416.0f32;
@@ -1185,7 +1185,7 @@ impl Gui {
                 let mut y_pos = 0.0f32;
                 while y_pos < 464.0 {
                     vm6.pos = D3DXVECTOR3::new(x_pos, y_pos, 0.49);
-                    anm.draw_2d(vm6);
+                    anm.Draw2D(vm6);
                     y_pos += 32.0;
                 }
                 x_pos += 32.0;
@@ -1194,24 +1194,24 @@ impl Gui {
             let mut x_pos = 32.0f32;
             while x_pos < 416.0 {
                 vm7.pos = D3DXVECTOR3::new(x_pos, 0.0, 0.49);
-                anm.draw_2d(vm7);
+                anm.Draw2D(vm7);
                 x_pos += 32.0;
             }
             let vm8 = &mut imp.vms[8];
             let mut x_pos = 32.0f32;
             while x_pos < 416.0 {
                 vm8.pos = D3DXVECTOR3::new(x_pos, 464.0, 0.49);
-                anm.draw_2d(vm8);
+                anm.Draw2D(vm8);
                 x_pos += 32.0;
             }
-            anm.draw_2d_rotated(&imp.vms[5]);
-            anm.draw_2d_rotated(&imp.vms[0]);
-            anm.draw_2d_rotated(&imp.vms[1]);
-            anm.draw_2d_rotated(&imp.vms[3]);
-            anm.draw_2d_rotated(&imp.vms[4]);
-            anm.draw_2d_rotated(&imp.vms[2]);
+            anm.Draw2DRotated(&imp.vms[5]);
+            anm.Draw2DRotated(&imp.vms[0]);
+            anm.Draw2DRotated(&imp.vms[1]);
+            anm.Draw2DRotated(&imp.vms[3]);
+            anm.Draw2DRotated(&imp.vms[4]);
+            anm.Draw2DRotated(&imp.vms[2]);
             for vm in &imp.vms[9..=15] {
-                anm.draw_2d(vm);
+                anm.Draw2D(vm);
             }
             self.redraw_frames.initialize();
         }
@@ -1219,40 +1219,40 @@ impl Gui {
             let vm = &mut imp.vms[22];
             let x_pos = 496.0f32;
             vm.pos = D3DXVECTOR3::new(x_pos, 58.0, 0.49);
-            anm.draw_2d(vm);
+            anm.Draw2D(vm);
             vm.pos = D3DXVECTOR3::new(x_pos, 82.0, 0.49);
-            anm.draw_2d(vm);
+            anm.Draw2D(vm);
             if self.redraw_frames.life_icons() != 0 {
                 vm.pos = D3DXVECTOR3::new(x_pos, 122.0, 0.49);
-                anm.draw_2d(vm);
+                anm.Draw2D(vm);
             }
             if self.redraw_frames.bomb_icons() != 0 {
                 vm.pos = D3DXVECTOR3::new(x_pos, 146.0, 0.49);
-                anm.draw_2d(vm);
+                anm.Draw2D(vm);
             }
             if self.redraw_frames.power_gauge() != 0 {
                 vm.pos = D3DXVECTOR3::new(x_pos, 186.0, 0.49);
-                anm.draw_2d(vm);
+                anm.Draw2D(vm);
             }
             if self.redraw_frames.graze_counter() != 0 {
                 vm.pos = D3DXVECTOR3::new(x_pos, 206.0, 0.49);
-                anm.draw_2d(vm);
+                anm.Draw2D(vm);
             }
             if self.redraw_frames.point_item_counter() != 0 {
                 vm.pos = D3DXVECTOR3::new(x_pos, 226.0, 0.49);
-                anm.draw_2d(vm);
+                anm.Draw2D(vm);
             }
             vm.pos = D3DXVECTOR3::new(488.0, 464.0, 0.49);
-            anm.draw_2d(vm);
+            anm.Draw2D(vm);
             vm.pos = D3DXVECTOR3::new(0.0, 464.0, 0.49);
-            anm.draw_2d(vm);
+            anm.Draw2D(vm);
         }
         if self.redraw_frames.life_icons() != 0 || min_gfx != FALSE {
             let vm = &mut imp.vms[16];
             let mut x_pos = 496.0f32;
             for _ in 0..lives {
                 vm.pos = D3DXVECTOR3::new(x_pos, 122.0, 0.49);
-                anm.draw_2d(vm);
+                anm.Draw2D(vm);
                 x_pos += 16.0;
             }
         }
@@ -1261,7 +1261,7 @@ impl Gui {
             let mut x_pos = 496.0f32;
             for _ in 0..bombs {
                 vm.pos = D3DXVECTOR3::new(x_pos, 146.0, 0.49);
-                anm.draw_2d(vm);
+                anm.Draw2D(vm);
                 x_pos += 16.0;
             }
         }
@@ -1296,10 +1296,10 @@ impl Gui {
                     d3d.set_vertex_shader(D3DFVF_DIFFUSE | D3DFVF_XYZRHW);
                     d3d.draw_primitive_up(D3DPT_TRIANGLESTRIP, 2, &quad);
                 });
-                anm.clear_vertex_shader();
-                anm.clear_color_op();
-                anm.clear_blend_mode();
-                anm.clear_z_write();
+                anm.ClearVertexFormat();
+                anm.ClearColorOp();
+                anm.ClearBlendMode();
+                anm.ClearZWrite();
                 with_d3d_device(|d3d| {
                     if color_comp_disabled == FALSE {
                         d3d.set_texture_stage_state(0, D3DTSS_ALPHAOP, D3DTOP_MODULATE);
@@ -1311,12 +1311,12 @@ impl Gui {
                 if current_power >= shims::MAX_POWER as u16 {
                     let vm = &mut imp.vms[18];
                     vm.pos = D3DXVECTOR3::new(496.0, 186.0, 0.0);
-                    anm.draw_2d(vm);
+                    anm.Draw2D(vm);
                 }
             }
             if (current_power as i32) < shims::MAX_POWER {
                 with_ascii_manager(|am| {
-                    am.add_format_text(
+                    am.AddFormat(
                         &D3DXVECTOR3::new(496.0, 186.0, 0.0),
                         "%d",
                         &[FormatArg::from(current_power as i32)],
@@ -1326,16 +1326,16 @@ impl Gui {
         }
         with_ascii_manager(|am| {
             let mut elem_pos = D3DXVECTOR3::new(496.0, 82.0, 0.0);
-            am.add_format_text(&elem_pos, "%.9d", &[FormatArg::from(gui_score as i32)]);
+            am.AddFormat(&elem_pos, "%.9d", &[FormatArg::from(gui_score as i32)]);
             elem_pos = D3DXVECTOR3::new(496.0, 58.0, 0.0);
-            am.add_format_text(&elem_pos, "%.9d", &[FormatArg::from(high_score as i32)]);
+            am.AddFormat(&elem_pos, "%.9d", &[FormatArg::from(high_score as i32)]);
             if self.redraw_frames.graze_counter() != 0 || min_gfx != FALSE {
                 elem_pos = D3DXVECTOR3::new(496.0, 206.0, 0.0);
-                am.add_format_text(&elem_pos, "%d", &[FormatArg::from(graze_in_stage)]);
+                am.AddFormat(&elem_pos, "%d", &[FormatArg::from(graze_in_stage)]);
             }
             if self.redraw_frames.point_item_counter() != 0 || min_gfx != FALSE {
                 elem_pos = D3DXVECTOR3::new(496.0, 226.0, 0.0);
-                am.add_format_text(&elem_pos, "%d", &[FormatArg::from(point_items as i32)]);
+                am.AddFormat(&elem_pos, "%d", &[FormatArg::from(point_items as i32)]);
             }
         });
         if self.redraw_frames.life_icons() != 0 {
@@ -1494,7 +1494,7 @@ impl GuiImpl {
             && (msg_id == msg_script_id(Character::Reimu as i32, 0)
                 || msg_id == msg_script_id(Character::Marisa as i32, 0))
         {
-            anm.load_anm(
+            anm.LoadAnm(
                 AnmFileIdx::AnmFileEffects as i32,
                 "data/eff06.anm",
                 ANM_OFFSET_EFFECTS,
@@ -1503,12 +1503,12 @@ impl GuiImpl {
             && (msg_id == msg_script_id(Character::Reimu as i32, 0)
                 || msg_id == msg_script_id(Character::Marisa as i32, 0))
         {
-            anm.load_anm(
+            anm.LoadAnm(
                 AnmFileIdx::AnmFileEffects as i32,
                 "data/eff07.anm",
                 ANM_OFFSET_EFFECTS,
             );
-            anm.load_anm(
+            anm.LoadAnm(
                 AnmFileIdx::AnmFileFaceStageA as i32,
                 "data/face12c.anm",
                 ANM_OFFSET_FACE_STAGE_A,
@@ -1544,7 +1544,7 @@ impl GuiImpl {
                 })
             });
             if let Some(time) = time {
-                self.msg.script_timer.set_current(time);
+                self.msg.script_timer.set(time);
             }
         }
 
@@ -1584,7 +1584,7 @@ impl GuiImpl {
                     let base = AnmScriptFace::AnmScriptFaceStart as i32;
                     let script_id = script as i32 + if who == 0 { base } else { base + 2 };
                     if (who as usize) < self.msg.portraits.len() {
-                        anm.set_script(&mut self.msg.portraits[who as usize], script_id);
+                        anm.SetScript(&mut self.msg.portraits[who as usize], script_id);
                     }
                 }
                 Some(MsgOpcode::PortraitAnmSprite) => {
@@ -1592,7 +1592,7 @@ impl GuiImpl {
                     let base = AnmScriptFace::AnmScriptFaceStart as i32;
                     let sprite_id = sprite as i32 + if who == 0 { base } else { base + 8 };
                     if (who as usize) < self.msg.portraits.len() {
-                        anm.set_sprite(&mut self.msg.portraits[who as usize], sprite_id);
+                        anm.SetSprite(&mut self.msg.portraits[who as usize], sprite_id);
                     }
                 }
                 Some(MsgOpcode::TextDialogue) => {
@@ -1611,7 +1611,7 @@ impl GuiImpl {
                                 &[],
                             );
                         }
-                        anm.set_script(
+                        anm.SetScript(
                             &mut self.msg.dialogue_lines[line],
                             AnmScriptText::AnmScriptTextDialogueLines as i32 + line_idx as i32,
                         );
@@ -1662,7 +1662,7 @@ impl GuiImpl {
                 }
                 Some(MsgOpcode::Music) => {
                     let music_idx = int_arg(&args, 0);
-                    anm.set_script(
+                    anm.SetScript(
                         &mut self.song_name_sprite,
                         AnmScriptText::AnmScriptTextSongName as i32,
                     );
@@ -1690,7 +1690,7 @@ impl GuiImpl {
                     let color = (color_idx as usize).min(self.msg.text_colors.len() - 1);
                     let line = line_idx as usize;
                     if line < self.msg.intro_lines.len() {
-                        anm.set_script(
+                        anm.SetScript(
                             &mut self.msg.intro_lines[line],
                             AnmScriptText::AnmScriptTextIntroLines as i32 + line_idx as i32,
                         );
@@ -1709,7 +1709,7 @@ impl GuiImpl {
                     self.finished_stage = TRUE;
                     let stage = with_game_manager(|gm| gm.current_stage);
                     if stage < StageNumber::Stage6 as i32 {
-                        anm.set_script(
+                        anm.SetScript(
                             &mut self.stage_result_screen,
                             ANM_SCRIPT_LOADING_SHOW_LOADING_SCREEN,
                         );
@@ -1764,17 +1764,17 @@ impl GuiImpl {
         if !skip_time {
             self.msg.script_timer.tick();
         }
-        anm.run_anm(&mut self.msg.portraits[0]);
-        anm.run_anm(&mut self.msg.portraits[1]);
-        anm.run_anm(&mut self.msg.dialogue_lines[0]);
-        anm.run_anm(&mut self.msg.dialogue_lines[1]);
-        anm.run_anm(&mut self.msg.intro_lines[0]);
-        anm.run_anm(&mut self.msg.intro_lines[1]);
+        anm.RunAnm(&mut self.msg.portraits[0]);
+        anm.RunAnm(&mut self.msg.portraits[1]);
+        anm.RunAnm(&mut self.msg.dialogue_lines[0]);
+        anm.RunAnm(&mut self.msg.dialogue_lines[1]);
+        anm.RunAnm(&mut self.msg.intro_lines[0]);
+        anm.RunAnm(&mut self.msg.intro_lines[1]);
         if self.msg.script_timer.current < 60
             && self.msg.dialogue_skippable != 0
             && is_pressed(button::TH_BUTTON_SKIP)
         {
-            self.msg.script_timer.set_current(60);
+            self.msg.script_timer.set(60);
         }
         ZunResult::ZunSuccess
     }
@@ -1798,8 +1798,8 @@ impl GuiImpl {
             return ZunResult::ZunSuccess;
         }
         let dialogue_box_height = if self.msg.script_timer.current < 60 {
-            // C++ casts the whole ZunTimer (`current + subFrame`).
-            self.msg.script_timer.value_f32() * 48.0 / 60.0
+            // C++ casts the whole Timer (`current + subFrame`).
+            self.msg.script_timer.as_float() * 48.0 / 60.0
         } else {
             48.0
         };
@@ -1819,8 +1819,8 @@ impl GuiImpl {
             vertex.position_w = 1.0;
         }
         let anm = shims::anm_manager();
-        anm.draw_2d(&self.msg.portraits[0]);
-        anm.draw_2d(&self.msg.portraits[1]);
+        anm.Draw2D(&self.msg.portraits[0]);
+        anm.Draw2D(&self.msg.portraits[1]);
         let (color_comp_disabled, depth_test_disabled) = with_supervisor(|sup| {
             (
                 sup.is_color_compositing_disabled(),
@@ -1841,10 +1841,10 @@ impl GuiImpl {
             d3d.set_vertex_shader(D3DFVF_DIFFUSE | D3DFVF_XYZRHW);
             d3d.draw_primitive_up(D3DPT_TRIANGLESTRIP, 2, &quad);
         });
-        anm.clear_vertex_shader();
-        anm.clear_color_op();
-        anm.clear_blend_mode();
-        anm.clear_z_write();
+        anm.ClearVertexFormat();
+        anm.ClearColorOp();
+        anm.ClearBlendMode();
+        anm.ClearZWrite();
         with_d3d_device(|d3d| {
             if color_comp_disabled == FALSE {
                 d3d.set_texture_stage_state(0, D3DTSS_ALPHAOP, D3DTOP_MODULATE);
@@ -1853,10 +1853,10 @@ impl GuiImpl {
             d3d.set_texture_stage_state(0, D3DTSS_ALPHAARG1, D3DTA_TEXTURE);
             d3d.set_texture_stage_state(0, D3DTSS_COLORARG1, D3DTA_TEXTURE);
         });
-        anm.draw_2d(&self.msg.dialogue_lines[0]);
-        anm.draw_2d(&self.msg.dialogue_lines[1]);
-        anm.draw_2d(&self.msg.intro_lines[0]);
-        anm.draw_2d(&self.msg.intro_lines[1]);
+        anm.Draw2D(&self.msg.dialogue_lines[0]);
+        anm.Draw2D(&self.msg.dialogue_lines[1]);
+        anm.Draw2D(&self.msg.intro_lines[0]);
+        anm.Draw2D(&self.msg.intro_lines[1]);
         ZunResult::ZunSuccess
     }
 }
@@ -1910,50 +1910,50 @@ pub extern "C" fn Gui_OnDraw(_arg: *mut c_void) -> ChainCallbackResult {
                 0.0,
             );
             with_ascii_manager(|am| {
-                am.set_color(COLOR_SUNSHINEYELLOW);
+                am.SetColor(COLOR_SUNSHINEYELLOW);
                 if current_stage < StageNumber::Stage6 as i32 {
-                    am.add_format_text(&string_pos, "Stage Clear\n\n", &[]);
+                    am.AddFormat(&string_pos, "Stage Clear\n\n", &[]);
                 } else {
-                    am.add_format_text(&string_pos, "All Clear!\n\n", &[]);
+                    am.AddFormat(&string_pos, "All Clear!\n\n", &[]);
                 }
                 string_pos.y += 32.0;
-                am.set_color(COLOR_WHITE);
-                am.add_format_text(
+                am.SetColor(COLOR_WHITE);
+                am.AddFormat(
                     &string_pos,
                     "Stage * 1000 = %5d\n",
                     &[FormatArg::from(current_stage * 1000)],
                 );
                 string_pos.y += 16.0;
-                am.set_color(COLOR_LAVENDER);
-                am.add_format_text(
+                am.SetColor(COLOR_LAVENDER);
+                am.AddFormat(
                     &string_pos,
                     "Power *  100 = %5d\n",
                     &[FormatArg::from(current_power * 100)],
                 );
                 string_pos.y += 16.0;
-                am.set_color(COLOR_LIGHTBLUE);
-                am.add_format_text(
+                am.SetColor(COLOR_LIGHTBLUE);
+                am.AddFormat(
                     &string_pos,
                     "Graze *   10 = %5d\n",
                     &[FormatArg::from(graze_in_stage * 10)],
                 );
                 string_pos.y += 16.0;
-                am.set_color(COLOR_LIGHT_RED);
-                am.add_format_text(
+                am.SetColor(COLOR_LIGHT_RED);
+                am.AddFormat(
                     &string_pos,
                     "    * Point Item %3d\n",
                     &[FormatArg::from(point_items)],
                 );
                 if current_stage >= StageNumber::Stage6 as i32 {
                     string_pos.y += 16.0;
-                    am.set_color(COLOR_LIGHT_YELLOW);
-                    am.add_format_text(
+                    am.SetColor(COLOR_LIGHT_YELLOW);
+                    am.AddFormat(
                         &string_pos,
                         "Player    = %8d\n",
                         &[FormatArg::from(lives * 3_000_000)],
                     );
                     string_pos.y += 16.0;
-                    am.add_format_text(
+                    am.AddFormat(
                         &string_pos,
                         "Bomb      = %8d\n",
                         &[FormatArg::from(bombs * 1_000_000)],
@@ -1968,8 +1968,8 @@ pub extern "C" fn Gui_OnDraw(_arg: *mut c_void) -> ChainCallbackResult {
                     value if value == Difficulty::Extra as i32 => "Extra Rank     * 2.0\n",
                     _ => "",
                 };
-                am.set_color(COLOR_LIGHT_RED);
-                am.add_format_text(&string_pos, rank_text, &[]);
+                am.SetColor(COLOR_LIGHT_RED);
+                am.AddFormat(&string_pos, rank_text, &[]);
                 string_pos.y += 16.0;
                 if difficulty < Difficulty::Extra as i32 && practice == 0 {
                     let penalty = match life_count {
@@ -1978,18 +1978,18 @@ pub extern "C" fn Gui_OnDraw(_arg: *mut c_void) -> ChainCallbackResult {
                         _ => None,
                     };
                     if let Some(text) = penalty {
-                        am.set_color(COLOR_LIGHT_RED);
-                        am.add_format_text(&string_pos, text, &[]);
+                        am.SetColor(COLOR_LIGHT_RED);
+                        am.AddFormat(&string_pos, text, &[]);
                         string_pos.y += 16.0;
                     }
                 }
-                am.set_color(COLOR_WHITE);
-                am.add_format_text(
+                am.SetColor(COLOR_WHITE);
+                am.AddFormat(
                     &string_pos,
                     "Total     = %8d",
                     &[FormatArg::from(stage_score)],
                 );
-                am.set_color(COLOR_WHITE);
+                am.SetColor(COLOR_WHITE);
             });
         }
         gui.imp().DrawMsg();
@@ -2027,33 +2027,33 @@ pub extern "C" fn Gui_OnDraw(_arg: *mut c_void) -> ChainCallbackResult {
                 (None, None, None)
             };
         with_ascii_manager(|am| {
-            am.set_is_gui_mode(TRUE);
+            am.SetGuiMode(TRUE);
             if bonus.is_shown != FALSE {
-                am.set_color(COLOR_LIGHT_YELLOW);
-                am.add_format_text(&bonus.pos, "BONUS %8d", &[FormatArg::from(bonus.fmt_arg)]);
-                am.set_color(COLOR_WHITE);
+                am.SetColor(COLOR_LIGHT_YELLOW);
+                am.AddFormat(&bonus.pos, "BONUS %8d", &[FormatArg::from(bonus.fmt_arg)]);
+                am.SetColor(COLOR_WHITE);
             }
             if full_power.is_shown != FALSE {
-                am.set_color(COLOR_PALEBLUE);
-                am.add_format_text(
+                am.SetColor(COLOR_PALEBLUE);
+                am.AddFormat(
                     &full_power.pos,
                     "Full Power Mode!!",
                     &[FormatArg::from(full_power.fmt_arg)],
                 );
-                am.set_color(COLOR_WHITE);
+                am.SetColor(COLOR_WHITE);
             }
             if let (Some(title_pos), Some(bonus_str), Some(bonus_pos)) =
                 (&spell_title_pos, &spell_bonus_text, &spell_bonus_pos)
             {
-                am.set_color(COLOR_RED);
-                am.add_format_text(title_pos, "Spell Card Bonus!", &[]);
-                am.set_scale(2.0, 2.0);
-                am.set_color(COLOR_LIGHT_RED);
-                am.add_string(bonus_pos, bonus_str);
-                am.set_scale(1.0, 1.0);
-                am.set_color(COLOR_WHITE);
+                am.SetColor(COLOR_RED);
+                am.AddFormat(title_pos, "Spell Card Bonus!", &[]);
+                am.SetScale(2.0, 2.0);
+                am.SetColor(COLOR_LIGHT_RED);
+                am.AddString(bonus_pos, bonus_str);
+                am.SetScale(1.0, 1.0);
+                am.SetColor(COLOR_WHITE);
             }
-            am.set_is_gui_mode(FALSE);
+            am.SetGuiMode(FALSE);
         });
         with_d3d_device(|d| d.set_render_state(D3DRS_ZFUNC, D3DCMP_LESSEQUAL));
         ChainCallbackResult::Continue
@@ -2070,18 +2070,18 @@ pub extern "C" fn Gui_AddedCallback(_arg: *mut c_void) -> ZunResult {
 #[must_use]
 pub extern "C" fn Gui_DeletedCallback(_arg: *mut c_void) -> ZunResult {
     let anm = shims::anm_manager();
-    anm.unload_anm(AnmFileIdx::AnmFileFaceStageA as i32);
-    anm.unload_anm(AnmFileIdx::AnmFileFaceStageB as i32);
-    anm.unload_anm(AnmFileIdx::AnmFileFaceStageC as i32);
+    anm.ReleaseAnm(AnmFileIdx::AnmFileFaceStageA as i32);
+    anm.ReleaseAnm(AnmFileIdx::AnmFileFaceStageB as i32);
+    anm.ReleaseAnm(AnmFileIdx::AnmFileFaceStageC as i32);
     let not_loading_next = with_supervisor(|s| s.is_not_loading_next_stage() != FALSE);
     with_gui(|gui| {
         gui.FreeMsgFile();
         if not_loading_next {
-            anm.unload_anm(AnmFileIdx::AnmFileFront as i32);
-            anm.unload_anm(AnmFileIdx::AnmFileLoading as i32);
-            anm.unload_anm(AnmFileIdx::AnmFileFaceCharaA as i32);
-            anm.unload_anm(AnmFileIdx::AnmFileFaceCharaB as i32);
-            anm.unload_anm(AnmFileIdx::AnmFileFaceCharaC as i32);
+            anm.ReleaseAnm(AnmFileIdx::AnmFileFront as i32);
+            anm.ReleaseAnm(AnmFileIdx::AnmFileLoading as i32);
+            anm.ReleaseAnm(AnmFileIdx::AnmFileFaceCharaA as i32);
+            anm.ReleaseAnm(AnmFileIdx::AnmFileFaceCharaB as i32);
+            anm.ReleaseAnm(AnmFileIdx::AnmFileFaceCharaC as i32);
             gui.r#impl = None;
         }
     });
@@ -2092,153 +2092,33 @@ thread_local! {
     static G_GUI: RefCell<Gui> = const { RefCell::new(Gui::new()) };
 }
 
-/// Applies `f` to the global `g_Gui`.
-/// Gensokyo-era method names kept for the translated ECL/bomb/enemy modules.
+/// Inline Cirno `Gui` accessors for the boss state fields.
 #[allow(non_snake_case)]
 impl Gui {
-    pub fn actual_added_callback(&mut self) -> ZunResult {
-        self.LoadResources()
-    }
-
-    #[must_use]
-    pub fn is_stage_finished(&self) -> BOOL {
-        self.IsLoadingShown()
-    }
-
-    pub fn end_player_spellcard(&mut self) {
-        self.EndBombName();
-    }
-
-    pub fn end_enemy_spellcard(&mut self) {
-        self.EndSpellCardName();
-    }
-
-    #[must_use]
-    pub fn is_dialogue_skippable(&self) -> BOOL {
-        self.IsMsgSkippable()
-    }
-
-    pub fn show_bonus_score(&mut self, bonus_score: u32) {
-        self.ShowBonusPopup(bonus_score as i32);
-    }
-
-    pub fn show_full_power_mode(&mut self, fmt_arg: i32) {
-        self.ShowFullPowerPopup(fmt_arg);
-    }
-
-    pub fn show_spellcard_bonus(&mut self, spellcard_score: u32) {
-        self.ShowSpellCardBonus(spellcard_score as i32);
-    }
-
-    pub fn show_bomb_name_portrait(&mut self, sprite: u32, bomb_name: &str) {
-        self.ShowBombName(sprite as i32, bomb_name);
-    }
-
-    pub fn show_spellcard(&mut self, spellcard_sprite: i32, spellcard_name: &str) {
-        self.ShowSpellCardName(spellcard_sprite, spellcard_name);
-    }
-
-    pub fn load_msg(&mut self, path: &str) -> ZunResult {
-        self.LoadMsg(path)
-    }
-
-    pub fn free_msg_file(&mut self) {
-        self.FreeMsgFile();
-    }
-
-    pub fn msg_read(&mut self, msg_id: i32) {
-        self.StartMsg(msg_id);
-    }
-
-    #[must_use]
-    pub fn msg_wait(&self) -> BOOL {
-        self.MsgHoldsTimeline()
-    }
-
-    #[must_use]
-    pub fn is_msg_active(&self) -> BOOL {
-        self.IsMsgRunning()
-    }
-
-    pub fn update_stage_elements(&mut self) {
-        self.UpdateInterface();
-    }
-
-    pub fn draw_stage_elements(&mut self) {
-        self.DrawBanners();
-    }
-
-    pub fn draw_game_scene(&mut self) {
-        self.DrawHud();
-    }
-
-    pub fn EndPlayerSpellcard(&mut self) {
-        self.EndBombName();
-    }
-
-    pub fn EndEnemySpellcard(&mut self) {
-        self.EndSpellCardName();
-    }
-
-    pub fn ShowBombNamePortrait(&mut self, script: i32, name: &str) {
-        self.ShowBombName(script, name);
-    }
-
-    pub fn ShowBonusScore(&mut self, score: i32) {
-        self.ShowBonusPopup(score);
-    }
-
-    #[must_use]
-    pub fn IsMsgActive(&self) -> BOOL {
-        self.IsMsgRunning()
-    }
-
     #[must_use]
     pub fn IsBossPresent(&self) -> BOOL {
         self.boss_present as BOOL
     }
 
-    pub fn SetSpellcardSeconds(&mut self, seconds: i32) {
+    pub fn SetBossTimer(&mut self, seconds: i32) {
         self.spellcard_seconds_remaining = seconds;
     }
 
-    pub fn MsgRead(&mut self, script: i32) {
-        self.StartMsg(script);
-    }
-
     #[must_use]
-    pub fn MsgWait(&mut self) -> BOOL {
-        self.MsgHoldsTimeline()
-    }
-
-    pub fn SetBossPresent(&mut self, present: BOOL) {
-        self.boss_present = present != FALSE;
-    }
-
-    pub fn SetBossHealthBar(&mut self, percent: f32) {
-        self.boss_health_bar_value = percent;
-    }
-
-    pub fn ShowSpellcard(&mut self, sprite: i32, name: &[u8]) {
-        let len = name.iter().position(|&b| b == 0).unwrap_or(name.len());
-        let decoded = crate::compat::decode_shift_jis(&name[..len]);
-        self.ShowSpellCardName(sprite, &decoded);
-    }
-
-    #[must_use]
-    pub fn SpellcardSecondsRemaining(&self) -> i32 {
+    pub fn GetBossTimer(&self) -> i32 {
         self.spellcard_seconds_remaining
     }
 
-    pub fn ShowSpellcardBonus(&mut self, score: i32) {
-        self.ShowSpellCardBonus(score);
+    pub fn SetBossLives(&mut self, value: i32) {
+        self.boss_life_count = value;
     }
 
-    pub fn SetLives(&mut self, lives: i32) {
-        self.boss_life_count = lives;
+    pub fn SetBossHealth(&mut self, health: f32) {
+        self.boss_health_bar_value = health;
     }
 }
 
+/// Applies `f` to the global `g_Gui`.
 pub fn with_gui<R>(f: impl FnOnce(&mut Gui) -> R) -> R {
     G_GUI.with(|cell| f(&mut cell.borrow_mut()))
 }
@@ -2276,8 +2156,8 @@ pub fn gui_register_chain() -> ZunResult {
 }
 
 pub fn gui_cut_chain() {
-    func_chain().cut(GUI_EXEC_HANDLE.with(|c| c.replace(std::ptr::null_mut())));
-    func_chain().cut(GUI_DRAW_HANDLE.with(|c| c.replace(std::ptr::null_mut())));
+    func_chain().remove(GUI_EXEC_HANDLE.with(|c| c.replace(std::ptr::null_mut())));
+    func_chain().remove(GUI_DRAW_HANDLE.with(|c| c.replace(std::ptr::null_mut())));
 }
 
 /// Cirno `Gui::RegisterChain` / `RemoveChain` aliases.

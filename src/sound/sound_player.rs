@@ -411,8 +411,8 @@ pub fn parse_waveformatex(data: &[u8]) -> Option<WAVEFORMATEX> {
 }
 
 impl SoundPlayer {
-    /// `SoundPlayer::InitializeDSound(HWND)`
-    pub fn InitializeDSound(&mut self, game_window: HWND) -> ZunResult {
+    /// `SoundPlayer::Initialize(HWND)`
+    pub fn Initialize(&mut self, game_window: HWND) -> ZunResult {
         let mut manager = Box::new(CSoundManager::new());
 
         let hr = manager.Initialize(game_window, 2, 2, 44100, 16);
@@ -478,7 +478,7 @@ impl SoundPlayer {
             *slot = None;
         }
         dev::kill_timer(self.gameWindow, 1);
-        self.StopBGM();
+        self.StopBgm();
         self.dsoundHdl = None;
         if let Some(mut buf) = self.initSoundBuffer.take() {
             buf.Stop();
@@ -559,8 +559,8 @@ impl SoundPlayer {
         ZunResult::ZunSuccess
     }
 
-    /// `SoundPlayer::LoadWav(char *path)`
-    pub fn LoadWav(&mut self, path: &str) -> ZunResult {
+    /// `SoundPlayer::LoadBgm(char *path)`
+    pub fn LoadBgm(&mut self, path: &str) -> ZunResult {
         if self.manager.is_none() {
             return ZunResult::ZunError;
         }
@@ -570,7 +570,7 @@ impl SoundPlayer {
         if self.dsoundHdl.is_none() {
             return ZunResult::ZunError;
         }
-        self.StopBGM();
+        self.StopBgm();
         dev::debug("load BGM\n");
 
         let resolved_path = crate::assets::resolve_path(path)
@@ -630,8 +630,8 @@ impl SoundPlayer {
         ZunResult::ZunSuccess
     }
 
-    /// `SoundPlayer::LoadPos(const char *path)`
-    pub fn LoadPos(&mut self, path: &str) -> ZunResult {
+    /// `SoundPlayer::LoadBgmLoop(const char *path)`
+    pub fn LoadBgmLoop(&mut self, path: &str) -> ZunResult {
         if self.manager.is_none() {
             return ZunResult::ZunError;
         }
@@ -661,8 +661,8 @@ impl SoundPlayer {
         ZunResult::ZunSuccess
     }
 
-    /// `SoundPlayer::PlayBGM(BOOL isLooping)`
-    pub fn PlayBGM(&mut self, isLooping: crate::compat::BOOL) -> ZunResult {
+    /// `SoundPlayer::PlayBgm(BOOL isLooping)`
+    pub fn PlayBgm(&mut self, isLooping: crate::compat::BOOL) -> ZunResult {
         dev::debug("play BGM\n");
         let Some(bgm) = self.backgroundMusic.as_deref_mut() else {
             return ZunResult::ZunError;
@@ -682,8 +682,8 @@ impl SoundPlayer {
         ZunResult::ZunSuccess
     }
 
-    /// `SoundPlayer::StopBGM()`
-    pub fn StopBGM(&mut self) {
+    /// `SoundPlayer::StopBgm()`
+    pub fn StopBgm(&mut self) {
         crate::audio::output::stop_bgm();
         let Some(bgm) = self.backgroundMusic.as_deref_mut() else {
             return;
@@ -702,8 +702,8 @@ impl SoundPlayer {
         dev::debug("stop BGM\n");
     }
 
-    /// `SoundPlayer::InitSoundBuffers()`
-    pub fn InitSoundBuffers(&mut self) -> ZunResult {
+    /// `SoundPlayer::LoadSounds()`
+    pub fn LoadSounds(&mut self) -> ZunResult {
         if self.manager.is_none() {
             return ZunResult::ZunError;
         } else if self.dsoundHdl.is_none() {
@@ -740,8 +740,8 @@ impl SoundPlayer {
         ZunResult::ZunSuccess
     }
 
-    /// `SoundPlayer::PlaySoundId(i32 sound, i32 unused)`
-    pub fn PlaySoundId(&mut self, sound: i32, _unused: i32) {
+    /// `SoundPlayer::QueueSound(i32 sound, i32 unused)`
+    pub fn QueueSound(&mut self, sound: i32, _unused: i32) {
         // The original indexes `g_SoundEffects[sound]` unchecked; guard the
         // invalid ids (`NO_SOUND` included) instead of reading out of bounds.
         if sound < 0 || sound as usize >= G_SOUND_EFFECTS.len() {
@@ -766,8 +766,8 @@ impl SoundPlayer {
         self.unk408[sound as usize] = unk as i32;
     }
 
-    /// `SoundPlayer::PlaySounds()`
-    pub fn PlaySounds(&mut self) {
+    /// `SoundPlayer::PlayQueuedSounds()`
+    pub fn PlayQueuedSounds(&mut self) {
         if self.manager.is_none() {
             return;
         }
@@ -797,11 +797,6 @@ impl SoundPlayer {
         }
     }
 
-    /// Lowercase alias used by the translated gameplay managers.
-    pub fn play_sound_id(&mut self, sound: i32) {
-        self.PlaySoundId(sound, 0);
-    }
-
     /// `SoundPlayer::UpdateFades()`
     pub fn UpdateFades(&mut self) {
         if let Some(bgm) = self.backgroundMusic.as_deref_mut() {
@@ -810,7 +805,7 @@ impl SoundPlayer {
     }
 
     /// `SoundPlayer::FadeOut(float seconds)`
-    pub fn FadeOut(&mut self, seconds: f32) {
+    pub fn FadeOutBgm(&mut self, seconds: f32) {
         crate::audio::output::fade_out_bgm(seconds);
         if let Some(bgm) = self.backgroundMusic.as_deref_mut() {
             bgm.StartFadeOut(seconds);
@@ -822,7 +817,7 @@ impl SoundPlayer {
 ///
 /// The shimmed message queue never signals an event, so a `WM_QUIT` request
 /// (recorded by `post_thread_message`) is what ends the loop.
-pub fn sound_player_background_music_player_thread(_lpThreadParameter: HANDLE) -> DWORD {
+pub fn BgmNotificationProc(_lpThreadParameter: HANDLE) -> DWORD {
     let mut stopped = false;
     let looped: crate::compat::BOOL = TRUE;
     // The original waits forever until `WM_QUIT`; the shimmed wait therefore
@@ -989,13 +984,13 @@ mod tests {
     #[test]
     fn play_sound_id_queues_and_deduplicates() {
         let mut player = SoundPlayer::default();
-        // `InitSoundBuffers` fills the queue with NO_SOUND; the constructor
+        // `LoadSounds` fills the queue with NO_SOUND; the constructor
         // itself leaves it zeroed like `ZERO_MEMORY(this)`.
         player.soundBuffersToPlay.fill(SoundIdx::NoSound as i32);
-        player.PlaySoundId(SoundIdx::SoundShoot as i32, 0);
-        player.PlaySoundId(SoundIdx::SoundItemCollect as i32, 0);
-        player.PlaySoundId(SoundIdx::SoundShoot as i32, 0);
-        player.PlaySoundId(-1, 0);
+        player.QueueSound(SoundIdx::SoundShoot as i32, 0);
+        player.QueueSound(SoundIdx::SoundItemCollect as i32, 0);
+        player.QueueSound(SoundIdx::SoundShoot as i32, 0);
+        player.QueueSound(-1, 0);
         assert_eq!(player.soundBuffersToPlay[0], SoundIdx::SoundShoot as i32);
         assert_eq!(
             player.soundBuffersToPlay[1],

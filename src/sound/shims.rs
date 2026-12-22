@@ -1403,7 +1403,7 @@ pub struct GameManagerShim {
     pub unused: u8,
 }
 
-/// TODO(port): replace with the real `Pbg3Archive` from `Pbg3Archive.hpp`.
+/// TODO(port): replace with the real `DatArchive` from `DatArchive.hpp`.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Pbg3ArchiveShim {

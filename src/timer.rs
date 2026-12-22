@@ -2,8 +2,7 @@
 //!
 //! `Timer` counts frames. While the game runs slower than full speed, frames
 //! advance in fractions and `sub_frame` carries the part of a frame that has
-//! not been counted yet. The previous Gensokyo-style `ZunTimer` name remains
-//! as an alias while the rest of the rewrite is migrated module by module.
+//! not been counted yet.
 
 use std::sync::OnceLock;
 
@@ -15,9 +14,6 @@ pub struct Timer {
     pub current: i32,
 }
 
-/// Compatibility alias used by modules not yet migrated to the Cirno-style
-/// `Timer` name.
-pub type ZunTimer = Timer;
 
 const _: () = assert!(std::mem::size_of::<Timer>() == 0xc);
 
@@ -129,24 +125,6 @@ impl Timer {
     #[must_use]
     pub const fn as_frames(&self) -> i32 {
         self.current
-    }
-
-    // Gensokyo-era method names kept as aliases while modules are migrated.
-    pub fn increment(&mut self, value: i32) {
-        self.add(value);
-    }
-
-    pub fn decrement(&mut self, value: i32) {
-        self.sub(value);
-    }
-
-    pub fn set_current(&mut self, value: i32) {
-        self.set(value);
-    }
-
-    #[must_use]
-    pub fn value_f32(&self) -> f32 {
-        self.as_float()
     }
 }
 

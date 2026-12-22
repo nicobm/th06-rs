@@ -12,7 +12,7 @@ pub struct Sprite {
     pub unused: u8,
 }
 
-/// `SCRIPT_RUNNING` from `AnmManager.hpp`.
+/// `SCRIPT_RUNNING` from `SpriteEngine.hpp`.
 pub const SCRIPT_RUNNING: i32 = 0;
 
 // ---------------------------------------------------------------------------
@@ -282,6 +282,6 @@ pub const SOUND_EXTEND: i32 = 28;
 /// TODO(port): from `SoundPlayer.hpp`.
 pub const SOUND_POWERUP: i32 = 31;
 
-// `AsciiManager.hpp`
-/// TODO(port): from `AsciiManager.hpp`.
+// `AsciiText.hpp`
+/// TODO(port): from `AsciiText.hpp`.
 pub const TEXT_RIGHT_ARROW: u8 = 0x7f;

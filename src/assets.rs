@@ -9,7 +9,7 @@ use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 
 use crate::compat::FALSE;
-use crate::archive::Pbg3Archive;
+use crate::archive::DatArchive;
 
 pub const ARCHIVES: &[&str] = &["IN.DAT", "MD.DAT", "ST.DAT", "CM.DAT", "ED.DAT", "TL.DAT"];
 pub const ARCHIVE_SLOTS: &[&str] = &["IN", "MD", "ST", "CM", "ED", "TL"];
@@ -102,7 +102,7 @@ fn resolve_case_insensitive_rel(root: &Path, rel: &str) -> Option<PathBuf> {
 
 #[derive(Default)]
 pub struct AssetIndex {
-    archives: Vec<(String, Pbg3Archive)>,
+    archives: Vec<(String, DatArchive)>,
     root: PathBuf,
 }
 
@@ -123,7 +123,7 @@ impl AssetIndex {
             let Some(path) = find_dat_in_dir(root, slot) else {
                 continue;
             };
-            let mut archive = Pbg3Archive::new();
+            let mut archive = DatArchive::new();
             if archive.Load(&path.to_string_lossy()) != FALSE {
                 self.archives.push((format!("{slot}.DAT"), archive));
             }

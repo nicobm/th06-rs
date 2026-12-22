@@ -4,17 +4,13 @@ Copyright (C) 2026 Nicolas (nicobm)
 This project is licensed under the GNU General Public License, version 3 only
 (GPL-3.0-only). See the LICENSE file for the full license text.
 
-Upstream references and attribution
------------------------------------
-
-- GensokyoClub/th06 (https://github.com/GensokyoClub/th06)
-  Dedicated to the public domain under CC0 1.0 Universal. This port is based on
-  its byte-matching C++ decompilation of TH06 1.02h.
+Upstream reference and attribution
+----------------------------------
 
 - Cirno-Labs/th06 (https://github.com/Cirno-Labs/th06)
   Copyright (C) Cirno-Labs/th06 contributors. Licensed under GPL-3.0. Used as
-  an additional C++ decompilation and behavioral reference; any code
-  incorporated from it remains under GPL-3.0 with this attribution.
+  the C++ decompilation and behavioral reference; any code incorporated from
+  it remains under GPL-3.0 with this attribution.
 
 - Touhou Project game assets and characters remain Copyright (C) Team Shanghai
   Alice. This repository contains no game data.

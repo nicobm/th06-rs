@@ -1,7 +1,6 @@
-//! Remaining Gensokyo-derived support modules not yet split out into their
-//! Cirno `/src` file names. The base files (`timer`, `rng`, `utils`, `chain`)
-//! now live at the crate root in Cirno source order and are re-exported here
-//! for compatibility with unmigrated call sites.
+//! Support modules shared by the crate. The base files (`timer`, `rng`,
+//! `utils`, `chain`) live at the crate root in Cirno source order and are
+//! re-exported here for convenience.
 
 pub mod build_version;
 pub mod chain_priorities;

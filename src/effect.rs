@@ -1,7 +1,7 @@
 //! `Effect.hpp` — generic effect slots and their update callbacks.
 
 use crate::compat::{D3DXQUATERNION, D3DXVECTOR3};
-use crate::core::ZunTimer;
+use crate::core::Timer;
 
 use crate::spriteengine::anm_vm::AnmVm;
 
@@ -33,7 +33,7 @@ pub struct Effect {
     pub quaternion: D3DXQUATERNION,
     pub radius: f32,
     pub angle: f32,
-    pub timer: ZunTimer,
+    pub timer: Timer,
     /// `unreferenced_fields(0x4)` in the C++ struct.
     pub unreferenced: [u8; 4],
     pub update_callback: EffectUpdateCallback,
@@ -55,7 +55,7 @@ impl Default for Effect {
             quaternion: D3DXQUATERNION::default(),
             radius: 0.0,
             angle: 0.0,
-            timer: ZunTimer::ZERO,
+            timer: Timer::ZERO,
             unreferenced: [0; 4],
             update_callback: None,
             in_use_flag: 0,
@@ -68,7 +68,7 @@ impl Default for Effect {
 
 /// `struct EffectInfo` (0x8 bytes on the original 32-bit build).
 #[repr(C)]
-// No `PartialEq`: comparing function pointers is unreliable and `ZunTimer`
+// No `PartialEq`: comparing function pointers is unreliable and `Timer`
 // in `Effect` deliberately implements only `PartialEq<i32>`.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct EffectInfo {

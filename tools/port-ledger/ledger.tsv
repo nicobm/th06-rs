@@ -1,5 +1,5 @@
 cxx_module	rust_targets	status	notes
-AnmManager	src/spriteengine/anm_manager.rs;src/spriteengine/shims.rs;src/spriteengine/anm_vm.rs;src/spriteengine/anm_idx.rs;src/compat/d3dx.rs	verified	ANM archive loading, VM opcodes, sprites, draw transforms, surfaces and text/surface helpers; GPU state bridged to the wgpu platform
+SpriteEngine	src/spriteengine/anm_manager.rs;src/spriteengine/shims.rs;src/spriteengine/anm_vm.rs;src/spriteengine/anm_idx.rs;src/compat/d3dx.rs	verified	ANM archive loading, VM opcodes, sprites, draw transforms, surfaces and text/surface helpers; GPU state bridged to the wgpu platform
 ResultScreen	src/resultscreen.rs;src/screens/shims.rs	verified	Score.dat parsing/writing, rankings, name entry, replay save/load and result menu flows
 MainMenu	src/mainmenu.rs;src/screens/shims.rs	verified	Title, options, replay browser, difficulty/character selection, cursor and configuration flows
 Gui	src/gui.rs;src/ui/shims.rs	verified	HUD, spellcard and MSG dialogue VM, portraits, bonus panels and pause/result state
@@ -8,7 +8,7 @@ Player	src/player.rs;src/player/shims.rs	verified	Movement, options, shots, coll
 BulletManager	src/bullet.rs;src/combat/shims.rs	verified	Bullet and laser pools, spawn patterns, EX state machine, graze/cancel items and draw passes
 EnemyEclInstr	src/enemyscriptpattern.rs	verified	Seventeen boss and stage EX instructions with original difficulty branches and bugs
 EnemyManager	src/enemy_manager.rs;src/enemy.rs;src/combat/shims.rs	verified	Enemy slots, ECL timeline, spell effects, callbacks and drops
-AsciiManager	src/ascii.rs;src/ui/shims.rs	verified	ASCII queues, popups, StageMenu pause/retry menus, formatting and glyph selection
+AsciiText	src/ascii.rs;src/ui/shims.rs	verified	ASCII queues, popups, PauseMenu pause/retry menus, formatting and glyph selection
 Global	src/chain.rs;src/system/global.rs;src/rng.rs;src/utils.rs;src/system/controller.rs;src/system/main_loop.rs;src/compat/d3dx.rs	verified	Chain, RNG, error context, file-system helpers, controller input, D3DX math and running-instance guard; Linux input backend replaces Win32/DirectInput
 BombData	src/bomb.rs	verified	Reimu and Marisa bomb calc/draw routines, damage regions, timers and ANM scripts
 Supervisor	src/system/supervisor.rs;src/system/shims.rs	verified	Configuration, PBG3 archive setup, state machine, chain registration, audio selection and frame timing
@@ -25,7 +25,7 @@ MusicRoom	src/musicscreen.rs	verified	Music room menu, track selection, comments
 ReplayManager	src/replay/manager.rs;src/replay/file_format.rs;src/replay/shims.rs;src/game/replay_data.rs	verified	Replay recording, playback, fast-forward, stage snapshots, checksum/obfuscation and on-disk format
 ScreenEffect	src/screeneffect.rs;src/game/shims.rs	verified	Fade in/out, screen shake, viewport and rectangle draw jobs
 TextHelper	src/textsurface.rs;src/spriteengine/shims.rs;src/sound/shims.rs	verified	Win32 GDI calls are replaced by a pure-Rust ab_glyph/bitmap rasterizer over DIB sections; buffer allocation, pixel formats, alpha inversion, DrawText/TextOut, surface copy and the RenderTextToTexture pipeline are implemented and tested
-Pbg3Archive	src/archive/pbg3_archive.rs;src/archive/pbg3_entry.rs	verified	PBG3 header parsing, entry lookup, LZSS decompression and archive loading
-Pbg3Reader	src/filebitstream.rs	verified	Bit-level PBG3 archive reader, seeks, offset and checksum tracking with module-local bit-stream and file round-trip tests
-FileAbstraction	src/file.rs	verified	Win32 file API wrapper mapped to safe std::fs handles while preserving open/read/write/seek semantics
-IPbg3Reader	src/bitstream.rs	verified	Base archive reader trait, varint/string decoding and shared virtual method defaults
+DatArchive	src/archive/pbg3_archive.rs;src/archive/pbg3_entry.rs	verified	PBG3 header parsing, entry lookup, LZSS decompression and archive loading
+FileBitStream	src/filebitstream.rs	verified	Bit-level PBG3 archive reader, seeks, offset and checksum tracking with module-local bit-stream and file round-trip tests
+File	src/file.rs	verified	Win32 file API wrapper mapped to safe std::fs handles while preserving open/read/write/seek semantics
+BitStream	src/bitstream.rs	verified	Base archive reader trait, varint/string decoding and shared virtual method defaults
