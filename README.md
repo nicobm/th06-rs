@@ -72,7 +72,7 @@ function snapshot and the Rust module ledger.
 
 ## Contributing
 
-Questions and pull requests are welcome in [GitHub Issues](https://github.com/nicobm/th06-rs/issues). Keep the crate 100% safe Rust and do not add copyrighted game data.
+Questions and pull requests are welcome in [GitHub Issues](https://github.com/nicobm/th06-rs/issues). Keep the crate 100% safe Rust and do not add copyrighted game data. All repository code and tooling must be written in Rust—no Python, shell or other language scripts.
 
 ## License
 

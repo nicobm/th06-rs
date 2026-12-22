@@ -4,6 +4,7 @@
 
 - C++ reference: [GensokyoClub/th06](https://github.com/GensokyoClub/th06) (the byte-matching v1.02h decompilation).
 - This repository (`th06-rs`) is a pure-Rust port. Keep it safe Rust: `#![forbid(unsafe_code)]` and the crate's `unwrap`/`panic` clippy denies must stay satisfied.
+- All code, tools, generators, tests, scripts and automation in this repository must always be written in Rust, the only programming language used here. Do not add Python, shell, JavaScript, Perl or any other language scripts; add a Cargo binary/example/test under `tools/` or `src/` instead.
 - Compare functions, opcodes, states and mechanics directly against the C++ reference. Do not invent rules or "improve" game behavior.
 - Keep the existing architecture, module layout, naming and style.
 - Add or update tests for pure logic, formats, replay, ECL, RNG, collisions and edge cases when behavior changes.
