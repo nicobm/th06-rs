@@ -179,9 +179,10 @@ pub fn effective_game_speed(delta_ms: f64, frameskip_config: u8) -> f32 {
     }
 }
 
-/// `CheckForRunningGameInstance`.
+/// `CheckForRunningGameInstance`: `CreateMutex` is backed by a process-wide
+/// abstract Unix socket on Linux, so a second instance sees
+/// `ERROR_ALREADY_EXISTS`.
 pub fn check_for_running_game_instance() -> crate::core::ZunResult {
-    // TODO(port): mutex is a no-op shim; a null handle simulates failure.
     let name = shims::to_c_string("Touhou Koumakyou App").unwrap_or_default();
     let mutex = shims::create_mutex(std::ptr::null(), TRUE, name.as_ptr());
     if mutex.is_null() {
@@ -1181,6 +1182,83 @@ mod tests {
         game_window_window_proc(std::ptr::null_mut(), WM_CLOSE, 0, 0);
         assert_eq!(with_game_window(|w| w.is_app_closing), TRUE);
         with_game_window(|w| w.is_app_closing = FALSE);
+    }
+
+    #[test]
+    fn d3d_interface_device_retry_and_present_paths() {
+        assert_eq!(game_window_init_d3d_interface(), 0);
+        assert!(with_supervisor(|s| s.d3d_iface.is_some()));
+
+        with_supervisor(|s| {
+            s.d3d_device = Some(Box::new(D3dDeviceShim::default()));
+            s.cfg.opts.bits |= 1 << 7; // force60Fps
+            s.vsync_enabled = FALSE;
+            s.lockable_backbuffer = TRUE as u8;
+        });
+        let mut params = shims::D3dPresentParameters::default();
+        assert!(with_supervisor(|s| retry_device(s, &mut params)));
+        assert_eq!(params.FullScreen_RefreshRateInHz, 0);
+        assert_eq!(params.FullScreen_PresentationInterval, shims::D3DPRESENT_INTERVAL_IMMEDIATE);
+        assert_eq!(with_supervisor(|s| s.vsync_enabled), TRUE);
+
+        params.Flags = shims::D3DPRESENTFLAG_LOCKABLE_BACKBUFFER;
+        assert!(with_supervisor(|s| {
+            s.cfg.opts.bits &= !(1 << 7);
+            s.vsync_enabled = FALSE;
+            retry_device(s, &mut params)
+        }));
+        assert_eq!(params.Flags, 0);
+        assert_eq!(with_supervisor(|s| s.lockable_backbuffer), FALSE as u8);
+
+        let created = with_supervisor(|s| {
+            s.d3d_iface = Some(Box::new(shims::D3dInterfaceShim::default()));
+            s.d3d_device = None;
+            let p = shims::D3dPresentParameters::default();
+            let ok = create_device_ref(s, std::ptr::null_mut(), &p);
+            (ok, s.d3d_device.is_some())
+        });
+        assert_eq!(created, (true, true));
+        let failed = with_supervisor(|s| {
+            s.d3d_iface = Some(Box::new(shims::D3dInterfaceShim {
+                create_device_result: crate::compat::E_FAIL,
+                ..Default::default()
+            }));
+            s.d3d_device = None;
+            let p = shims::D3dPresentParameters::default();
+            let ok = create_device_ref(s, std::ptr::null_mut(), &p);
+            (ok, s.d3d_device.is_none())
+        });
+        assert_eq!(failed, (false, true));
+
+        shims::stage(|s| s.sky_needs_setup = FALSE);
+        with_supervisor(|s| s.d3d_device = Some(Box::new(D3dDeviceShim::default())));
+        game_window_init_d3d_device();
+        assert_eq!(shims::stage(|s| s.sky_needs_setup), TRUE);
+
+        with_supervisor(|s| {
+            s.force_redraw_frames = 1;
+            if let Some(dev) = s.d3d_device.as_deref_mut() {
+                dev.present_result = shims::D3D_OK;
+            }
+        });
+        game_window_present();
+        assert_eq!(with_supervisor(|s| s.force_redraw_frames), 0);
+
+        with_supervisor(|s| {
+            s.force_redraw_frames = 0;
+            if let Some(dev) = s.d3d_device.as_deref_mut() {
+                dev.present_result = crate::compat::E_FAIL;
+            }
+        });
+        game_window_present();
+        assert_eq!(with_supervisor(|s| s.force_redraw_frames), 1);
+    }
+
+    #[test]
+    fn running_instance_guard_and_inactive_render() {
+        assert!(check_for_running_game_instance().is_success());
+        with_game_window(|w| w.is_app_active = FALSE);
+        assert_eq!(game_window_render(), RenderResult::KeepRunning);
     }
 
     #[cfg(target_pointer_width = "32")]

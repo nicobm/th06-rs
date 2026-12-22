@@ -67,9 +67,10 @@ the `zwave` DirectSound device layer uses the pure-Rust `oxisound` mixer,
 software synthesizer for MIDI mode but does not reproduce the WinMM synthesizer
 timbre, and `TextHelper` rasterizes its GDI `DrawText`/`TextOut`
 calls into DIB sections with `ab_glyph` or a bitmap fallback instead of the
-original Win32 font pipeline. These are recorded as `partial`, and `main` is
-recorded as `ported` because full window/device setup is Wayland/wgpu platform
-I/O wiring.
+original Win32 font pipeline. These are recorded as `partial`. The `main`
+module is `verified`: its Win32/Direct3D8 window calls are backed by the
+Wayland/wgpu platform, and tests plus live asset gameplay verification cover
+the frame loop, device retry/recovery, present and single-instance paths.
 
 ## How to run it
 
@@ -105,8 +106,8 @@ reference checkout (`config/mapping.csv` joined with
 | :--- | ---: | ---: |
 | C++ reference authored functions exact | 510 / 510 (100.00%) | 241,266 / 241,266 (100.00%) |
 | Rust implementation present (verified + ported + partial) | 510 / 510 (100.00%) | 241,266 / 241,266 (100.00%) |
-| Rust verified by module tests | 434 / 510 (85.10%) | 221,029 / 241,266 (91.61%) |
-| Rust ported (not unit-verified per module) | 8 / 510 (1.57%) | 5,510 / 241,266 (2.28%) |
+| Rust verified by module tests | 442 / 510 (86.67%) | 226,539 / 241,266 (93.90%) |
+| Rust ported (not unit-verified per module) | 0 / 510 (0.00%) | 0 / 241,266 (0.00%) |
 | Rust partial / approximate | 68 / 510 (13.33%) | 14,727 / 241,266 (6.10%) |
 | Excluded (debug-only C++ code) | 0 / 510 (0.00%) | 0 / 241,266 (0.00%) |
 
@@ -131,7 +132,7 @@ reference checkout (`config/mapping.csv` joined with
 | `zwave` | `src/audio/zwave.rs`<br>`src/audio/dsound_shim.rs`<br>`src/audio/output.rs` | partial | 29 | 6,715 | DirectSound COM/WinMM device layer is replaced by an inert shim plus the pure-Rust oxisound mixer; WAV format parsing, buffer state and class control flow are implemented and tested |
 | `Ending` | `src/screens/ending.rs`<br>`src/screens/shims.rs` | verified | 10 | 6,179 | Staff-roll opcode interpreter, fades, ending selection, parser and chain callbacks |
 | `MidiOutput` | `src/sound/midi_output.rs`<br>`src/sound/shims.rs`<br>`src/audio/output.rs` | partial | 28 | 5,729 | MIDI file parsing, delta-time decoding, timer pumping, message packing and a pure-Rust software synthesizer now drive MIDI-mode playback through oxisound; the original WinMM MIDI device and synthesizer timbre are approximated rather than reproduced |
-| `main` | `src/system/main_loop.rs`<br>`src/system/shims.rs`<br>`src/platform/mod.rs` | ported | 8 | 5,510 | WinMain/GameWindow frame loop and state wiring run on the Wayland/winit + wgpu platform; frame/time and window-proc helpers are tested, while full window and device setup is platform I/O wiring |
+| `main` | `src/system/main_loop.rs`<br>`src/system/shims.rs`<br>`src/platform/mod.rs` | verified | 8 | 5,510 | WinMain/GameWindow frame loop, present/device recovery, window procedure and state wiring on the Wayland/winit + wgpu platform; tests cover frame/time helpers, window placement, device retry/init/present paths, single-instance guard and live asset gameplay |
 | `SoundPlayer` | `src/sound/sound_player.rs`<br>`src/sound/shims.rs`<br>`src/audio/output.rs`<br>`src/audio/dsound_shim.rs` | verified | 14 | 4,626 | Sound queues, WAV/BGM loading, loop points, fades and SE/BGM playback through the pure-Rust oxisound mixer |
 | `EffectManager` | `src/game/effect_manager.rs`<br>`src/game/effect.rs` | verified | 15 | 4,465 | Particle pool, effect callbacks, spawning, update and draw jobs |
 | `GameManager` | `src/system/game_manager.rs` | verified | 13 | 4,443 | Stage lifecycle, score/config state, camera setup and update/draw chain callbacks |
