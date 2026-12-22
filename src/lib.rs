@@ -57,7 +57,7 @@ pub mod gui;
 
 // Effects and particles (Cirno `effect.cpp`).
 pub mod effect;
-pub mod effect_manager;
+pub use effect::effect_manager;
 
 // Items (Cirno `item.cpp`), music room menu (Cirno `musicscreen.cpp`) and
 // screen effects (Cirno `screeneffect.cpp`).
@@ -70,9 +70,9 @@ pub mod screeneffect;
 // `player.cpp`).
 pub mod bomb;
 pub mod bullet;
-pub mod bullet_data;
+pub use bullet::bullet_data;
 pub mod enemy;
-pub mod enemy_manager;
+pub use enemy::enemy_manager;
 pub mod enemyscript;
 pub mod enemyscriptpattern;
 pub mod combat;

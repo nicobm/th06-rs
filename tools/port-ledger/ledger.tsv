@@ -7,7 +7,7 @@ EclManager	src/enemyscript.rs;src/enemy.rs	verified	ECL bytecode VM, tagged stac
 Player	src/player.rs	verified	Movement, options, shots, collision, bombs, death/respawn and draw routines
 BulletManager	src/bullet.rs;src/combat.rs	verified	Bullet and laser pools, spawn patterns, EX state machine, graze/cancel items and draw passes
 EnemyEclInstr	src/enemyscriptpattern.rs	verified	Seventeen boss and stage EX instructions with original difficulty branches and bugs
-EnemyManager	src/enemy_manager.rs;src/enemy.rs;src/combat.rs	verified	Enemy slots, ECL timeline, spell effects, callbacks and drops
+EnemyManager	src/enemy.rs;src/combat.rs	verified	Enemy slots, ECL timeline, spell effects, callbacks and drops
 AsciiText	src/ascii.rs;src/ui.rs	verified	ASCII queues, popups, PauseMenu pause/retry menus, formatting and glyph selection
 Global	src/chain.rs;src/system.rs;src/rng.rs;src/utils.rs;src/compat.rs	verified	Chain, RNG, error context, file-system helpers, controller input, D3DX math and running-instance guard; Linux input backend replaces Win32/DirectInput
 BombData	src/bomb.rs	verified	Reimu and Marisa bomb calc/draw routines, damage regions, timers and ANM scripts
@@ -18,7 +18,7 @@ Ending	src/ending.rs;src/screens.rs	verified	Staff-roll opcode interpreter, fade
 MidiOutput	src/sound.rs;src/audio.rs	verified	WinMM MIDI output is replaced by the pure-Rust software synthesizer fed by the frame-pumped multimedia timer; file parsing, delta timing, looping, fades, channel state, pitch bend, message packing and playback are implemented and tested
 main	src/system.rs;src/platform.rs	verified	WinMain/GameWindow frame loop, present/device recovery, window procedure and state wiring on the Wayland/winit + wgpu platform; tests cover frame/time helpers, window placement, device retry/init/present paths, single-instance guard and live asset gameplay
 SoundPlayer	src/sound.rs;src/audio.rs	verified	Sound queues, WAV/BGM loading, loop points, fades and SE/BGM playback through the pure-Rust oxisound mixer
-EffectManager	src/effect_manager.rs;src/effect.rs	verified	Particle pool, effect callbacks, spawning, update and draw jobs
+EffectManager	src/effect.rs	verified	Particle pool, effect callbacks, spawning, update and draw jobs
 GameManager	src/gamemanager.rs	verified	Stage lifecycle, score/config state, camera setup and update/draw chain callbacks
 ItemManager	src/item.rs	verified	Item pool, gravity, attraction, pickup, power conversion and draw routines
 MusicRoom	src/musicscreen.rs	verified	Music room menu, track selection, comments parser and chain callbacks
