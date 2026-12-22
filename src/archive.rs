@@ -21,8 +21,8 @@ pub mod ipbg3_writer {
 #![allow(non_snake_case)]
 
 #[cfg(test)]
-use crate::compat::FALSE;
-use crate::compat::{BOOL, DWORD, TRUE};
+use crate::common::FALSE;
+use crate::common::{BOOL, DWORD, TRUE};
 
 /// Fields of the C++ `IPbg3Writer` base class.
 #[repr(C)]
@@ -251,8 +251,8 @@ pub mod lz_encode {
 
 #![allow(non_snake_case)]
 
-use crate::compat::PBG3_MAGIC;
-use crate::compat::{BOOL, FALSE, TRUE};
+use crate::common::PBG3_MAGIC;
+use crate::common::{BOOL, FALSE, TRUE};
 use crate::bitstream::BitStreamOps;
 use crate::archive::ipbg3_writer::IPbg3WriterOps;
 use crate::archive::lzss_tree::{
@@ -744,7 +744,7 @@ pub mod memory_pbg3_reader {
 
 #![allow(non_snake_case)]
 
-use crate::compat::{BOOL, DWORD, FALSE, FILETIME, TRUE};
+use crate::common::{BOOL, DWORD, FALSE, FILETIME, TRUE};
 use crate::file::now_as_file_time;
 use crate::bitstream::BitStreamOps;
 use crate::archive::{BitStream, PBG_EOF};
@@ -988,7 +988,7 @@ pub mod pbg3_archive {
 
 #![allow(non_snake_case)]
 
-use crate::compat::{BOOL, FALSE, PBG3_MAGIC, TRUE};
+use crate::common::{BOOL, FALSE, PBG3_MAGIC, TRUE};
 use crate::bitstream::BitStreamOps;
 use crate::filebitstream::FileBitStream;
 use crate::archive::DatArchiveEntry;
@@ -1340,7 +1340,7 @@ impl Drop for DatArchive {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::compat::FILETIME;
+    use crate::common::FILETIME;
 
     #[test]
     fn fresh_archive_is_empty() {
@@ -1398,7 +1398,7 @@ pub mod pbg3_entry {
 
 #![allow(non_snake_case)]
 
-use crate::compat::FILETIME;
+use crate::common::FILETIME;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -1457,7 +1457,7 @@ pub mod pbg3_writer {
 
 #![allow(non_snake_case)]
 
-use crate::compat::{BOOL, DWORD, FALSE, FILE_BEGIN, TRUE};
+use crate::common::{BOOL, DWORD, FALSE, FILE_BEGIN, TRUE};
 use crate::file::File;
 use crate::archive::ipbg3_writer::IPbg3WriterOps;
 use crate::archive::{IPbg3Writer, PBG_EOF};

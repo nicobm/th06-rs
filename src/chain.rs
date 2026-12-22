@@ -6,7 +6,7 @@
 //! chain nodes are managed safely in an index-based arena with zero `unsafe`
 //! code. Public facade methods follow the order of `system.cpp`.
 
-use crate::compat::c_void;
+use crate::common::c_void;
 use crate::core::result::ZunResult;
 use std::cell::RefCell;
 

@@ -3,7 +3,7 @@
 
 #![allow(non_snake_case)]
 
-use crate::compat::{BOOL, D3DXVECTOR3, FALSE, TRUE};
+use crate::common::{BOOL, D3DXVECTOR3, FALSE, TRUE};
 use crate::core::{color_set_alpha, ramp_up, sincosmul, Timer};
 
 use crate::spriteengine::anm_idx::{

@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use flate2::read::DeflateDecoder;
 
 use crate::assets::{default_user_data_dir, ARCHIVE_SLOTS};
-use crate::compat::decode_shift_jis;
+use crate::common::decode_shift_jis;
 use crate::GAME_TITLE;
 
 /// Embedded scalable SVG launcher icon installed to XDG user icons.

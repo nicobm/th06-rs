@@ -1,6 +1,6 @@
 //! `Effect.hpp` — generic effect slots and their update callbacks.
 
-use crate::compat::{D3DXQUATERNION, D3DXVECTOR3};
+use crate::common::{D3DXQUATERNION, D3DXVECTOR3};
 use crate::core::Timer;
 
 use crate::spriteengine::anm_vm::AnmVm;
@@ -134,8 +134,8 @@ pub mod effect_manager {
 
 #![allow(non_snake_case)]
 
-use crate::compat::{c_void, D3DCOLOR, D3DXMATRIX, D3DXVECTOR3};
-use crate::compat::{d3dx_vec3_length_sq, d3dx_vec3_normalize, d3dx_vec3_transform_coord};
+use crate::common::{c_void, D3DCOLOR, D3DXMATRIX, D3DXVECTOR3};
+use crate::common::{d3dx_vec3_length_sq, d3dx_vec3_normalize, d3dx_vec3_transform_coord};
 use crate::core::{
     color_set_alpha, func_chain, ramp_down, ChainCallbackResult, ChainElem, ZunResult,
     TH_CHAIN_PRIO_CALC_EFFECTMANAGER, TH_CHAIN_PRIO_DRAW_EFFECTMANAGER, ZUN_2PI, ZUN_PI,
@@ -390,7 +390,7 @@ pub fn EffectUpdateMove(effect: &mut Effect) -> EffectCallbackResult {
 
 /// `D3DXMatrixRotationQuaternion`, row-major (D3DX's convention).
 #[must_use]
-fn matrix_rotation_quaternion(q: &crate::compat::D3DXQUATERNION) -> D3DXMATRIX {
+fn matrix_rotation_quaternion(q: &crate::common::D3DXQUATERNION) -> D3DXMATRIX {
     let (x, y, z, w) = (q.x, q.y, q.z, q.w);
     let mut m = D3DXMATRIX::identity();
     m.m[0][0] = 1.0 - 2.0 * (y * y + z * z);

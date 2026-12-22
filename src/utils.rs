@@ -1,6 +1,6 @@
 //! `ZunMath.hpp` — scalar helpers and the game's f32 vectors.
 
-use crate::compat::{D3DXMATRIX, D3DXVECTOR3};
+use crate::common::{D3DXMATRIX, D3DXVECTOR3};
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -169,7 +169,7 @@ pub fn rotate_point_in_place(point: &mut D3DXVECTOR3, angle: f32) {
 }
 
 pub fn rotate_matrix(out: &mut D3DXMATRIX, angle: f32) {
-    *out = crate::compat::d3dx_matrix_rotation_z(angle);
+    *out = crate::common::d3dx_matrix_rotation_z(angle);
 }
 
 #[cfg(test)]

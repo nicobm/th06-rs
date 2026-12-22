@@ -115,31 +115,31 @@ reference checkout (`config/mapping.csv` joined with
 
 | C++ module | Rust target(s) | Status | Functions | Bytes | Notes |
 | :--- | :--- | :--- | ---: | ---: | :--- |
-| `MainMenu` | `src/mainmenu.rs`<br>`src/screens.rs` | verified | 21 | 20,301 | Title, options, replay browser, difficulty/character selection, cursor and configuration flows |
-| `ResultScreen` | `src/resultscreen.rs`<br>`src/screens.rs` | verified | 24 | 17,904 | Score.dat parsing/writing, rankings, name entry, replay save/load and result menu flows |
-| `SpriteEngine` | `src/spriteengine.rs`<br>`src/compat.rs` | verified | 37 | 17,687 | ANM archive loading, VM opcodes, sprites, draw transforms, surfaces and text/surface helpers; GPU state bridged to the wgpu platform |
-| `Gui` | `src/gui.rs`<br>`src/ui.rs` | verified | 29 | 17,049 | HUD, spellcard and MSG dialogue VM, portraits, bonus panels and pause/result state |
+| `MainMenu` | `src/mainmenu.rs`<br>`src/unsorted.rs` | verified | 21 | 20,301 | Title, options, replay browser, difficulty/character selection, cursor and configuration flows |
+| `ResultScreen` | `src/resultscreen.rs`<br>`src/unsorted.rs` | verified | 24 | 17,904 | Score.dat parsing/writing, rankings, name entry, replay save/load and result menu flows |
+| `SpriteEngine` | `src/spriteengine.rs`<br>`src/common.rs` | verified | 37 | 17,687 | ANM archive loading, VM opcodes, sprites, draw transforms, surfaces and text/surface helpers; GPU state bridged to the wgpu platform |
+| `Gui` | `src/gui.rs`<br>`src/unsorted.rs` | verified | 29 | 17,049 | HUD, spellcard and MSG dialogue VM, portraits, bonus panels and pause/result state |
 | `EclManager` | `src/enemyscript.rs`<br>`src/enemy.rs` | verified | 16 | 16,943 | ECL bytecode VM, tagged stack, arithmetic, jumps and host opcodes |
 | `Player` | `src/player.rs` | verified | 30 | 16,910 | Movement, options, shots, collision, bombs, death/respawn and draw routines |
-| `BulletManager` | `src/bullet.rs`<br>`src/combat.rs` | verified | 17 | 15,821 | Bullet and laser pools, spawn patterns, EX state machine, graze/cancel items and draw passes |
+| `BulletManager` | `src/bullet.rs`<br>`src/unsorted.rs` | verified | 17 | 15,821 | Bullet and laser pools, spawn patterns, EX state machine, graze/cancel items and draw passes |
 | `EnemyEclInstr` | `src/enemyscriptpattern.rs` | verified | 17 | 10,587 | Seventeen boss and stage EX instructions with original difficulty branches and bugs |
-| `EnemyManager` | `src/enemy.rs`<br>`src/combat.rs` | verified | 18 | 9,540 | Enemy slots, ECL timeline, spell effects, callbacks and drops |
-| `AsciiText` | `src/ascii.rs`<br>`src/ui.rs` | verified | 21 | 9,398 | ASCII queues, popups, PauseMenu pause/retry menus, formatting and glyph selection |
-| `Global` | `src/chain.rs`<br>`src/system.rs`<br>`src/rng.rs`<br>`src/utils.rs`<br>`src/compat.rs` | verified | 34 | 8,782 | Chain, RNG, error context, file-system helpers, controller input, D3DX math and running-instance guard; Linux input backend replaces Win32/DirectInput |
+| `EnemyManager` | `src/enemy.rs`<br>`src/unsorted.rs` | verified | 18 | 9,540 | Enemy slots, ECL timeline, spell effects, callbacks and drops |
+| `AsciiText` | `src/ascii.rs`<br>`src/unsorted.rs` | verified | 21 | 9,398 | ASCII queues, popups, PauseMenu pause/retry menus, formatting and glyph selection |
+| `Global` | `src/chain.rs`<br>`src/system.rs`<br>`src/rng.rs`<br>`src/utils.rs`<br>`src/common.rs` | verified | 34 | 8,782 | Chain, RNG, error context, file-system helpers, controller input, D3DX math and running-instance guard; Linux input backend replaces Win32/DirectInput |
 | `BombData` | `src/bomb.rs` | verified | 9 | 8,352 | Reimu and Marisa bomb calc/draw routines, damage regions, timers and ANM scripts |
 | `Supervisor` | `src/system.rs` | verified | 23 | 6,913 | Configuration, PBG3 archive setup, state machine, chain registration, audio selection and frame timing |
 | `Stage` | `src/stage.rs`<br>`src/player.rs` | verified | 12 | 6,722 | STD stage-data interpreter, object scripts, camera/fog helpers and draw passes |
-| `zwave` | `src/audio.rs` | verified | 29 | 6,715 | DirectSound COM moves to the pure-Rust buffer/device layer plus oxisound mixer; WAV parsing, classes, buffer positions, volume, looping, notifications, streaming and control flow are implemented and tested |
-| `Ending` | `src/ending.rs`<br>`src/screens.rs` | verified | 10 | 6,179 | Staff-roll opcode interpreter, fades, ending selection, parser and chain callbacks |
-| `MidiOutput` | `src/sound.rs`<br>`src/audio.rs` | verified | 28 | 5,729 | WinMM MIDI output is replaced by the pure-Rust software synthesizer fed by the frame-pumped multimedia timer; file parsing, delta timing, looping, fades, channel state, pitch bend, message packing and playback are implemented and tested |
+| `zwave` | `src/dsutil.rs` | verified | 29 | 6,715 | DirectSound COM moves to the pure-Rust buffer/device layer plus oxisound mixer; WAV parsing, classes, buffer positions, volume, looping, notifications, streaming and control flow are implemented and tested |
+| `Ending` | `src/ending.rs`<br>`src/unsorted.rs` | verified | 10 | 6,179 | Staff-roll opcode interpreter, fades, ending selection, parser and chain callbacks |
+| `MidiOutput` | `src/sound.rs`<br>`src/dsutil.rs` | verified | 28 | 5,729 | WinMM MIDI output is replaced by the pure-Rust software synthesizer fed by the frame-pumped multimedia timer; file parsing, delta timing, looping, fades, channel state, pitch bend, message packing and playback are implemented and tested |
 | `main` | `src/system.rs`<br>`src/platform.rs` | verified | 8 | 5,510 | WinMain/GameWindow frame loop, present/device recovery, window procedure and state wiring on the Wayland/winit + wgpu platform; tests cover frame/time helpers, window placement, device retry/init/present paths, single-instance guard and live asset gameplay |
-| `SoundPlayer` | `src/sound.rs`<br>`src/audio.rs` | verified | 14 | 4,626 | Sound queues, WAV/BGM loading, loop points, fades and SE/BGM playback through the pure-Rust oxisound mixer |
+| `SoundPlayer` | `src/sound.rs`<br>`src/dsutil.rs` | verified | 14 | 4,626 | Sound queues, WAV/BGM loading, loop points, fades and SE/BGM playback through the pure-Rust oxisound mixer |
 | `EffectManager` | `src/effect.rs` | verified | 15 | 4,465 | Particle pool, effect callbacks, spawning, update and draw jobs |
 | `GameManager` | `src/gamemanager.rs` | verified | 13 | 4,443 | Stage lifecycle, score/config state, camera setup and update/draw chain callbacks |
 | `ItemManager` | `src/item.rs` | verified | 5 | 4,261 | Item pool, gravity, attraction, pickup, power conversion and draw routines |
 | `MusicRoom` | `src/musicscreen.rs` | verified | 8 | 3,956 | Music room menu, track selection, comments parser and chain callbacks |
-| `ReplayManager` | `src/replay.rs`<br>`src/game.rs` | verified | 11 | 3,918 | Replay recording, playback, fast-forward, stage snapshots, checksum/obfuscation and on-disk format |
-| `ScreenEffect` | `src/screeneffect.rs`<br>`src/game.rs` | verified | 11 | 2,910 | Fade in/out, screen shake, viewport and rectangle draw jobs |
+| `ReplayManager` | `src/replay.rs`<br>`src/unsorted.rs` | verified | 11 | 3,918 | Replay recording, playback, fast-forward, stage snapshots, checksum/obfuscation and on-disk format |
+| `ScreenEffect` | `src/screeneffect.rs`<br>`src/unsorted.rs` | verified | 11 | 2,910 | Fade in/out, screen shake, viewport and rectangle draw jobs |
 | `TextHelper` | `src/textsurface.rs`<br>`src/spriteengine.rs`<br>`src/sound.rs` | verified | 11 | 2,283 | Win32 GDI calls are replaced by a pure-Rust ab_glyph/bitmap rasterizer over DIB sections; buffer allocation, pixel formats, alpha inversion, DrawText/TextOut, surface copy and the RenderTextToTexture pipeline are implemented and tested |
 | `DatArchive` | `src/archive.rs` | verified | 9 | 1,651 | PBG3 header parsing, entry lookup, LZSS decompression and archive loading |
 | `FileBitStream` | `src/filebitstream.rs` | verified | 12 | 721 | Bit-level PBG3 archive reader, seeks, offset and checksum tracking with module-local bit-stream and file round-trip tests |

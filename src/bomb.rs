@@ -6,7 +6,7 @@
 
 #![allow(non_snake_case)]
 
-use crate::compat::{D3DCOLOR, FALSE};
+use crate::common::{D3DCOLOR, FALSE};
 use crate::core::{
     color_set_alpha, ramp_up, reduce_angle_add, with_rng, FloatRect, COLOR_BLACK, COLOR_NEONBLUE,
     COLOR_WHITE, ZUN_2PI, ZUN_HALF_PI, ZUN_PI,

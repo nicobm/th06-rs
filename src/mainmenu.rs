@@ -13,7 +13,7 @@ use std::ffi::{c_char, c_void};
 use std::mem::size_of;
 use std::ptr;
 
-use crate::compat::{BOOL, D3DCOLOR, D3DXVECTOR3, FALSE, TRUE};
+use crate::common::{BOOL, D3DCOLOR, D3DXVECTOR3, FALSE, TRUE};
 #[cfg(not(feature = "vulkan"))]
 use crate::core::is_invalid_button;
 use crate::core::{

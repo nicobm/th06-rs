@@ -134,7 +134,7 @@ Guardrails passing: 3 / 3 (100.00%).
 | replay validation | replay | `test:tools/byte_exact.rs::obfuscated_replay_with_golden_checksum_validates` | covered | Obfuscated replay with golden checksum accepted by validator |
 | WAV fmt/data | audio | `test:tools/byte_exact.rs::wave_fmt_chunk_is_byte_exact` | covered | 16-byte PCMWAVEFORMAT field extraction |
 | MIDI SMF + timer playback | audio | `test:src/sound.rs::end_to_end_playback_pumps_timer_and_sends_note_on` | covered | SMF parse, timer pump, note-on dispatch and synth naming |
-| DirectSound buffer model | audio | `test:src/audio.rs::buffer_tracks_position_volume_loop_and_notify_positions` | covered | Position cursor, looping, stop, volume clamp and notify positions |
+| DirectSound buffer model | audio | `test:src/dsutil.rs::buffer_tracks_position_volume_loop_and_notify_positions` | covered | Position cursor, looping, stop, volume clamp and notify positions |
 | TextHelper DIB/texture pipeline | ui | `test:src/textsurface.rs::render_text_to_texture_copies_glyph_pixels_to_output_surface` | covered | Glyph rasterization, alpha inversion, surface copy, scaled blit and clip rect |
 | ANM VM execution | anm | `test:src/spriteengine.rs::run_anm_interprets_instructions_until_static` | covered | ANM opcode execution and stop conditions |
 | ECL opcode discriminants | ecl | `test:src/enemyscript.rs::opcode_discriminants` | covered | Tagged ECL opcode table values |
@@ -153,7 +153,7 @@ Guardrails passing: 3 / 3 (100.00%).
 | replay_validation | headless | `test:tools/byte_exact.rs::obfuscated_replay_with_golden_checksum_validates` | covered | Checksum, obfuscation and replay acceptance |
 | score_dat_serialization | headless | `test:src/resultscreen.rs::write_score_layout_and_pscr_order_match_cpp` | covered | Score table serialization ordering and layout |
 | midi_playback | headless | `test:src/sound.rs::end_to_end_playback_pumps_timer_and_sends_note_on` | covered | SMF parse, timer pump, note-on forwarding |
-| wav_dsound_streaming | headless | `test:src/audio.rs::sound_manager_creates_plays_and_streams_buffers` | covered | WAV buffers, notification positions, streaming notification, fadeout |
+| wav_dsound_streaming | headless | `test:src/dsutil.rs::sound_manager_creates_plays_and_streams_buffers` | covered | WAV buffers, notification positions, streaming notification, fadeout |
 | text_helper_pipeline | headless | `test:src/textsurface.rs::render_text_to_texture_copies_glyph_pixels_to_output_surface` | covered | DIB glyph rasterization through texture copy and clipping |
 | anm_vm | headless | `test:src/spriteengine.rs::run_anm_interprets_instructions_until_static` | covered | ANM bytecode interpreter execution |
 | ecl_vm | headless | `test:src/enemyscript.rs::opcode_discriminants` | covered | ECL opcode dispatch table |

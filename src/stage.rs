@@ -11,7 +11,7 @@
 use std::cell::RefCell;
 use std::mem::size_of;
 
-use crate::compat::{
+use crate::common::{
     c_void, d3dx_vec3_project, BOOL, D3DCOLOR, D3DVIEWPORT8, D3DXMATRIX, D3DXVECTOR3, FALSE, TRUE,
 };
 use crate::core::{

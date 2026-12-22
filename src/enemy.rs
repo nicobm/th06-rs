@@ -6,7 +6,7 @@
 
 #![allow(non_snake_case)]
 
-use crate::compat::{BOOL, D3DCOLOR, D3DXVECTOR3, FALSE, TRUE};
+use crate::common::{BOOL, D3DCOLOR, D3DXVECTOR3, FALSE, TRUE};
 use crate::core::{FloatRect, Timer, ZUN_PI};
 use crate::game::{is_valid_script_id, AnmVm, NO_SCRIPT};
 
@@ -843,7 +843,7 @@ pub mod enemy_manager {
 use std::ffi::c_char;
 use std::ptr::null_mut;
 
-use crate::compat::{c_void, BOOL, D3DXVECTOR3, FALSE};
+use crate::common::{c_void, BOOL, D3DXVECTOR3, FALSE};
 use crate::core::{
     func_chain, with_rng, ChainCallbackResult, ChainElem, ZunResult, Timer, COLOR_WHITE,
     TH_CHAIN_PRIO_CALC_ENEMYMANAGER, TH_CHAIN_PRIO_DRAW_ENEMYMANAGER,

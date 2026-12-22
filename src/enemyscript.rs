@@ -11,7 +11,7 @@ use std::cell::RefCell;
 use std::mem::size_of;
 use std::ptr::null_mut;
 
-use crate::compat::{D3DCOLOR, D3DXVECTOR3, FALSE, TRUE};
+use crate::common::{D3DCOLOR, D3DXVECTOR3, FALSE, TRUE};
 use crate::core::{
     file_system, reduce_angle, reduce_angle_add, sincosmul, with_rng, ZunResult, ZUN_HALF_PI,
     ZUN_PI,
@@ -2062,7 +2062,7 @@ pub fn run_ecl(enemy: &mut Enemy) -> ZunResult {
                             .copied()
                             .take_while(|b| *b != 0)
                             .collect();
-                        let spellcard_name = crate::compat::decode_shift_jis(&cstr);
+                        let spellcard_name = crate::common::decode_shift_jis(&cstr);
                         gui(|g| g.ShowSpellCardName(sprite, &spellcard_name));
                         let id = name.spellcard_id as usize;
                         let score = SPELLCARD_SCORE.get(id).copied().unwrap_or(0);
@@ -2633,7 +2633,7 @@ mod tests {
         enemy.current_context.current_instr = sub_off as usize;
         enemy.current_context.time.set(0);
 
-        // Previously panicked at src/combat.rs:535 (`RefCell already borrowed`)
+        // Previously panicked during nested manager access (`RefCell already borrowed`)
         // because SpellcardEnd called `current_shottype()` inside `game_manager(|g| ...)`.
         let res = run_ecl(&mut enemy);
         assert_eq!(res, ZunResult::ZunSuccess);

@@ -9,7 +9,7 @@
 
 use std::ffi::c_char;
 
-use crate::compat::{
+use crate::common::{
     c_void, d3dx_matrix_look_at_lh, d3dx_matrix_perspective_fov_lh, d3dx_to_radian, BOOL,
     D3DXVECTOR3, FALSE, TRUE,
 };

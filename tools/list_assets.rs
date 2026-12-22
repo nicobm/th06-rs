@@ -1,7 +1,7 @@
 //! Lists the entries of PBG3 archives (the game's .DAT files).
 //! Usage: cargo run --example list_assets -- <archive.dat>...
 
-use th06::compat::FALSE;
+use th06::common::FALSE;
 use th06::archive::DatArchive;
 
 fn main() {

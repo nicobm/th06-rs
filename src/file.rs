@@ -8,7 +8,7 @@
 
 #![allow(non_snake_case)]
 
-use crate::compat::{
+use crate::common::{
     BOOL, CREATE_ALWAYS, DWORD, FALSE, FILETIME, FILE_BEGIN, FILE_CURRENT, FILE_END, GENERIC_READ,
     GENERIC_WRITE, OPEN_EXISTING, TRUE,
 };
@@ -17,7 +17,7 @@ use std::fs::{File as StdFile, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::time::SystemTime;
 
-/// `OPEN_ALWAYS` is used by the C++ source but was not added to `compat`.
+/// `OPEN_ALWAYS` is used by the C++ source but was not added to `common`.
 pub const OPEN_ALWAYS: DWORD = 4;
 
 /// 100ns ticks between 1601-01-01 (FILETIME epoch) and 1970-01-01.

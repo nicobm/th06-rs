@@ -1,8 +1,8 @@
 //! Golden vectors for the on-disk formats, independent of the modules that
 //! produce them. These are the byte-level guarantees of the Rust port.
 
-use th06::audio::{parse_pcm_wave_format, WAVE_FORMAT_PCM};
-use th06::compat::{FILETIME, PBG3_MAGIC, TRUE};
+use th06::dsutil::{parse_pcm_wave_format, WAVE_FORMAT_PCM};
+use th06::common::{FILETIME, PBG3_MAGIC, TRUE};
 use th06::archive::{LzEncode, MemoryPbg3Reader, DatArchive};
 use th06::replay::{
     replay_checksum, replay_obfuscate, ValidateReplay, ReplayFileHeader, OFF_CHECKSUM,

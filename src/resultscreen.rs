@@ -13,7 +13,7 @@ use std::ffi::c_char;
 use std::mem::size_of;
 use std::ptr;
 
-use crate::compat::{c_void, BOOL, D3DXVECTOR3, FALSE, TRUE};
+use crate::common::{c_void, BOOL, D3DXVECTOR3, FALSE, TRUE};
 use crate::core::{
     button, color_set_alpha, func_chain, is_pressed, shottype_id, was_pressed,
     was_pressed_repeating, ChainCallbackResult, ChainElem, ZunResult, COLOR_ASHEN_GREY,

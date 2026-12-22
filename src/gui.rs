@@ -15,7 +15,7 @@ use std::ffi::c_void;
 #[cfg(all(test, target_pointer_width = "32"))]
 use std::mem::size_of;
 
-use crate::compat::{BOOL, D3DCOLOR, D3DXVECTOR3, FALSE, TRUE};
+use crate::common::{BOOL, D3DCOLOR, D3DXVECTOR3, FALSE, TRUE};
 use crate::core::{
     button, color_combine_alpha, color_rgb, color_set_alpha, color_set_unmasked, func_chain,
     is_pressed, ramp_up, was_pressed, ChainAddedCallback, ChainCallbackResult,
@@ -295,7 +295,7 @@ const _: () = assert!(size_of::<Gui>() == 0x2c);
 /// byte strings (`Gui::ShowBombName` / `Gui::ShowSpellcard`).
 #[must_use]
 fn spell_name_bar_length(name: &str) -> f32 {
-    crate::compat::shift_jis_byte_len(name) as f32 * DEFAULT_ANM_FONT_SIZE as f32 / 2.0 + 16.0
+    crate::common::shift_jis_byte_len(name) as f32 * DEFAULT_ANM_FONT_SIZE as f32 / 2.0 + 16.0
 }
 
 impl Default for Gui {
@@ -1462,7 +1462,7 @@ fn c_string_slice(args: &[u8], start: usize) -> String {
         return String::new();
     };
     let end = tail.iter().position(|&b| b == 0).unwrap_or(tail.len());
-    crate::compat::decode_shift_jis(&tail[..end])
+    crate::common::decode_shift_jis(&tail[..end])
 }
 
 impl GuiImpl {

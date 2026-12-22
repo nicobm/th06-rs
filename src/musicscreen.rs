@@ -5,7 +5,7 @@
 
 use std::ptr;
 
-use crate::compat::{BOOL, FALSE, TRUE};
+use crate::common::{BOOL, FALSE, TRUE};
 use crate::core::{button, func_chain, was_pressed, ChainCallbackResult, ChainElem, ZunResult};
 use crate::core::{
     COLOR_GREY, COLOR_MUSIC_ROOM_SONG_DESC_SHADOW, COLOR_MUSIC_ROOM_SONG_DESC_TEXT,
@@ -163,7 +163,7 @@ fn refresh_description_lines(
         let vm = &mut music_room.description_sprites[i];
         if line_char_buffer[0] != 0 {
             vm.flags.set_is_visible_override(true);
-            let text = crate::compat::decode_shift_jis(&line_char_buffer);
+            let text = crate::common::decode_shift_jis(&line_char_buffer);
             anm_manager(|m| {
                 m.draw_text_to_texture_left(
                     vm,
@@ -227,7 +227,7 @@ pub fn UpdateList(music_room: &mut MusicScreen) -> BOOL {
                 .iter()
                 .position(|&b| b == 0)
                 .unwrap_or(descriptor.path.len());
-            let path = crate::compat::decode_shift_jis(&descriptor.path[..len]);
+            let path = crate::common::decode_shift_jis(&descriptor.path[..len]);
             let _ = crate::system::supervisor::play_audio(&path);
             refresh_description_lines(music_room, &descriptor, &descriptor);
         }
@@ -268,7 +268,7 @@ pub fn OnUpdate(music_room: &mut MusicScreen) -> ChainCallbackResult {
     ChainCallbackResult::Continue
 }
 
-extern "C" fn music_room_on_update_chain(_arg: *mut crate::compat::c_void) -> ChainCallbackResult {
+extern "C" fn music_room_on_update_chain(_arg: *mut crate::common::c_void) -> ChainCallbackResult {
     with_music_screen(OnUpdate)
 }
 
@@ -334,7 +334,7 @@ pub fn OnDraw(music_room: &mut MusicScreen) -> ChainCallbackResult {
     ChainCallbackResult::Continue
 }
 
-extern "C" fn music_room_on_draw_chain(_arg: *mut crate::compat::c_void) -> ChainCallbackResult {
+extern "C" fn music_room_on_draw_chain(_arg: *mut crate::common::c_void) -> ChainCallbackResult {
     with_music_screen(OnDraw)
 }
 
@@ -483,7 +483,7 @@ pub fn AddedCallback(music_room: &mut MusicScreen) -> ZunResult {
         let sprite = ANM_OFFSET_MUSIC01 + i as i32;
         anm_manager(|m| m.set_new_sprite(vm, sprite));
         let title_len = c_str_len(&descriptor.title);
-        let title = crate::compat::decode_shift_jis(&descriptor.title[..title_len]);
+        let title = crate::common::decode_shift_jis(&descriptor.title[..title_len]);
         anm_manager(|m| {
             m.draw_text_to_texture_left(
                 vm,
@@ -518,7 +518,7 @@ pub fn AddedCallback(music_room: &mut MusicScreen) -> ZunResult {
     ZunResult::ZunSuccess
 }
 
-extern "C" fn music_room_added_callback_chain(_arg: *mut crate::compat::c_void) -> ZunResult {
+extern "C" fn music_room_added_callback_chain(_arg: *mut crate::common::c_void) -> ZunResult {
     with_music_screen(AddedCallback)
 }
 
@@ -540,7 +540,7 @@ pub fn DeletedCallback(music_room: &mut MusicScreen) -> ZunResult {
     ZunResult::ZunSuccess
 }
 
-extern "C" fn music_room_deleted_callback_chain(_arg: *mut crate::compat::c_void) -> ZunResult {
+extern "C" fn music_room_deleted_callback_chain(_arg: *mut crate::common::c_void) -> ZunResult {
     with_music_screen(DeletedCallback)
 }
 

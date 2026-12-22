@@ -288,7 +288,7 @@ pub mod manager {
 
 #![allow(non_snake_case)]
 
-use crate::compat::c_void;
+use crate::common::c_void;
 use crate::core::{
     button, chain_priorities::*, func_chain, set_count_frames_inputs_were_held, set_frame_input,
     shottype_id, ChainCallbackResult, ChainElem, ZunResult,

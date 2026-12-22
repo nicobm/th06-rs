@@ -7,7 +7,7 @@
 
 #![allow(non_snake_case)]
 
-use crate::compat::{BOOL, DWORD, FALSE, FILETIME, TRUE};
+use crate::common::{BOOL, DWORD, FALSE, FILETIME, TRUE};
 
 /// Fields of the C++ `BitStream` base class.
 #[repr(C)]

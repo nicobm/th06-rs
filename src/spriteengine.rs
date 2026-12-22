@@ -1,7 +1,7 @@
 //! `spriteengine.cpp` / `sprite.h` animation manager.
 //!
 //! This module is intentionally self-contained: the ported manager uses the
-//! shared [`crate::compat`], [`crate::core`], [`crate::game`],
+//! shared [`crate::common`], [`crate::core`], [`crate::game`],
 //! [`crate::archive`] and [`crate::replay`] crates, while DirectX and other
 //! game singletons live in [`shims`] until they are ported.
 
@@ -496,7 +496,7 @@ pub mod anm_manager {
 use std::ffi::c_void;
 use std::ptr;
 
-use crate::compat::{BOOL, D3DCOLOR, D3DXMATRIX, D3DXVECTOR3, FALSE, TRUE};
+use crate::common::{BOOL, D3DCOLOR, D3DXMATRIX, D3DXVECTOR3, FALSE, TRUE};
 use crate::core::{
     built_since, color_channel, color_combine_alpha, color_set_alpha, file_system,
     reduce_angle_add, rintf, set_read_file_size, with_rng, zun_lerp, FloatRect, ZunResult,
@@ -2199,7 +2199,7 @@ impl SpriteEngine {
             vm.matrix
         };
         let (view, proj, fog_disabled) = view_projection_and_fog();
-        let world_view = crate::compat::d3dx_matrix_multiply(world, &view);
+        let world_view = crate::common::d3dx_matrix_multiply(world, &view);
         let (fog_enabled, fog_color, fog_start, fog_end) = crate::platform::current_fog();
         let apply_fog = fog_enabled && !fog_disabled && fog_end > fog_start;
         let color = crate::platform::decode_argb(vm.color);
@@ -2519,16 +2519,16 @@ impl SpriteEngine {
 
         // NOTE: the comparisons being doubles is not a typo in the original.
         if vm.rotation.x != 0.0 {
-            let r = crate::compat::d3dx_matrix_rotation_x(vm.rotation.x);
-            world = crate::compat::d3dx_matrix_multiply(&world, &r);
+            let r = crate::common::d3dx_matrix_rotation_x(vm.rotation.x);
+            world = crate::common::d3dx_matrix_multiply(&world, &r);
         }
         if vm.rotation.y != 0.0 {
-            let r = crate::compat::d3dx_matrix_rotation_y(vm.rotation.y);
-            world = crate::compat::d3dx_matrix_multiply(&world, &r);
+            let r = crate::common::d3dx_matrix_rotation_y(vm.rotation.y);
+            world = crate::common::d3dx_matrix_multiply(&world, &r);
         }
         if vm.rotation.z != 0.0 {
-            let r = crate::compat::d3dx_matrix_rotation_z(vm.rotation.z);
-            world = crate::compat::d3dx_matrix_multiply(&world, &r);
+            let r = crate::common::d3dx_matrix_rotation_z(vm.rotation.z);
+            world = crate::common::d3dx_matrix_multiply(&world, &r);
         }
 
         let anchor = vm.flags.anchor();
@@ -3145,15 +3145,15 @@ impl SpriteEngine {
         }
         let width = self.surface_info[index].width as i32;
         let height = self.surface_info[index].height as i32;
-        let src = crate::compat::RECT {
-            left: src_x as crate::compat::LONG,
-            top: src_y as crate::compat::LONG,
-            right: width as crate::compat::LONG,
-            bottom: height as crate::compat::LONG,
+        let src = crate::common::RECT {
+            left: src_x as crate::common::LONG,
+            top: src_y as crate::common::LONG,
+            right: width as crate::common::LONG,
+            bottom: height as crate::common::LONG,
         };
-        let dst = crate::compat::POINT {
-            x: dst_x as crate::compat::LONG,
-            y: dst_y as crate::compat::LONG,
+        let dst = crate::common::POINT {
+            x: dst_x as crate::common::LONG,
+            y: dst_y as crate::common::LONG,
         };
         supervisor(|s| {
             let _ = s.d3d_device.copy_rects(
@@ -3201,15 +3201,15 @@ impl SpriteEngine {
         if !self.ensure_current_surface(index) {
             return;
         }
-        let src = crate::compat::RECT {
-            left: src_x as crate::compat::LONG,
-            top: src_y as crate::compat::LONG,
-            right: (src_x + width) as crate::compat::LONG,
-            bottom: (src_y + height) as crate::compat::LONG,
+        let src = crate::common::RECT {
+            left: src_x as crate::common::LONG,
+            top: src_y as crate::common::LONG,
+            right: (src_x + width) as crate::common::LONG,
+            bottom: (src_y + height) as crate::common::LONG,
         };
-        let dst = crate::compat::POINT {
-            x: dst_x as crate::compat::LONG,
-            y: dst_y as crate::compat::LONG,
+        let dst = crate::common::POINT {
+            x: dst_x as crate::common::LONG,
+            y: dst_y as crate::common::LONG,
         };
         supervisor(|s| {
             let _ = s.d3d_device.copy_rects(
@@ -3638,8 +3638,8 @@ mod tests {
     fn set_new_script_resets_vm_state() {
         let mut mgr = SpriteEngine::new();
         let mut vm = AnmVm::new();
-        vm.pos = crate::compat::D3DXVECTOR3::new(10.0, 20.0, 30.0);
-        vm.offset = crate::compat::D3DXVECTOR3::new(1.0, 2.0, 3.0);
+        vm.pos = crate::common::D3DXVECTOR3::new(10.0, 20.0, 30.0);
+        vm.offset = crate::common::D3DXVECTOR3::new(1.0, 2.0, 3.0);
         vm.font_width = 3;
         vm.font_height = 4;
         mgr.SetNewScript(&mut vm, 5);
@@ -3680,7 +3680,7 @@ pub mod anm_vm {
 
 use std::ops::{Deref, DerefMut};
 
-use crate::compat::{BOOL, D3DCOLOR, D3DXMATRIX, D3DXVECTOR3};
+use crate::common::{BOOL, D3DCOLOR, D3DXMATRIX, D3DXVECTOR3};
 use crate::core::{Float2, Float3, FloatRect, Timer, COLOR_WHITE};
 
 pub const NO_TEXTURE: i32 = -1;
@@ -4234,7 +4234,7 @@ pub const DEFAULT_ANM_FONT_SIZE: i32 = 15;
 /// `ANM_TEXT_SIZE(text, fontSize)` — Shift-JIS byte columns * `(f32)(fontSize)`.
 #[must_use]
 pub fn anm_text_size(text: &str, font_size: f32) -> f32 {
-    crate::compat::shift_jis_byte_len(text) as f32 * font_size
+    crate::common::shift_jis_byte_len(text) as f32 * font_size
 }
 
 pub const NO_SPRITE: i32 = -1;
@@ -4550,7 +4550,7 @@ use std::sync::OnceLock;
 
 use ab_glyph::{Font, FontRef, GlyphId, PxScale, ScaleFont};
 
-use crate::compat::{BOOL, D3DCOLOR, D3DXMATRIX, FALSE, HRESULT, S_OK};
+use crate::common::{BOOL, D3DCOLOR, D3DXMATRIX, FALSE, HRESULT, S_OK};
 use crate::core::Float2;
 
 // ---------------------------------------------------------------------------
@@ -4739,9 +4739,9 @@ impl D3dDeviceShim {
     pub fn copy_rects(
         &mut self,
         _src: Option<&D3dSurface8Shim>,
-        _src_rect: &crate::compat::RECT,
+        _src_rect: &crate::common::RECT,
         _dst: Option<&D3dSurface8Shim>,
-        _dst_point: &crate::compat::POINT,
+        _dst_point: &crate::common::POINT,
     ) -> HRESULT {
         S_OK
     }

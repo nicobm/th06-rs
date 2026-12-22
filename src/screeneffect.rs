@@ -9,7 +9,7 @@
 use std::cell::RefCell;
 use std::ptr;
 
-use crate::compat::{c_void, failed, D3DCOLOR, D3DXVECTOR3, FALSE};
+use crate::common::{c_void, failed, D3DCOLOR, D3DXVECTOR3, FALSE};
 use crate::core::{
     color_rgb, color_set_unmasked, func_chain, ramp_down, ramp_up, ChainCallbackResult, ChainElem,
     FloatRect, ZunResult, Timer, TH_CHAIN_PRIO_CALC_SCREENEFFECT,
@@ -81,7 +81,7 @@ fn with_effect<R>(arg: *mut c_void, f: impl FnOnce(&mut ScreenEffect) -> R) -> O
     SCREEN_EFFECTS.with(|cell| cell.borrow_mut().get_mut(idx)?.as_mut().map(f))
 }
 
-// TODO(port): these D3D8 constants belong in `crate::compat` once the
+// TODO(port): these D3D8 constants belong in `crate::common` once the
 // DirectX 8 enums are ported. Values are the ones from d3d8types.h.
 const D3DCLEAR_TARGET: u32 = 0x0000_0001;
 const D3DCLEAR_ZBUFFER: u32 = 0x0000_0002;

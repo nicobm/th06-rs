@@ -12,10 +12,10 @@ pub mod dsound_shim {
 //! Rust objects with the same method names lets `zwave.rs` follow the C++
 //! control flow without Windows. Sound buffers track format, playback cursor,
 //! loop mode, volume and notification positions; actual PCM output is mixed by
-//! [`crate::audio::output`] through the OxiSound backend. `mmio_*` is fully
+//! [`crate::dsutil::output`] through the OxiSound backend. `mmio_*` is fully
 //! implemented over a buffered WAVE image.
 
-use crate::compat::{c_void, DWORD, HANDLE, HRESULT, HWND, LONG, S_OK, UINT};
+use crate::common::{c_void, DWORD, HANDLE, HRESULT, HWND, LONG, S_OK, UINT};
 use std::cell::RefCell;
 use std::ffi::c_char;
 use std::rc::Rc;
@@ -23,7 +23,7 @@ use std::time::Instant;
 
 pub type ULONG = u32;
 /// `LPTSTR` is `LPSTR` in the non-unicode build used by the decompilation.
-pub type LPTSTR = crate::compat::LPSTR;
+pub type LPTSTR = crate::common::LPSTR;
 pub const E_INVALIDARG: HRESULT = 0x8007_0057u32 as i32;
 pub type FOURCC = DWORD;
 pub type HPSTR = *mut c_char;
@@ -35,7 +35,7 @@ pub type LPDIRECTSOUNDNOTIFY = *mut DirectSoundNotify;
 pub type LPDIRECTSOUND3DBUFFER = *mut DirectSound3DBuffer;
 
 // ---------------------------------------------------------------------------
-// HRESULTs not present in compat::win32
+// HRESULTs not present in common::win32
 // ---------------------------------------------------------------------------
 pub const CO_E_NOTINITIALIZED: HRESULT = 0x8004_01F0u32 as i32;
 pub const E_OUTOFMEMORY: HRESULT = 0x8007_000Eu32 as i32;
@@ -87,10 +87,10 @@ pub const MMIOERR_NETWORKERROR: MMRESULT = MMIOERR_BASE + 14;
 pub const MMIOERR_TOOMANYOPENFILES: MMRESULT = MMIOERR_BASE + 15;
 pub const MMIOERR_INVALIDFILE: MMRESULT = MMIOERR_BASE + 16;
 
-pub const FOURCC_RIFF: FOURCC = crate::compat::mmio_fourcc(b'R', b'I', b'F', b'F');
-pub const FOURCC_WAVE: FOURCC = crate::compat::mmio_fourcc(b'W', b'A', b'V', b'E');
-pub const FOURCC_FMT: FOURCC = crate::compat::mmio_fourcc(b'f', b'm', b't', b' ');
-pub const FOURCC_DATA: FOURCC = crate::compat::mmio_fourcc(b'd', b'a', b't', b'a');
+pub const FOURCC_RIFF: FOURCC = crate::common::mmio_fourcc(b'R', b'I', b'F', b'F');
+pub const FOURCC_WAVE: FOURCC = crate::common::mmio_fourcc(b'W', b'A', b'V', b'E');
+pub const FOURCC_FMT: FOURCC = crate::common::mmio_fourcc(b'f', b'm', b't', b' ');
+pub const FOURCC_DATA: FOURCC = crate::common::mmio_fourcc(b'd', b'a', b't', b'a');
 
 // ---------------------------------------------------------------------------
 // FFI-shaped data structures
@@ -1558,11 +1558,11 @@ pub mod zwave {
 //!
 //! Class/struct names, field order and control flow follow the C++ source.
 //! COM calls go through the pure-Rust buffer/device layer in
-//! [`crate::audio::dsound_shim`], while the actual PCM mixer is
-//! [`crate::audio::output`].
+//! [`crate::dsutil::dsound_shim`], while the actual PCM mixer is
+//! [`crate::dsutil::output`].
 
-use crate::audio::dsound_shim::*;
-use crate::compat::{
+use crate::dsutil::dsound_shim::*;
+use crate::common::{
     failed, mmio_fourcc, BOOL, DWORD, E_FAIL, FALSE, HANDLE, HRESULT, HWND, LONG, S_FALSE, S_OK,
     TRUE,
 };

@@ -9,7 +9,7 @@
 
 use std::ffi::c_char;
 
-use crate::compat::{c_void, BOOL, D3DCOLOR, D3DXVECTOR3, FALSE, TRUE};
+use crate::common::{c_void, BOOL, D3DCOLOR, D3DXVECTOR3, FALSE, TRUE};
 use crate::core::{
     color_combine_alpha, color_set_alpha, fsincos_wrapper, func_chain, ramp_down, ramp_up,
     reduce_angle, reduce_angle_add, sincosmul, with_rng, ChainCallbackResult, ChainElem, ZunResult,

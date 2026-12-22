@@ -2,7 +2,7 @@
 
 #![allow(non_snake_case)]
 
-use crate::compat::{BOOL, DWORD, FALSE, FILETIME, FILE_BEGIN, TRUE};
+use crate::common::{BOOL, DWORD, FALSE, FILETIME, FILE_BEGIN, TRUE};
 use crate::file::File;
 use crate::bitstream::{BitStream, BitStreamOps};
 use crate::archive::PBG_EOF;

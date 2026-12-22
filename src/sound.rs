@@ -2,7 +2,7 @@
 //! `TextHelper.{hpp,cpp}` from the th06 1.02h decompilation.
 //!
 //! The DirectSound/WinMM/GDI/D3D device calls are implemented by the
-//! pure-Rust backends in [`shims`] and `crate::audio::output`; the WAV parsing,
+//! pure-Rust backends in [`shims`] and `crate::dsutil::output`; the WAV parsing,
 //! sound-effect queue, MIDI playback and text pixel-buffer logic are ported
 //! faithfully.
 
@@ -20,7 +20,7 @@ use std::ffi::{c_char, c_void};
 use std::ptr;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use crate::compat::{BOOL, DWORD, FALSE, TRUE, WORD};
+use crate::common::{BOOL, DWORD, FALSE, TRUE, WORD};
 use crate::core::{MidiCC, MidiMetaEvent, MidiOpcode, ZunResult};
 
 use super::shims as dev;
@@ -152,7 +152,7 @@ pub extern "C" fn midi_timer_default_timer_callback(
     });
 }
 
-use crate::compat::UINT;
+use crate::common::UINT;
 
 /// `class MidiDevice` (0x8 bytes on the original 32-bit build).
 #[repr(C)]
@@ -1136,7 +1136,7 @@ pub mod shims {
 //! Pure-Rust device backends used by the three `src/sound.rs` ports.
 //!
 //! The original files talk to WinMM, GDI, Win32 timers and DirectX 8. Here the
-//! MIDI output feeds the software synthesizer in `crate::audio::output`, the
+//! MIDI output feeds the software synthesizer in `crate::dsutil::output`, the
 //! multimedia timers are pumped by the frame loop, and the GDI text calls
 //! rasterize glyphs into DIB sections. Win32 timer/event/message helpers keep
 //! the original call signatures and call order.
@@ -1151,8 +1151,8 @@ use std::time::{Duration, Instant};
 use ab_glyph::{Font, FontRef, GlyphId, PxScale, ScaleFont};
 
 use crate::spriteengine::shims::{fallback_glyph_5x7, load_system_fonts};
-use crate::compat::{BOOL, D3DCOLOR, DWORD, HRESULT, LPARAM, LPCTSTR, MSG, S_OK, UINT, WPARAM};
-pub use crate::compat::{FALSE, HDC, HWND, TRUE};
+use crate::common::{BOOL, D3DCOLOR, DWORD, HRESULT, LPARAM, LPCTSTR, MSG, S_OK, UINT, WPARAM};
+pub use crate::common::{FALSE, HDC, HWND, TRUE};
 use crate::core::ZunResult;
 
 // ---------------------------------------------------------------------------
@@ -1241,7 +1241,7 @@ pub fn midi_out_open(
     _dw_instance: DWORD_PTR,
     _dw_flags: DWORD,
 ) -> UINT {
-    crate::audio::output::init_mixer();
+    crate::dsutil::output::init_mixer();
     *ph_midi_out = std::ptr::dangling_mut::<c_void>();
     MMSYSERR_NOERROR
 }
@@ -1249,12 +1249,12 @@ pub fn midi_out_open(
 /// Closes the software MIDI sink and releases any sounding voices.
 #[must_use]
 pub fn midi_out_close(_hmo: HMIDIOUT) -> UINT {
-    crate::audio::output::midi_reset_notes();
+    crate::dsutil::output::midi_reset_notes();
     MMSYSERR_NOERROR
 }
 #[must_use]
 pub fn midi_out_reset(_hmo: HMIDIOUT) -> UINT {
-    crate::audio::output::midi_reset_notes();
+    crate::dsutil::output::midi_reset_notes();
     MMSYSERR_NOERROR
 }
 
@@ -1262,7 +1262,7 @@ pub fn midi_out_reset(_hmo: HMIDIOUT) -> UINT {
 #[must_use]
 pub fn midi_out_short_msg(_hmo: HMIDIOUT, dw_msg: DWORD) -> UINT {
     LAST_SHORT_MSG.store(dw_msg, Ordering::Relaxed);
-    crate::audio::output::midi_short_message(dw_msg);
+    crate::dsutil::output::midi_short_message(dw_msg);
     MMSYSERR_NOERROR
 }
 
@@ -1953,7 +1953,7 @@ pub fn reset_gdi_instrumentation() {
 
 fn decode_gdi_text(text: &[u8]) -> String {
     let end = text.iter().position(|&byte| byte == 0).unwrap_or(text.len());
-    crate::compat::decode_shift_jis(&text[..end])
+    crate::common::decode_shift_jis(&text[..end])
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2077,7 +2077,7 @@ fn current_draw_target(
 pub fn draw_text(
     hdc: HDC,
     text: &[u8],
-    rect: Option<&crate::compat::RECT>,
+    rect: Option<&crate::common::RECT>,
     _flags: UINT,
 ) -> i32 {
     let Some(rect) = rect else {
@@ -2193,8 +2193,8 @@ impl Direct3DSurface8 {
     /// TODO(port): real `D3DXLoadSurfaceFromSurface` within a single texture surface.
     pub fn copy_rect_from_self(
         &mut self,
-        dest_rect: &crate::compat::RECT,
-        src_rect: &crate::compat::RECT,
+        dest_rect: &crate::common::RECT,
+        src_rect: &crate::common::RECT,
     ) -> HRESULT {
         let snapshot = Direct3DSurface8 {
             desc: self.desc,
@@ -2210,8 +2210,8 @@ impl Direct3DSurface8 {
     pub fn copy_rect_to_surface(
         &self,
         dest: &mut Direct3DSurface8,
-        dest_rect: &crate::compat::RECT,
-        src_rect: &crate::compat::RECT,
+        dest_rect: &crate::common::RECT,
+        src_rect: &crate::common::RECT,
     ) -> HRESULT {
         blit_surface(self, dest, dest_rect, src_rect);
         S_OK
@@ -2385,8 +2385,8 @@ fn sample_surface_rgba(surface: &Direct3DSurface8, fx: f32, fy: f32) -> [f32; 4]
 fn blit_surface(
     src: &Direct3DSurface8,
     dst: &mut Direct3DSurface8,
-    dest_rect: &crate::compat::RECT,
-    src_rect: &crate::compat::RECT,
+    dest_rect: &crate::common::RECT,
+    src_rect: &crate::common::RECT,
 ) {
     let dst_left = dest_rect.left;
     let dst_top = dest_rect.top;
@@ -2690,18 +2690,18 @@ pub mod sound_player {
 //! `SoundPlayer.hpp` / `SoundPlayer.cpp` for the 1.02h build.
 //!
 //! Field order and control flow follow the C++ source. The DirectSound side
-//! uses the inert objects in [`crate::audio`]; the WAV parsing, sound-effect
+//! uses the inert objects in [`crate::dsutil`]; the WAV parsing, sound-effect
 //! table, SFX queue and mixing logic are fully ported.
 
 use std::ptr;
 
-use crate::audio::dsound_shim::{
+use crate::dsutil::dsound_shim::{
     DirectSoundBuffer, DSBCAPS_CTRLPOSITIONNOTIFY, DSBCAPS_CTRLVOLUME,
     DSBCAPS_GETCURRENTPOSITION2, DSBCAPS_GLOBALFOCUS, DSBCAPS_LOCSOFTWARE, DSBPLAY_LOOPING,
     DSBUFFERDESC, GUID, WAVEFORMATEX, WAVE_FORMAT_PCM,
 };
-use crate::audio::{CSoundManager, CStreamingSound, CWaveFile, WAVEFILE_READ};
-use crate::compat::{failed, DWORD, FALSE, HANDLE, HWND, TRUE};
+use crate::dsutil::{CSoundManager, CStreamingSound, CWaveFile, WAVEFILE_READ};
+use crate::common::{failed, DWORD, FALSE, HANDLE, HWND, TRUE};
 use crate::core::ZunResult;
 
 use super::shims as dev;
@@ -3011,7 +3011,7 @@ pub struct PosFile {
 /// `struct SoundPlayer` (0x638 bytes on the original 32-bit build).
 #[repr(C)]
 pub struct SoundPlayer {
-    pub dsoundHdl: Option<Box<crate::audio::dsound_shim::DirectSound8>>,
+    pub dsoundHdl: Option<Box<crate::dsutil::dsound_shim::DirectSound8>>,
     /// `unreferenced_fields(0x4)` — possibly a primary sound buffer.
     pub unused_004: [u8; 4],
     pub soundBuffers: [Option<Box<DirectSoundBuffer>>; SOUND_EFFECT_COUNT],
@@ -3027,7 +3027,7 @@ pub struct SoundPlayer {
     pub soundBuffersToPlay: [i32; SFX_QUEUE_LENGTH],
     pub backgroundMusic: Option<Box<CStreamingSound>>,
     pub backgroundMusicUpdateEvent: HANDLE,
-    pub isLooping: crate::compat::BOOL,
+    pub isLooping: crate::common::BOOL,
 }
 
 #[cfg(target_pointer_width = "32")]
@@ -3148,14 +3148,14 @@ impl SoundPlayer {
         dev::set_timer(game_window, 0, 250, None);
         self.gameWindow = game_window;
         #[cfg(not(test))]
-        crate::audio::output::init_mixer();
+        crate::dsutil::output::init_mixer();
         dev::log_error(dev::TH_DBG_SOUNDPLAYER_INIT_SUCCESS, None);
         ZunResult::ZunSuccess
     }
 
     /// `SoundPlayer::Release()`
     pub fn Release(&mut self) -> ZunResult {
-        crate::audio::output::stop_bgm();
+        crate::dsutil::output::stop_bgm();
         if self.manager.is_none() {
             return ZunResult::ZunSuccess;
         }
@@ -3187,7 +3187,7 @@ impl SoundPlayer {
             Some(bytes) => bytes,
             None => return ZunResult::ZunError,
         };
-        crate::audio::output::store_sfx_wav(idx, &bytes);
+        crate::dsutil::output::store_sfx_wav(idx, &bytes);
         if bytes.len() < 12 || &bytes[0..4] != b"RIFF" {
             dev::log_error(dev::TH_ERR_NOT_A_WAV_FILE_A, Some(path));
             return ZunResult::ZunError;
@@ -3264,7 +3264,7 @@ impl SoundPlayer {
         let resolved_path = crate::assets::resolve_path(path)
             .map(|p| p.to_string_lossy().into_owned())
             .unwrap_or_else(|| path.to_owned());
-        let _ = crate::audio::output::load_bgm_wav(&resolved_path);
+        let _ = crate::dsutil::output::load_bgm_wav(&resolved_path);
 
         let mut waveFile = CWaveFile::new();
         let res = waveFile.Open(&resolved_path, None, WAVEFILE_READ);
@@ -3338,7 +3338,7 @@ impl SoundPlayer {
         }
         let loop_start = i32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
         let loop_end = i32::from_le_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]);
-        crate::audio::output::set_bgm_loop(loop_start, loop_end);
+        crate::dsutil::output::set_bgm_loop(loop_start, loop_end);
         let Some(bgm) = self.backgroundMusic.as_deref_mut() else {
             return ZunResult::ZunError;
         };
@@ -3350,7 +3350,7 @@ impl SoundPlayer {
     }
 
     /// `SoundPlayer::PlayBgm(BOOL isLooping)`
-    pub fn PlayBgm(&mut self, isLooping: crate::compat::BOOL) -> ZunResult {
+    pub fn PlayBgm(&mut self, isLooping: crate::common::BOOL) -> ZunResult {
         dev::debug("play BGM\n");
         let Some(bgm) = self.backgroundMusic.as_deref_mut() else {
             return ZunResult::ZunError;
@@ -3364,7 +3364,7 @@ impl SoundPlayer {
         if failed(bgm.base.Play(0, DSBPLAY_LOOPING)) {
             return ZunResult::ZunError;
         }
-        crate::audio::output::play_bgm(isLooping != FALSE);
+        crate::dsutil::output::play_bgm(isLooping != FALSE);
         dev::debug("comp\n");
         self.isLooping = isLooping;
         ZunResult::ZunSuccess
@@ -3372,7 +3372,7 @@ impl SoundPlayer {
 
     /// `SoundPlayer::StopBgm()`
     pub fn StopBgm(&mut self) {
-        crate::audio::output::stop_bgm();
+        crate::dsutil::output::stop_bgm();
         let Some(bgm) = self.backgroundMusic.as_deref_mut() else {
             return;
         };
@@ -3475,7 +3475,7 @@ impl SoundPlayer {
                 if sndBufIdx < G_SOUND_EFFECTS.len() {
                     let eff = G_SOUND_EFFECTS[sndBufIdx];
                     if eff.fileIdx >= 0 {
-                        crate::audio::output::play_sfx(eff.fileIdx as usize, eff.volume as i32);
+                        crate::dsutil::output::play_sfx(eff.fileIdx as usize, eff.volume as i32);
                     }
                 }
                 buffer.Stop();
@@ -3494,7 +3494,7 @@ impl SoundPlayer {
 
     /// `SoundPlayer::FadeOut(float seconds)`
     pub fn FadeOutBgm(&mut self, seconds: f32) {
-        crate::audio::output::fade_out_bgm(seconds);
+        crate::dsutil::output::fade_out_bgm(seconds);
         if let Some(bgm) = self.backgroundMusic.as_deref_mut() {
             bgm.StartFadeOut(seconds);
         }
@@ -3507,7 +3507,7 @@ impl SoundPlayer {
 /// (recorded by `post_thread_message`) is what ends the loop.
 pub fn BgmNotificationProc(_lpThreadParameter: HANDLE) -> DWORD {
     let mut stopped = false;
-    let looped: crate::compat::BOOL = TRUE;
+    let looped: crate::common::BOOL = TRUE;
     // The original waits forever until `WM_QUIT`; the shimmed wait therefore
     // also checks the recorded quit request.
     while !stopped && !dev::bgm_thread_stop_requested() {
@@ -3531,8 +3531,8 @@ pub fn BgmNotificationProc(_lpThreadParameter: HANDLE) -> DWORD {
                 });
             }
             dev::WAIT_OBJECT_0_PLUS_1 => {
-                let mut msg = crate::compat::MSG::default();
-                while dev::peek_message(&mut msg, ptr::null_mut(), 0, 0, crate::compat::PM_REMOVE)
+                let mut msg = crate::common::MSG::default();
+                while dev::peek_message(&mut msg, ptr::null_mut(), 0, 0, crate::common::PM_REMOVE)
                     != 0
                 {
                     if msg.message == dev::WM_QUIT {

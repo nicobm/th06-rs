@@ -30,7 +30,7 @@ use std::any::Any;
 use std::cell::RefCell;
 use std::ffi::c_char;
 
-use crate::compat::{
+use crate::common::{
     d3dx_matrix_look_at_lh, d3dx_matrix_perspective_fov_lh, BOOL, D3DCOLOR, D3DVIEWPORT8,
     D3DXVECTOR3,
 };
@@ -217,7 +217,7 @@ pub fn setup_camera_stage_background(extra_render_distance: f32) {
         let middle_width = width / 2.0;
         let middle_height = height / 2.0;
         let aspect = width / height;
-        let fov = crate::compat::d3dx_to_radian(30.0);
+        let fov = crate::common::d3dx_to_radian(30.0);
         let distance = middle_height / f32::tan(fov / 2.0);
 
         sup.view_matrix = d3dx_matrix_look_at_lh(
@@ -299,7 +299,7 @@ fn _assert_c_char(_: *const c_char) {}
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::compat::{FALSE, TRUE};
+    use crate::common::{FALSE, TRUE};
 
     #[test]
     fn bounds_check_matches_cpp() {
@@ -325,7 +325,7 @@ mod tests {
 
 use std::ffi::c_void;
 
-use crate::compat::{BOOL, D3DXVECTOR3, FALSE, TRUE};
+use crate::common::{BOOL, D3DXVECTOR3, FALSE, TRUE};
 use crate::core::{
     built_since, button, color_set_alpha, cur_frame_input, is_pressed, radians, ramp_down, ramp_up,
     reduce_angle_add, set_vec_corners, zun_min, zun_square, ChainAddedCallback,

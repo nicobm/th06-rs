@@ -1,29 +1,29 @@
 cxx_module	rust_targets	status	notes
-SpriteEngine	src/spriteengine.rs;src/compat.rs	verified	ANM archive loading, VM opcodes, sprites, draw transforms, surfaces and text/surface helpers; GPU state bridged to the wgpu platform
-ResultScreen	src/resultscreen.rs;src/screens.rs	verified	Score.dat parsing/writing, rankings, name entry, replay save/load and result menu flows
-MainMenu	src/mainmenu.rs;src/screens.rs	verified	Title, options, replay browser, difficulty/character selection, cursor and configuration flows
-Gui	src/gui.rs;src/ui.rs	verified	HUD, spellcard and MSG dialogue VM, portraits, bonus panels and pause/result state
+SpriteEngine	src/spriteengine.rs;src/common.rs	verified	ANM archive loading, VM opcodes, sprites, draw transforms, surfaces and text/surface helpers; GPU state bridged to the wgpu platform
+ResultScreen	src/resultscreen.rs;src/unsorted.rs	verified	Score.dat parsing/writing, rankings, name entry, replay save/load and result menu flows
+MainMenu	src/mainmenu.rs;src/unsorted.rs	verified	Title, options, replay browser, difficulty/character selection, cursor and configuration flows
+Gui	src/gui.rs;src/unsorted.rs	verified	HUD, spellcard and MSG dialogue VM, portraits, bonus panels and pause/result state
 EclManager	src/enemyscript.rs;src/enemy.rs	verified	ECL bytecode VM, tagged stack, arithmetic, jumps and host opcodes
 Player	src/player.rs	verified	Movement, options, shots, collision, bombs, death/respawn and draw routines
-BulletManager	src/bullet.rs;src/combat.rs	verified	Bullet and laser pools, spawn patterns, EX state machine, graze/cancel items and draw passes
+BulletManager	src/bullet.rs;src/unsorted.rs	verified	Bullet and laser pools, spawn patterns, EX state machine, graze/cancel items and draw passes
 EnemyEclInstr	src/enemyscriptpattern.rs	verified	Seventeen boss and stage EX instructions with original difficulty branches and bugs
-EnemyManager	src/enemy.rs;src/combat.rs	verified	Enemy slots, ECL timeline, spell effects, callbacks and drops
-AsciiText	src/ascii.rs;src/ui.rs	verified	ASCII queues, popups, PauseMenu pause/retry menus, formatting and glyph selection
-Global	src/chain.rs;src/system.rs;src/rng.rs;src/utils.rs;src/compat.rs	verified	Chain, RNG, error context, file-system helpers, controller input, D3DX math and running-instance guard; Linux input backend replaces Win32/DirectInput
+EnemyManager	src/enemy.rs;src/unsorted.rs	verified	Enemy slots, ECL timeline, spell effects, callbacks and drops
+AsciiText	src/ascii.rs;src/unsorted.rs	verified	ASCII queues, popups, PauseMenu pause/retry menus, formatting and glyph selection
+Global	src/chain.rs;src/system.rs;src/rng.rs;src/utils.rs;src/common.rs	verified	Chain, RNG, error context, file-system helpers, controller input, D3DX math and running-instance guard; Linux input backend replaces Win32/DirectInput
 BombData	src/bomb.rs	verified	Reimu and Marisa bomb calc/draw routines, damage regions, timers and ANM scripts
 Supervisor	src/system.rs	verified	Configuration, PBG3 archive setup, state machine, chain registration, audio selection and frame timing
 Stage	src/stage.rs;src/player.rs	verified	STD stage-data interpreter, object scripts, camera/fog helpers and draw passes
-zwave	src/audio.rs	verified	DirectSound COM moves to the pure-Rust buffer/device layer plus oxisound mixer; WAV parsing, classes, buffer positions, volume, looping, notifications, streaming and control flow are implemented and tested
-Ending	src/ending.rs;src/screens.rs	verified	Staff-roll opcode interpreter, fades, ending selection, parser and chain callbacks
-MidiOutput	src/sound.rs;src/audio.rs	verified	WinMM MIDI output is replaced by the pure-Rust software synthesizer fed by the frame-pumped multimedia timer; file parsing, delta timing, looping, fades, channel state, pitch bend, message packing and playback are implemented and tested
+zwave	src/dsutil.rs	verified	DirectSound COM moves to the pure-Rust buffer/device layer plus oxisound mixer; WAV parsing, classes, buffer positions, volume, looping, notifications, streaming and control flow are implemented and tested
+Ending	src/ending.rs;src/unsorted.rs	verified	Staff-roll opcode interpreter, fades, ending selection, parser and chain callbacks
+MidiOutput	src/sound.rs;src/dsutil.rs	verified	WinMM MIDI output is replaced by the pure-Rust software synthesizer fed by the frame-pumped multimedia timer; file parsing, delta timing, looping, fades, channel state, pitch bend, message packing and playback are implemented and tested
 main	src/system.rs;src/platform.rs	verified	WinMain/GameWindow frame loop, present/device recovery, window procedure and state wiring on the Wayland/winit + wgpu platform; tests cover frame/time helpers, window placement, device retry/init/present paths, single-instance guard and live asset gameplay
-SoundPlayer	src/sound.rs;src/audio.rs	verified	Sound queues, WAV/BGM loading, loop points, fades and SE/BGM playback through the pure-Rust oxisound mixer
+SoundPlayer	src/sound.rs;src/dsutil.rs	verified	Sound queues, WAV/BGM loading, loop points, fades and SE/BGM playback through the pure-Rust oxisound mixer
 EffectManager	src/effect.rs	verified	Particle pool, effect callbacks, spawning, update and draw jobs
 GameManager	src/gamemanager.rs	verified	Stage lifecycle, score/config state, camera setup and update/draw chain callbacks
 ItemManager	src/item.rs	verified	Item pool, gravity, attraction, pickup, power conversion and draw routines
 MusicRoom	src/musicscreen.rs	verified	Music room menu, track selection, comments parser and chain callbacks
-ReplayManager	src/replay.rs;src/game.rs	verified	Replay recording, playback, fast-forward, stage snapshots, checksum/obfuscation and on-disk format
-ScreenEffect	src/screeneffect.rs;src/game.rs	verified	Fade in/out, screen shake, viewport and rectangle draw jobs
+ReplayManager	src/replay.rs;src/unsorted.rs	verified	Replay recording, playback, fast-forward, stage snapshots, checksum/obfuscation and on-disk format
+ScreenEffect	src/screeneffect.rs;src/unsorted.rs	verified	Fade in/out, screen shake, viewport and rectangle draw jobs
 TextHelper	src/textsurface.rs;src/spriteengine.rs;src/sound.rs	verified	Win32 GDI calls are replaced by a pure-Rust ab_glyph/bitmap rasterizer over DIB sections; buffer allocation, pixel formats, alpha inversion, DrawText/TextOut, surface copy and the RenderTextToTexture pipeline are implemented and tested
 DatArchive	src/archive.rs	verified	PBG3 header parsing, entry lookup, LZSS decompression and archive loading
 FileBitStream	src/filebitstream.rs	verified	Bit-level PBG3 archive reader, seeks, offset and checksum tracking with module-local bit-stream and file round-trip tests

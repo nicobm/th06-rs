@@ -7,7 +7,7 @@ replay checksum + obfuscation	replay	test:tools/byte_exact.rs::replay_obfuscatio
 replay validation	replay	test:tools/byte_exact.rs::obfuscated_replay_with_golden_checksum_validates	Obfuscated replay with golden checksum accepted by validator
 WAV fmt/data	audio	test:tools/byte_exact.rs::wave_fmt_chunk_is_byte_exact	16-byte PCMWAVEFORMAT field extraction
 MIDI SMF + timer playback	audio	test:src/sound.rs::end_to_end_playback_pumps_timer_and_sends_note_on	SMF parse, timer pump, note-on dispatch and synth naming
-DirectSound buffer model	audio	test:src/audio.rs::buffer_tracks_position_volume_loop_and_notify_positions	Position cursor, looping, stop, volume clamp and notify positions
+DirectSound buffer model	audio	test:src/dsutil.rs::buffer_tracks_position_volume_loop_and_notify_positions	Position cursor, looping, stop, volume clamp and notify positions
 TextHelper DIB/texture pipeline	ui	test:src/textsurface.rs::render_text_to_texture_copies_glyph_pixels_to_output_surface	Glyph rasterization, alpha inversion, surface copy, scaled blit and clip rect
 ANM VM execution	anm	test:src/spriteengine.rs::run_anm_interprets_instructions_until_static	ANM opcode execution and stop conditions
 ECL opcode discriminants	ecl	test:src/enemyscript.rs::opcode_discriminants	Tagged ECL opcode table values

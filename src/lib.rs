@@ -4,7 +4,7 @@
 //! The source language is C++ (MSVC 7, DirectX 8). This crate is written in
 //! safe Rust 2024, keeping the original data layout, function names and
 //! control flow; Windows/DirectX types that the game relies on live in
-//! [`compat`].
+//! [`common`].
 
 #![forbid(unsafe_code)]
 #![deny(clippy::unwrap_used, clippy::panic)]
@@ -18,13 +18,13 @@ pub const GAME_TITLE: &str = "東方紅魔郷　～ the Embodiment of Scarlet De
 
 // Base and shared types in the Cirno `/src` file order: `common.h`,
 // `timer.h`, `rng.cpp`, `utils.cpp`, `chain.h`, `system.cpp`.
-pub mod compat;
+pub mod common;
 pub mod timer;
 pub mod rng;
 pub mod utils;
 pub mod chain;
+pub use common::core;
 pub mod system;
-pub mod core;
 
 // Archives and file streams (Cirno `archive.cpp`, `bitstream.cpp`,
 // `file.cpp`, `filebitstream.cpp`).
@@ -41,7 +41,7 @@ pub mod gamemanager;
 
 // Sound and text (Cirno `dsutil.cpp`, `sound.cpp`, `midi.cpp`).
 pub mod sound;
-pub mod audio;
+pub mod dsutil;
 
 // Sprite engine and text rendering (Cirno `spriteengine.cpp`,
 // `textsurface.cpp`).
@@ -50,7 +50,6 @@ pub mod textsurface;
 
 // Shared gameplay state, effects and managers (Cirno `effect.cpp`,
 // `screeneffect.cpp`, `item.cpp`, `gamemanager.cpp`).
-pub mod game;
 
 // HUD, spellcard and MSG dialogue VM (Cirno `gui.cpp`).
 pub mod gui;
@@ -75,7 +74,6 @@ pub mod enemy;
 pub use enemy::enemy_manager;
 pub mod enemyscript;
 pub mod enemyscriptpattern;
-pub mod combat;
 pub mod player;
 
 // Stage data interpreter (Cirno `stage.cpp`).
@@ -89,8 +87,10 @@ pub mod replay;
 pub mod mainmenu;
 pub mod resultscreen;
 pub mod ending;
-pub mod screens;
-pub mod ui;
+
+// Rust-only glue and compatibility adapters.
+pub mod unsorted;
+pub use unsorted::{combat, game, screens, ui};
 
 // Supervisor, window loop and live platform/audio backends.
 pub mod assets;

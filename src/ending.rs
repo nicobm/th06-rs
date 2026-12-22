@@ -12,7 +12,7 @@
 use std::ffi::c_void;
 use std::ptr;
 
-use crate::compat::{BOOL, D3DCOLOR, FALSE, TRUE};
+use crate::common::{BOOL, D3DCOLOR, FALSE, TRUE};
 use crate::core::{
     button, func_chain, is_pressed, was_pressed, ChainCallbackResult, ChainElem, Float2,
     FloatRect, ZunResult, Timer, COLOR_BLACK, COLOR_END_TEXT_SHADOW,

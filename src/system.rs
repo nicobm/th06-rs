@@ -8,7 +8,7 @@ pub mod global {
 //! Globals and helpers from the Cirno-Labs/th06 `system.cpp` translation:
 //! input bits, the RNG, memory manager, error log and file-system helpers.
 
-use crate::compat::{BOOL, FALSE};
+use crate::common::{BOOL, FALSE};
 use crate::core::{Rng, ZunMemory};
 use std::ffi::CStr;
 use std::io::Write;
@@ -406,7 +406,7 @@ thread_local! {
 }
 
 pub mod file_system {
-    use crate::compat::{BOOL, FALSE};
+    use crate::common::{BOOL, FALSE};
 
     /// `FileSystem::OpenPath`: external resources (saves, replays, config) are
     /// read directly from disk, while game resources come from the PBG3
@@ -1710,8 +1710,8 @@ pub mod main_loop {
 
 use std::ffi::c_void;
 
-use crate::compat::{d3dx_matrix_look_at_lh, d3dx_matrix_perspective_fov_lh};
-use crate::compat::{
+use crate::common::{d3dx_matrix_look_at_lh, d3dx_matrix_perspective_fov_lh};
+use crate::common::{
     BOOL, FALSE, HINSTANCE, HWND, LPARAM, LRESULT, MSG, PM_REMOVE, SPIF_SENDCHANGE,
     SPI_GETLOWPOWERACTIVE, SPI_GETPOWEROFFACTIVE, SPI_GETSCREENSAVEACTIVE, SPI_SETLOWPOWERACTIVE,
     SPI_SETPOWEROFFACTIVE, SPI_SETSCREENSAVEACTIVE, TRUE, WPARAM,
@@ -1758,7 +1758,7 @@ pub const SM_CXFIXEDFRAME: i32 = 7;
 pub const SM_CYFIXEDFRAME: i32 = 8;
 pub const SM_CYCAPTION: i32 = 4;
 
-use crate::compat::{DWORD, UINT};
+use crate::common::{DWORD, UINT};
 
 /// `struct GameWindow`, 0x20 bytes on the original 32-bit build.
 #[repr(C)]
@@ -1912,7 +1912,7 @@ pub fn game_window_present() {
     let present_failed = with_supervisor(|s| {
         s.d3d_device
             .as_deref_mut()
-            .is_some_and(|dev| crate::compat::failed(dev.present()))
+            .is_some_and(|dev| crate::common::failed(dev.present()))
     });
     if present_failed {
         shims::anm_manager(|anm| anm.release_current_surfaces());
@@ -1990,7 +1990,7 @@ pub fn game_window_render() -> RenderResult {
                 let force_clear = with_supervisor(|s| {
                     let force_clear = s.should_force_backbuffer_clear();
                     if force_clear != FALSE {
-                        let viewport = crate::compat::D3DVIEWPORT8 {
+                        let viewport = crate::common::D3DVIEWPORT8 {
                             x: 0,
                             y: 0,
                             width: GAME_WINDOW_WIDTH as u32,
@@ -2363,7 +2363,7 @@ pub fn game_window_init_d3d_rendering() -> i32 {
             }
 
             let hardware = match s.d3d_iface.as_deref() {
-                None => crate::compat::E_FAIL,
+                None => crate::common::E_FAIL,
                 Some(iface) => iface.create_device(
                     0,
                     shims::D3DDEVTYPE_HAL,
@@ -2373,7 +2373,7 @@ pub fn game_window_init_d3d_rendering() -> i32 {
                     &mut s.d3d_device,
                 ),
             };
-            if crate::compat::succeeded(hardware) {
+            if crate::common::succeeded(hardware) {
                 log(shims::USING_TL_HAL_MODE);
                 s.has_d3d_hardware_vertex_processing = TRUE as u8;
                 if s.d3d_device.is_none() {
@@ -2384,7 +2384,7 @@ pub fn game_window_init_d3d_rendering() -> i32 {
             log(shims::ERR_TL_HAL_UNAVAILABLE);
 
             let software = match s.d3d_iface.as_deref() {
-                None => crate::compat::E_FAIL,
+                None => crate::common::E_FAIL,
                 Some(iface) => iface.create_device(
                     0,
                     shims::D3DDEVTYPE_HAL,
@@ -2394,7 +2394,7 @@ pub fn game_window_init_d3d_rendering() -> i32 {
                     &mut s.d3d_device,
                 ),
             };
-            if crate::compat::succeeded(software) {
+            if crate::common::succeeded(software) {
                 log(shims::USING_HAL_MODE);
                 s.has_d3d_hardware_vertex_processing = FALSE as u8;
                 if s.d3d_device.is_none() {
@@ -2424,9 +2424,9 @@ pub fn game_window_init_d3d_rendering() -> i32 {
         let field_of_view_y = ZUN_PI / 6.0;
         let camera_distance = half_height / (field_of_view_y / 2.0).tan();
         s.view_matrix = d3dx_matrix_look_at_lh(
-            &crate::compat::D3DXVECTOR3::new(half_width, -half_height, -camera_distance),
-            &crate::compat::D3DXVECTOR3::new(half_width, -half_height, 0.0),
-            &crate::compat::D3DXVECTOR3::new(0.0, 1.0, 0.0),
+            &crate::common::D3DXVECTOR3::new(half_width, -half_height, -camera_distance),
+            &crate::common::D3DXVECTOR3::new(half_width, -half_height, 0.0),
+            &crate::common::D3DXVECTOR3::new(0.0, 1.0, 0.0),
         );
         s.projection_matrix =
             d3dx_matrix_perspective_fov_lh(field_of_view_y, aspect_ratio, 100.0, 10000.0);
@@ -2494,7 +2494,7 @@ fn create_device_ref(
     params: &shims::D3dPresentParameters,
 ) -> bool {
     let result = match s.d3d_iface.as_deref() {
-        None => crate::compat::E_FAIL,
+        None => crate::common::E_FAIL,
         Some(iface) => iface.create_device(
             0,
             shims::D3DDEVTYPE_REF,
@@ -2504,7 +2504,7 @@ fn create_device_ref(
             &mut s.d3d_device,
         ),
     };
-    if crate::compat::succeeded(result) {
+    if crate::common::succeeded(result) {
         if s.d3d_device.is_none() {
             s.d3d_device = create_shim_device();
         }
@@ -2758,7 +2758,7 @@ pub fn win_main(
                             let params = s.present_parameters;
                             s.d3d_device
                                 .as_deref_mut()
-                                .map_or(crate::compat::E_FAIL, |dev| dev.reset(&params))
+                                .map_or(crate::common::E_FAIL, |dev| dev.reset(&params))
                         });
                         if reset != shims::D3D_OK {
                             break 'pump;
@@ -2930,7 +2930,7 @@ mod tests {
         assert_eq!(created, (true, true));
         let failed = with_supervisor(|s| {
             s.d3d_iface = Some(Box::new(shims::D3dInterfaceShim {
-                create_device_result: crate::compat::E_FAIL,
+                create_device_result: crate::common::E_FAIL,
                 ..Default::default()
             }));
             s.d3d_device = None;
@@ -2957,7 +2957,7 @@ mod tests {
         with_supervisor(|s| {
             s.force_redraw_frames = 0;
             if let Some(dev) = s.d3d_device.as_deref_mut() {
-                dev.present_result = crate::compat::E_FAIL;
+                dev.present_result = crate::common::E_FAIL;
             }
         });
         game_window_present();
@@ -2997,7 +2997,7 @@ pub mod shims {
 use std::cell::{Cell, RefCell};
 use std::ffi::{c_char, c_void, CString};
 
-use crate::compat::{
+use crate::common::{
     BOOL, DWORD, FALSE, HANDLE, HINSTANCE, HRESULT, HWND, LPARAM, LRESULT, MSG, TRUE, UINT,
 };
 use crate::core::{ChainElem, ZunResult};
@@ -3372,7 +3372,7 @@ pub struct D3dDeviceShim {
     pub present_result: HRESULT,
     pub test_cooperative_level_result: HRESULT,
     pub reset_result: HRESULT,
-    pub viewport: crate::compat::D3DVIEWPORT8,
+    pub viewport: crate::common::D3DVIEWPORT8,
 }
 
 impl Default for D3dDeviceShim {
@@ -3381,7 +3381,7 @@ impl Default for D3dDeviceShim {
             present_result: D3D_OK,
             test_cooperative_level_result: D3D_OK,
             reset_result: D3D_OK,
-            viewport: crate::compat::D3DVIEWPORT8 {
+            viewport: crate::common::D3DVIEWPORT8 {
                 x: 0,
                 y: 0,
                 width: 640,
@@ -3419,11 +3419,11 @@ impl D3dDeviceShim {
         self.reset_result
     }
     /// TODO(port): `IDirect3DDevice8::GetViewport`.
-    pub fn get_viewport(&self, out: &mut crate::compat::D3DVIEWPORT8) {
+    pub fn get_viewport(&self, out: &mut crate::common::D3DVIEWPORT8) {
         *out = self.viewport;
     }
     /// `IDirect3DDevice8::SetViewport`.
-    pub fn set_viewport(&mut self, viewport: &crate::compat::D3DVIEWPORT8) {
+    pub fn set_viewport(&mut self, viewport: &crate::common::D3DVIEWPORT8) {
         self.viewport = *viewport;
         #[cfg(feature = "vulkan")]
         crate::platform::set_viewport(
@@ -3440,14 +3440,14 @@ impl D3dDeviceShim {
         *caps = D3dCaps::default();
     }
     /// `IDirect3DDevice8::SetTransform`.
-    pub fn set_transform(&mut self, _state: u32, _matrix: &crate::compat::D3DXMATRIX) {}
+    pub fn set_transform(&mut self, _state: u32, _matrix: &crate::common::D3DXMATRIX) {}
     /// `IDirect3DDevice8::Clear`.
     pub fn clear(
         &mut self,
         _count: DWORD,
         _rects: *const c_void,
         flags: DWORD,
-        color: crate::compat::D3DCOLOR,
+        color: crate::common::D3DCOLOR,
         _z: f32,
         _stencil: DWORD,
     ) {
@@ -3488,7 +3488,7 @@ impl D3dDeviceShim {
         &mut self,
         primitive_type: u32,
         count: u32,
-        vertices: &[(f32, f32, f32, crate::compat::D3DCOLOR)],
+        vertices: &[(f32, f32, f32, crate::common::D3DCOLOR)],
     ) {
         queue_d3d_primitive_up(primitive_type, count, vertices);
     }
@@ -3502,7 +3502,7 @@ const D3DPT_TRIANGLESTRIP_RAW: u32 = 5;
 pub fn queue_d3d_primitive_up(
     primitive_type: u32,
     count: u32,
-    vertices: &[(f32, f32, f32, crate::compat::D3DCOLOR)],
+    vertices: &[(f32, f32, f32, crate::common::D3DCOLOR)],
 ) {
     #[cfg(feature = "vulkan")]
     if primitive_type == D3DPT_TRIANGLESTRIP_RAW && count == 2 && vertices.len() >= 4 {
@@ -3687,7 +3687,7 @@ impl DinputShim {
         out: &mut Option<Box<DinputDeviceShim>>,
         _unused: *mut c_void,
     ) -> HRESULT {
-        if crate::compat::succeeded(self.create_device_result) {
+        if crate::common::succeeded(self.create_device_result) {
             *out = Some(Box::new(DinputDeviceShim::default()));
         }
         self.create_device_result
@@ -4219,7 +4219,7 @@ pub struct GuiShim {
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct StageShim {
-    pub sky_fog_color: crate::compat::D3DCOLOR,
+    pub sky_fog_color: crate::common::D3DCOLOR,
     pub sky_needs_setup: BOOL,
     pub song_paths: [&'static str; 8],
 }
@@ -4282,7 +4282,7 @@ pub fn stage_song_path(idx: usize) -> String {
         String::from_utf8_lossy(&bytes[..len]).into_owned()
     })
 }
-/// Delegates to the real `EclManager` in `src/combat.rs` so the
+/// Delegates to the real `EnemyScripts` in `src/enemyscript.rs` so the
 /// stage's enemy scripts and the enemy manager share one loaded ECL file.
 pub fn ecl_manager<R>(f: impl FnOnce(&mut crate::enemyscript::EnemyScripts) -> R) -> R {
     crate::combat::ecl_manager::ecl_manager(f)
@@ -4322,7 +4322,7 @@ pub fn player_register_chain(unk: u8) -> ZunResult {
 pub fn player_cut_chain() {
     crate::player::RemoveChain();
 }
-/// Delegates to `BulletManager_RegisterChain` in `src/combat.rs`.
+/// Delegates to `BulletManager::RegisterChain` in `src/bullet.rs`.
 ///
 /// The C string must stay alive only for the duration of this call: the
 /// bullet manager stores the raw pointer but never dereferences it after
@@ -4331,11 +4331,11 @@ pub fn bullet_manager_register_chain(anm_path: &str) -> ZunResult {
     let path = to_c_string(anm_path).unwrap_or_default();
     crate::combat::bullet::RegisterChain(path.as_ptr())
 }
-/// Delegates to `BulletManager_CutChain` in `src/combat.rs`.
+/// Delegates to `BulletManager::RemoveChain` in `src/bullet.rs`.
 pub fn bullet_manager_cut_chain() {
     crate::combat::bullet::RemoveChain();
 }
-/// Delegates to `EnemyManager_RegisterChain` in `src/combat.rs`.
+/// Delegates to `EnemyManager::RegisterChain` in `src/enemy.rs`.
 ///
 /// The two paths are dereferenced only by the synchronous `added_callback`
 /// invoked from inside `register_chain`, so the `CString`s only need to live
@@ -4343,7 +4343,7 @@ pub fn bullet_manager_cut_chain() {
 pub fn enemy_manager_register_chain(anm1: Option<&str>, anm2: Option<&str>) -> ZunResult {
     crate::combat::enemy_manager::RegisterChain(anm1, anm2)
 }
-/// Delegates to `EnemyManager_CutChain` in `src/combat.rs`.
+/// Delegates to `EnemyManager::RemoveChain` in `src/enemy.rs`.
 pub fn enemy_manager_cut_chain() {
     crate::combat::enemy_manager::RemoveChain();
 }
@@ -4377,10 +4377,10 @@ pub fn effect_manager_register_chain() -> ZunResult {
 pub fn effect_manager_cut_chain() {
     crate::effect_manager::effect_manager_cut_chain();
 }
-pub fn ClearViewport(color: crate::compat::D3DCOLOR) {
+pub fn ClearViewport(color: crate::common::D3DCOLOR) {
     crate::screeneffect::ClearViewport(color);
 }
-pub fn screen_effect_fade_out(duration: u32, color: crate::compat::D3DCOLOR) {
+pub fn screen_effect_fade_out(duration: u32, color: crate::common::D3DCOLOR) {
     let _ = crate::screeneffect::screen_effect_fade_out(duration, color);
 }
 pub fn replay_register_chain(mode: i32, path: &str) -> ZunResult {
@@ -4507,12 +4507,12 @@ mod tests {
         assert_eq!(range.dwObj, 0x0000_0101);
         assert_eq!(range.dwHow, DIPH_BYID);
         assert_eq!((range.lMin, range.lMax), (-1000, 1000));
-        assert_eq!(crate::compat::SPI_GETSCREENSAVEACTIVE, 0x10);
-        assert_eq!(crate::compat::SPI_GETLOWPOWERACTIVE, 0x53);
-        assert_eq!(crate::compat::SPI_GETPOWEROFFACTIVE, 0x54);
-        assert_eq!(crate::compat::SPI_SETSCREENSAVEACTIVE, 0x11);
-        assert_eq!(crate::compat::SPI_SETLOWPOWERACTIVE, 0x55);
-        assert_eq!(crate::compat::SPI_SETPOWEROFFACTIVE, 0x56);
+        assert_eq!(crate::common::SPI_GETSCREENSAVEACTIVE, 0x10);
+        assert_eq!(crate::common::SPI_GETLOWPOWERACTIVE, 0x53);
+        assert_eq!(crate::common::SPI_GETPOWEROFFACTIVE, 0x54);
+        assert_eq!(crate::common::SPI_SETSCREENSAVEACTIVE, 0x11);
+        assert_eq!(crate::common::SPI_SETLOWPOWERACTIVE, 0x55);
+        assert_eq!(crate::common::SPI_SETPOWEROFFACTIVE, 0x56);
         assert_eq!(std::mem::offset_of!(DipropRange, dwObj), 8);
         assert_eq!(std::mem::offset_of!(DipropRange, dwHow), 12);
         const _: () = assert!(D3D_OK == 0);
@@ -4555,7 +4555,7 @@ mod tests {
         let mut device = D3dDeviceShim::default();
         assert_eq!(device.present(), D3D_OK);
         device.present_result = -1;
-        assert!(crate::compat::failed(device.present()));
+        assert!(crate::common::failed(device.present()));
         device.test_cooperative_level_result = D3DERR_DEVICENOTRESET;
         assert_eq!(device.test_cooperative_level(), D3DERR_DEVICENOTRESET);
     }
@@ -4572,7 +4572,7 @@ pub mod supervisor {
 
 use std::ffi::{c_char, c_void};
 
-use crate::compat::{BOOL, D3DVIEWPORT8, D3DXMATRIX, DWORD, FALSE, HINSTANCE, HWND, TRUE};
+use crate::common::{BOOL, D3DVIEWPORT8, D3DXMATRIX, DWORD, FALSE, HINSTANCE, HWND, TRUE};
 use crate::core::{
     built_since, file_system, func_chain, set_count_frames_inputs_were_held, set_frame_input,
     set_read_file_size, ChainAddedCallback, ChainCallback, ChainCallbackResult,
@@ -5737,7 +5737,7 @@ fn d3d_device_present_and_reset() {
     with_supervisor(|s| {
         let params = s.present_parameters;
         if let Some(dev) = s.d3d_device.as_deref_mut()
-            && crate::compat::failed(dev.present()) {
+            && crate::common::failed(dev.present()) {
                 let _ = dev.reset(&params);
             }
     });
@@ -6010,7 +6010,7 @@ pub fn draw_fps_counter() {
         LAST_FPS_TEXT.with(|cell| {
             let text = cell.borrow();
             crate::ascii::with_ascii_manager(|am| {
-                am.AddString(&crate::compat::D3DXVECTOR3::new(512.0, 464.0, 0.0), &text);
+                am.AddString(&crate::common::D3DXVECTOR3::new(512.0, 464.0, 0.0), &text);
             });
         });
     }
@@ -6037,10 +6037,10 @@ fn enum_game_controller_devices_callback(_device: *const c_void, s: &mut Supervi
     if s.controller.is_none() {
         let mut device: Option<Box<DinputDeviceShim>> = None;
         let result = match s.dinput_iface.as_deref() {
-            None => crate::compat::E_FAIL,
+            None => crate::common::E_FAIL,
             Some(dinput) => dinput.create_device(1, &mut device, std::ptr::null_mut()),
         };
-        if crate::compat::failed(result) {
+        if crate::common::failed(result) {
             return TRUE;
         }
         s.controller = device;
@@ -6075,7 +6075,7 @@ pub fn setup_dinput(s: &mut Supervisor) -> ZunResult {
         return ZunResult::ZunError;
     }
     let mut dinput: Option<Box<DinputShim>> = None;
-    if crate::compat::failed(shims::direct_input8_create(
+    if crate::common::failed(shims::direct_input8_create(
         std::ptr::null_mut(),
         shims::DIRECTINPUT_VERSION,
         std::ptr::null(),
@@ -6091,9 +6091,9 @@ pub fn setup_dinput(s: &mut Supervisor) -> ZunResult {
     let mut keyboard: Option<Box<DinputDeviceShim>> = None;
     let create_res = match s.dinput_iface.as_deref() {
         Some(di) => di.create_device(shims::GUID_SYS_KEYBOARD, &mut keyboard, std::ptr::null_mut()),
-        None => crate::compat::E_FAIL,
+        None => crate::common::E_FAIL,
     };
-    if crate::compat::failed(create_res) {
+    if crate::common::failed(create_res) {
         release_dinput_interface(s);
         log(shims::ERR_DIRECTINPUT_NOT_AVAILABLE);
         return ZunResult::ZunError;
@@ -6108,20 +6108,20 @@ pub fn setup_dinput(s: &mut Supervisor) -> ZunResult {
     let data_format_res = s
         .keyboard
         .as_deref()
-        .map_or(crate::compat::E_FAIL, |kb| kb.set_data_format(std::ptr::null()));
-    if crate::compat::failed(data_format_res) {
+        .map_or(crate::common::E_FAIL, |kb| kb.set_data_format(std::ptr::null()));
+    if crate::common::failed(data_format_res) {
         release_dinput_device(&mut s.keyboard);
         release_dinput_interface(s);
         log(shims::ERR_DIRECTINPUT_SETDATAFORMAT_NOT_AVAILABLE);
         return ZunResult::ZunError;
     }
-    let coop_res = s.keyboard.as_deref().map_or(crate::compat::E_FAIL, |kb| {
+    let coop_res = s.keyboard.as_deref().map_or(crate::common::E_FAIL, |kb| {
         kb.set_cooperative_level(
             s.hwnd_game_window,
             shims::DISCL_NONEXCLUSIVE | shims::DISCL_FOREGROUND | shims::DISCL_NOWINKEY,
         )
     });
-    if crate::compat::failed(coop_res) {
+    if crate::common::failed(coop_res) {
         release_dinput_device(&mut s.keyboard);
         release_dinput_interface(s);
         log(shims::ERR_DIRECTINPUT_SETCOOPERATIVELEVEL_NOT_AVAILABLE);

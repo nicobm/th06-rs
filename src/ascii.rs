@@ -13,7 +13,7 @@ use std::ffi::{c_char, c_void};
 #[cfg(target_pointer_width = "32")]
 use std::mem::size_of;
 
-use crate::compat::{BOOL, D3DCOLOR, D3DXVECTOR3, FALSE, TRUE};
+use crate::common::{BOOL, D3DCOLOR, D3DXVECTOR3, FALSE, TRUE};
 use crate::core::{
     button, color_set_alpha, func_chain, was_pressed, ChainAddedCallback, ChainCallbackResult,
     ChainDeletedCallback, ChainElem, Float2, ZunResult, Timer, COLOR_GREY, COLOR_LIGHT_RED,

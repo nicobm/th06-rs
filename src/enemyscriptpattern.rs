@@ -6,7 +6,7 @@
 
 #![allow(non_snake_case)]
 
-use crate::compat::{D3DXVECTOR3, FALSE};
+use crate::common::{D3DXVECTOR3, FALSE};
 use crate::core::{
     fsincos_wrapper, radians, ramp_down_range, rotate_point_in_place, sincosmul, with_rng,
     zun_square, COLOR_DEEPBLUE, COLOR_WHITE, ZUN_2PI, ZUN_HALF_PI, ZUN_PI,

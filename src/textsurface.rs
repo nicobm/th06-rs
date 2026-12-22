@@ -11,7 +11,7 @@
 use std::ffi::{c_void, CStr, CString};
 use std::ptr;
 
-use crate::compat::{D3DCOLOR, LONG, RECT};
+use crate::common::{D3DCOLOR, LONG, RECT};
 use crate::core::COLOR_WHITE;
 
 use crate::sound::shims as dev;
@@ -751,13 +751,13 @@ mod tests {
             pitch: 8,
             pixels: vec![0; 8],
         };
-        let dest_rect = crate::compat::RECT {
+        let dest_rect = crate::common::RECT {
             left: 0,
             top: 0,
             right: 2,
             bottom: 1,
         };
-        let src_rect = crate::compat::RECT {
+        let src_rect = crate::common::RECT {
             left: 0,
             top: 0,
             right: 2,
@@ -765,7 +765,7 @@ mod tests {
         };
         assert_eq!(
             src.copy_rect_to_surface(&mut dst, &dest_rect, &src_rect),
-            crate::compat::S_OK
+            crate::common::S_OK
         );
         // A8R8G8B8 is stored BGRA in memory.
         assert_eq!(&dst.pixels[0..4], &[0, 0, 255, 255]);
