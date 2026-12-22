@@ -1,9 +1,10 @@
-//! `Chain.hpp` and the chain implementation from `Global.cpp`.
+//! `Chain` and `ChainElem` from the Cirno-Labs/th06 `chain.h` / `system.cpp`
+//! translation.
 //!
 //! This is a priority-sorted callback chain. `ChainElem` and `Chain` keep
-//! their C++ `#[repr(C)]` layouts (0x20 and 0x7c bytes on 32-bit), while
-//! live chain nodes are managed safely in an index-based arena with zero
-//! `unsafe` code.
+//! their C++ `#[repr(C)]` layouts (0x20 and 0x80 bytes on 32-bit), while live
+//! chain nodes are managed safely in an index-based arena with zero `unsafe`
+//! code. Public facade methods follow the order of `system.cpp`.
 
 use crate::compat::c_void;
 use crate::core::result::ZunResult;
@@ -28,15 +29,17 @@ pub type ChainDeletedCallback = extern "C" fn(*mut c_void) -> ZunResult;
 #[repr(C)]
 pub struct ChainElem {
     pub priority: i16,
-    /// Original bitfield `u16 isHeapAllocated : 1`; the upper 15 bits were
-    /// unnamed alignment padding.
-    pub is_heap_allocated: u16,
+    /// Original bitfield `u16 allocated : 1`; the upper 15 bits were unnamed
+    /// alignment padding.
+    pub allocated: u16,
     pub callback: Option<ChainCallback>,
     pub added_callback: Option<ChainAddedCallback>,
     pub deleted_callback: Option<ChainDeletedCallback>,
     pub prev: *mut ChainElem,
     pub next: *mut ChainElem,
-    pub unk_ptr: *mut ChainElem,
+    /// `self` in `chain.h`: points at this element (or the copied element in
+    /// `ReleaseList`'s copy of a list).
+    pub self_ptr: *mut ChainElem,
     pub arg: *mut c_void,
 }
 
@@ -49,13 +52,13 @@ impl ChainElem {
     pub fn new() -> Self {
         Self {
             priority: 0,
-            is_heap_allocated: 0,
+            allocated: 0,
             callback: None,
             added_callback: None,
             deleted_callback: None,
             prev: std::ptr::null_mut(),
             next: std::ptr::null_mut(),
-            unk_ptr: std::ptr::null_mut(),
+            self_ptr: std::ptr::null_mut(),
             arg: std::ptr::null_mut(),
         }
     }
@@ -77,14 +80,16 @@ impl Default for ChainElem {
 pub struct Chain {
     pub calc_chain: ChainElem,
     pub draw_chain: ChainElem,
-    pub midi_output_device_count: u32,
-    pub unk: u32,
-    /// Only the first 0x48 bytes of `Chain` were referenced by the game.
-    pub unreferenced: [u8; 0x34],
+    /// `midiOutGetNumDevs` count taken by the constructor.
+    pub midi_out_devs: u32,
+    pub unk_44: u32,
+    /// `pad_48[0x38]`: only the first 0x48 bytes of `Chain` are referenced by
+    /// the game.
+    pub pad_48: [u8; 0x38],
 }
 
 #[cfg(target_pointer_width = "32")]
-const _: () = assert!(std::mem::size_of::<Chain>() == 0x7c);
+const _: () = assert!(std::mem::size_of::<Chain>() == 0x80);
 
 impl Chain {
     #[must_use]
@@ -92,29 +97,29 @@ impl Chain {
         Self {
             calc_chain: ChainElem {
                 priority: 0,
-                is_heap_allocated: 0,
+                allocated: 0,
                 callback: None,
                 added_callback: None,
                 deleted_callback: None,
                 prev: std::ptr::null_mut(),
                 next: std::ptr::null_mut(),
-                unk_ptr: std::ptr::null_mut(),
+                self_ptr: std::ptr::null_mut(),
                 arg: std::ptr::null_mut(),
             },
             draw_chain: ChainElem {
                 priority: 0,
-                is_heap_allocated: 0,
+                allocated: 0,
                 callback: None,
                 added_callback: None,
                 deleted_callback: None,
                 prev: std::ptr::null_mut(),
                 next: std::ptr::null_mut(),
-                unk_ptr: std::ptr::null_mut(),
+                self_ptr: std::ptr::null_mut(),
                 arg: std::ptr::null_mut(),
             },
-            midi_output_device_count: 0,
-            unk: 0,
-            unreferenced: [0; 0x34],
+            midi_out_devs: 0,
+            unk_44: 0,
+            pad_48: [0; 0x38],
         }
     }
 }
@@ -396,16 +401,12 @@ impl ChainFacade {
         ZunResult::ZunSuccess
     }
 
-    pub fn cut(&self, to_remove: *mut ChainElem) {
-        let deleted = G_CHAIN_ARENA.with(|arena| {
-            let mut a = arena.borrow_mut();
-            let idx = a.resolve_live(to_remove)?;
-            a.slots.get(idx).and_then(Option::as_ref)?.list?;
-            a.unlink_and_remove(idx)
-        });
-        if let Some((Some(cb), arg)) = deleted {
-            let _ = cb(arg);
-        }
+    pub fn run_calc_chain(&self) -> i32 {
+        self.run_list(ChainList::Calc, true)
+    }
+
+    pub fn run_draw_chain(&self) -> i32 {
+        self.run_list(ChainList::Draw, false)
     }
 
     fn run_list(&self, list: ChainList, restartable: bool) -> i32 {
@@ -435,7 +436,7 @@ impl ChainFacade {
                                         .and_then(Option::as_ref)
                                         .and_then(|s| s.next)
                                 });
-                                self.cut(encode_handle(idx, generation));
+                                self.remove(encode_handle(idx, generation));
                                 current = next;
                                 updated_count += 1;
                                 continue 'walk;
@@ -465,23 +466,34 @@ impl ChainFacade {
         }
     }
 
-    pub fn run_calc_chain(&self) -> i32 {
-        self.run_list(ChainList::Calc, true)
-    }
-
-    pub fn run_draw_chain(&self) -> i32 {
-        self.run_list(ChainList::Draw, false)
-    }
-
+    /// Releases both chains through `Remove` in the style of `ReleaseList`.
     pub fn release(&self) {
         let snapshot_calc = G_CHAIN_ARENA.with(|arena| arena.borrow().snapshot_list(ChainList::Calc));
         for elem in snapshot_calc {
-            self.cut(elem);
+            self.remove(elem);
         }
         let snapshot_draw = G_CHAIN_ARENA.with(|arena| arena.borrow().snapshot_list(ChainList::Draw));
         for elem in snapshot_draw {
-            self.cut(elem);
+            self.remove(elem);
         }
+    }
+
+    /// `Chain::Remove`: unlinks the element and runs its deleted callback.
+    pub fn remove(&self, to_remove: *mut ChainElem) {
+        let deleted = G_CHAIN_ARENA.with(|arena| {
+            let mut a = arena.borrow_mut();
+            let idx = a.resolve_live(to_remove)?;
+            a.slots.get(idx).and_then(Option::as_ref)?.list?;
+            a.unlink_and_remove(idx)
+        });
+        if let Some((Some(cb), arg)) = deleted {
+            let _ = cb(arg);
+        }
+    }
+
+    /// Gensokyo-era alias used by modules not yet migrated to `Remove`.
+    pub fn cut(&self, to_remove: *mut ChainElem) {
+        self.remove(to_remove);
     }
 }
 
@@ -527,7 +539,7 @@ mod tests {
     extern "C" fn cut_sibling_on_delete(_arg: *mut c_void) -> ZunResult {
         TEST_DELETED_CALLS.with(|c| c.set(c.get() + 1));
         let sibling = TEST_SIBLING.with(Cell::get);
-        func_chain().cut(sibling);
+        func_chain().remove(sibling);
         ZunResult::ZunSuccess
     }
 
@@ -550,7 +562,7 @@ mod tests {
         let _ = chain.add_to_calc_chain(owner, 1);
         let _ = chain.add_to_calc_chain(sibling, 2);
 
-        // `owner` runs its `deleted_callback` first, cutting and freeing
+        // `owner` runs its `deleted_callback` first, removing and freeing
         // `sibling` while `sibling` is still in `release`'s snapshot.
         chain.release();
 
@@ -559,7 +571,7 @@ mod tests {
     }
 
     #[test]
-    fn cutting_an_unlinked_element_does_not_invoke_deleted_callback() {
+    fn removing_an_unlinked_element_does_not_invoke_deleted_callback() {
         let chain = func_chain();
         chain.release();
         TEST_DELETED_CALLS.with(|c| c.set(0));
@@ -569,9 +581,9 @@ mod tests {
             None,
             Some(cut_sibling_on_delete),
         );
-        chain.cut(elem);
+        chain.remove(elem);
         assert_eq!(TEST_DELETED_CALLS.with(Cell::get), 0);
-        // A linked element still invokes its callback when cut.
+        // A linked element still invokes its callback when removed.
         let elem = chain.create_elem_with(
             noop_callback,
             std::ptr::null_mut(),
@@ -580,7 +592,7 @@ mod tests {
         );
         TEST_SIBLING.with(|s| s.set(std::ptr::null_mut()));
         let _ = chain.add_to_calc_chain(elem, 1);
-        chain.cut(elem);
+        chain.remove(elem);
         assert_eq!(TEST_DELETED_CALLS.with(Cell::get), 1);
     }
 

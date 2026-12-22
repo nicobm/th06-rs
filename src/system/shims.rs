@@ -23,13 +23,13 @@ use crate::core::{ChainElem, ZunResult};
 pub const fn empty_chain_elem() -> ChainElem {
     ChainElem {
         priority: 0,
-        is_heap_allocated: 0,
+        allocated: 0,
         callback: None,
         added_callback: None,
         deleted_callback: None,
         prev: std::ptr::null_mut(),
         next: std::ptr::null_mut(),
-        unk_ptr: std::ptr::null_mut(),
+        self_ptr: std::ptr::null_mut(),
         arg: std::ptr::null_mut(),
     }
 }

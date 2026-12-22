@@ -9,25 +9,51 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::unwrap_used, clippy::panic)]
 
+//! Safe Rust translation of the original C++ game, organized in the order of
+//! the Cirno-Labs/th06 source files while reusing the Rust platform layer.
+
 /// Canonical visible game title: kanji title, U+3000 full-width space,
 /// U+FF5E fullwidth tilde, ASCII space, official English subtitle and period.
 pub const GAME_TITLE: &str = "東方紅魔郷　～ the Embodiment of Scarlet Devil.";
 
-pub mod anm;
-pub mod assets;
-pub mod audio;
-pub mod combat;
+// Base and shared types (Cirno `common.h`, `timer.h`, `rng.cpp`, `utils.cpp`,
+// `chain.h`, `system.cpp`).
 pub mod compat;
 pub mod core;
-pub mod game;
-pub mod installer;
+
+// Archives and file streams (Cirno `archive.cpp`, `bitstream.cpp`, `file.cpp`).
 pub mod pbg3;
+
+// Sound and text (Cirno `dsutil.cpp`, `sound.cpp`, `midi.cpp`).
+pub mod sound;
+pub mod audio;
+
+// Sprite engine and text rendering (Cirno `spriteengine.cpp`,
+// `textsurface.cpp`).
+pub mod anm;
+
+// Shared gameplay state, effects and managers (Cirno `effect.cpp`,
+// `screeneffect.cpp`, `item.cpp`, `gamemanager.cpp`).
+pub mod game;
+
+// Shots, enemies, ECL and stage scripts (Cirno `bomb.cpp`, `bullet.cpp`,
+// `enemy.cpp`, `enemyscript.cpp`, `enemyscriptpattern.cpp`, `stage.cpp`,
+// `player.cpp`).
+pub mod combat;
+pub mod player;
+
+// Replay recording and playback (Cirno `replay.cpp`).
+pub mod replay;
+
+// Interface and screens (Cirno `ascii.cpp`, `gui.cpp`, `mainmenu.cpp`,
+// `musicscreen.cpp`, `resultscreen.cpp`, `ending.cpp`).
+pub mod screens;
+pub mod ui;
+
+// Supervisor, window loop and live platform/audio backends.
+pub mod system;
+pub mod assets;
 #[cfg(feature = "vulkan")]
 pub mod platform;
-pub mod player;
-pub mod replay;
-pub mod screens;
-pub mod sound;
-pub mod system;
-pub mod ui;
+pub mod installer;
 pub mod version;
