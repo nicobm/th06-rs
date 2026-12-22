@@ -4,6 +4,8 @@
 //! buffer. This port keeps the same layout and checksum/obfuscation arithmetic,
 //! but bounds every byte slice to the allocation it came from.
 
+#![allow(non_snake_case)]
+
 use crate::compat::c_void;
 use crate::core::{
     button, chain_priorities::*, func_chain, set_count_frames_inputs_were_held, set_frame_input,
@@ -57,7 +59,7 @@ const _: () = assert!(std::mem::size_of::<ReplayManager>() == 0x74);
 
 impl ReplayManager {
     #[must_use]
-    pub const fn get_mode(&self) -> i32 {
+    pub const fn GetMode(&self) -> i32 {
         self.replay_mode
     }
 }
@@ -184,7 +186,7 @@ fn new_replay_state(replay_mode: i32, replay_path: String) -> ReplayState {
 ///
 /// Operates on the fixed 0x50-byte on-disk layout, so validation is identical
 /// on 32-bit and 64-bit hosts.
-pub fn validate_replay_data(bytes: &mut [u8]) -> ZunResult {
+pub fn ValidateReplay(bytes: &mut [u8]) -> ZunResult {
     if bytes.len() < REPLAY_HEADER_SIZE {
         return ZunResult::ZunError;
     }
@@ -210,7 +212,7 @@ pub fn validate_replay_data(bytes: &mut [u8]) -> ZunResult {
 }
 
 /// `ReplayManager_OnUpdateRecord`
-extern "C" fn on_update_record(_arg: *mut c_void) -> ChainCallbackResult {
+extern "C" fn RecordOnUpdate(_arg: *mut c_void) -> ChainCallbackResult {
     with_replay_state(|state| {
         if with_game_manager(|g| g.is_in_gameplay) == 0 {
             return;
@@ -233,7 +235,7 @@ extern "C" fn on_update_record(_arg: *mut c_void) -> ChainCallbackResult {
     ChainCallbackResult::Continue
 }
 
-extern "C" fn on_update_playback_fast_forward(_arg: *mut c_void) -> ChainCallbackResult {
+extern "C" fn PlayOnUpdate2(_arg: *mut c_void) -> ChainCallbackResult {
     let restart = with_replay_state(|state| {
         if with_game_manager(|g| g.is_in_gameplay) == 0 {
             return false;
@@ -251,7 +253,7 @@ extern "C" fn on_update_playback_fast_forward(_arg: *mut c_void) -> ChainCallbac
     }
 }
 
-extern "C" fn on_update_playback(_arg: *mut c_void) -> ChainCallbackResult {
+extern "C" fn PlayOnUpdate(_arg: *mut c_void) -> ChainCallbackResult {
     with_replay_state(|state| {
         if with_game_manager(|g| g.is_in_gameplay) == 0 {
             return;
@@ -300,7 +302,7 @@ extern "C" fn on_update_playback(_arg: *mut c_void) -> ChainCallbackResult {
     ChainCallbackResult::Continue
 }
 
-extern "C" fn on_draw(_arg: *mut c_void) -> ChainCallbackResult {
+extern "C" fn OnDraw(_arg: *mut c_void) -> ChainCallbackResult {
     ChainCallbackResult::Continue
 }
 
@@ -316,7 +318,7 @@ fn stage_index_from_current() -> usize {
         .unwrap_or(0)
 }
 
-extern "C" fn added_callback_record(_arg: *mut c_void) -> ZunResult {
+extern "C" fn RecordAddedCallback(_arg: *mut c_void) -> ZunResult {
     with_replay_state(|state| {
         state.manager.frame_num = 0;
         if !state.has_data {
@@ -370,7 +372,7 @@ extern "C" fn added_callback_record(_arg: *mut c_void) -> ZunResult {
     .unwrap_or(ZunResult::ZunError)
 }
 
-extern "C" fn added_callback_playback(_arg: *mut c_void) -> ZunResult {
+extern "C" fn PlayAddedCallback(_arg: *mut c_void) -> ZunResult {
     with_replay_state(|state| {
         state.manager.frame_num = 0;
         if !state.has_data {
@@ -390,7 +392,7 @@ extern "C" fn added_callback_playback(_arg: *mut c_void) -> ZunResult {
             }
             let mut file_mut = bytes;
             crate::core::set_read_file_size(file_size as i32);
-            if validate_replay_data(&mut file_mut) != ZunResult::ZunSuccess {
+            if ValidateReplay(&mut file_mut) != ZunResult::ZunSuccess {
                 return ZunResult::ZunError;
             }
             let Some(header) = ReplayFileHeader::from_bytes(&file_mut) else {
@@ -448,7 +450,7 @@ extern "C" fn added_callback_playback(_arg: *mut c_void) -> ZunResult {
     .unwrap_or(ZunResult::ZunError)
 }
 
-extern "C" fn deleted_callback(_arg: *mut c_void) -> ZunResult {
+extern "C" fn DeletedCallback(_arg: *mut c_void) -> ZunResult {
     with_replay_state(|state| {
         func_chain().cut(state.manager.draw_chain);
         state.manager.draw_chain = std::ptr::null_mut();
@@ -461,97 +463,108 @@ extern "C" fn deleted_callback(_arg: *mut c_void) -> ZunResult {
     ZunResult::ZunSuccess
 }
 
-/// `ReplayManager_RegisterChain`
-pub fn register_chain(replay_mode: i32, replay_path: &str) -> ZunResult {
-    let skip = with_supervisor(|sup| {
-        if sup.framerate_multiplier < 0.99 && replay_mode == 0 {
-            true
-        } else {
-            sup.framerate_multiplier = 1.0;
-            false
+impl ReplayManager {
+    /// `int ReplayManager::RegisterChain(int mode, char *path)`
+    pub fn RegisterChain(replay_mode: i32, replay_path: &str) -> ZunResult {
+        let skip = with_supervisor(|sup| {
+            if sup.framerate_multiplier < 0.99 && replay_mode == 0 {
+                true
+            } else {
+                sup.framerate_multiplier = 1.0;
+                false
+            }
+        });
+        if skip {
+            return ZunResult::ZunSuccess;
         }
-    });
-    if skip {
-        return ZunResult::ZunSuccess;
+
+        let exists = G_REPLAY_STATE.with(|cell| cell.borrow().is_some());
+        if !exists {
+            let mut new_state = new_replay_state(replay_mode, replay_path.to_owned());
+            let chain = func_chain();
+            let (calc_chain, draw_chain, calc_prio, skip_dialog) = match replay_mode {
+                0 => (
+                    chain.create_elem_with(
+                        RecordOnUpdate,
+                        std::ptr::null_mut(),
+                        Some(RecordAddedCallback),
+                        Some(DeletedCallback),
+                    ),
+                    chain.create_elem(OnDraw),
+                    TH_CHAIN_PRIO_CALC_REPLAYMANAGER_RECORD,
+                    std::ptr::null_mut(),
+                ),
+                1 => (
+                    chain.create_elem_with(
+                        PlayOnUpdate,
+                        std::ptr::null_mut(),
+                        Some(PlayAddedCallback),
+                        Some(DeletedCallback),
+                    ),
+                    chain.create_elem(OnDraw),
+                    TH_CHAIN_PRIO_CALC_REPLAYMANAGER_PLAYBACK,
+                    chain.create_elem(PlayOnUpdate2),
+                ),
+                _ => return ZunResult::ZunError,
+            };
+            new_state.manager.calc_chain = calc_chain;
+            new_state.manager.draw_chain = draw_chain;
+            new_state.manager.calc_chain_playback_skip_dialog = skip_dialog;
+            G_REPLAY_STATE.with(|cell| *cell.borrow_mut() = Some(new_state));
+
+            if chain.add_to_calc_chain(calc_chain, calc_prio).is_error() {
+                return ZunResult::ZunError;
+            }
+            if !skip_dialog.is_null() {
+                let _ = chain.add_to_calc_chain(
+                    skip_dialog,
+                    TH_CHAIN_PRIO_CALC_REPLAYMANAGER_PLAYBACK_FAST_FORWARD,
+                );
+            }
+            let _ = chain.add_to_draw_chain(draw_chain, TH_CHAIN_PRIO_DRAW_REPLAYMANAGER);
+        } else if replay_mode == 0 {
+            // C++ ignores the recording callback's return value here and always
+            // returns ZUN_SUCCESS.
+            let _ = RecordAddedCallback(std::ptr::null_mut());
+        } else if replay_mode == 1 {
+            return PlayAddedCallback(std::ptr::null_mut());
+        }
+        ZunResult::ZunSuccess
     }
 
-    let exists = G_REPLAY_STATE.with(|cell| cell.borrow().is_some());
-    if !exists {
-        let mut new_state = new_replay_state(replay_mode, replay_path.to_owned());
-        let chain = func_chain();
-        let (calc_chain, draw_chain, calc_prio, skip_dialog) = match replay_mode {
-            0 => (
-                chain.create_elem_with(
-                    on_update_record,
-                    std::ptr::null_mut(),
-                    Some(added_callback_record),
-                    Some(deleted_callback),
-                ),
-                chain.create_elem(on_draw),
-                TH_CHAIN_PRIO_CALC_REPLAYMANAGER_RECORD,
-                std::ptr::null_mut(),
-            ),
-            1 => (
-                chain.create_elem_with(
-                    on_update_playback,
-                    std::ptr::null_mut(),
-                    Some(added_callback_playback),
-                    Some(deleted_callback),
-                ),
-                chain.create_elem(on_draw),
-                TH_CHAIN_PRIO_CALC_REPLAYMANAGER_PLAYBACK,
-                chain.create_elem(on_update_playback_fast_forward),
-            ),
-            _ => return ZunResult::ZunError,
-        };
-        new_state.manager.calc_chain = calc_chain;
-        new_state.manager.draw_chain = draw_chain;
-        new_state.manager.calc_chain_playback_skip_dialog = skip_dialog;
-        G_REPLAY_STATE.with(|cell| *cell.borrow_mut() = Some(new_state));
-
-        if chain.add_to_calc_chain(calc_chain, calc_prio).is_error() {
-            return ZunResult::ZunError;
-        }
-        if !skip_dialog.is_null() {
-            let _ = chain.add_to_calc_chain(
-                skip_dialog,
-                TH_CHAIN_PRIO_CALC_REPLAYMANAGER_PLAYBACK_FAST_FORWARD,
-            );
-        }
-        let _ = chain.add_to_draw_chain(draw_chain, TH_CHAIN_PRIO_DRAW_REPLAYMANAGER);
-    } else if replay_mode == 0 {
-        // C++ ignores the recording callback's return value here and always
-        // returns ZUN_SUCCESS.
-        let _ = added_callback_record(std::ptr::null_mut());
-    } else if replay_mode == 1 {
-        return added_callback_playback(std::ptr::null_mut());
+    /// `void ReplayManager::EndStage()`
+    pub fn EndStage() {
+        with_replay_state(|state| {
+            let stage = state.current_stage;
+            if let Some(record) = state.stage_records.get_mut(stage).and_then(|s| s.as_mut()) {
+                record.inputs.push(ReplayInputData {
+                    frame_num: state.manager.frame_num,
+                    input_key: 0,
+                    alignment_padding: [0; 2],
+                });
+                record.inputs.push(ReplayInputData {
+                    frame_num: 9_999_999,
+                    input_key: 0,
+                    alignment_padding: [0; 2],
+                });
+            }
+        });
     }
-    ZunResult::ZunSuccess
 }
 
-/// `StopRecordingReplay`
+/// Gensokyo-era replay function names kept as compatibility aliases.
+pub fn register_chain(replay_mode: i32, replay_path: &str) -> ZunResult {
+    ReplayManager::RegisterChain(replay_mode, replay_path)
+}
+
 pub fn stop_recording_replay() {
-    with_replay_state(|state| {
-        let stage = state.current_stage;
-        if let Some(record) = state.stage_records.get_mut(stage).and_then(|s| s.as_mut()) {
-            record.inputs.push(ReplayInputData {
-                frame_num: state.manager.frame_num,
-                input_key: 0,
-                alignment_padding: [0; 2],
-            });
-            record.inputs.push(ReplayInputData {
-                frame_num: 9_999_999,
-                input_key: 0,
-                alignment_padding: [0; 2],
-            });
-        }
-    });
+    ReplayManager::EndStage();
 }
 
 /// `SaveReplay`: writes the same obfuscated/checksummed file layout.
-pub fn save_replay(replay_path: &str, replay_name: &[u8]) {
+pub fn SaveReplay(replay_path: &str, replay_name: &[u8]) {
     let calc_chain = with_replay_state(|state| {
-        if state.manager.get_mode() == 0 && state.has_data {
+        if state.manager.GetMode() == 0 && state.has_data {
             if !replay_path.is_empty() {
                 let stage = state.current_stage;
                 if let Some(record) = state.stage_records.get_mut(stage).and_then(|s| s.as_mut()) {
@@ -637,6 +650,22 @@ pub fn save_replay(replay_path: &str, replay_name: &[u8]) {
     }
 }
 
+/// Gensokyo-era replay function names kept as compatibility aliases.
+pub fn validate_replay_data(bytes: &mut [u8]) -> ZunResult {
+    ValidateReplay(bytes)
+}
+
+impl ReplayManager {
+    #[must_use]
+    pub const fn get_mode(&self) -> i32 {
+        self.GetMode()
+    }
+}
+
+pub fn save_replay(replay_path: &str, replay_name: &[u8]) {
+    SaveReplay(replay_path, replay_name);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -680,13 +709,13 @@ mod tests {
     #[test]
     fn generated_replay_image_validates() {
         let mut image = make_valid_image();
-        assert_eq!(validate_replay_data(&mut image), ZunResult::ZunSuccess);
+        assert_eq!(ValidateReplay(&mut image), ZunResult::ZunSuccess);
     }
 
     #[test]
     fn tampered_replay_image_is_rejected() {
         let mut image = make_valid_image();
         image[REPLAY_HEADER_SIZE + 2] ^= 0xff;
-        assert_eq!(validate_replay_data(&mut image), ZunResult::ZunError);
+        assert_eq!(ValidateReplay(&mut image), ZunResult::ZunError);
     }
 }

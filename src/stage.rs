@@ -4,7 +4,7 @@
 //! including the zero-length flexible array in `StdRawObject` and the
 //! explicit alignment padding. The interpreter keeps the original opcode
 //! loop (including its `continue`-driven multi-instruction-per-frame
-//! behaviour) and the eight-corner cube visibility test in `RenderObjects`.
+//! behaviour) and the eight-corner cube visibility test in `DrawLayer`.
 
 #![allow(non_snake_case, non_camel_case_types)]
 
@@ -464,9 +464,9 @@ fn parse_std_file(bytes: &[u8]) -> Option<LoadedStage> {
 }
 
 impl Stage {
-    /// `ZunResult LoadStageData(const char *anmpath, const char *stdpath)`
+    /// `ZunResult Load(const char *anmpath, const char *stdpath)`
     /// (Stage.cpp:357).
-    pub fn LoadStageData(&mut self, anm_path: &str, std_path: &str) -> ZunResult {
+    pub fn Load(&mut self, anm_path: &str, std_path: &str) -> ZunResult {
         if anm_manager(|m| m.load_anm(ANM_FILE_STAGEBG, anm_path, ANM_OFFSET_STAGEBG)).is_error() {
             return ZunResult::ZunError;
         }
@@ -513,8 +513,8 @@ impl Stage {
         ZunResult::ZunSuccess
     }
 
-    /// `ZunResult UpdateObjects()` (Stage.cpp:401).
-    pub fn UpdateObjects(&mut self) -> ZunResult {
+    /// `ZunResult StepObjects()` (Stage.cpp:401).
+    pub fn StepObjects(&mut self) -> ZunResult {
         LOADED_STAGE.with(|cell| {
             let mut guard = cell.borrow_mut();
             let Some(loaded) = guard.as_mut() else {
@@ -557,8 +557,8 @@ impl Stage {
         ZunResult::ZunSuccess
     }
 
-    /// `ZunResult RenderObjects(i32 layer)` (Stage.cpp:447).
-    pub fn RenderObjects(&mut self, layer: i32) -> ZunResult {
+    /// `ZunResult DrawLayer(i32 layer)` (Stage.cpp:447).
+    pub fn DrawLayer(&mut self, layer: i32) -> ZunResult {
         let mut did_draw: BOOL = FALSE;
         let mut instances_drawn = 0i32;
         let project_src = D3DXVECTOR3::new(0.0, 0.0, 0.0);
@@ -775,6 +775,21 @@ impl Stage {
         // The original computes both values but never reads them.
         let _ = (did_draw, instances_drawn);
         ZunResult::ZunSuccess
+    }
+}
+
+/// Gensokyo-era `Stage` method names kept as compatibility aliases.
+impl Stage {
+    pub fn LoadStageData(&mut self, anm_path: &str, std_path: &str) -> ZunResult {
+        self.Load(anm_path, std_path)
+    }
+
+    pub fn UpdateObjects(&mut self) -> ZunResult {
+        self.StepObjects()
+    }
+
+    pub fn RenderObjects(&mut self, layer: i32) -> ZunResult {
+        self.DrawLayer(layer)
     }
 }
 
@@ -1009,7 +1024,7 @@ pub fn Stage_OnUpdate(stage: &mut Stage) -> ChainCallbackResult {
         if cur_instr.opcode as i32 != StdOpcode::STD_OPCODE_STD_PAUSE as i32 {
             stage.script_time.tick();
         }
-        let _ = stage.UpdateObjects();
+        let _ = stage.StepObjects();
         if stage.spellcard_state >= SpellcardState::SPELL_STATE_FADING_IN as i32 {
             if stage.spellcard_ticks == SPELL_BACKGROUND_FADE_IN_DURATION {
                 stage.spellcard_state += 1; // SPELL_STATE_ACTIVE
@@ -1037,8 +1052,8 @@ pub fn Stage_OnDrawHighPrio(stage: &mut Stage) -> ChainCallbackResult {
     if stage.spellcard_state <= SpellcardState::SPELL_STATE_FADING_IN as i32
         && gui(|g| g.is_stage_finished()) == FALSE
     {
-        let _ = stage.RenderObjects(0);
-        let _ = stage.RenderObjects(1);
+        let _ = stage.DrawLayer(0);
+        let _ = stage.DrawLayer(1);
     }
     ChainCallbackResult::Continue
 }
@@ -1048,8 +1063,8 @@ pub fn Stage_OnDrawLowPrio(stage: &mut Stage) -> ChainCallbackResult {
     if stage.spellcard_state <= SpellcardState::SPELL_STATE_FADING_IN as i32
         && gui(|g| g.is_stage_finished()) == FALSE
     {
-        let _ = stage.RenderObjects(2);
-        let _ = stage.RenderObjects(3);
+        let _ = stage.DrawLayer(2);
+        let _ = stage.DrawLayer(3);
         if stage.spellcard_state == SpellcardState::SPELL_STATE_FADING_IN as i32 {
             let game_region = FloatRect {
                 left: GAME_REGION_POS_X,
@@ -1104,7 +1119,7 @@ pub fn Stage_AddedCallback(stage: &mut Stage) -> ZunResult {
         return ZunResult::ZunError;
     }
     let files = G_STAGE_FILES[current_stage];
-    if stage.LoadStageData(files.anm_file, files.std_file).is_error() {
+    if stage.Load(files.anm_file, files.std_file).is_error() {
         return ZunResult::ZunError;
     }
     stage.sky.fog_color = COLOR_BLACK;
@@ -1228,6 +1243,37 @@ pub fn Stage_CutChain() {
     chain.cut(STAGE_LOW_HANDLE.with(|c| c.replace(std::ptr::null_mut())));
 }
 
+/// Cirno `Stage` static chain callbacks and registration entry points.
+impl Stage {
+    pub fn OnUpdate(stage: &mut Stage) -> ChainCallbackResult {
+        Stage_OnUpdate(stage)
+    }
+
+    pub fn OnDraw(stage: &mut Stage) -> ChainCallbackResult {
+        Stage_OnDrawHighPrio(stage)
+    }
+
+    pub fn OnDraw2(stage: &mut Stage) -> ChainCallbackResult {
+        Stage_OnDrawLowPrio(stage)
+    }
+
+    pub fn AddedCallback(stage: &mut Stage) -> ZunResult {
+        Stage_AddedCallback(stage)
+    }
+
+    pub fn DeletedCallback(stage: &mut Stage) -> ZunResult {
+        Stage_DeletedCallback(stage)
+    }
+
+    pub fn RegisterChain(stage: u32) -> ZunResult {
+        Stage_RegisterChain(stage)
+    }
+
+    pub fn RemoveChain() {
+        Stage_CutChain();
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------
@@ -1301,8 +1347,8 @@ mod tests {
         assert_eq!(stage.script_time.previous, 0);
         assert_eq!(stage.tick_count.previous, 0);
         assert_eq!(Stage_OnUpdate(&mut stage), ChainCallbackResult::Continue);
-        assert_eq!(stage.RenderObjects(0), ZunResult::ZunSuccess);
-        assert_eq!(stage.UpdateObjects(), ZunResult::ZunSuccess);
+        assert_eq!(stage.DrawLayer(0), ZunResult::ZunSuccess);
+        assert_eq!(stage.StepObjects(), ZunResult::ZunSuccess);
     }
 
     #[test]

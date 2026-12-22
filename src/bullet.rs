@@ -714,8 +714,8 @@ impl BulletManager {
         *self = BulletManager::ZERO;
     }
 
-    /// `u32 BulletManager::SpawnSingleBullet(EnemyShooter *, i32, i32, f32)`.
-    pub fn SpawnSingleBullet(
+    /// `u32 BulletManager::SpawnBullet(EnemyShooter *, i32, i32, f32)`.
+    pub fn SpawnBullet(
         &mut self,
         bullet_props: &EnemyShooter,
         bullet_idx1: i32,
@@ -917,12 +917,12 @@ impl BulletManager {
         0
     }
 
-    /// `ZunResult BulletManager::SpawnBulletPattern(EnemyShooter *)`.
-    pub fn SpawnBulletPattern(&mut self, bullet_props: &EnemyShooter) -> ZunResult {
+    /// `ZunResult BulletManager::FirePattern(EnemyShooter *)`.
+    pub fn FirePattern(&mut self, bullet_props: &EnemyShooter) -> ZunResult {
         let angle = player(|p| p.AngleToPlayer(&bullet_props.position));
         'outer: for idx1 in 0..bullet_props.count2 as i32 {
             for idx2 in 0..bullet_props.count1 as i32 {
-                if self.SpawnSingleBullet(bullet_props, idx2, idx1, angle) != 0 {
+                if self.SpawnBullet(bullet_props, idx2, idx1, angle) != 0 {
                     break 'outer;
                 }
             }
@@ -933,8 +933,8 @@ impl BulletManager {
         ZunResult::ZunSuccess
     }
 
-    /// `Laser *BulletManager::SpawnLaserPattern(EnemyShooter *)`.
-    pub fn SpawnLaserPattern(&mut self, bullet_props: &EnemyShooter) -> usize {
+    /// `Laser *BulletManager::SpawnLaser(EnemyShooter *)`.
+    pub fn SpawnLaser(&mut self, bullet_props: &EnemyShooter) -> usize {
         for (idx, laser) in self.lasers.iter_mut().enumerate() {
             if laser.in_use != FALSE {
                 continue;
@@ -982,18 +982,18 @@ impl BulletManager {
         self.lasers.len() + 1
     }
 
-    /// `void BulletManager::DespawnBullets(BOOL spawnCancelItems)`.
-    pub fn DespawnBullets(&mut self, spawn_cancel_items: BOOL) {
+    /// `void BulletManager::ClearAll(BOOL spawnCancelItems)`.
+    pub fn ClearAll(&mut self, spawn_cancel_items: BOOL) {
         despawn_bullets_impl(&mut self.bullets, &mut self.lasers, spawn_cancel_items);
     }
 
-    /// `void BulletManager::CancelAllBullets()`.
-    pub fn CancelAllBullets(&mut self) {
-        self.DespawnBullets(BULLET_CANCEL);
+    /// `void BulletManager::ClearAllToItems()`.
+    pub fn ClearAllToItems(&mut self) {
+        self.ClearAll(BULLET_CANCEL);
     }
 
-    /// `i32 BulletManager::DespawnBulletsForScore(i32, BOOL)`.
-    pub fn DespawnBulletsForScore(
+    /// `i32 BulletManager::ClearAllWithBonus(i32, BOOL)`.
+    pub fn ClearAllWithBonus(
         &mut self,
         max_bonus_score: i32,
         spawn_cancel_items: BOOL,
@@ -1645,23 +1645,23 @@ fn despawn_bullets_for_score_impl(
 // ---------------------------------------------------------------------------
 
 pub fn despawn_bullets(spawn_cancel_items: BOOL) {
-    bullet_manager(|mgr| mgr.DespawnBullets(spawn_cancel_items));
+    bullet_manager(|mgr| mgr.ClearAll(spawn_cancel_items));
 }
 
 pub fn cancel_all_bullets() {
-    bullet_manager(|mgr| mgr.CancelAllBullets());
+    bullet_manager(|mgr| mgr.ClearAllToItems());
 }
 
 pub fn despawn_bullets_for_score(max_bonus_score: i32, spawn_cancel_items: BOOL) -> i32 {
-    bullet_manager(|mgr| mgr.DespawnBulletsForScore(max_bonus_score, spawn_cancel_items))
+    bullet_manager(|mgr| mgr.ClearAllWithBonus(max_bonus_score, spawn_cancel_items))
 }
 
 pub fn spawn_bullet_pattern(props: &EnemyShooter) -> ZunResult {
-    bullet_manager(|mgr| mgr.SpawnBulletPattern(props))
+    bullet_manager(|mgr| mgr.FirePattern(props))
 }
 
 pub fn spawn_laser_pattern(props: &EnemyShooter) -> usize {
-    bullet_manager(|mgr| mgr.SpawnLaserPattern(props))
+    bullet_manager(|mgr| mgr.SpawnLaser(props))
 }
 
 pub fn with_laser<R>(handle: usize, f: impl FnOnce(&mut Laser) -> R) -> Option<R> {
@@ -1768,36 +1768,36 @@ extern "C" fn deleted_callback(_arg: *mut c_void) -> ZunResult {
 const ANM_OFFSET_BULLET3_VALUE: i32 = 0x200;
 const ANM_OFFSET_BULLET4_VALUE: i32 = 0x29a;
 
-/// Cirno `BulletManager` method aliases kept while internal call sites migrate.
+/// Gensokyo-era `BulletManager` method names kept as compatibility aliases.
 impl BulletManager {
-    pub fn SpawnBullet(
+    pub fn SpawnSingleBullet(
         &mut self,
         shooter: &EnemyShooter,
         col: i32,
         row: i32,
         aim_angle: f32,
     ) -> u32 {
-        self.SpawnSingleBullet(shooter, col, row, aim_angle)
+        self.SpawnBullet(shooter, col, row, aim_angle)
     }
 
-    pub fn FirePattern(&mut self, shooter: &EnemyShooter) -> ZunResult {
-        self.SpawnBulletPattern(shooter)
+    pub fn SpawnBulletPattern(&mut self, shooter: &EnemyShooter) -> ZunResult {
+        self.FirePattern(shooter)
     }
 
-    pub fn SpawnLaser(&mut self, shooter: &EnemyShooter) -> usize {
-        self.SpawnLaserPattern(shooter)
+    pub fn SpawnLaserPattern(&mut self, shooter: &EnemyShooter) -> usize {
+        self.SpawnLaser(shooter)
     }
 
-    pub fn ClearAll(&mut self, to_items: BOOL) {
-        self.DespawnBullets(to_items);
+    pub fn DespawnBullets(&mut self, to_items: BOOL) {
+        self.ClearAll(to_items);
     }
 
-    pub fn ClearAllToItems(&mut self) {
-        self.CancelAllBullets();
+    pub fn CancelAllBullets(&mut self) {
+        self.ClearAllToItems();
     }
 
-    pub fn ClearAllWithBonus(&mut self, max_bonus: i32, to_items: BOOL) -> i32 {
-        self.DespawnBulletsForScore(max_bonus, to_items)
+    pub fn DespawnBulletsForScore(&mut self, max_bonus: i32, to_items: BOOL) -> i32 {
+        self.ClearAllWithBonus(max_bonus, to_items)
     }
 }
 
