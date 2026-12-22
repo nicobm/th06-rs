@@ -6,14 +6,14 @@
 
 use crate::compat::PBG3_MAGIC;
 use crate::compat::{BOOL, FALSE, TRUE};
-use crate::pbg3::ipbg3_reader::IPbg3ReaderOps;
-use crate::pbg3::ipbg3_writer::IPbg3WriterOps;
-use crate::pbg3::lzss_tree::{
+use crate::archive::ipbg3_reader::IPbg3ReaderOps;
+use crate::archive::ipbg3_writer::IPbg3WriterOps;
+use crate::archive::lzss_tree::{
     LzssTree, LZSS_BREAKEVEN, LZSS_DICTPOS_MOD, LZSS_LENGTH_BITS, LZSS_LOOKAHEAD_MAX,
     LZSS_OFFSET_BITS,
 };
-use crate::pbg3::pbg3_writer::Pbg3Writer;
-use crate::pbg3::{Pbg3Entry, PBG_EOF};
+use crate::archive::pbg3_writer::Pbg3Writer;
+use crate::archive::{Pbg3Entry, PBG_EOF};
 use std::collections::VecDeque;
 
 /// `LzEncodeQueue`: a FIFO of `Pbg3Entry`. The C++ hand-rolled singly-linked
@@ -224,7 +224,7 @@ impl Drop for LzEncode {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::pbg3::{MemoryPbg3Reader, Pbg3Archive};
+    use crate::archive::{MemoryPbg3Reader, Pbg3Archive};
     use std::sync::atomic::{AtomicU32, Ordering};
 
     static NEXT_FILE: AtomicU32 = AtomicU32::new(0);

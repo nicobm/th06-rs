@@ -26,8 +26,9 @@ pub mod chain;
 pub mod system;
 pub mod core;
 
-// Archives and file streams (Cirno `archive.cpp`, `bitstream.cpp`, `file.cpp`).
-pub mod pbg3;
+// Archives and file streams (Cirno `archive.cpp`, `bitstream.cpp`,
+// `file.cpp`, `filebitstream.cpp`).
+pub mod archive;
 
 // Sound and text (Cirno `dsutil.cpp`, `sound.cpp`, `midi.cpp`).
 pub mod sound;

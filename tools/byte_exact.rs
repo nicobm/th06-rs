@@ -3,7 +3,7 @@
 
 use th06::audio::{parse_pcm_wave_format, WAVE_FORMAT_PCM};
 use th06::compat::{FILETIME, PBG3_MAGIC, TRUE};
-use th06::pbg3::{LzEncode, MemoryPbg3Reader, Pbg3Archive};
+use th06::archive::{LzEncode, MemoryPbg3Reader, Pbg3Archive};
 use th06::replay::{
     replay_checksum, replay_obfuscate, validate_replay_data, ReplayFileHeader, OFF_CHECKSUM,
     OFF_KEY, OFF_RNG_VALUE_3, REPLAY_HEADER_SIZE,

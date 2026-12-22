@@ -3,9 +3,9 @@
 #![allow(non_snake_case)]
 
 use crate::compat::{BOOL, DWORD, FALSE, FILETIME, FILE_BEGIN, TRUE};
-use crate::pbg3::file_abstraction::FileAbstraction;
-use crate::pbg3::ipbg3_reader::IPbg3ReaderOps;
-use crate::pbg3::{IPbg3Reader, PBG_EOF};
+use crate::archive::file_abstraction::FileAbstraction;
+use crate::archive::ipbg3_reader::IPbg3ReaderOps;
+use crate::archive::{IPbg3Reader, PBG_EOF};
 
 pub struct Pbg3Reader {
     /// C++ base class `IPbg3Reader`.
@@ -187,7 +187,7 @@ impl Drop for Pbg3Reader {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::pbg3::ipbg3_reader::IPbg3ReaderOps;
+    use crate::archive::ipbg3_reader::IPbg3ReaderOps;
     use std::fs;
 
     fn temp_path(tag: &str) -> String {

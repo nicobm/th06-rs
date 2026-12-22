@@ -9,7 +9,7 @@ use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 
 use crate::compat::FALSE;
-use crate::pbg3::Pbg3Archive;
+use crate::archive::Pbg3Archive;
 
 pub const ARCHIVES: &[&str] = &["IN.DAT", "MD.DAT", "ST.DAT", "CM.DAT", "ED.DAT", "TL.DAT"];
 pub const ARCHIVE_SLOTS: &[&str] = &["IN", "MD", "ST", "CM", "ED", "TL"];

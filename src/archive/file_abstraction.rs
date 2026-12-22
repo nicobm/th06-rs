@@ -12,7 +12,7 @@ use crate::compat::{
     BOOL, CREATE_ALWAYS, DWORD, FALSE, FILETIME, FILE_BEGIN, FILE_CURRENT, FILE_END, GENERIC_READ,
     GENERIC_WRITE, OPEN_EXISTING, TRUE,
 };
-use crate::pbg3::PBG_EOF;
+use crate::archive::PBG_EOF;
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::time::SystemTime;

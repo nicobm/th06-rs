@@ -14,7 +14,7 @@ use crate::core::{
     ChainDeletedCallback, ControllerMapping, ZunResult, BUILD_ORDER_102F, BUILD_ORDER_102G,
     GAME_VERSION,
 };
-use crate::pbg3::Pbg3Archive;
+use crate::archive::Pbg3Archive;
 
 use super::game_manager::{
     cut_chain as game_manager_cut_chain, register_chain as game_manager_register_chain,

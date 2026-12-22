@@ -393,7 +393,7 @@ pub struct Sprite {
     pub unused: u8,
 }
 
-/// TODO(port): use `crate::pbg3::Pbg3Archive`; this is only a name placeholder.
+/// TODO(port): use `crate::archive::Pbg3Archive`; this is only a name placeholder.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Pbg3Archive {

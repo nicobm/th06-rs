@@ -2,7 +2,7 @@
 //! Usage: cargo run --example list_assets -- <archive.dat>...
 
 use th06::compat::FALSE;
-use th06::pbg3::Pbg3Archive;
+use th06::archive::Pbg3Archive;
 
 fn main() {
     for path in std::env::args().skip(1) {

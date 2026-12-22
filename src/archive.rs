@@ -1,9 +1,10 @@
-//! PBG3 archive reader/writer and LZSS compression.
+//! Archive reader/writer and LZSS compression in the Cirno-Labs/th06
+//! `archive.cpp` / `bitstream.cpp` / `file.cpp` source order.
 //!
-//! This is a faithful translation of `src/pbg3/*.{hpp,cpp}`. C++ uses
-//! implicit vtable pointers and multiple inheritance, which Rust does not
-//! have: the vtable slots are omitted, but every field keeps its order and
-//! every virtual call is expressed with a trait method of the same name.
+//! This is a faithful translation of the archive subsystem. C++ uses implicit
+//! vtable pointers and multiple inheritance, which Rust does not have: the
+//! vtable slots are omitted, but every field keeps its order and every virtual
+//! call is expressed with a trait method of the same name.
 //!
 //! Win32 file APIs are backed by `std::fs`/`std::io`, and every buffer the
 //! C++ passes around as `(void *, DWORD)` is a Rust slice or `Vec<u8>`, so

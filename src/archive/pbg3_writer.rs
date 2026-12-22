@@ -3,9 +3,9 @@
 #![allow(non_snake_case)]
 
 use crate::compat::{BOOL, DWORD, FALSE, FILE_BEGIN, TRUE};
-use crate::pbg3::file_abstraction::FileAbstraction;
-use crate::pbg3::ipbg3_writer::IPbg3WriterOps;
-use crate::pbg3::{IPbg3Writer, PBG_EOF};
+use crate::archive::file_abstraction::FileAbstraction;
+use crate::archive::ipbg3_writer::IPbg3WriterOps;
+use crate::archive::{IPbg3Writer, PBG_EOF};
 
 pub struct Pbg3Writer {
     /// C++ base class `IPbg3Writer`.

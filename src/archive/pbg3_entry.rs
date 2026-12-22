@@ -19,13 +19,13 @@ impl Pbg3Entry {
     /// The filename up to its terminating NUL.
     #[must_use]
     pub fn filename_bytes(&self) -> &[u8] {
-        crate::pbg3::file_abstraction::until_nul(&self.filename)
+        crate::archive::file_abstraction::until_nul(&self.filename)
     }
 
     /// `strcpy(filename, name)`, capped so the field always stays
     /// NUL-terminated (the original `strcpy` is unbounded).
     pub fn set_filename(&mut self, name: &[u8]) {
-        let name = crate::pbg3::file_abstraction::until_nul(name);
+        let name = crate::archive::file_abstraction::until_nul(name);
         let len = name.len().min(self.filename.len() - 1);
         self.filename[..len].copy_from_slice(&name[..len]);
         self.filename[len..].fill(0);
