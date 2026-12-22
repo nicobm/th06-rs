@@ -380,7 +380,7 @@ impl Default for Player {
 }
 
 impl Player {
-    /// Mirrors `ZERO_MEMORY(player)` in `Player_RegisterChain`.
+    /// Mirrors `ZERO_MEMORY(player)` in `RegisterChain`.
     #[must_use]
     pub fn new() -> Self {
         Self {
@@ -429,8 +429,8 @@ impl Player {
         }
     }
 
-    /// `ZunResult HandlePlayerInputs()` (Player.cpp:708).
-    pub fn HandlePlayerInputs(&mut self) -> ZunResult {
+    /// `ZunResult HandleInput()` (Player.cpp:708).
+    pub fn HandleInput(&mut self) -> ZunResult {
         let mut option_offset_x: f32;
         let mut option_offset_y: f32;
 
@@ -616,15 +616,15 @@ impl Player {
         self.option_position[1].y += option_offset_y;
 
         if is_pressed(button::TH_BUTTON_SHOOT) && gui(|g| g.is_msg_active()) == FALSE {
-            StartFireBulletTimer(self);
+            StartFiring(self);
         }
         self.previous_frame_input = cur_frame_input() as i16;
         ZunResult::ZunSuccess
     }
 
-    /// `f32 AngleFromPlayer(D3DXVECTOR3 *pos)` (Player.cpp:1232).
+    /// `f32 AngleFrom(D3DXVECTOR3 *pos)` (Player.cpp:1232).
     #[must_use]
-    pub fn AngleFromPlayer(&self, pos: &D3DXVECTOR3) -> f32 {
+    pub fn AngleFrom(&self, pos: &D3DXVECTOR3) -> f32 {
         let rel_x = pos.x - self.position.x;
         let rel_y = pos.y - self.position.y;
         if rel_y == 0.0 && rel_x == 0.0 {
@@ -633,9 +633,9 @@ impl Player {
         rel_y.atan2(rel_x)
     }
 
-    /// `f32 AngleToPlayer(D3DXVECTOR3 *pos)` (Player.cpp:1245).
+    /// `f32 AngleTo(D3DXVECTOR3 *pos)` (Player.cpp:1245).
     #[must_use]
-    pub fn AngleToPlayer(&self, pos: &D3DXVECTOR3) -> f32 {
+    pub fn AngleTo(&self, pos: &D3DXVECTOR3) -> f32 {
         let rel_x = self.position.x - pos.x;
         let rel_y = self.position.y - pos.y;
         if rel_y == 0.0 && rel_x == 0.0 {
@@ -684,12 +684,12 @@ impl Player {
             return GrazeResult::GRAZE_FALSE;
         }
 
-        self.ScoreGraze(position);
+        self.Graze(position);
         GrazeResult::GRAZE_TRUE
     }
 
-    /// `i32 CheckCollision(D3DXVECTOR3 *position, D3DXVECTOR3 *size)`.
-    pub fn CheckCollision(
+    /// `i32 CheckHit(D3DXVECTOR3 *position, D3DXVECTOR3 *size)`.
+    pub fn CheckHit(
         &mut self,
         position: &D3DXVECTOR3,
         size: &D3DXVECTOR3,
@@ -756,9 +756,9 @@ impl Player {
         }
     }
 
-    /// `i32 CalcLaserHitbox(D3DXVECTOR3 *laserCenter, D3DXVECTOR3 *laserSize,
+    /// `i32 CheckLaserHit(D3DXVECTOR3 *laserCenter, D3DXVECTOR3 *laserSize,
     /// D3DXVECTOR3 *laserPosition, f32 angle, BOOL canGraze)`.
-    pub fn CalcLaserHitbox(
+    pub fn CheckLaserHit(
         &mut self,
         laser_center: &D3DXVECTOR3,
         laser_size: &D3DXVECTOR3,
@@ -804,7 +804,7 @@ impl Player {
                 return CollisionResult::COLLISION_NONE;
             }
             let grazed_position = self.position;
-            self.ScoreGraze(&grazed_position);
+            self.Graze(&grazed_position);
             return CollisionResult::COLLISION_GRAZE;
         }
 
@@ -816,9 +816,9 @@ impl Player {
         CollisionResult::COLLISION_HIT
     }
 
-    /// `i32 CalcDamageToEnemy(D3DXVECTOR3 *enemyPos, D3DXVECTOR3 *enemySize,
+    /// `i32 CalcDamage(D3DXVECTOR3 *enemyPos, D3DXVECTOR3 *enemySize,
     /// BOOL *hitByBomb)`.
-    pub fn CalcDamageToEnemy(
+    pub fn CalcDamage(
         &mut self,
         enemy_position: &D3DXVECTOR3,
         enemy_size: &D3DXVECTOR3,
@@ -974,8 +974,8 @@ impl Player {
         damage
     }
 
-    /// `void ScoreGraze(D3DXVECTOR3 *grazedPosition)` (Player.cpp:657).
-    pub fn ScoreGraze(&mut self, grazed_position: &D3DXVECTOR3) {
+    /// `void Graze(D3DXVECTOR3 *grazedPosition)` (Player.cpp:657).
+    pub fn Graze(&mut self, grazed_position: &D3DXVECTOR3) {
         // The graze-in-bomb behaviour was removed in 1.02b; this build is
         // 1.02h, so the test is always taken.
         if !(built_since(BUILD_ORDER_102B) && self.bomb.is_active != FALSE) {
@@ -1034,7 +1034,7 @@ impl Player {
         }
     }
 
-    /// The `spawning:` label in `Player_OnUpdate` (Player.cpp:1129).
+    /// The `spawning:` label in `OnUpdate` (Player.cpp:1129).
     fn spawning_step(&mut self) {
         self.bullet_grace_period = 90;
         let scale_factor = 1.0 - self.state_timer.value_f32() / 30.0;
@@ -1060,7 +1060,7 @@ impl Player {
     }
 }
 
-/// The `switch (playerDirection)` of `HandlePlayerInputs`, kept as a pure
+/// The `switch (playerDirection)` of `HandleInput`, kept as a pure
 /// helper so it can be checked independently of the global input state.
 #[must_use]
 pub fn movement_speeds(direction: i32, focus: bool, data: &CharacterData) -> (f32, f32) {
@@ -1357,8 +1357,8 @@ pub static G_CHAR_DATA: [CharacterData; 5] = [
     },
 ];
 
-/// `static void SpawnBullets(Player *player, i32 fireTimer)` (Player.cpp:125).
-pub fn SpawnBullets(player: &mut Player, fire_timer: i32) {
+/// `static void FireShots(Player *player, i32 fireTimer)` (Player.cpp:125).
+pub fn FireShots(player: &mut Player, fire_timer: i32) {
     let mut entry_idx = 0i32;
     for i in 0..MAX_PLAYER_BULLETS {
         if player.bullets[i].bullet_state
@@ -1398,8 +1398,8 @@ pub fn SpawnBullets(player: &mut Player, fire_timer: i32) {
     }
 }
 
-/// `static void UpdatePlayerBullets(Player *player)` (Player.cpp:172).
-pub fn UpdatePlayerBullets(player: &mut Player) {
+/// `static void UpdateBullets(Player *player)` (Player.cpp:172).
+pub fn UpdateBullets(player: &mut Player) {
     for timer in &mut player.shot_timer {
         if timer.current != 0 {
             timer.decrement(1);
@@ -1505,8 +1505,8 @@ pub fn DrawBullets(player: &mut Player) {
     }
 }
 
-/// `static void DrawBulletExplosions(Player *player)` (Player.cpp:310).
-pub fn DrawBulletExplosions(player: &mut Player) {
+/// `static void DrawHitBullets(Player *player)` (Player.cpp:310).
+pub fn DrawHitBullets(player: &mut Player) {
     for bullet in &mut player.bullets {
         if bullet.bullet_state != PlayerBulletState::PLAYER_BULLET_STATE_COLLIDED as i16 {
             continue;
@@ -1519,8 +1519,8 @@ pub fn DrawBulletExplosions(player: &mut Player) {
     }
 }
 
-/// `static ZunResult UpdateFireBulletsTimer(Player *player)` (Player.cpp:329).
-pub fn UpdateFireBulletsTimer(player: &mut Player) -> ZunResult {
+/// `static ZunResult UpdateFiring(Player *player)` (Player.cpp:329).
+pub fn UpdateFiring(player: &mut Player) -> ZunResult {
     if player.fire_bullet_timer.current < 0 {
         return ZunResult::ZunSuccess;
     }
@@ -1528,7 +1528,7 @@ pub fn UpdateFireBulletsTimer(player: &mut Player) -> ZunResult {
         && game_manager(|g| g.character) == Character::MARISA as u8
         && game_manager(|g| g.shot_type) == ShotType::SHOT_TYPE_B as u8;
     if player.fire_bullet_timer.has_ticked() && !bomb_blocks {
-        SpawnBullets(player, player.fire_bullet_timer.current);
+        FireShots(player, player.fire_bullet_timer.current);
     }
     player.fire_bullet_timer.tick();
     if player.fire_bullet_timer.current >= SHOT_TIMER_MAX
@@ -1540,8 +1540,8 @@ pub fn UpdateFireBulletsTimer(player: &mut Player) -> ZunResult {
     ZunResult::ZunSuccess
 }
 
-/// `static void StartFireBulletTimer(Player *player)` (Player.cpp:699).
-pub fn StartFireBulletTimer(player: &mut Player) {
+/// `static void StartFiring(Player *player)` (Player.cpp:699).
+pub fn StartFiring(player: &mut Player) {
     if player.fire_bullet_timer.current < 0 {
         player.fire_bullet_timer.set_current(0);
     }
@@ -1551,8 +1551,8 @@ pub fn StartFireBulletTimer(player: &mut Player) {
 // Chain callbacks
 // ---------------------------------------------------------------------------
 
-/// `static ChainCallbackResult Player_OnUpdate(Player *player)`.
-pub fn Player_OnUpdate(player: &mut Player) -> ChainCallbackResult {
+/// `static ChainCallbackResult OnUpdate(Player *player)`.
+pub fn OnUpdate(player: &mut Player) -> ChainCallbackResult {
     if game_manager(|g| g.is_time_stopped) != 0 {
         return ChainCallbackResult::Continue;
     }
@@ -1566,7 +1566,7 @@ pub fn Player_OnUpdate(player: &mut Player) -> ChainCallbackResult {
     if player.bomb.is_active != FALSE {
         if let Some(calc) = player.bomb.calc {
             // The callback is one of `G_BOMB_DATA`, which only needs the
-            // player pointer installed by `Player_RegisterChain`.
+            // player pointer installed by `RegisterChain`.
             calc(player);
         }
     } else if gui(|g| g.is_msg_active()) == FALSE
@@ -1714,10 +1714,10 @@ pub fn Player_OnUpdate(player: &mut Player) -> ChainCallbackResult {
     if player.player_state != PlayerState::PLAYER_STATE_DEAD as i8
         && player.player_state != PlayerState::PLAYER_STATE_SPAWNING as i8
     {
-        player.HandlePlayerInputs();
+        player.HandleInput();
     }
     anm_manager(|m| m.run_anm(&mut player.vm));
-    UpdatePlayerBullets(player);
+    UpdateBullets(player);
     if player.orb_state != OptionState::OPTION_HIDDEN as i8 {
         anm_manager(|m| {
             let _ = m.run_anm(&mut player.option_vms[0]);
@@ -1725,12 +1725,12 @@ pub fn Player_OnUpdate(player: &mut Player) -> ChainCallbackResult {
         });
     }
     player.position_of_last_enemy_hit = D3DXVECTOR3::new(-999.0, -999.0, 0.0);
-    UpdateFireBulletsTimer(player);
+    UpdateFiring(player);
     ChainCallbackResult::Continue
 }
 
-/// `static ChainCallbackResult Player_OnDraw(Player *player)`.
-pub fn Player_OnDraw(player: &mut Player) -> ChainCallbackResult {
+/// `static ChainCallbackResult OnDraw(Player *player)`.
+pub fn OnDraw(player: &mut Player) -> ChainCallbackResult {
     DrawBullets(player);
     if player.bomb.is_active != FALSE
         && let Some(draw) = player.bomb.draw {
@@ -1764,14 +1764,14 @@ pub fn Player_OnDraw(player: &mut Player) -> ChainCallbackResult {
     ChainCallbackResult::Continue
 }
 
-/// `static ChainCallbackResult Player_OnDrawEffects(Player *player)`.
-pub fn Player_OnDrawEffects(player: &mut Player) -> ChainCallbackResult {
-    DrawBulletExplosions(player);
+/// `static ChainCallbackResult OnDraw2(Player *player)`.
+pub fn OnDraw2(player: &mut Player) -> ChainCallbackResult {
+    DrawHitBullets(player);
     ChainCallbackResult::Continue
 }
 
-/// `static ZunResult Player_AddedCallback(Player *player)`.
-pub fn Player_AddedCallback(player: &mut Player) -> ZunResult {
+/// `static ZunResult AddedCallback(Player *player)`.
+pub fn AddedCallback(player: &mut Player) -> ZunResult {
     match game_manager(|g| g.character) as i32 {
         x if x == Character::REIMU as i32 => {
             if supervisor(|s| s.is_not_loading_next_stage()) != FALSE
@@ -1862,8 +1862,8 @@ pub fn Player_AddedCallback(player: &mut Player) -> ZunResult {
     ZunResult::ZunSuccess
 }
 
-/// `static ZunResult Player_DeletedCallback(Player *player)`.
-pub fn Player_DeletedCallback(_player: &mut Player) -> ZunResult {
+/// `static ZunResult DeletedCallback(Player *player)`.
+pub fn DeletedCallback(_player: &mut Player) -> ZunResult {
     if supervisor(|s| s.is_not_loading_next_stage()) != FALSE {
         anm_manager(|m| m.unload_anm(ANM_FILE_PLAYER));
     }
@@ -1881,27 +1881,27 @@ pub fn with_player<R>(f: impl FnOnce(&mut Player) -> R) -> R {
 }
 
 extern "C" fn player_on_update(_arg: *mut c_void) -> ChainCallbackResult {
-    with_player(Player_OnUpdate)
+    with_player(OnUpdate)
 }
 
 extern "C" fn player_on_draw(_arg: *mut c_void) -> ChainCallbackResult {
-    with_player(Player_OnDraw)
+    with_player(OnDraw)
 }
 
 extern "C" fn player_on_draw_effects(_arg: *mut c_void) -> ChainCallbackResult {
-    with_player(Player_OnDrawEffects)
+    with_player(OnDraw2)
 }
 
 extern "C" fn player_added_callback(_arg: *mut c_void) -> ZunResult {
-    with_player(Player_AddedCallback)
+    with_player(AddedCallback)
 }
 
 extern "C" fn player_deleted_callback(_arg: *mut c_void) -> ZunResult {
-    with_player(Player_DeletedCallback)
+    with_player(DeletedCallback)
 }
 
-/// `ZunResult Player_RegisterChain(u8 unk)`.
-pub fn Player_RegisterChain(unk: u8) -> ZunResult {
+/// `ZunResult RegisterChain(u8 unk)`.
+pub fn RegisterChain(unk: u8) -> ZunResult {
     let chain = crate::core::func_chain();
     let (calc_chain, draw_chain, draw_effects_chain) = with_player(|player| {
         *player = Player::new(); // ZERO_MEMORY(player)
@@ -1943,8 +1943,8 @@ pub fn Player_RegisterChain(unk: u8) -> ZunResult {
     ZunResult::ZunSuccess
 }
 
-/// `void Player_CutChain()`.
-pub fn Player_CutChain() {
+/// `void RemoveChain()`.
+pub fn RemoveChain() {
     let chain = crate::core::func_chain();
     let (calc_chain, draw_chain, draw_effects_chain) = with_player(|player| {
         let handles = (
@@ -1960,6 +1960,86 @@ pub fn Player_CutChain() {
     chain.cut(calc_chain);
     chain.cut(draw_chain);
     chain.cut(draw_effects_chain);
+}
+
+/// Gensokyo-era `Player` method aliases kept while call sites migrate.
+impl Player {
+    pub fn HandlePlayerInputs(&mut self) -> ZunResult {
+        self.HandleInput()
+    }
+    #[must_use]
+    pub fn AngleFromPlayer(&self, pos: &D3DXVECTOR3) -> f32 {
+        self.AngleFrom(pos)
+    }
+    #[must_use]
+    pub fn AngleToPlayer(&self, pos: &D3DXVECTOR3) -> f32 {
+        self.AngleTo(pos)
+    }
+    pub fn CheckCollision(
+        &mut self,
+        position: &D3DXVECTOR3,
+        size: &D3DXVECTOR3,
+    ) -> CollisionResult {
+        self.CheckHit(position, size)
+    }
+    pub fn CalcLaserHitbox(
+        &mut self,
+        laser_center: &D3DXVECTOR3,
+        laser_size: &D3DXVECTOR3,
+        laser_position: &D3DXVECTOR3,
+        angle: f32,
+        can_graze: BOOL,
+    ) -> CollisionResult {
+        self.CheckLaserHit(laser_center, laser_size, laser_position, angle, can_graze)
+    }
+    pub fn CalcDamageToEnemy(
+        &mut self,
+        enemy_position: &D3DXVECTOR3,
+        enemy_size: &D3DXVECTOR3,
+        hit_by_bomb: &mut BOOL,
+    ) -> i32 {
+        self.CalcDamage(enemy_position, enemy_size, hit_by_bomb)
+    }
+    pub fn ScoreGraze(&mut self, grazed_position: &D3DXVECTOR3) {
+        self.Graze(grazed_position);
+    }
+}
+
+pub fn Player_OnUpdate(player: &mut Player) -> ChainCallbackResult {
+    OnUpdate(player)
+}
+pub fn Player_OnDraw(player: &mut Player) -> ChainCallbackResult {
+    OnDraw(player)
+}
+pub fn Player_OnDrawEffects(player: &mut Player) -> ChainCallbackResult {
+    OnDraw2(player)
+}
+pub fn Player_AddedCallback(player: &mut Player) -> ZunResult {
+    AddedCallback(player)
+}
+pub fn Player_DeletedCallback(player: &mut Player) -> ZunResult {
+    DeletedCallback(player)
+}
+pub fn Player_RegisterChain(unk: u8) -> ZunResult {
+    RegisterChain(unk)
+}
+pub fn Player_CutChain() {
+    RemoveChain();
+}
+pub fn UpdatePlayerBullets(player: &mut Player) {
+    UpdateBullets(player);
+}
+pub fn UpdateFireBulletsTimer(player: &mut Player) -> ZunResult {
+    UpdateFiring(player)
+}
+pub fn SpawnBullets(player: &mut Player, fire_timer: i32) {
+    FireShots(player, fire_timer);
+}
+pub fn StartFireBulletTimer(player: &mut Player) {
+    StartFiring(player);
+}
+pub fn DrawBulletExplosions(player: &mut Player) {
+    DrawHitBullets(player);
 }
 
 // ---------------------------------------------------------------------------
@@ -2050,10 +2130,10 @@ mod tests {
         let mut player = Player::new();
         player.position = D3DXVECTOR3::new(10.0, 20.0, 0.0);
         let pos = D3DXVECTOR3::new(10.0, 20.0, 0.0);
-        assert!((player.AngleFromPlayer(&pos) - radians(90.0)).abs() < 1e-6);
-        assert!((player.AngleToPlayer(&pos) - radians(90.0)).abs() < 1e-6);
+        assert!((player.AngleFrom(&pos) - radians(90.0)).abs() < 1e-6);
+        assert!((player.AngleTo(&pos) - radians(90.0)).abs() < 1e-6);
         assert!(
-            (player.AngleToPlayer(&D3DXVECTOR3::new(20.0, 20.0, 0.0)) - radians(180.0)).abs()
+            (player.AngleTo(&D3DXVECTOR3::new(20.0, 20.0, 0.0)) - radians(180.0)).abs()
                 < 1e-6
         );
     }
@@ -2076,7 +2156,7 @@ mod tests {
         let far = D3DXVECTOR3::new(500.0, 500.0, 0.0);
         let size = D3DXVECTOR3::new(4.0, 4.0, 1.0);
         assert_eq!(
-            player.CheckCollision(&far, &size),
+            player.CheckHit(&far, &size),
             CollisionResult::COLLISION_NONE
         );
         assert_eq!(player.CheckGraze(&far, &size), GrazeResult::GRAZE_FALSE);
@@ -2087,7 +2167,7 @@ mod tests {
         player.cancel_regions[0].pos = Float2 { x: 500.0, y: 500.0 };
         player.cancel_regions[0].size = Float2 { x: 20.0, y: 20.0 };
         assert_eq!(
-            player.CheckCollision(&far, &size),
+            player.CheckHit(&far, &size),
             CollisionResult::COLLISION_GRAZE
         );
         assert_eq!(
@@ -2104,7 +2184,7 @@ mod tests {
             s.cur_state = crate::system::supervisor::SupervisorState::NextStage as i32;
             prev
         });
-        let res = with_player(Player_AddedCallback);
+        let res = with_player(AddedCallback);
         supervisor(|s| s.cur_state = prev_state);
         assert_eq!(res, ZunResult::ZunSuccess);
         with_player(|player| {
@@ -2128,7 +2208,7 @@ mod tests {
     fn fire_single_bullet_spawns_one_stub_bullet() {
         let mut bullet = PlayerBullet::default();
         let result = with_player(|player| {
-            let _ = Player_AddedCallback(player);
+            let _ = AddedCallback(player);
             FireSingleBullet(player, &mut bullet, 0, 0, &G_POWER_DATA_REIMU_A)
         });
         assert_eq!(result, 1);
