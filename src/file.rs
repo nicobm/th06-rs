@@ -1,4 +1,4 @@
-//! `pbg3/FileAbstraction.{hpp,cpp}`
+//! `pbg3/File.{hpp,cpp}`
 //!
 //! The Win32 calls used by the original (`CreateFileA`, `ReadFile`,
 //! `WriteFile`, `SetFilePointer`, `GetFileSize`, `GetFileTime`) are expressed
@@ -51,16 +51,16 @@ pub(crate) fn until_nul(bytes: &[u8]) -> &[u8] {
 }
 
 #[derive(Debug, Default)]
-pub struct FileAbstraction {
+pub struct File {
     /// C++ `HANDLE handle`; `None` is `INVALID_HANDLE_VALUE`.
     file: Option<StdFile>,
     access: DWORD,
 }
 
-/// Cirno `file.cpp` type name; `FileAbstraction` is kept as the Gensokyo alias.
-pub type File = FileAbstraction;
+/// Cirno `file.cpp` type name; `File` is kept as the Gensokyo alias.
+pub type FileAbstraction = File;
 
-impl FileAbstraction {
+impl File {
     #[must_use]
     pub fn new() -> Self {
         Self {
@@ -299,7 +299,7 @@ impl FileAbstraction {
     }
 }
 
-impl Drop for FileAbstraction {
+impl Drop for File {
     fn drop(&mut self) {
         self.Close();
     }
@@ -319,7 +319,7 @@ mod tests {
     #[test]
     fn write_then_read_back() {
         let path = temp_path("rw");
-        let mut writer = FileAbstraction::new();
+        let mut writer = File::new();
         assert_eq!(writer.Open(&path, "wb"), TRUE);
         assert_eq!(writer.WriteString(b"hello\0ignored"), TRUE);
         assert_eq!(writer.WriteByte(i32::from(b'!')), i32::from(b'!'));
@@ -328,7 +328,7 @@ mod tests {
         writer.Close();
         assert!(!writer.is_open());
 
-        let mut reader = FileAbstraction::new();
+        let mut reader = File::new();
         assert_eq!(reader.Open(&path, "rb"), TRUE);
         assert_eq!(reader.GetSize(), 6);
         let mut time = FILETIME::default();
@@ -341,7 +341,7 @@ mod tests {
 
     #[test]
     fn invalid_mode_is_rejected() {
-        let mut file = FileAbstraction::new();
+        let mut file = File::new();
         assert_eq!(file.Open(&temp_path("mode"), "xyz"), FALSE);
         assert!(!file.is_open());
     }

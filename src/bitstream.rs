@@ -1,21 +1,21 @@
-//! `pbg3/IPbg3Reader.{hpp,cpp}`
+//! `pbg3/BitStream.{hpp,cpp}`
 //!
 //! The C++ class has a mix of concrete methods and pure virtual methods.
-//! In Rust the base fields live in [`IPbg3Reader`] and the virtual methods
-//! are declared by [`IPbg3ReaderOps`]; the concrete methods are default
+//! In Rust the base fields live in [`BitStream`] and the virtual methods
+//! are declared by [`BitStreamOps`]; the concrete methods are default
 //! trait methods with the original names and bodies.
 
 #![allow(non_snake_case)]
 
 use crate::compat::{BOOL, DWORD, FALSE, FILETIME, TRUE};
 
-/// Cirno `bitstream.cpp` base type name (the trait remains `IPbg3ReaderOps`).
-pub type BitStream = IPbg3Reader;
+/// Gensokyo-era alias kept while call sites migrate to `BitStream`.
+pub type IPbg3Reader = BitStream;
 
-/// Fields of the C++ `IPbg3Reader` base class.
+/// Fields of the C++ `BitStream` base class.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
-pub struct IPbg3Reader {
+pub struct BitStream {
     pub offset: u32,
     pub fileSize: u32,
     pub curByte: u32,
@@ -25,13 +25,13 @@ pub struct IPbg3Reader {
     pub checksum: u32,
 }
 
-impl Default for IPbg3Reader {
+impl Default for BitStream {
     fn default() -> Self {
         Self::new()
     }
 }
 
-impl IPbg3Reader {
+impl BitStream {
     #[must_use]
     pub fn new() -> Self {
         let mut reader = Self {
@@ -65,9 +65,9 @@ impl IPbg3Reader {
 }
 
 /// The virtual interface, plus the concrete methods inherited from the base.
-pub trait IPbg3ReaderOps {
-    fn reader_base(&self) -> &IPbg3Reader;
-    fn reader_base_mut(&mut self) -> &mut IPbg3Reader;
+pub trait BitStreamOps {
+    fn reader_base(&self) -> &BitStream;
+    fn reader_base_mut(&mut self) -> &mut BitStream;
 
     // Pure virtual methods in the C++ interface.
     fn ReadBit(&mut self) -> BOOL;
@@ -127,6 +127,21 @@ pub trait IPbg3ReaderOps {
         b2.wrapping_add(self.ReadBits(8) << 24)
     }
 
+    /// Cirno `BitStream::ReadU32`.
+    fn ReadU32(&mut self) -> u32 {
+        self.ReadInt()
+    }
+
+    /// Cirno `BitStream::Seek`.
+    fn Seek(&mut self, offset: DWORD) -> BOOL {
+        self.SeekToOffset(offset)
+    }
+
+    /// Cirno `BitStream::AlignToByte`.
+    fn AlignToByte(&mut self) -> BOOL {
+        self.SeekToNextByte()
+    }
+
     fn ReadChar(&mut self) -> u8 {
         self.ReadBits(8) as u8
     }
@@ -144,6 +159,9 @@ pub trait IPbg3ReaderOps {
     }
 }
 
+/// Gensokyo-era trait alias kept while call sites migrate to `BitStreamOps`.
+pub use BitStreamOps as IPbg3ReaderOps;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -151,15 +169,15 @@ mod tests {
     // A bit reader over a fixed byte slice, used to check the concrete
     // base methods without any file I/O.
     struct TestReader {
-        base: IPbg3Reader,
+        base: BitStream,
         bytes: Vec<u8>,
     }
 
-    impl IPbg3ReaderOps for TestReader {
-        fn reader_base(&self) -> &IPbg3Reader {
+    impl BitStreamOps for TestReader {
+        fn reader_base(&self) -> &BitStream {
             &self.base
         }
-        fn reader_base_mut(&mut self) -> &mut IPbg3Reader {
+        fn reader_base_mut(&mut self) -> &mut BitStream {
             &mut self.base
         }
         fn ReadBit(&mut self) -> BOOL {
@@ -217,7 +235,7 @@ mod tests {
         // bit is set, giving 0x80.
         let bytes = [0x20u8, 0x00];
         let mut reader = TestReader {
-            base: IPbg3Reader::new(),
+            base: BitStream::new(),
             bytes: bytes.to_vec(),
         };
         assert_eq!(reader.ReadVarInt(), 0x80);
@@ -228,7 +246,7 @@ mod tests {
         // Four bytes, least significant first.
         let bytes = [0x78, 0x56, 0x34, 0x12];
         let mut reader = TestReader {
-            base: IPbg3Reader::new(),
+            base: BitStream::new(),
             bytes: bytes.to_vec(),
         };
         assert_eq!(reader.ReadInt(), 0x1234_5678);
@@ -238,7 +256,7 @@ mod tests {
     fn read_string_stops_at_nul() {
         let bytes = [b'A', b'B', 0];
         let mut reader = TestReader {
-            base: IPbg3Reader::new(),
+            base: BitStream::new(),
             bytes: bytes.to_vec(),
         };
         let mut out = [0u8; 8];
