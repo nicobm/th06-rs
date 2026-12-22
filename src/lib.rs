@@ -23,6 +23,7 @@ pub mod timer;
 pub mod rng;
 pub mod utils;
 pub mod chain;
+pub mod system;
 pub mod core;
 
 // Archives and file streams (Cirno `archive.cpp`, `bitstream.cpp`, `file.cpp`).
@@ -55,7 +56,6 @@ pub mod screens;
 pub mod ui;
 
 // Supervisor, window loop and live platform/audio backends.
-pub mod system;
 pub mod assets;
 #[cfg(feature = "vulkan")]
 pub mod platform;

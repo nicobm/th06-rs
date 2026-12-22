@@ -9,7 +9,7 @@ BulletManager	src/combat/bullet.rs;src/combat/shims.rs	verified	Bullet and laser
 EnemyEclInstr	src/combat/enemy_ecl_instr.rs	verified	Seventeen boss and stage EX instructions with original difficulty branches and bugs
 EnemyManager	src/combat/enemy_manager.rs;src/combat/enemy.rs;src/combat/shims.rs	verified	Enemy slots, ECL timeline, spell effects, callbacks and drops
 AsciiManager	src/ui/ascii_manager.rs;src/ui/shims.rs	verified	ASCII queues, popups, StageMenu pause/retry menus, formatting and glyph selection
-Global	src/chain.rs;src/core/global.rs;src/rng.rs;src/utils.rs;src/system/controller.rs;src/system/main_loop.rs;src/compat/d3dx.rs	verified	Chain, RNG, error context, file-system helpers, controller input, D3DX math and running-instance guard; Linux input backend replaces Win32/DirectInput
+Global	src/chain.rs;src/system/global.rs;src/rng.rs;src/utils.rs;src/system/controller.rs;src/system/main_loop.rs;src/compat/d3dx.rs	verified	Chain, RNG, error context, file-system helpers, controller input, D3DX math and running-instance guard; Linux input backend replaces Win32/DirectInput
 BombData	src/combat/bomb_data.rs	verified	Reimu and Marisa bomb calc/draw routines, damage regions, timers and ANM scripts
 Supervisor	src/system/supervisor.rs;src/system/shims.rs	verified	Configuration, PBG3 archive setup, state machine, chain registration, audio selection and frame timing
 Stage	src/player/stage.rs;src/player/shims.rs	verified	STD stage-data interpreter, object scripts, camera/fog helpers and draw passes

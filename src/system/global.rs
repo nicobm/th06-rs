@@ -1,5 +1,5 @@
-//! Selected globals from `Global.hpp` / `Global.cpp`: input bits, the RNG,
-//! the memory manager, the error log and the simple file-system helpers.
+//! Globals and helpers from the Cirno-Labs/th06 `system.cpp` translation:
+//! input bits, the RNG, memory manager, error log and file-system helpers.
 
 use crate::compat::{BOOL, FALSE};
 use crate::core::{Rng, ZunMemory};

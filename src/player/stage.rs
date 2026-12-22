@@ -470,7 +470,7 @@ impl Stage {
         if anm_manager(|m| m.load_anm(ANM_FILE_STAGEBG, anm_path, ANM_OFFSET_STAGEBG)).is_error() {
             return ZunResult::ZunError;
         }
-        let bytes = match crate::core::global::file_system::open_path(std_path, FALSE) {
+        let bytes = match crate::system::global::file_system::open_path(std_path, FALSE) {
             Some(bytes) => bytes,
             None => {
                 crate::core::GAME_ERROR_CONTEXT
