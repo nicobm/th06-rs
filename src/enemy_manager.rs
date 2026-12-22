@@ -252,7 +252,7 @@ pub fn reload_checked_out_enemy(enemy: &mut Enemy) {
 
 /// `Enemy *EnemyManager::SpawnEnemy(i32, D3DXVECTOR3 *, i16, i16, i32)`.
 /// Returns the spawned slot index (`MAX_ENEMY_COUNT` for the dummy slot).
-pub fn spawn_enemy(
+pub fn Spawn(
     ecl_sub_id: i32,
     pos: &D3DXVECTOR3,
     life: i16,
@@ -300,7 +300,7 @@ pub fn spawn_enemy(
 }
 
 /// `void EnemyManager::RunEclTimeline()`.
-pub fn run_ecl_timeline() {
+pub fn RunTimeline() {
     let mut timeline_instr = enemy_manager(|mgr| {
         if mgr.timeline_instr == 0 {
             mgr.timeline_instr = ecl_manager::timeline_offset();
@@ -357,7 +357,7 @@ pub fn run_ecl_timeline() {
                         } else {
                             args.pos
                         };
-                        let slot = spawn_enemy(
+                        let slot = Spawn(
                             instr.arg0 as i32,
                             &pos,
                             args.sub_life as i16,
@@ -394,7 +394,7 @@ pub fn run_ecl_timeline() {
                         } else {
                             raw_pos
                         };
-                        let slot = spawn_enemy(
+                        let slot = Spawn(
                             instr.arg0 as i32,
                             &pos,
                             -1,
@@ -504,8 +504,8 @@ fn randomize_pos(mut pos: D3DXVECTOR3) -> D3DXVECTOR3 {
     pos
 }
 
-/// The manager-wide loop from `Enemy::HandleLifeCallback`,
-/// `Enemy::HandleTimerCallback`, and `ECL_OPCODE_ENEMY_KILL_ALL`: kill all
+/// The manager-wide loop from `Enemy::CheckLifeCallback`,
+/// `Enemy::CheckTimerCallback`, and `ECL_OPCODE_ENEMY_KILL_ALL`: kill all
 /// non-boss enemies and run any pending death callbacks.
 ///
 /// The enemy currently checked out of the manager is passed explicitly so it
@@ -553,11 +553,11 @@ extern "C" fn on_draw(_arg: *mut c_void) -> ChainCallbackResult {
     enemy_manager(draw_impl)
 }
 
-pub fn update() -> ChainCallbackResult {
+pub fn OnUpdate() -> ChainCallbackResult {
     update_impl()
 }
 
-pub fn draw() -> ChainCallbackResult {
+pub fn OnDraw() -> ChainCallbackResult {
     enemy_manager(draw_impl)
 }
 
@@ -578,10 +578,10 @@ fn update_enemy_slot(i: usize, cur: &mut Enemy) {
         return;
     }
     if cur.life_callback_threshold >= 0 {
-        cur.HandleLifeCallback();
+        cur.CheckLifeCallback();
     }
     if cur.timer_callback_threshold >= 0 {
-        cur.HandleTimerCallback();
+        cur.CheckTimerCallback();
     }
     let ecl_res = ecl_manager::run_ecl(cur);
     if ecl_res == ZunResult::ZunError {
@@ -688,7 +688,7 @@ fn update_enemy_slot(i: usize, cur: &mut Enemy) {
             if drop_items {
                 if run_boss_logic && cur.flags.is_boss() {
                     gui(|g| g.SetBossPresent(FALSE));
-                    enemy::ResetSpellEffects(cur);
+                    enemy::ReleaseEnemyEffects(cur);
                 }
                 if cur.item_drop >= 0 {
                     effect_manager(|e| {
@@ -768,14 +768,14 @@ fn update_enemy_slot(i: usize, cur: &mut Enemy) {
             cur.primary_vm.flags.set_color_op_bit(false);
         }
     }
-    enemy::update_spell_effects(cur);
+    enemy::MoveEnemyEffects(cur);
     if game_manager(|g| g.is_time_stopped) == 0 {
         cur.phase_timer.tick();
     }
 }
 
 fn update_impl() -> ChainCallbackResult {
-    run_ecl_timeline();
+    RunTimeline();
     let mut count = 0i32;
 
     for i in 0..MAX_ENEMY_COUNT {
@@ -883,7 +883,7 @@ thread_local! {
 }
 
 /// `ZunResult EnemyManager_RegisterChain(const char *, const char *)`.
-pub fn register_chain(stg_enm1: Option<&str>, stg_enm2: Option<&str>) -> ZunResult {
+pub fn RegisterChain(stg_enm1: Option<&str>, stg_enm2: Option<&str>) -> ZunResult {
     ENEMY_STAGE_ANM_PATHS.with(|cell| {
         *cell.borrow_mut() = (
             stg_enm1.map(ToOwned::to_owned),
@@ -918,34 +918,40 @@ pub fn register_chain(stg_enm1: Option<&str>, stg_enm2: Option<&str>) -> ZunResu
 }
 
 /// `void EnemyManager_CutChain()`.
-pub fn cut_chain() {
+pub fn RemoveChain() {
     func_chain().cut(ENEMY_CALC_HANDLE.with(|c| c.replace(std::ptr::null_mut())));
     func_chain().cut(ENEMY_DRAW_HANDLE.with(|c| c.replace(std::ptr::null_mut())));
 }
 
-/// Cirno `EnemyManager` function aliases kept while call sites migrate.
-pub fn Spawn(ecl_sub_id: i32, pos: &D3DXVECTOR3, life: i16, item_drop: i16, score: i32) -> usize {
-    spawn_enemy(ecl_sub_id, pos, life, item_drop, score)
+/// Gensokyo-era function names kept as compatibility aliases.
+pub fn spawn_enemy(
+    ecl_sub_id: i32,
+    pos: &D3DXVECTOR3,
+    life: i16,
+    item_drop: i16,
+    score: i32,
+) -> usize {
+    Spawn(ecl_sub_id, pos, life, item_drop, score)
 }
 
-pub fn RunTimeline() {
-    run_ecl_timeline();
+pub fn run_ecl_timeline() {
+    RunTimeline();
 }
 
-pub fn OnUpdate() -> ChainCallbackResult {
-    update()
+pub fn update() -> ChainCallbackResult {
+    OnUpdate()
 }
 
-pub fn OnDraw() -> ChainCallbackResult {
-    draw()
+pub fn draw() -> ChainCallbackResult {
+    OnDraw()
 }
 
-pub fn RegisterChain(stg_enm1: Option<&str>, stg_enm2: Option<&str>) -> ZunResult {
-    register_chain(stg_enm1, stg_enm2)
+pub fn register_chain(stg_enm1: Option<&str>, stg_enm2: Option<&str>) -> ZunResult {
+    RegisterChain(stg_enm1, stg_enm2)
 }
 
-pub fn RemoveChain() {
-    cut_chain();
+pub fn cut_chain() {
+    RemoveChain();
 }
 
 #[cfg(test)]

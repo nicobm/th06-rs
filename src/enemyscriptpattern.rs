@@ -370,7 +370,7 @@ pub fn ScriptSideArcFans(enemy: &mut Enemy, _cur_instr: usize) {
 /// `void ScriptSparkCircle(Enemy *, EclRawInstr *)`.
 pub fn ScriptSparkCircle(enemy: &mut Enemy, _cur_instr: usize) {
     if enemy.flags.is_invisible() {
-        enemy::ResetSpellEffects(enemy);
+        enemy::ReleaseEnemyEffects(enemy);
         return;
     }
     enemy.bat_wing_effect_angle += radians(1.0);

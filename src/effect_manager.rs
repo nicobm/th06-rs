@@ -1,6 +1,8 @@
 //! `EffectManager.hpp` / `EffectManager.cpp` — the fixed particle pool and
 //! its update/draw chain jobs.
 
+#![allow(non_snake_case)]
+
 use crate::compat::{c_void, D3DCOLOR, D3DXMATRIX, D3DXVECTOR3};
 use crate::compat::{d3dx_vec3_length_sq, d3dx_vec3_normalize, d3dx_vec3_transform_coord};
 use crate::core::{
@@ -83,14 +85,14 @@ impl Default for EffectManager {
 
 impl EffectManager {
     /// `EffectManager()` / `void EffectManager::Reset()` (`ZERO_MEMORY(this)`).
-    pub fn reset(&mut self) {
+    pub fn Reset(&mut self) {
         *self = Self::default();
     }
 
     /// `Effect *EffectManager::SpawnParticles(i32 effectId, D3DXVECTOR3 *pos,
     /// i32 count, D3DCOLOR tint)`. Returns a 1-based slot handle into `effects`.
     #[must_use]
-    pub fn spawn_particles(
+    pub fn SpawnParticles(
         &mut self,
         effect_id: i32,
         pos: &D3DXVECTOR3,
@@ -156,19 +158,71 @@ impl EffectManager {
     }
 }
 
-/// C++-named helper retained for the translated combat modules.
+/// Gensokyo-era method and callback names kept as compatibility aliases.
 #[allow(non_snake_case)]
 impl EffectManager {
+    pub fn reset(&mut self) {
+        self.Reset();
+    }
+
     #[must_use]
-    pub fn SpawnParticles(
+    pub fn spawn_particles(
         &mut self,
         effect_id: i32,
         pos: &D3DXVECTOR3,
         count: i32,
         tint: D3DCOLOR,
     ) -> usize {
-        self.spawn_particles(effect_id, pos, count, tint)
+        self.SpawnParticles(effect_id, pos, count, tint)
     }
+
+    pub fn OnUpdate(mgr: &mut Self) -> ChainCallbackResult {
+        effect_manager_on_update(mgr)
+    }
+
+    pub fn OnDraw(mgr: &mut Self) -> ChainCallbackResult {
+        effect_manager_on_draw(mgr)
+    }
+
+    pub fn AddedCallback(mgr: &mut Self) -> ZunResult {
+        effect_manager_added_callback(mgr)
+    }
+
+    pub fn DeletedCallback() -> ZunResult {
+        effect_manager_deleted_callback()
+    }
+
+    pub fn RegisterChain() -> ZunResult {
+        effect_manager_register_chain()
+    }
+
+    pub fn RemoveChain() {
+        effect_manager_cut_chain();
+    }
+}
+
+pub fn effect_random_spray(effect: &mut Effect) -> EffectCallbackResult {
+    EffectUpdateDrift(effect)
+}
+
+pub fn effect_random_spray_large(effect: &mut Effect) -> EffectCallbackResult {
+    EffectUpdateDriftFast(effect)
+}
+
+pub fn effect_move(effect: &mut Effect) -> EffectCallbackResult {
+    EffectUpdateMove(effect)
+}
+
+pub fn effect_spell_orbit(effect: &mut Effect) -> EffectCallbackResult {
+    EffectUpdateOrbit(effect)
+}
+
+pub fn effect_random_attract(effect: &mut Effect) -> EffectCallbackResult {
+    EffectUpdateConverge(effect)
+}
+
+pub fn effect_random_attract_slow(effect: &mut Effect) -> EffectCallbackResult {
+    EffectUpdateConvergeSlow(effect)
 }
 
 pub fn with_effect<R>(handle: usize, f: impl FnOnce(&mut Effect) -> R) -> Option<R> {
@@ -194,7 +248,7 @@ pub fn effect_manager<R>(f: impl FnOnce(&mut EffectManager) -> R) -> R {
 
 /// `EffectCallbackResult Effect_RandomSpray(Effect *effect)`
 #[must_use]
-pub fn effect_random_spray(effect: &mut Effect) -> EffectCallbackResult {
+pub fn EffectUpdateDrift(effect: &mut Effect) -> EffectCallbackResult {
     if effect.timer == 0 && effect.timer.has_ticked() {
         effect.velocity.x =
             (RNG.with(|r| r.borrow_mut().get_random_f32_in_range(256.0)) - 128.0) / 12.0;
@@ -214,7 +268,7 @@ pub fn effect_random_spray(effect: &mut Effect) -> EffectCallbackResult {
 
 /// `EffectCallbackResult Effect_RandomSprayLarge(Effect *effect)`
 #[must_use]
-pub fn effect_random_spray_large(effect: &mut Effect) -> EffectCallbackResult {
+pub fn EffectUpdateDriftFast(effect: &mut Effect) -> EffectCallbackResult {
     if effect.timer == 0 && effect.timer.has_ticked() {
         effect.velocity.x =
             (RNG.with(|r| r.borrow_mut().get_random_f32_in_range(256.0)) - 128.0) * 4.0 / 33.0;
@@ -234,7 +288,7 @@ pub fn effect_random_spray_large(effect: &mut Effect) -> EffectCallbackResult {
 
 /// `EffectCallbackResult Effect_Move(Effect *effect)`
 #[must_use]
-pub fn effect_move(effect: &mut Effect) -> EffectCallbackResult {
+pub fn EffectUpdateMove(effect: &mut Effect) -> EffectCallbackResult {
     let game_speed = supervisor(|s| s.game_speed);
     effect.position += effect.velocity * game_speed;
     effect.velocity += effect.acceleration * game_speed;
@@ -261,7 +315,7 @@ fn matrix_rotation_quaternion(q: &crate::compat::D3DXQUATERNION) -> D3DXMATRIX {
 
 /// `EffectCallbackResult Effect_SpellOrbit(Effect *effect)`
 #[must_use]
-pub fn effect_spell_orbit(effect: &mut Effect) -> EffectCallbackResult {
+pub fn EffectUpdateOrbit(effect: &mut Effect) -> EffectCallbackResult {
     // `#pragma var_order(orbit, sine, rotationMatrix, cosine, orbitAxis)`
     let orbit_axis = d3dx_vec3_normalize(&effect.direction);
 
@@ -311,7 +365,7 @@ pub fn effect_spell_orbit(effect: &mut Effect) -> EffectCallbackResult {
 
 /// `EffectCallbackResult Effect_RandomAttract(Effect *effect)`
 #[must_use]
-pub fn effect_random_attract(effect: &mut Effect) -> EffectCallbackResult {
+pub fn EffectUpdateConverge(effect: &mut Effect) -> EffectCallbackResult {
     if effect.timer == 0 && effect.timer.has_ticked() {
         effect.offset = effect.position;
 
@@ -329,7 +383,7 @@ pub fn effect_random_attract(effect: &mut Effect) -> EffectCallbackResult {
 
 /// `EffectCallbackResult Effect_RandomAttractSlow(Effect *effect)`
 #[must_use]
-pub fn effect_random_attract_slow(effect: &mut Effect) -> EffectCallbackResult {
+pub fn EffectUpdateConvergeSlow(effect: &mut Effect) -> EffectCallbackResult {
     if effect.timer == 0 && effect.timer.has_ticked() {
         effect.offset = effect.position;
 
@@ -365,39 +419,39 @@ const G_EFFECTS: [EffectInfo; 20] = [
     },
     EffectInfo {
         anm_script: script(AnmScriptBullet4::AnmScriptParticleFlashLarge),
-        update_callback: Some(effect_random_spray_large),
+        update_callback: Some(EffectUpdateDriftFast),
     },
     EffectInfo {
         anm_script: script(AnmScriptBullet4::AnmScriptParticleSpark),
-        update_callback: Some(effect_random_spray),
+        update_callback: Some(EffectUpdateDrift),
     },
     EffectInfo {
         anm_script: script(AnmScriptBullet4::AnmScriptParticleSparkRed),
-        update_callback: Some(effect_random_spray),
+        update_callback: Some(EffectUpdateDrift),
     },
     EffectInfo {
         anm_script: script(AnmScriptBullet4::AnmScriptParticleSparkGreen),
-        update_callback: Some(effect_random_spray),
+        update_callback: Some(EffectUpdateDrift),
     },
     EffectInfo {
         anm_script: script(AnmScriptBullet4::AnmScriptParticleSparkBlue),
-        update_callback: Some(effect_random_spray),
+        update_callback: Some(EffectUpdateDrift),
     },
     EffectInfo {
         anm_script: script(AnmScriptBullet4::AnmScriptParticleSmallSpark),
-        update_callback: Some(effect_random_spray),
+        update_callback: Some(EffectUpdateDrift),
     },
     EffectInfo {
         anm_script: script(AnmScriptBullet4::AnmScriptParticleSmallSparkRed),
-        update_callback: Some(effect_random_spray),
+        update_callback: Some(EffectUpdateDrift),
     },
     EffectInfo {
         anm_script: script(AnmScriptBullet4::AnmScriptParticleSmallSparkGreen),
-        update_callback: Some(effect_random_spray),
+        update_callback: Some(EffectUpdateDrift),
     },
     EffectInfo {
         anm_script: script(AnmScriptBullet4::AnmScriptParticleSmallSparkBlue),
-        update_callback: Some(effect_random_spray),
+        update_callback: Some(EffectUpdateDrift),
     },
     EffectInfo {
         anm_script: script(AnmScriptBullet4::AnmScriptParticleFlash),
@@ -405,15 +459,15 @@ const G_EFFECTS: [EffectInfo; 20] = [
     },
     EffectInfo {
         anm_script: script(AnmScriptBullet4::AnmScriptParticleSpellOrbit),
-        update_callback: Some(effect_spell_orbit),
+        update_callback: Some(EffectUpdateOrbit),
     },
     EffectInfo {
         anm_script: script(AnmScriptBullet4::AnmScriptParticleSpellOrbit),
-        update_callback: Some(effect_spell_orbit),
+        update_callback: Some(EffectUpdateOrbit),
     },
     EffectInfo {
         anm_script: script(AnmScriptBullet4::AnmScriptParticleSpellOrbit),
-        update_callback: Some(effect_spell_orbit),
+        update_callback: Some(EffectUpdateOrbit),
     },
     EffectInfo {
         anm_script: ANM_SCRIPT_EFFECTS_SPELLCARD_BACKGROUND,
@@ -421,15 +475,15 @@ const G_EFFECTS: [EffectInfo; 20] = [
     },
     EffectInfo {
         anm_script: script(AnmScriptBullet4::AnmScriptParticleGlow),
-        update_callback: Some(effect_random_attract),
+        update_callback: Some(EffectUpdateConverge),
     },
     EffectInfo {
         anm_script: script(AnmScriptBullet4::AnmScriptParticleDimGlow),
-        update_callback: Some(effect_random_attract_slow),
+        update_callback: Some(EffectUpdateConvergeSlow),
     },
     EffectInfo {
         anm_script: script(AnmScriptBullet4::AnmScriptParticleDimSpark),
-        update_callback: Some(effect_move),
+        update_callback: Some(EffectUpdateMove),
     },
 ];
 
@@ -486,7 +540,7 @@ extern "C" fn effect_manager_on_draw_chain(_arg: *mut c_void) -> ChainCallbackRe
 /// `ZunResult EffectManager_AddedCallback(EffectManager *mgr)`
 #[must_use]
 pub fn effect_manager_added_callback(mgr: &mut EffectManager) -> ZunResult {
-    mgr.reset();
+    mgr.Reset();
     let stage = game_manager(|m| m.current_stage);
     // The C++ switch selects one file per stage (Stage6 reuses eff05 and
     // ExtraStage reuses eff04); stages outside the switch load nothing.
@@ -537,7 +591,7 @@ thread_local! {
 /// `ZunResult EffectManager_RegisterChain()`
 #[must_use]
 pub fn effect_manager_register_chain() -> ZunResult {
-    effect_manager(|m| m.reset());
+    effect_manager(|m| m.Reset());
 
     let exec_ptr = func_chain().create_elem_with(
         effect_manager_on_update_chain,
@@ -612,7 +666,7 @@ mod tests {
     fn spawn_uses_dummy_slot_when_full() {
         let mut mgr = EffectManager::default();
         let pos = D3DXVECTOR3::new(1.0, 2.0, 3.0);
-        let p = mgr.spawn_particles(0, &pos, 2, crate::core::COLOR_WHITE);
+        let p = mgr.SpawnParticles(0, &pos, 2, crate::core::COLOR_WHITE);
         assert_ne!(p, 0);
         assert_eq!(mgr.effects[0].in_use_flag, 1);
         assert_eq!(mgr.effects[1].in_use_flag, 1);
@@ -620,10 +674,10 @@ mod tests {
 
         // Fill every slot with one call; the pool then returns the dummy slot.
         let mut mgr = EffectManager::default();
-        let p = mgr.spawn_particles(1, &pos, 1, crate::core::COLOR_WHITE);
+        let p = mgr.SpawnParticles(1, &pos, 1, crate::core::COLOR_WHITE);
         assert_ne!(p, 0);
         assert_eq!(mgr.next_index, 1);
-        let p = mgr.spawn_particles(1, &pos, MAX_EFFECT_COUNT as i32, crate::core::COLOR_WHITE);
+        let p = mgr.SpawnParticles(1, &pos, MAX_EFFECT_COUNT as i32, crate::core::COLOR_WHITE);
         assert_ne!(p, 0);
         assert!(mgr
             .effects
@@ -654,7 +708,7 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(
-            effect_spell_orbit(&mut effect),
+            EffectUpdateOrbit(&mut effect),
             EffectCallbackResult::EffectCallbackResultStop
         );
 
@@ -664,7 +718,7 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(
-            effect_spell_orbit(&mut effect),
+            EffectUpdateOrbit(&mut effect),
             EffectCallbackResult::EffectCallbackResultDone
         );
         assert_eq!(effect.fade_out_timer, 1);

@@ -4,6 +4,8 @@
 //! reached through the core chain and the inert shims in [`crate::game::shims`];
 //! all fade/shake arithmetic and callback control flow are translated as-is.
 
+#![allow(non_snake_case)]
+
 use std::cell::RefCell;
 use std::ptr;
 
@@ -111,7 +113,7 @@ pub struct VertexDiffuseXyzrwh {
 }
 
 /// `void ScreenEffect_Clear(D3DCOLOR color)`
-pub fn screen_effect_clear(color: D3DCOLOR) {
+pub fn ClearScreen(color: D3DCOLOR) {
     supervisor(|sup| {
         for _ in 0..2 {
             sup.d3d_device.clear(
@@ -131,7 +133,7 @@ pub fn screen_effect_clear(color: D3DCOLOR) {
 }
 
 /// `void ScreenEffect_SetViewport(D3DCOLOR color)`
-pub fn screen_effect_set_viewport(color: D3DCOLOR) {
+pub fn ClearViewport(color: D3DCOLOR) {
     supervisor(|sup| {
         sup.viewport.x = 0;
         sup.viewport.y = 0;
@@ -142,12 +144,12 @@ pub fn screen_effect_set_viewport(color: D3DCOLOR) {
         let viewport = sup.viewport;
         sup.d3d_device.set_viewport(&viewport);
     });
-    screen_effect_clear(color);
+    ClearScreen(color);
 }
 
 /// `ChainCallbackResult ScreenEffect_CalcFadeIn(ScreenEffect *effect)`
 #[must_use]
-pub fn screen_effect_calc_fade_in(effect: &mut ScreenEffect) -> ChainCallbackResult {
+pub fn OnUpdateFadeIn(effect: &mut ScreenEffect) -> ChainCallbackResult {
     if effect.duration != 0 {
         effect.fade_alpha =
             ramp_down(255.0, effect.timer.value_f32(), effect.duration as f32) as i32;
@@ -165,12 +167,12 @@ pub fn screen_effect_calc_fade_in(effect: &mut ScreenEffect) -> ChainCallbackRes
 }
 
 extern "C" fn screen_effect_calc_fade_in_chain(arg: *mut c_void) -> ChainCallbackResult {
-    with_effect(arg, screen_effect_calc_fade_in)
+    with_effect(arg, OnUpdateFadeIn)
         .unwrap_or(ChainCallbackResult::ContinueAndRemoveJob)
 }
 
 /// `void ScreenEffect_DrawRect(FloatRect *rect, D3DCOLOR rectColor)`
-pub fn screen_effect_draw_rect(rect: &FloatRect, rect_color: D3DCOLOR) {
+pub fn DrawColorRect(rect: &FloatRect, rect_color: D3DCOLOR) {
     let mut vertices = [VertexDiffuseXyzrwh::default(); 4];
     vertices[0].position = D3DXVECTOR3::new(rect.left, rect.top, 0.0);
     vertices[1].position = D3DXVECTOR3::new(rect.right, rect.top, 0.0);
@@ -233,7 +235,7 @@ pub fn screen_effect_draw_rect(rect: &FloatRect, rect_color: D3DCOLOR) {
 
 /// `ChainCallbackResult ScreenEffect_CalcFadeOut(ScreenEffect *effect)`
 #[must_use]
-pub fn screen_effect_calc_fade_out(effect: &mut ScreenEffect) -> ChainCallbackResult {
+pub fn OnUpdateFadeOut(effect: &mut ScreenEffect) -> ChainCallbackResult {
     if effect.duration != 0 {
         effect.fade_alpha = ramp_up(255.0, effect.timer.value_f32(), effect.duration as f32) as i32;
         if effect.fade_alpha < 0 {
@@ -250,7 +252,7 @@ pub fn screen_effect_calc_fade_out(effect: &mut ScreenEffect) -> ChainCallbackRe
 }
 
 extern "C" fn screen_effect_calc_fade_out_chain(arg: *mut c_void) -> ChainCallbackResult {
-    with_effect(arg, screen_effect_calc_fade_out)
+    with_effect(arg, OnUpdateFadeOut)
         .unwrap_or(ChainCallbackResult::ContinueAndRemoveJob)
 }
 
@@ -267,7 +269,7 @@ pub fn fade_in_rect() -> FloatRect {
 
 /// `static ChainCallbackResult ScreenEffect_DrawFadeIn(ScreenEffect *effect)`
 #[must_use]
-pub fn screen_effect_draw_fade_in(effect: &mut ScreenEffect) -> ChainCallbackResult {
+pub fn OnDrawScreen(effect: &mut ScreenEffect) -> ChainCallbackResult {
     let fade_rect = fade_in_rect();
     supervisor(|sup| {
         sup.viewport.x = 0;
@@ -277,7 +279,7 @@ pub fn screen_effect_draw_fade_in(effect: &mut ScreenEffect) -> ChainCallbackRes
         let viewport = sup.viewport;
         sup.d3d_device.set_viewport(&viewport);
     });
-    screen_effect_draw_rect(
+    DrawColorRect(
         &fade_rect,
         color_set_unmasked(effect.generic_param as u32, effect.fade_alpha as u32),
     );
@@ -285,7 +287,7 @@ pub fn screen_effect_draw_fade_in(effect: &mut ScreenEffect) -> ChainCallbackRes
 }
 
 extern "C" fn screen_effect_draw_fade_in_chain(arg: *mut c_void) -> ChainCallbackResult {
-    with_effect(arg, screen_effect_draw_fade_in).unwrap_or(ChainCallbackResult::Continue)
+    with_effect(arg, OnDrawScreen).unwrap_or(ChainCallbackResult::Continue)
 }
 
 /// The fade rectangle used by `ScreenEffect_DrawFadeOut`.
@@ -301,9 +303,9 @@ pub fn fade_out_rect() -> FloatRect {
 
 /// `static ChainCallbackResult ScreenEffect_DrawFadeOut(ScreenEffect *effect)`
 #[must_use]
-pub fn screen_effect_draw_fade_out(effect: &mut ScreenEffect) -> ChainCallbackResult {
+pub fn OnDrawPlayArea(effect: &mut ScreenEffect) -> ChainCallbackResult {
     let fade_rect = fade_out_rect();
-    screen_effect_draw_rect(
+    DrawColorRect(
         &fade_rect,
         color_set_unmasked(effect.generic_param as u32, effect.fade_alpha as u32),
     );
@@ -311,7 +313,7 @@ pub fn screen_effect_draw_fade_out(effect: &mut ScreenEffect) -> ChainCallbackRe
 }
 
 extern "C" fn screen_effect_draw_fade_out_chain(arg: *mut c_void) -> ChainCallbackResult {
-    with_effect(arg, screen_effect_draw_fade_out).unwrap_or(ChainCallbackResult::Continue)
+    with_effect(arg, OnDrawPlayArea).unwrap_or(ChainCallbackResult::Continue)
 }
 
 /// The interpolated shake magnitude, lifted out of the original inline
@@ -323,7 +325,7 @@ pub fn shake_screen_offset(timer: f32, duration: i32, base: i32, shakiness: i32)
 
 /// `static ChainCallbackResult ScreenEffect_ShakeScreen(ScreenEffect *effect)`
 #[must_use]
-pub fn screen_effect_shake_screen(effect: &mut ScreenEffect) -> ChainCallbackResult {
+pub fn OnUpdateShake(effect: &mut ScreenEffect) -> ChainCallbackResult {
     if game_manager(|m| m.is_time_stopped) != 0 {
         game_manager(|mgr| {
             mgr.game_region_position.x = GAME_REGION_POS_X;
@@ -394,41 +396,43 @@ pub fn screen_effect_shake_screen(effect: &mut ScreenEffect) -> ChainCallbackRes
 }
 
 extern "C" fn screen_effect_shake_screen_chain(arg: *mut c_void) -> ChainCallbackResult {
-    with_effect(arg, screen_effect_shake_screen)
+    with_effect(arg, OnUpdateShake)
         .unwrap_or(ChainCallbackResult::ContinueAndRemoveJob)
 }
 
 /// `static ZunResult ScreenEffect_AddedCallback(ScreenEffect *effect)`
-#[must_use]
-pub fn screen_effect_added_callback(effect: &mut ScreenEffect) -> ZunResult {
-    // `effect->timer = 0` invokes `ZunTimer::SetCurrent(0)`.
-    effect.timer.set_current(0);
-    ZunResult::ZunSuccess
+impl ScreenEffect {
+    #[must_use]
+    pub fn AddedCallback(effect: &mut ScreenEffect) -> ZunResult {
+        // `effect->timer = 0` invokes `ZunTimer::SetCurrent(0)`.
+        effect.timer.set_current(0);
+        ZunResult::ZunSuccess
+    }
+
+    /// `static ZunResult ScreenEffect_DeletedCallback(ScreenEffect *effect)`
+    #[must_use]
+    pub fn DeletedCallback(slot_handle: usize) -> ZunResult {
+        let Some(idx) = slot_handle.checked_sub(1) else {
+            return ZunResult::ZunSuccess;
+        };
+        let taken = SCREEN_EFFECTS.with(|cell| {
+            let mut list = cell.borrow_mut();
+            list.get_mut(idx).and_then(Option::take)
+        });
+        if let Some(effect) = taken
+            && !effect.draw_chain.is_null() {
+                func_chain().cut(effect.draw_chain);
+            }
+        ZunResult::ZunSuccess
+    }
 }
 
 extern "C" fn screen_effect_added_callback_chain(arg: *mut c_void) -> ZunResult {
-    with_effect(arg, screen_effect_added_callback).unwrap_or(ZunResult::ZunSuccess)
-}
-
-/// `static ZunResult ScreenEffect_DeletedCallback(ScreenEffect *effect)`
-#[must_use]
-pub fn screen_effect_deleted_callback(slot_handle: usize) -> ZunResult {
-    let Some(idx) = slot_handle.checked_sub(1) else {
-        return ZunResult::ZunSuccess;
-    };
-    let taken = SCREEN_EFFECTS.with(|cell| {
-        let mut list = cell.borrow_mut();
-        list.get_mut(idx).and_then(Option::take)
-    });
-    if let Some(effect) = taken
-        && !effect.draw_chain.is_null() {
-            func_chain().cut(effect.draw_chain);
-        }
-    ZunResult::ZunSuccess
+    with_effect(arg, ScreenEffect::AddedCallback).unwrap_or(ZunResult::ZunSuccess)
 }
 
 extern "C" fn screen_effect_deleted_callback_chain(arg: *mut c_void) -> ZunResult {
-    screen_effect_deleted_callback(arg as usize)
+    ScreenEffect::DeletedCallback(arg as usize)
 }
 
 /// `ScreenEffect *ScreenEffect_RegisterChain(i32 type, u32 duration, ...)`.
@@ -436,7 +440,7 @@ extern "C" fn screen_effect_deleted_callback_chain(arg: *mut c_void) -> ZunResul
 /// The four arguments after `type_` are `effectParam1`, `effectParam2` and
 /// the unused parameter, matching the C++ signature. Returns `0` on failure.
 #[must_use]
-pub fn screen_effect_register_chain(
+pub fn StartEffect(
     type_: i32,
     duration: u32,
     effect_param1: u32,
@@ -509,7 +513,7 @@ pub fn screen_effect_register_chain(
 /// `SCREEN_EFFECT_FADE_OUT(duration, color)`
 #[must_use]
 pub fn screen_effect_fade_out(duration: u32, color: D3DCOLOR) -> usize {
-    screen_effect_register_chain(
+    StartEffect(
         ScreenEffectType::FadeOut as i32,
         duration,
         color_rgb(color),
@@ -521,12 +525,70 @@ pub fn screen_effect_fade_out(duration: u32, color: D3DCOLOR) -> usize {
 /// `SCREEN_EFFECT_FADE_IN(duration, color)`
 #[must_use]
 pub fn screen_effect_fade_in(duration: u32, color: D3DCOLOR) -> usize {
-    screen_effect_register_chain(
+    StartEffect(
         ScreenEffectType::FadeIn as i32,
         duration,
         color_rgb(color),
         0,
         0,
+    )
+}
+
+/// Gensokyo-era function names kept as compatibility aliases.
+pub fn screen_effect_clear(color: D3DCOLOR) {
+    ClearScreen(color);
+}
+
+pub fn screen_effect_set_viewport(color: D3DCOLOR) {
+    ClearViewport(color);
+}
+
+pub fn screen_effect_draw_rect(rect: &FloatRect, rect_color: D3DCOLOR) {
+    DrawColorRect(rect, rect_color);
+}
+
+pub fn screen_effect_calc_fade_in(effect: &mut ScreenEffect) -> ChainCallbackResult {
+    OnUpdateFadeIn(effect)
+}
+
+pub fn screen_effect_calc_fade_out(effect: &mut ScreenEffect) -> ChainCallbackResult {
+    OnUpdateFadeOut(effect)
+}
+
+pub fn screen_effect_draw_fade_in(effect: &mut ScreenEffect) -> ChainCallbackResult {
+    OnDrawScreen(effect)
+}
+
+pub fn screen_effect_draw_fade_out(effect: &mut ScreenEffect) -> ChainCallbackResult {
+    OnDrawPlayArea(effect)
+}
+
+pub fn screen_effect_shake_screen(effect: &mut ScreenEffect) -> ChainCallbackResult {
+    OnUpdateShake(effect)
+}
+
+pub fn screen_effect_added_callback(effect: &mut ScreenEffect) -> ZunResult {
+    ScreenEffect::AddedCallback(effect)
+}
+
+pub fn screen_effect_deleted_callback(slot_handle: usize) -> ZunResult {
+    ScreenEffect::DeletedCallback(slot_handle)
+}
+
+#[must_use]
+pub fn screen_effect_register_chain(
+    type_: i32,
+    duration: u32,
+    effect_param1: u32,
+    effect_param2: u32,
+    unused_effect_param: u32,
+) -> usize {
+    StartEffect(
+        type_,
+        duration,
+        effect_param1,
+        effect_param2,
+        unused_effect_param,
     )
 }
 
@@ -570,19 +632,19 @@ mod tests {
             ..ScreenEffect::default()
         };
         assert_eq!(
-            screen_effect_calc_fade_in(&mut effect),
+            OnUpdateFadeIn(&mut effect),
             ChainCallbackResult::Continue
         );
         assert_eq!(effect.fade_alpha, 255);
         effect.timer.current = 5;
         assert_eq!(
-            screen_effect_calc_fade_in(&mut effect),
+            OnUpdateFadeIn(&mut effect),
             ChainCallbackResult::Continue
         );
         assert_eq!(effect.fade_alpha, 127);
         effect.timer.current = 11;
         assert_eq!(
-            screen_effect_calc_fade_in(&mut effect),
+            OnUpdateFadeIn(&mut effect),
             ChainCallbackResult::ContinueAndRemoveJob
         );
 
@@ -592,14 +654,14 @@ mod tests {
         };
         effect.timer.current = 5;
         assert_eq!(
-            screen_effect_calc_fade_out(&mut effect),
+            OnUpdateFadeOut(&mut effect),
             ChainCallbackResult::Continue
         );
         assert_eq!(effect.fade_alpha, 127);
         // Zero duration never divides by zero in the original either.
         let mut effect = ScreenEffect::default();
         assert_eq!(
-            screen_effect_calc_fade_out(&mut effect),
+            OnUpdateFadeOut(&mut effect),
             ChainCallbackResult::ContinueAndRemoveJob
         );
         assert_eq!(effect.fade_alpha, 0);

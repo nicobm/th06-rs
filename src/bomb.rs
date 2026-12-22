@@ -27,27 +27,27 @@ pub struct BombData {
 /// `g_BombData` style table for the four shottypes (Reimu A/B, Marisa A/B).
 pub const BOMB_DATA: [BombData; 4] = [
     BombData {
-        calc: Some(BombReimuACalc),
-        draw: Some(BombReimuADraw),
+        calc: Some(UpdateReimuABomb),
+        draw: Some(DrawReimuABomb),
     },
     BombData {
-        calc: Some(BombReimuBCalc),
-        draw: Some(BombReimuBDraw),
+        calc: Some(UpdateReimuBBomb),
+        draw: Some(DrawReimuBBomb),
     },
     BombData {
-        calc: Some(BombMarisaACalc),
-        draw: Some(BombMarisaADraw),
+        calc: Some(UpdateMarisaABomb),
+        draw: Some(DrawMarisaABomb),
     },
     BombData {
-        calc: Some(BombMarisaBCalc),
-        draw: Some(BombMarisaBDraw),
+        calc: Some(UpdateMarisaBBomb),
+        draw: Some(DrawMarisaBBomb),
     },
 ];
 
 const PARTICLE_SPARK_GREEN: i32 = 6;
 
-/// `static void DarkenViewport(Player *player)`.
-fn DarkenViewport(player: &Player) {
+/// `static void DimPlayAreaForBomb(Player *player)`.
+fn DimPlayAreaForBomb(player: &Player) {
     let viewport = FloatRect {
         left: GAME_REGION_POS_X,
         top: GAME_REGION_POS_Y,
@@ -80,8 +80,8 @@ fn DarkenViewport(player: &Player) {
     );
 }
 
-/// `void BombReimuACalc(Player *player)`.
-pub fn BombReimuACalc(player: &mut Player) {
+/// `void UpdateReimuABomb(Player *player)`.
+pub fn UpdateReimuABomb(player: &mut Player) {
     if player.bomb.timer.current >= player.bomb.duration {
         gui(|g| g.EndPlayerSpellcard());
         player.bomb.is_active = FALSE;
@@ -214,9 +214,9 @@ pub fn BombReimuACalc(player: &mut Player) {
     player.bomb.timer.tick();
 }
 
-/// `void BombReimuADraw(Player *player)`.
-pub fn BombReimuADraw(player: &mut Player) {
-    DarkenViewport(player);
+/// `void DrawReimuABomb(Player *player)`.
+pub fn DrawReimuABomb(player: &mut Player) {
+    DimPlayAreaForBomb(player);
     let region = game_manager(|g| g.game_region_position);
     anm_manager(|anm| {
         let mut idx = 0usize;
@@ -238,8 +238,8 @@ pub fn BombReimuADraw(player: &mut Player) {
     });
 }
 
-/// `void BombReimuBCalc(Player *player)`.
-pub fn BombReimuBCalc(player: &mut Player) {
+/// `void UpdateReimuBBomb(Player *player)`.
+pub fn UpdateReimuBBomb(player: &mut Player) {
     if player.bomb.timer.current >= player.bomb.duration {
         gui(|g| g.EndPlayerSpellcard());
         player.bomb.is_active = FALSE;
@@ -308,9 +308,9 @@ pub fn BombReimuBCalc(player: &mut Player) {
     player.bomb.timer.tick();
 }
 
-/// `void BombReimuBDraw(Player *player)`.
-pub fn BombReimuBDraw(player: &mut Player) {
-    DarkenViewport(player);
+/// `void DrawReimuBBomb(Player *player)`.
+pub fn DrawReimuBBomb(player: &mut Player) {
+    DimPlayAreaForBomb(player);
     let region = game_manager(|g| g.game_region_position);
     anm_manager(|anm| {
         for i in 0..REIMU_B_BOMB_PROJECTILES {
@@ -324,8 +324,8 @@ pub fn BombReimuBDraw(player: &mut Player) {
     });
 }
 
-/// `void BombMarisaACalc(Player *player)`.
-pub fn BombMarisaACalc(player: &mut Player) {
+/// `void UpdateMarisaABomb(Player *player)`.
+pub fn UpdateMarisaABomb(player: &mut Player) {
     if player.bomb.timer.current >= player.bomb.duration {
         gui(|g| g.EndPlayerSpellcard());
         player.bomb.is_active = FALSE;
@@ -372,9 +372,9 @@ pub fn BombMarisaACalc(player: &mut Player) {
     player.bomb.timer.tick();
 }
 
-/// `void BombMarisaADraw(Player *player)`.
-pub fn BombMarisaADraw(player: &mut Player) {
-    DarkenViewport(player);
+/// `void DrawMarisaABomb(Player *player)`.
+pub fn DrawMarisaABomb(player: &mut Player) {
+    DimPlayAreaForBomb(player);
     let region = game_manager(|g| g.game_region_position);
     anm_manager(|anm| {
         for i in 0..MARISA_A_BOMB_PROJECTILES {
@@ -411,8 +411,8 @@ pub fn BombMarisaADraw(player: &mut Player) {
     });
 }
 
-/// `void BombMarisaBCalc(Player *player)`.
-pub fn BombMarisaBCalc(player: &mut Player) {
+/// `void UpdateMarisaBBomb(Player *player)`.
+pub fn UpdateMarisaBBomb(player: &mut Player) {
     if player.bomb.timer.current >= player.bomb.duration {
         gui(|g| g.EndPlayerSpellcard());
         player.bomb.is_active = FALSE;
@@ -464,9 +464,9 @@ pub fn BombMarisaBCalc(player: &mut Player) {
     player.bomb.timer.tick();
 }
 
-/// `void BombMarisaBDraw(Player *player)`.
-pub fn BombMarisaBDraw(player: &mut Player) {
-    DarkenViewport(player);
+/// `void DrawMarisaBBomb(Player *player)`.
+pub fn DrawMarisaBBomb(player: &mut Player) {
+    DimPlayAreaForBomb(player);
     let region = game_manager(|g| g.game_region_position);
     anm_manager(|anm| {
         for i in 0..MARISA_B_BOMB_PROJECTILES {
@@ -486,6 +486,39 @@ pub fn BombMarisaBDraw(player: &mut Player) {
     });
 }
 
+/// Gensokyo-era bomb callback names kept as compatibility aliases.
+pub fn BombReimuACalc(player: &mut Player) {
+    UpdateReimuABomb(player);
+}
+
+pub fn BombReimuADraw(player: &mut Player) {
+    DrawReimuABomb(player);
+}
+
+pub fn BombReimuBCalc(player: &mut Player) {
+    UpdateReimuBBomb(player);
+}
+
+pub fn BombReimuBDraw(player: &mut Player) {
+    DrawReimuBBomb(player);
+}
+
+pub fn BombMarisaACalc(player: &mut Player) {
+    UpdateMarisaABomb(player);
+}
+
+pub fn BombMarisaADraw(player: &mut Player) {
+    DrawMarisaABomb(player);
+}
+
+pub fn BombMarisaBCalc(player: &mut Player) {
+    UpdateMarisaBBomb(player);
+}
+
+pub fn BombMarisaBDraw(player: &mut Player) {
+    DrawMarisaBBomb(player);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -503,7 +536,7 @@ mod tests {
         player(|p| {
             let mut bomb = *p;
             bomb.bomb.duration = 0;
-            BombReimuACalc(&mut bomb);
+            UpdateReimuABomb(&mut bomb);
             assert_eq!(bomb.bomb.is_active, FALSE);
         });
     }

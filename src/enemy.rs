@@ -632,12 +632,12 @@ impl Enemy {
         }
     }
 
-    /// `BOOL Enemy::HandleLifeCallback()`.
+    /// `BOOL Enemy::CheckLifeCallback()`.
     ///
     /// The manager-wide loop over enemies is implemented in
     /// [`enemy_manager::kill_nonboss_enemies`] so it can use the manager's
     /// storage without re-borrowing the thread-local `RefCell`.
-    pub fn HandleLifeCallback(&mut self) -> BOOL {
+    pub fn CheckLifeCallback(&mut self) -> BOOL {
         if self.life < self.life_callback_threshold {
             self.life = self.life_callback_threshold;
             ecl_manager::set_context_sub(self, self.life_callback_sub as i16);
@@ -654,8 +654,8 @@ impl Enemy {
         FALSE
     }
 
-    /// `BOOL Enemy::HandleTimerCallback()`.
-    pub fn HandleTimerCallback(&mut self) -> BOOL {
+    /// `BOOL Enemy::CheckTimerCallback()`.
+    pub fn CheckTimerCallback(&mut self) -> BOOL {
         if self.flags.is_boss() {
             gui(|g| {
                 g.SetSpellcardSeconds(
@@ -701,13 +701,13 @@ impl Enemy {
             gui(|g| g.SetBossPresent(FALSE));
         }
         if self.spell_effect_count != 0 {
-            ResetSpellEffects(self);
+            ReleaseEnemyEffects(self);
         }
     }
 }
 
-/// `void ResetSpellEffects(Enemy *enemy)`.
-pub fn ResetSpellEffects(enemy: &mut Enemy) {
+/// `void ReleaseEnemyEffects(Enemy *enemy)`.
+pub fn ReleaseEnemyEffects(enemy: &mut Enemy) {
     for i in 0..(enemy.spell_effect_count.max(0) as usize).min(MAX_ENEMY_SPELL_EFFECTS) {
         crate::combat::shims::with_effect(enemy.spell_effects[i], |effect| {
             effect.is_fading_out = 1;
@@ -718,7 +718,7 @@ pub fn ResetSpellEffects(enemy: &mut Enemy) {
 }
 
 /// `void UpdateSpellEffects(Enemy *enemy)`.
-pub fn update_spell_effects(enemy: &mut Enemy) {
+pub fn MoveEnemyEffects(enemy: &mut Enemy) {
     for i in 0..(enemy.spell_effect_count.max(0) as usize).min(MAX_ENEMY_SPELL_EFFECTS) {
         crate::combat::shims::with_effect(enemy.spell_effects[i], |effect| {
             effect.offset = enemy.position;
@@ -757,6 +757,25 @@ pub const UNUSED_SHOOTER: EnemyShooter = EnemyShooter {
     flags: 0,
     shoot_sfx: 0,
 };
+
+/// Gensokyo-era enemy callback names kept as compatibility aliases.
+impl Enemy {
+    pub fn HandleLifeCallback(&mut self) -> BOOL {
+        self.CheckLifeCallback()
+    }
+
+    pub fn HandleTimerCallback(&mut self) -> BOOL {
+        self.CheckTimerCallback()
+    }
+}
+
+pub fn ResetSpellEffects(enemy: &mut Enemy) {
+    ReleaseEnemyEffects(enemy);
+}
+
+pub fn update_spell_effects(enemy: &mut Enemy) {
+    MoveEnemyEffects(enemy);
+}
 
 #[cfg(test)]
 mod tests {
