@@ -3,7 +3,7 @@
 #![allow(non_snake_case)]
 
 use crate::compat::{BOOL, DWORD, FALSE, FILE_BEGIN, TRUE};
-use crate::archive::file_abstraction::FileAbstraction;
+use crate::file::FileAbstraction;
 use crate::archive::ipbg3_writer::IPbg3WriterOps;
 use crate::archive::{IPbg3Writer, PBG_EOF};
 

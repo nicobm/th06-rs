@@ -12,26 +12,26 @@
 
 #![allow(non_snake_case)]
 
-pub mod file_abstraction;
-pub mod ipbg3_reader;
 pub mod ipbg3_writer;
 pub mod lz_encode;
 pub mod lzss_tree;
 pub mod memory_pbg3_reader;
 pub mod pbg3_archive;
 pub mod pbg3_entry;
-pub mod pbg3_reader;
 pub mod pbg3_writer;
 
 pub const PBG_EOF: i32 = -1;
 
-pub use file_abstraction::*;
-pub use ipbg3_reader::*;
+pub use crate::bitstream as ipbg3_reader;
+pub use crate::bitstream::*;
+pub use crate::file as file_abstraction;
+pub use crate::file::*;
+pub use crate::filebitstream as pbg3_reader;
+pub use crate::filebitstream::*;
 pub use ipbg3_writer::*;
 pub use lz_encode::*;
 pub use lzss_tree::*;
 pub use memory_pbg3_reader::*;
 pub use pbg3_archive::*;
 pub use pbg3_entry::*;
-pub use pbg3_reader::*;
 pub use pbg3_writer::*;

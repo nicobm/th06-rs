@@ -29,6 +29,9 @@ pub mod core;
 // Archives and file streams (Cirno `archive.cpp`, `bitstream.cpp`,
 // `file.cpp`, `filebitstream.cpp`).
 pub mod archive;
+pub mod bitstream;
+pub mod file;
+pub mod filebitstream;
 
 // ASCII text manager (Cirno `ascii.cpp`).
 pub mod ascii;

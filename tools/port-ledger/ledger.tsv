@@ -26,6 +26,6 @@ ReplayManager	src/replay/manager.rs;src/replay/file_format.rs;src/replay/shims.r
 ScreenEffect	src/screeneffect.rs;src/game/shims.rs	verified	Fade in/out, screen shake, viewport and rectangle draw jobs
 TextHelper	src/textsurface.rs;src/spriteengine/shims.rs;src/sound/shims.rs	verified	Win32 GDI calls are replaced by a pure-Rust ab_glyph/bitmap rasterizer over DIB sections; buffer allocation, pixel formats, alpha inversion, DrawText/TextOut, surface copy and the RenderTextToTexture pipeline are implemented and tested
 Pbg3Archive	src/archive/pbg3_archive.rs;src/archive/pbg3_entry.rs	verified	PBG3 header parsing, entry lookup, LZSS decompression and archive loading
-Pbg3Reader	src/archive/pbg3_reader.rs	verified	Bit-level PBG3 archive reader, seeks, offset and checksum tracking with module-local bit-stream and file round-trip tests
-FileAbstraction	src/archive/file_abstraction.rs	verified	Win32 file API wrapper mapped to safe std::fs handles while preserving open/read/write/seek semantics
-IPbg3Reader	src/archive/ipbg3_reader.rs	verified	Base archive reader trait, varint/string decoding and shared virtual method defaults
+Pbg3Reader	src/filebitstream.rs	verified	Bit-level PBG3 archive reader, seeks, offset and checksum tracking with module-local bit-stream and file round-trip tests
+FileAbstraction	src/file.rs	verified	Win32 file API wrapper mapped to safe std::fs handles while preserving open/read/write/seek semantics
+IPbg3Reader	src/bitstream.rs	verified	Base archive reader trait, varint/string decoding and shared virtual method defaults

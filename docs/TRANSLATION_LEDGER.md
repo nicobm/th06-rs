@@ -142,7 +142,7 @@ reference checkout (`config/mapping.csv` joined with
 | `ScreenEffect` | `src/screeneffect.rs`<br>`src/game/shims.rs` | verified | 11 | 2,910 | Fade in/out, screen shake, viewport and rectangle draw jobs |
 | `TextHelper` | `src/textsurface.rs`<br>`src/spriteengine/shims.rs`<br>`src/sound/shims.rs` | verified | 11 | 2,283 | Win32 GDI calls are replaced by a pure-Rust ab_glyph/bitmap rasterizer over DIB sections; buffer allocation, pixel formats, alpha inversion, DrawText/TextOut, surface copy and the RenderTextToTexture pipeline are implemented and tested |
 | `Pbg3Archive` | `src/archive/pbg3_archive.rs`<br>`src/archive/pbg3_entry.rs` | verified | 9 | 1,651 | PBG3 header parsing, entry lookup, LZSS decompression and archive loading |
-| `Pbg3Reader` | `src/archive/pbg3_reader.rs` | verified | 12 | 721 | Bit-level PBG3 archive reader, seeks, offset and checksum tracking with module-local bit-stream and file round-trip tests |
-| `FileAbstraction` | `src/archive/file_abstraction.rs` | verified | 12 | 700 | Win32 file API wrapper mapped to safe std::fs handles while preserving open/read/write/seek semantics |
-| `IPbg3Reader` | `src/archive/ipbg3_reader.rs` | verified | 6 | 290 | Base archive reader trait, varint/string decoding and shared virtual method defaults |
+| `Pbg3Reader` | `src/filebitstream.rs` | verified | 12 | 721 | Bit-level PBG3 archive reader, seeks, offset and checksum tracking with module-local bit-stream and file round-trip tests |
+| `FileAbstraction` | `src/file.rs` | verified | 12 | 700 | Win32 file API wrapper mapped to safe std::fs handles while preserving open/read/write/seek semantics |
+| `IPbg3Reader` | `src/bitstream.rs` | verified | 6 | 290 | Base archive reader trait, varint/string decoding and shared virtual method defaults |
 <!-- TRANSLATION-LEDGER:END -->

@@ -6,7 +6,7 @@
 
 use crate::compat::PBG3_MAGIC;
 use crate::compat::{BOOL, FALSE, TRUE};
-use crate::archive::ipbg3_reader::IPbg3ReaderOps;
+use crate::bitstream::IPbg3ReaderOps;
 use crate::archive::ipbg3_writer::IPbg3WriterOps;
 use crate::archive::lzss_tree::{
     LzssTree, LZSS_BREAKEVEN, LZSS_DICTPOS_MOD, LZSS_LENGTH_BITS, LZSS_LOOKAHEAD_MAX,

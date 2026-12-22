@@ -3,8 +3,9 @@
 #![allow(non_snake_case)]
 
 use crate::compat::{BOOL, DWORD, FALSE, FILETIME, TRUE};
-use crate::archive::file_abstraction::now_as_file_time;
-use crate::archive::{ipbg3_reader::IPbg3ReaderOps, IPbg3Reader, PBG_EOF};
+use crate::file::now_as_file_time;
+use crate::bitstream::IPbg3ReaderOps;
+use crate::archive::{IPbg3Reader, PBG_EOF};
 
 pub struct MemoryPbg3Reader {
     /// C++ base class `IPbg3Reader`.

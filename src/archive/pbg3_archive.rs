@@ -9,8 +9,8 @@
 #![allow(non_snake_case)]
 
 use crate::compat::{BOOL, FALSE, PBG3_MAGIC, TRUE};
-use crate::archive::ipbg3_reader::IPbg3ReaderOps;
-use crate::archive::pbg3_reader::Pbg3Reader;
+use crate::bitstream::IPbg3ReaderOps;
+use crate::filebitstream::Pbg3Reader;
 use crate::archive::Pbg3Entry;
 use std::ffi::CStr;
 
@@ -196,7 +196,7 @@ impl Pbg3Archive {
 
     /// `FindEntry(const char *path)`: exact (`strcmp`) name match.
     pub fn FindEntry(&self, path: &str) -> i32 {
-        let path = crate::archive::file_abstraction::until_nul(path.as_bytes());
+        let path = crate::file::until_nul(path.as_bytes());
         self.entries
             .iter()
             .take(self.numOfEntries as usize)
