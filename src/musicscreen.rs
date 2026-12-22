@@ -1,5 +1,7 @@
-//! `MusicRoom.hpp` / `MusicRoom.cpp` — the music room menu and the
+//! `musicscreen.h` / `musicscreen.cpp` — the music room menu and the
 //! `data/musiccmt.txt` parser.
+
+#![allow(non_snake_case)]
 
 use std::ptr;
 
@@ -74,9 +76,9 @@ impl TrackDescriptor {
     }
 }
 
-/// `struct MusicRoom` (0x3434 bytes on the original 32-bit build).
+/// `struct MusicScreen` (0x3434 bytes on the original 32-bit build).
 #[repr(C)]
-pub struct MusicRoom {
+pub struct MusicScreen {
     pub calc_chain: *mut ChainElem,
     pub draw_chain: *mut ChainElem,
     pub wait_frames_count: i32,
@@ -91,8 +93,8 @@ pub struct MusicRoom {
     pub description_sprites: [AnmVm; 16],
 }
 
-impl Default for MusicRoom {
-    /// `MusicRoom()` — `ZERO_MEMORY(this)`.
+impl Default for MusicScreen {
+    /// `MusicScreen()` — `ZERO_MEMORY(this)`.
     fn default() -> Self {
         Self {
             calc_chain: ptr::null_mut(),
@@ -111,19 +113,22 @@ impl Default for MusicRoom {
     }
 }
 
-// `static MusicRoom g_MusicRoom;`
+/// Gensokyo-era name for the Cirno `MusicScreen` type.
+pub type MusicRoom = MusicScreen;
+
+// `static MusicScreen g_MusicScreen;`
 thread_local! {
-    static G_MUSIC_ROOM: std::cell::RefCell<MusicRoom> =
-        std::cell::RefCell::new(MusicRoom::default());
+    static G_MUSIC_ROOM: std::cell::RefCell<MusicScreen> =
+        std::cell::RefCell::new(MusicScreen::default());
 }
 
-fn with_music_room<R>(f: impl FnOnce(&mut MusicRoom) -> R) -> R {
+fn with_music_screen<R>(f: impl FnOnce(&mut MusicScreen) -> R) -> R {
     G_MUSIC_ROOM.with(|m| f(&mut m.borrow_mut()))
 }
 
-/// `ZunResult MusicRoom::CheckInputEnable()`
+/// `int MusicScreen::UpdateIntro()`
 #[must_use]
-pub fn check_input_enable(music_room: &mut MusicRoom) -> ZunResult {
+pub fn UpdateIntro(music_room: &mut MusicScreen) -> ZunResult {
     if music_room.wait_frames_count >= 8 {
         music_room.enable_input = TRUE;
     }
@@ -137,7 +142,7 @@ pub fn check_input_enable(music_room: &mut MusicRoom) -> ZunResult {
 /// copies bytes from `trackDescriptors[0]`; `ProcessInput` uses one track for
 /// both. Passing them separately preserves both paths.
 fn refresh_description_lines(
-    music_room: &mut MusicRoom,
+    music_room: &mut MusicScreen,
     length_descriptor: &TrackDescriptor,
     source_descriptor: &TrackDescriptor,
 ) {
@@ -181,9 +186,9 @@ fn refresh_description_lines(
     }
 }
 
-/// `BOOL MusicRoom::ProcessInput()`
+/// `int MusicScreen::UpdateList()`
 #[must_use]
-pub fn process_input(music_room: &mut MusicRoom) -> BOOL {
+pub fn UpdateList(music_room: &mut MusicScreen) -> BOOL {
     // This variable is never used after this in the original either.
     let _list_pos = music_room.listing_offset;
 
@@ -239,19 +244,19 @@ pub fn process_input(music_room: &mut MusicRoom) -> BOOL {
     FALSE
 }
 
-/// `static ChainCallbackResult MusicRoom_OnUpdate(MusicRoom *musicRoom)`
+/// `int MusicScreen::OnUpdate(MusicScreen *screen)`
 #[must_use]
-pub fn music_room_on_update(music_room: &mut MusicRoom) -> ChainCallbackResult {
+pub fn OnUpdate(music_room: &mut MusicScreen) -> ChainCallbackResult {
     let old_input_setting = music_room.enable_input;
     loop {
         if music_room.enable_input == FALSE {
-            if check_input_enable(music_room) == ZunResult::ZunSuccess {
+            if UpdateIntro(music_room) == ZunResult::ZunSuccess {
                 break;
             }
             continue;
         }
 
-        if process_input(music_room) != FALSE {
+        if UpdateList(music_room) != FALSE {
             return ChainCallbackResult::ContinueAndRemoveJob;
         }
         break;
@@ -267,12 +272,12 @@ pub fn music_room_on_update(music_room: &mut MusicRoom) -> ChainCallbackResult {
 }
 
 extern "C" fn music_room_on_update_chain(_arg: *mut crate::compat::c_void) -> ChainCallbackResult {
-    with_music_room(music_room_on_update)
+    with_music_screen(OnUpdate)
 }
 
-/// `static ChainCallbackResult MusicRoom_OnDraw(MusicRoom *musicRoom)`
+/// `int MusicScreen::OnDraw(MusicScreen *screen)`
 #[must_use]
-pub fn music_room_on_draw(music_room: &mut MusicRoom) -> ChainCallbackResult {
+pub fn OnDraw(music_room: &mut MusicScreen) -> ChainCallbackResult {
     let right_arrow_str = [TEXT_RIGHT_ARROW, 0u8];
 
     anm_manager(|anm| {
@@ -333,7 +338,7 @@ pub fn music_room_on_draw(music_room: &mut MusicRoom) -> ChainCallbackResult {
 }
 
 extern "C" fn music_room_on_draw_chain(_arg: *mut crate::compat::c_void) -> ChainCallbackResult {
-    with_music_room(music_room_on_draw)
+    with_music_screen(OnDraw)
 }
 
 /// Parses `musiccmt.txt` into up to 32 track descriptors.
@@ -422,9 +427,9 @@ pub fn parse_musiccmt(data: &[u8], descriptors: &mut [TrackDescriptor]) -> i32 {
     i + 1
 }
 
-/// `static ZunResult MusicRoom_AddedCallback(MusicRoom *musicRoom)`
+/// `int MusicScreen::AddedCallback(MusicScreen *screen)`
 #[must_use]
-pub fn music_room_added_callback(music_room: &mut MusicRoom) -> ZunResult {
+pub fn AddedCallback(music_room: &mut MusicScreen) -> ZunResult {
     let load_result = anm_manager(|anm| {
         if anm.load_surface(0, "data/result/music.jpg") != ZunResult::ZunSuccess {
             return ZunResult::ZunError;
@@ -517,12 +522,12 @@ pub fn music_room_added_callback(music_room: &mut MusicRoom) -> ZunResult {
 }
 
 extern "C" fn music_room_added_callback_chain(_arg: *mut crate::compat::c_void) -> ZunResult {
-    with_music_room(music_room_added_callback)
+    with_music_screen(AddedCallback)
 }
 
-/// `static ZunResult MusicRoom_DeletedCallback(MusicRoom *musicRoom)`
+/// `int MusicScreen::DeletedCallback(MusicScreen *screen)`
 #[must_use]
-pub fn music_room_deleted_callback(music_room: &mut MusicRoom) -> ZunResult {
+pub fn DeletedCallback(music_room: &mut MusicScreen) -> ZunResult {
     music_room.track_descriptors = None;
 
     anm_manager(|anm| {
@@ -539,15 +544,15 @@ pub fn music_room_deleted_callback(music_room: &mut MusicRoom) -> ZunResult {
 }
 
 extern "C" fn music_room_deleted_callback_chain(_arg: *mut crate::compat::c_void) -> ZunResult {
-    with_music_room(music_room_deleted_callback)
+    with_music_screen(DeletedCallback)
 }
 
-/// `ZunResult MusicRoom_RegisterChain()`
+/// `int MusicScreen::RegisterChain()`
 #[must_use]
-pub fn music_room_register_chain() -> ZunResult {
+pub fn RegisterChain() -> ZunResult {
     // `ZERO_MEMORY(musicRoom)` before creating the chain elements.
-    with_music_room(|room| {
-        *room = MusicRoom::default();
+    with_music_screen(|room| {
+        *room = MusicScreen::default();
     });
 
     let calc = func_chain().create_elem_with(
@@ -557,7 +562,7 @@ pub fn music_room_register_chain() -> ZunResult {
         Some(music_room_deleted_callback_chain),
     );
     let draw = func_chain().create_elem(music_room_on_draw_chain);
-    with_music_room(|room| {
+    with_music_screen(|room| {
         room.calc_chain = calc;
     });
 
@@ -567,12 +572,41 @@ pub fn music_room_register_chain() -> ZunResult {
         return ZunResult::ZunError;
     }
 
-    with_music_room(|room| {
+    with_music_screen(|room| {
         room.draw_chain = draw;
     });
     func_chain().add_to_draw_chain(draw, crate::core::TH_CHAIN_PRIO_DRAW_MAINMENU);
 
     ZunResult::ZunSuccess
+}
+
+/// Gensokyo-era function names kept as compatibility aliases.
+pub fn check_input_enable(music_room: &mut MusicScreen) -> ZunResult {
+    UpdateIntro(music_room)
+}
+
+pub fn process_input(music_room: &mut MusicScreen) -> BOOL {
+    UpdateList(music_room)
+}
+
+pub fn music_room_on_update(music_room: &mut MusicScreen) -> ChainCallbackResult {
+    OnUpdate(music_room)
+}
+
+pub fn music_room_on_draw(music_room: &mut MusicScreen) -> ChainCallbackResult {
+    OnDraw(music_room)
+}
+
+pub fn music_room_added_callback(music_room: &mut MusicScreen) -> ZunResult {
+    AddedCallback(music_room)
+}
+
+pub fn music_room_deleted_callback(music_room: &mut MusicScreen) -> ZunResult {
+    DeletedCallback(music_room)
+}
+
+pub fn music_room_register_chain() -> ZunResult {
+    RegisterChain()
 }
 
 #[cfg(test)]
@@ -597,18 +631,18 @@ mod tests {
         assert_eq!(offset_of!(TrackDescriptor, path), 0);
         assert!(offset_of!(TrackDescriptor, path) < offset_of!(TrackDescriptor, title));
         assert!(offset_of!(TrackDescriptor, title) < offset_of!(TrackDescriptor, description));
-        assert_eq!(offset_of!(MusicRoom, calc_chain), 0);
-        assert!(offset_of!(MusicRoom, calc_chain) < offset_of!(MusicRoom, draw_chain));
-        assert!(offset_of!(MusicRoom, draw_chain) < offset_of!(MusicRoom, wait_frames_count));
-        assert!(offset_of!(MusicRoom, wait_frames_count) < offset_of!(MusicRoom, enable_input));
-        assert!(offset_of!(MusicRoom, enable_input) < offset_of!(MusicRoom, cursor));
-        assert!(offset_of!(MusicRoom, cursor) < offset_of!(MusicRoom, selected_song_index));
-        assert!(offset_of!(MusicRoom, selected_song_index) < offset_of!(MusicRoom, listing_offset));
-        assert!(offset_of!(MusicRoom, listing_offset) < offset_of!(MusicRoom, num_descriptors));
-        assert!(offset_of!(MusicRoom, num_descriptors) < offset_of!(MusicRoom, track_descriptors));
-        assert!(offset_of!(MusicRoom, track_descriptors) < offset_of!(MusicRoom, main_vm));
-        assert!(offset_of!(MusicRoom, main_vm) < offset_of!(MusicRoom, title_sprites));
-        assert!(offset_of!(MusicRoom, title_sprites) < offset_of!(MusicRoom, description_sprites));
+        assert_eq!(offset_of!(MusicScreen, calc_chain), 0);
+        assert!(offset_of!(MusicScreen, calc_chain) < offset_of!(MusicScreen, draw_chain));
+        assert!(offset_of!(MusicScreen, draw_chain) < offset_of!(MusicScreen, wait_frames_count));
+        assert!(offset_of!(MusicScreen, wait_frames_count) < offset_of!(MusicScreen, enable_input));
+        assert!(offset_of!(MusicScreen, enable_input) < offset_of!(MusicScreen, cursor));
+        assert!(offset_of!(MusicScreen, cursor) < offset_of!(MusicScreen, selected_song_index));
+        assert!(offset_of!(MusicScreen, selected_song_index) < offset_of!(MusicScreen, listing_offset));
+        assert!(offset_of!(MusicScreen, listing_offset) < offset_of!(MusicScreen, num_descriptors));
+        assert!(offset_of!(MusicScreen, num_descriptors) < offset_of!(MusicScreen, track_descriptors));
+        assert!(offset_of!(MusicScreen, track_descriptors) < offset_of!(MusicScreen, main_vm));
+        assert!(offset_of!(MusicScreen, main_vm) < offset_of!(MusicScreen, title_sprites));
+        assert!(offset_of!(MusicScreen, title_sprites) < offset_of!(MusicScreen, description_sprites));
     }
 
     #[test]
@@ -633,19 +667,19 @@ mod tests {
 
     #[test]
     fn input_enable_opens_after_eight_frames() {
-        let mut room = MusicRoom::default();
-        assert_eq!(check_input_enable(&mut room), ZunResult::ZunSuccess);
+        let mut room = MusicScreen::default();
+        assert_eq!(UpdateIntro(&mut room), ZunResult::ZunSuccess);
         assert_eq!(room.enable_input, FALSE);
         room.wait_frames_count = 8;
-        let _ = check_input_enable(&mut room);
+        let _ = UpdateIntro(&mut room);
         assert_eq!(room.enable_input, TRUE);
     }
 
     #[test]
     fn music_room_on_update_makes_progress_without_hanging() {
-        let mut room = MusicRoom::default();
+        let mut room = MusicScreen::default();
         assert_eq!(
-            music_room_on_update(&mut room),
+            OnUpdate(&mut room),
             ChainCallbackResult::Continue
         );
         assert_eq!(room.enable_input, FALSE);
@@ -653,13 +687,13 @@ mod tests {
 
         for _ in 0..7 {
             assert_eq!(
-                music_room_on_update(&mut room),
+                OnUpdate(&mut room),
                 ChainCallbackResult::Continue
             );
         }
         assert_eq!(room.wait_frames_count, 8);
         assert_eq!(
-            music_room_on_update(&mut room),
+            OnUpdate(&mut room),
             ChainCallbackResult::Continue
         );
         assert_eq!(room.enable_input, TRUE);

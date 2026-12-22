@@ -7,6 +7,8 @@
 //! TODO(port): real `AnmManager`, `AsciiManager`, `SoundPlayer`, `GameManager`,
 //! `Supervisor`, `Controller` and `ScreenEffect` implementations.
 
+#![allow(non_snake_case)]
+
 use std::ffi::{c_char, c_void};
 use std::mem::size_of;
 use std::ptr;
@@ -277,7 +279,7 @@ pub fn with_main_menu<R>(f: impl FnOnce(&mut MainMenu) -> R) -> R {
 // ---------------------------------------------------------------------------
 
 /// `MoveCursor`
-fn move_cursor(menu: &mut MainMenu, menu_length: i32) -> CursorMovement {
+fn MoveMenuCursor(menu: &mut MainMenu, menu_length: i32) -> CursorMovement {
     if was_pressed_repeating(button::TH_BUTTON_UP) {
         menu.cursor -= 1;
         sound_player().play_sound_id(SOUND_MOVE_CURSOR);
@@ -304,7 +306,7 @@ fn move_cursor(menu: &mut MainMenu, menu_length: i32) -> CursorMovement {
 }
 
 /// `SwapMapping`
-fn swap_mapping(menu: &mut MainMenu, pressed: ControllerButton, old: ControllerButton, unk: BOOL) {
+fn ReassignButton(menu: &mut MainMenu, pressed: ControllerButton, old: ControllerButton, unk: BOOL) {
     let m = &mut menu.control_mapping;
     if unk == FALSE && m.shoot_button == pressed {
         m.shoot_button = old;
@@ -336,7 +338,7 @@ fn swap_mapping(menu: &mut MainMenu, pressed: ControllerButton, old: ControllerB
 }
 
 /// `DrawMenuItem`
-fn draw_menu_item(
+fn HighlightMenuEntry(
     vm: &mut AnmVm,
     item_number: i32,
     cursor: i32,
@@ -460,8 +462,8 @@ fn start_gameplay(menu: &mut MainMenu) -> ChainCallbackResult {
 
 impl MainMenu {
     /// `LoadTitleAnm`
-    pub fn begin_startup(&mut self) -> ZunResult {
-        if !load_title_anm(self) {
+    pub fn StartTitle(&mut self) -> ZunResult {
+        if !LoadTitleResources(self) {
             with_supervisor(|s| s.cur_state = SUPERVISOR_STATE_EXITSUCCESS);
             return ZunResult::ZunError;
         }
@@ -491,7 +493,7 @@ impl MainMenu {
     }
 
     /// `WeirdSecondInputCheck`
-    pub fn weird_second_input_check(&mut self) -> BOOL {
+    pub fn WaitForKey(&mut self) -> BOOL {
         if self.state_timer < 30 {
             return TRUE;
         }
@@ -524,8 +526,8 @@ impl MainMenu {
     }
 
     /// `DrawStartMenu`
-    pub fn draw_start_menu(&mut self) -> ZunResult {
-        let movement = move_cursor(self, 8).as_i32();
+    pub fn UpdateTitleMenu(&mut self) -> ZunResult {
+        let movement = MoveMenuCursor(self, 8).as_i32();
         if self.cursor == TitleScreenCursor::ExtraStart as i32 {
             let locked = with_game_manager(|gm| {
                 !gm.has_extra_unlocked(0, 0)
@@ -538,7 +540,7 @@ impl MainMenu {
             }
         }
         for i in 0..8 {
-            draw_menu_item(
+            HighlightMenuEntry(
                 &mut self.vms[i],
                 i as i32,
                 self.cursor,
@@ -680,13 +682,13 @@ impl MainMenu {
     }
 
     /// `ReplayHandling`
-    pub fn replay_handling(&mut self) -> BOOL {
+    pub fn UpdateReplayMenu(&mut self) -> BOOL {
         match MenuState::try_from_i32(self.game_state) {
             Some(MenuState::ReplayLoad) => {
                 if self.state_timer != 60 {
                     return FALSE;
                 }
-                if !load_replay_menu(self) {
+                if !LoadReplayMenuResources(self) {
                     log_error(TH_ERR_MAINMENU_LOAD_SELECT_SCREEN_FAILED);
                     with_supervisor(|s| s.cur_state = SUPERVISOR_STATE_EXITSUCCESS);
                     return FALSE;
@@ -741,7 +743,7 @@ impl MainMenu {
                     return FALSE;
                 }
                 if self.replay_files_num != 0 {
-                    move_cursor(self, self.replay_files_num);
+                    MoveMenuCursor(self, self.replay_files_num);
                     self.chosen_replay = self.cursor;
                     if was_pressed(button::TH_BUTTON_SELECTMENU) {
                         self.game_state = MenuState::ReplaySelect as i32;
@@ -804,7 +806,7 @@ impl MainMenu {
                 if self.cursor < 0 || self.cursor as usize >= STAGE_COUNT {
                     self.cursor = 0;
                 }
-                let movement = move_cursor(self, STAGE_COUNT as i32);
+                let movement = MoveMenuCursor(self, STAGE_COUNT as i32);
                 if movement.as_i32() < 0 {
                     for _ in 0..STAGE_COUNT {
                         if !self.replay_file_data[chosen].stage_replay_data
@@ -889,7 +891,7 @@ impl MainMenu {
     }
 
     /// `DrawReplayMenu`
-    pub fn draw_replay_menu(&mut self) -> ZunResult {
+    pub fn DrawReplayMenu(&mut self) -> ZunResult {
         const STAGE_LIST: [&str; 7] = [
             "Stage1", "Stage2", "Stage3", "Stage4", "Stage5", "Stage6", "Extra ",
         ];
@@ -990,7 +992,7 @@ impl MainMenu {
     }
 
     /// `ColorMenuItem`
-    pub fn color_menu_item(
+    pub fn HighlightOption(
         &mut self,
         vm_index: usize,
         item: i32,
@@ -1035,19 +1037,19 @@ impl MainMenu {
     }
 
     /// `OnUpdateOptionsMenu`
-    pub fn on_update_options_menu(&mut self) -> BOOL {
-        move_cursor(self, 9);
+    pub fn UpdateOptions(&mut self) -> BOOL {
+        MoveMenuCursor(self, 9);
         let mut options_vm = 8usize;
         for i in 0..9usize {
             if (5..=7).contains(&i) {
-                self.color_menu_item(
+                self.HighlightOption(
                     i + MENU_VMS_SCREEN_MODE - 5,
                     i as i32,
                     i as i32,
                     self.cursor,
                 );
             } else {
-                self.color_menu_item(options_vm, i as i32, i as i32, self.cursor);
+                self.HighlightOption(options_vm, i as i32, i as i32, self.cursor);
                 options_vm += 1;
             }
         }
@@ -1062,15 +1064,15 @@ impl MainMenu {
                 )
             });
         for i in 0..5 {
-            self.color_menu_item(options_vm, OptionsCursor::Lifecount as i32, i, life_count);
+            self.HighlightOption(options_vm, OptionsCursor::Lifecount as i32, i, life_count);
             options_vm += 1;
         }
         for i in 0..4 {
-            self.color_menu_item(options_vm, OptionsCursor::Bombcount as i32, i, bomb_count);
+            self.HighlightOption(options_vm, OptionsCursor::Bombcount as i32, i, bomb_count);
             options_vm += 1;
         }
         for i in 0..2 {
-            self.color_menu_item(
+            self.HighlightOption(
                 options_vm,
                 OptionsCursor::Colormode as i32,
                 i,
@@ -1079,7 +1081,7 @@ impl MainMenu {
             options_vm += 1;
         }
         for i in 0..2 {
-            self.color_menu_item(
+            self.HighlightOption(
                 options_vm,
                 OptionsCursor::Playsounds as i32,
                 i,
@@ -1088,7 +1090,7 @@ impl MainMenu {
             options_vm += 1;
         }
         for i in 0..3 {
-            self.color_menu_item(
+            self.HighlightOption(
                 MENU_VMS_SCREEN_MODE + 5 + i,
                 OptionsCursor::Musicmode as i32,
                 i as i32,
@@ -1106,7 +1108,7 @@ impl MainMenu {
             with_supervisor(|s| s.cfg.windowed = live_windowed);
         }
         for i in 0..2 {
-            self.color_menu_item(
+            self.HighlightOption(
                 MENU_VMS_SCREEN_MODE + 3 + i,
                 OptionsCursor::Screenmode as i32,
                 i as i32,
@@ -1313,7 +1315,7 @@ impl MainMenu {
     }
 
     /// `ChoosePracticeLevel`
-    pub fn choose_practice_level(&mut self) -> ZunResult {
+    pub fn DrawPracticeScores(&mut self) -> ZunResult {
         if self.game_state != MenuState::PracticeLvlSelect as i32 {
             return ZunResult::ZunSuccess;
         }
@@ -1351,6 +1353,47 @@ impl MainMenu {
         }
         ascii_manager().set_color(COLOR_WHITE);
         ZunResult::ZunSuccess
+    }
+}
+
+/// Gensokyo-era method names kept as compatibility aliases.
+impl MainMenu {
+    pub fn begin_startup(&mut self) -> ZunResult {
+        self.StartTitle()
+    }
+
+    pub fn weird_second_input_check(&mut self) -> BOOL {
+        self.WaitForKey()
+    }
+
+    pub fn draw_start_menu(&mut self) -> ZunResult {
+        self.UpdateTitleMenu()
+    }
+
+    pub fn replay_handling(&mut self) -> BOOL {
+        self.UpdateReplayMenu()
+    }
+
+    pub fn draw_replay_menu(&mut self) -> ZunResult {
+        self.DrawReplayMenu()
+    }
+
+    pub fn color_menu_item(
+        &mut self,
+        vm_index: usize,
+        item: i32,
+        sub_item: i32,
+        sub_selected: i32,
+    ) {
+        self.HighlightOption(vm_index, item, sub_item, sub_selected);
+    }
+
+    pub fn on_update_options_menu(&mut self) -> BOOL {
+        self.UpdateOptions()
+    }
+
+    pub fn choose_practice_level(&mut self) -> ZunResult {
+        self.DrawPracticeScores()
     }
 }
 
@@ -1443,11 +1486,11 @@ thread_local! {
 fn keyconfig_case(menu: &mut MainMenu) {
     let rebinding = KEY_REBIND_ROW.with(|c| c.get());
     if rebinding.is_none() {
-        move_cursor(menu, KEY_CONFIG_BUTTON_COUNT as i32 + 2);
+        MoveMenuCursor(menu, KEY_CONFIG_BUTTON_COUNT as i32 + 2);
     }
     let mut vm_index = 34usize;
     for i in 0..KEY_CONFIG_BUTTON_COUNT + 2 {
-        draw_menu_item(
+        HighlightMenuEntry(
             &mut menu.vms[vm_index],
             i as i32,
             menu.cursor,
@@ -1521,7 +1564,7 @@ fn keyconfig_case(menu: &mut MainMenu) {
                 continue;
             }
             menu.vms[vm_index].base.flags.set_is_visible_override(true);
-            draw_menu_item(
+            HighlightMenuEntry(
                 &mut menu.vms[vm_index],
                 i as i32,
                 menu.cursor,
@@ -1551,7 +1594,7 @@ fn keyconfig_case(menu: &mut MainMenu) {
                 );
             }
             menu.vms[vm_index].base_sprite_id = menu.vms[vm_index].sprite_id;
-            draw_menu_item(
+            HighlightMenuEntry(
                 &mut menu.vms[vm_index],
                 (i / 2) as i32,
                 menu.cursor,
@@ -1579,47 +1622,47 @@ fn keyconfig_case(menu: &mut MainMenu) {
             match menu.cursor {
                 c if c == TH_BUTTON_SHOOT_IDX => {
                     let old = menu.control_mapping.shoot_button;
-                    swap_mapping(menu, button_pressed, old, TRUE);
+                    ReassignButton(menu, button_pressed, old, TRUE);
                     menu.control_mapping.shoot_button = button_pressed;
                 }
                 c if c == TH_BUTTON_BOMB_IDX => {
                     let old = menu.control_mapping.bomb_button;
-                    swap_mapping(menu, button_pressed, old, FALSE);
+                    ReassignButton(menu, button_pressed, old, FALSE);
                     menu.control_mapping.bomb_button = button_pressed;
                 }
                 c if c == TH_BUTTON_FOCUS_IDX => {
                     let old = menu.control_mapping.focus_button;
-                    swap_mapping(menu, button_pressed, old, TRUE);
+                    ReassignButton(menu, button_pressed, old, TRUE);
                     menu.control_mapping.focus_button = button_pressed;
                 }
                 c if c == TH_BUTTON_MENU_IDX => {
                     let old = menu.control_mapping.menu_button;
-                    swap_mapping(menu, button_pressed, old, FALSE);
+                    ReassignButton(menu, button_pressed, old, FALSE);
                     menu.control_mapping.menu_button = button_pressed;
                 }
                 c if c == TH_BUTTON_UP_IDX => {
                     let old = menu.control_mapping.up_button;
-                    swap_mapping(menu, button_pressed, old, FALSE);
+                    ReassignButton(menu, button_pressed, old, FALSE);
                     menu.control_mapping.up_button = button_pressed;
                 }
                 c if c == TH_BUTTON_DOWN_IDX => {
                     let old = menu.control_mapping.down_button;
-                    swap_mapping(menu, button_pressed, old, FALSE);
+                    ReassignButton(menu, button_pressed, old, FALSE);
                     menu.control_mapping.down_button = button_pressed;
                 }
                 c if c == TH_BUTTON_LEFT_IDX => {
                     let old = menu.control_mapping.left_button;
-                    swap_mapping(menu, button_pressed, old, FALSE);
+                    ReassignButton(menu, button_pressed, old, FALSE);
                     menu.control_mapping.left_button = button_pressed;
                 }
                 c if c == TH_BUTTON_RIGHT_IDX => {
                     let old = menu.control_mapping.right_button;
-                    swap_mapping(menu, button_pressed, old, FALSE);
+                    ReassignButton(menu, button_pressed, old, FALSE);
                     menu.control_mapping.right_button = button_pressed;
                 }
                 c if c == TH_BUTTON_SKIP_IDX => {
                     let old = menu.control_mapping.skip_button;
-                    swap_mapping(menu, button_pressed, old, FALSE);
+                    ReassignButton(menu, button_pressed, old, FALSE);
                     menu.control_mapping.skip_button = button_pressed;
                 }
                 _ => {}
@@ -1674,7 +1717,7 @@ fn difficulty_select_case(menu: &mut MainMenu) {
     let hw_blend_disabled = with_supervisor(|s| s.is_hardware_blending_disabled() != FALSE);
     let mut vm_index = MENU_VMS_DIFFICULTY_SELECT;
     if !extra {
-        move_cursor(menu, 4);
+        MoveMenuCursor(menu, 4);
         for i in 0..4 {
             let vm = &mut menu.vms[vm_index];
             if i != menu.cursor {
@@ -1878,7 +1921,7 @@ fn character_select_case(menu: &mut MainMenu) {
 }
 
 fn shot_select_case(menu: &mut MainMenu) -> ChainCallbackResult {
-    move_cursor(menu, 2);
+    MoveMenuCursor(menu, 2);
     let character = with_game_manager(|gm| {
         if gm.difficulty == 4 && !gm.has_extra_unlocked(gm.character as i32, menu.cursor) {
             menu.cursor = 1 - menu.cursor;
@@ -2011,7 +2054,7 @@ fn practice_level_case(menu: &mut MainMenu) -> ChainCallbackResult {
         }
         chosen
     });
-    move_cursor(menu, chosen);
+    MoveMenuCursor(menu, chosen);
     if menu.state_timer < 30 {
         return ChainCallbackResult::Continue;
     }
@@ -2052,11 +2095,11 @@ fn practice_level_case(menu: &mut MainMenu) -> ChainCallbackResult {
     ChainCallbackResult::Continue
 }
 
-fn on_update(menu: &mut MainMenu) -> ChainCallbackResult {
+fn OnUpdate(menu: &mut MainMenu) -> ChainCallbackResult {
     refresh_rate_calculation(menu);
     match MenuState::try_from_i32(menu.game_state) {
         Some(MenuState::Startup) => {
-            if menu.begin_startup() == ZunResult::ZunError {
+            if menu.StartTitle() == ZunResult::ZunError {
                 return ChainCallbackResult::ContinueAndRemoveJob;
             }
             // C++ falls through into PRE_INPUT; the demo branch returns
@@ -2071,7 +2114,7 @@ fn on_update(menu: &mut MainMenu) -> ChainCallbackResult {
             }
         }
         Some(MenuState::MainMenu) => {
-            let _ = menu.draw_start_menu();
+            let _ = menu.UpdateTitleMenu();
             if is_pressed(button::TH_BUTTON_ANY) {
                 menu.idle_frames = 0;
             }
@@ -2087,19 +2130,19 @@ fn on_update(menu: &mut MainMenu) -> ChainCallbackResult {
             | MenuState::ReplayUnload
             | MenuState::ReplaySelect,
         ) => {
-            if menu.replay_handling() != FALSE {
+            if menu.UpdateReplayMenu() != FALSE {
                 return ChainCallbackResult::ContinueAndRemoveJob;
             }
         }
         Some(MenuState::Options) => {
-            if menu.on_update_options_menu() != FALSE {
+            if menu.UpdateOptions() != FALSE {
                 return ChainCallbackResult::ContinueAndRemoveJob;
             }
         }
         Some(MenuState::Keyconfig) => keyconfig_case(menu),
         Some(MenuState::DifficultyLoad) => {
             if menu.state_timer == 60 {
-                if !load_diff_char_select(menu) {
+                if !LoadSelectResources(menu) {
                     log_error(TH_ERR_MAINMENU_LOAD_SELECT_SCREEN_FAILED);
                     with_supervisor(|s| s.cur_state = SUPERVISOR_STATE_EXITSUCCESS);
                     return ChainCallbackResult::ContinueAndRemoveJob;
@@ -2199,11 +2242,11 @@ fn pre_input_case(menu: &mut MainMenu) -> bool {
         start_demo_replay();
         return true;
     }
-    if menu.weird_second_input_check() != FALSE {
+    if menu.WaitForKey() != FALSE {
         return false;
     }
     menu.idle_frames = 0;
-    let _ = menu.draw_start_menu();
+    let _ = menu.UpdateTitleMenu();
     if is_pressed(button::TH_BUTTON_ANY) {
         menu.idle_frames = 0;
     }
@@ -2238,7 +2281,7 @@ fn initialize_menu_vm(vm: &mut AnmVm, script: i32) {
 }
 
 /// `LoadTitleAnm`
-pub fn load_title_anm(menu: &mut MainMenu) -> bool {
+pub fn LoadTitleResources(menu: &mut MainMenu) -> bool {
     with_supervisor(|s| s.load_pbg3(TL_PBG3_INDEX, TH_TL_DAT_FILE));
     let start = AnmFileIdx::AnmFileSelect01 as i32;
     let end = AnmFileIdx::AnmFileReplay as i32;
@@ -2304,7 +2347,7 @@ pub fn load_title_anm(menu: &mut MainMenu) -> bool {
 }
 
 /// `LoadDiffCharSelect`
-pub fn load_diff_char_select(menu: &mut MainMenu) -> bool {
+pub fn LoadSelectResources(menu: &mut MainMenu) -> bool {
     let anm = anm_manager();
     for i in AnmFileIdx::AnmFileTitle01 as i32..=AnmFileIdx::AnmFileTitle04 as i32 {
         anm.unload_anm(i);
@@ -2373,7 +2416,7 @@ pub fn load_diff_char_select(menu: &mut MainMenu) -> bool {
 }
 
 /// `LoadReplayMenu`
-pub fn load_replay_menu(menu: &mut MainMenu) -> bool {
+pub fn LoadReplayMenuResources(menu: &mut MainMenu) -> bool {
     let anm = anm_manager();
     for i in AnmFileIdx::AnmFileTitle01 as i32..=AnmFileIdx::AnmFileTitle04 as i32 {
         anm.unload_anm(i);
@@ -2397,7 +2440,7 @@ pub fn load_replay_menu(menu: &mut MainMenu) -> bool {
     true
 }
 
-fn on_draw(menu: &mut MainMenu) -> ChainCallbackResult {
+fn OnDraw(menu: &mut MainMenu) -> ChainCallbackResult {
     if menu.game_state == MenuState::Startup as i32 {
         return ChainCallbackResult::Continue;
     }
@@ -2449,17 +2492,17 @@ fn on_draw(menu: &mut MainMenu) -> ChainCallbackResult {
     }
     match MenuState::try_from_i32(menu.game_state) {
         Some(MenuState::ReplayAnim | MenuState::ReplayUnload | MenuState::ReplaySelect) => {
-            let _ = menu.draw_replay_menu();
-            let _ = menu.choose_practice_level();
+            let _ = menu.DrawReplayMenu();
+            let _ = menu.DrawPracticeScores();
         }
         _ => {
-            let _ = menu.choose_practice_level();
+            let _ = menu.DrawPracticeScores();
         }
     }
     ChainCallbackResult::Continue
 }
 
-fn added(menu: &mut MainMenu) -> ZunResult {
+fn AddedCallback(menu: &mut MainMenu) -> ZunResult {
     if with_game_manager(|gm| gm.demo_mode == 0) {
         crate::system::supervisor::setup_midi_playback("bgm/th06_01.mid");
     }
@@ -2518,7 +2561,7 @@ fn added(menu: &mut MainMenu) -> ZunResult {
     ZunResult::ZunSuccess
 }
 
-fn deleted(menu: &mut MainMenu) -> ZunResult {
+fn DeletedCallback(menu: &mut MainMenu) -> ZunResult {
     with_supervisor(|s| {
         if let Some(dev) = s.d3d_device.as_deref_mut() {
             dev.resource_manager_discard_bytes(0);
@@ -2541,20 +2584,20 @@ fn deleted(menu: &mut MainMenu) -> ZunResult {
 }
 
 extern "C" fn on_update_cb(_arg: *mut c_void) -> ChainCallbackResult {
-    with_main_menu(on_update)
+    with_main_menu(OnUpdate)
 }
 extern "C" fn on_draw_cb(_arg: *mut c_void) -> ChainCallbackResult {
-    with_main_menu(on_draw)
+    with_main_menu(OnDraw)
 }
 extern "C" fn added_cb(_arg: *mut c_void) -> ZunResult {
-    with_main_menu(added)
+    with_main_menu(AddedCallback)
 }
 extern "C" fn deleted_cb(_arg: *mut c_void) -> ZunResult {
-    with_main_menu(deleted)
+    with_main_menu(DeletedCallback)
 }
 
-/// `MainMenu_RegisterChain`
-pub fn main_menu_register_chain(is_demo: BOOL) -> ZunResult {
+/// `SetUpTitleScene`
+pub fn SetUpTitleScene(is_demo: BOOL) -> ZunResult {
     shims::clear_replay_stage_cache();
     REPLAY_BUFFERS.with(|c| c.borrow_mut().clear());
     with_game_manager(|gm| gm.is_in_game_menu = 0);
@@ -2595,6 +2638,23 @@ pub fn main_menu_register_chain(is_demo: BOOL) -> ZunResult {
         menu.frame_count_for_refresh_rate_calc = 0;
     });
     ZunResult::ZunSuccess
+}
+
+/// Gensokyo-era helper names kept as compatibility aliases.
+pub fn load_title_anm(menu: &mut MainMenu) -> bool {
+    LoadTitleResources(menu)
+}
+
+pub fn load_diff_char_select(menu: &mut MainMenu) -> bool {
+    LoadSelectResources(menu)
+}
+
+pub fn load_replay_menu(menu: &mut MainMenu) -> bool {
+    LoadReplayMenuResources(menu)
+}
+
+pub fn main_menu_register_chain(is_demo: BOOL) -> ZunResult {
+    SetUpTitleScene(is_demo)
 }
 
 #[cfg(test)]

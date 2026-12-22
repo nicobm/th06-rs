@@ -7,6 +7,8 @@
 //! TODO(port): real `AnmManager`, `SoundPlayer`, `GameManager`, `Supervisor`
 //! and `ScreenEffect` implementations.
 
+#![allow(non_snake_case)]
+
 use std::ffi::c_void;
 use std::ptr;
 
@@ -253,8 +255,8 @@ fn all_cleared() -> BOOL {
 }
 
 impl Ending {
-    /// `ReadEndFileParameter` — `atoi`, then skip the string and its NULs.
-    pub fn read_end_file_parameter(&mut self) -> i32 {
+    /// `int Ending::ReadInt()` — `atoi`, then skip the string and its NULs.
+    pub fn ReadInt(&mut self) -> i32 {
         let tail = self.end_file_data.get(self.end_file_data_ptr..).unwrap_or(&[]);
         let result = atoi_bytes(tail);
         while byte_at(&self.end_file_data, self.end_file_data_ptr) != 0 {
@@ -268,8 +270,8 @@ impl Ending {
         result
     }
 
-    /// `FadingEffect`
-    pub fn fading_effect(&mut self) {
+    /// `void Ending::DrawFade()`
+    pub fn DrawFade(&mut self) {
         let rect = FloatRect {
             left: 0.0,
             top: 0.0,
@@ -318,8 +320,8 @@ impl Ending {
         }
     }
 
-    /// `ParseEndFile` — the ending script VM.
-    pub fn parse_end_file(&mut self) -> ZunResult {
+    /// `int Ending::RunScript()` — the ending script VM.
+    pub fn RunScript(&mut self) -> ZunResult {
         let mut text_buffer = [0u8; 38];
         let mut first_line_displayed = FALSE;
         let mut characters_read = 0i32;
@@ -372,9 +374,9 @@ impl Ending {
                         }
                         Some(EndOpcode::AnmSetSlot) => {
                             self.end_file_data_ptr += 1;
-                            let vm_index = self.read_end_file_parameter() as usize;
-                            let script_id = self.read_end_file_parameter();
-                            let sprite_id = self.read_end_file_parameter();
+                            let vm_index = self.ReadInt() as usize;
+                            let script_id = self.ReadInt();
+                            let sprite_id = self.ReadInt();
                             if vm_index < END_VM_COUNT {
                                 let anm = anm_manager();
                                 anm.set_new_script(
@@ -389,13 +391,13 @@ impl Ending {
                         }
                         Some(EndOpcode::BackgroundScroll) => {
                             self.end_file_data_ptr += 1;
-                            let distance = self.read_end_file_parameter() as f32;
-                            let duration = self.read_end_file_parameter() as f32;
+                            let distance = self.ReadInt() as f32;
+                            let duration = self.ReadInt() as f32;
                             self.background_scroll_speed = distance / duration;
                         }
                         Some(EndOpcode::BackgroundScrollSet) => {
                             self.end_file_data_ptr += 1;
-                            self.background_pos.y = self.read_end_file_parameter() as f32;
+                            self.background_pos.y = self.ReadInt() as f32;
                         }
                         Some(EndOpcode::EndSwitch) => {
                             let path = String::from_utf8_lossy(cstr_slice(
@@ -403,7 +405,7 @@ impl Ending {
                                 self.end_file_data_ptr + 1,
                             ))
                             .into_owned();
-                            if self.load_ending(&path) != ZunResult::ZunSuccess {
+                            if self.Load(&path) != ZunResult::ZunSuccess {
                                 return ZunResult::ZunError;
                             }
                             characters_read = 0;
@@ -427,31 +429,31 @@ impl Ending {
                         }
                         Some(EndOpcode::MusicFadeOut) => {
                             self.end_file_data_ptr += 1;
-                            let frames = self.read_end_file_parameter() as f32;
+                            let frames = self.ReadInt() as f32;
                             let _ = crate::system::supervisor::fade_out_music(frames);
                         }
                         Some(EndOpcode::SetDelay) => {
                             self.end_file_data_ptr += 1;
-                            self.long_delay = self.read_end_file_parameter();
-                            self.short_delay = self.read_end_file_parameter();
+                            self.long_delay = self.ReadInt();
+                            self.short_delay = self.ReadInt();
                         }
                         Some(EndOpcode::TextColor) => {
                             self.end_file_data_ptr += 1;
-                            self.text_color = self.read_end_file_parameter() as u32;
+                            self.text_color = self.ReadInt() as u32;
                         }
                         Some(EndOpcode::WaitClear) => {
                             self.end_file_data_ptr += 1;
-                            let clear = self.read_end_file_parameter();
+                            let clear = self.ReadInt();
                             self.clear_timer.set_current(clear);
-                            self.min_wait_clear_frames = self.read_end_file_parameter();
+                            self.min_wait_clear_frames = self.ReadInt();
                             skip_to_next_line(self);
                             return self.break_parser();
                         }
                         Some(EndOpcode::Wait) => {
                             self.end_file_data_ptr += 1;
-                            let pause = self.read_end_file_parameter();
+                            let pause = self.ReadInt();
                             self.pause_timer.set_current(pause);
-                            self.min_wait_pause_frames = self.read_end_file_parameter();
+                            self.min_wait_pause_frames = self.ReadInt();
                             skip_to_next_line(self);
                             return self.break_parser();
                         }
@@ -459,25 +461,25 @@ impl Ending {
                             self.end_file_data_ptr += 1;
                             self.fade_type = EndingFadeType::FadeInBlack;
                             self.fade_timer = 0;
-                            self.fade_duration = self.read_end_file_parameter();
+                            self.fade_duration = self.ReadInt();
                         }
                         Some(EndOpcode::FadeOutBlack) => {
                             self.end_file_data_ptr += 1;
                             self.fade_type = EndingFadeType::FadeOutBlack;
                             self.fade_timer = 0;
-                            self.fade_duration = self.read_end_file_parameter();
+                            self.fade_duration = self.ReadInt();
                         }
                         Some(EndOpcode::FadeInWhite) => {
                             self.end_file_data_ptr += 1;
                             self.fade_type = EndingFadeType::FadeInWhite;
                             self.fade_timer = 0;
-                            self.fade_duration = self.read_end_file_parameter();
+                            self.fade_duration = self.ReadInt();
                         }
                         Some(EndOpcode::FadeOutWhite) => {
                             self.end_file_data_ptr += 1;
                             self.fade_type = EndingFadeType::FadeOutWhite;
                             self.fade_timer = 0;
-                            self.fade_duration = self.read_end_file_parameter();
+                            self.fade_duration = self.ReadInt();
                         }
                         Some(EndOpcode::EndDelete) => return ZunResult::ZunError,
                         None => {}
@@ -558,8 +560,8 @@ impl Ending {
         ZunResult::ZunSuccess
     }
 
-    /// `LoadEnding`
-    pub fn load_ending(&mut self, end_file_path: &str) -> ZunResult {
+    /// `int Ending::Load(char *path)`
+    pub fn Load(&mut self, end_file_path: &str) -> ZunResult {
         let mut bytes = match crate::core::file_system::open_path(end_file_path, FALSE) {
             Some(bytes) => bytes,
             None => {
@@ -572,7 +574,7 @@ impl Ending {
                 return ZunResult::ZunError;
             }
         };
-        // Two trailing NULs let `ReadEndFileParameter` skip past parameters.
+        // Two trailing NULs let `int Ending::ReadInt()` skip past parameters.
         bytes.push(0);
         bytes.push(0);
         self.end_file_data = bytes;
@@ -584,14 +586,33 @@ impl Ending {
     }
 }
 
+/// Gensokyo-era method names kept as compatibility aliases.
+impl Ending {
+    pub fn read_end_file_parameter(&mut self) -> i32 {
+        self.ReadInt()
+    }
+
+    pub fn fading_effect(&mut self) {
+        self.DrawFade();
+    }
+
+    pub fn parse_end_file(&mut self) -> ZunResult {
+        self.RunScript()
+    }
+
+    pub fn load_ending(&mut self, end_file_path: &str) -> ZunResult {
+        self.Load(end_file_path)
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Chain callbacks and registration.
 // ---------------------------------------------------------------------------
 
-fn on_update(ending: &mut Ending) -> ChainCallbackResult {
+fn OnUpdate(ending: &mut Ending) -> ChainCallbackResult {
     let mut frames_skipped = 0i32;
     loop {
-        if ending.parse_end_file() != ZunResult::ZunSuccess {
+        if ending.RunScript() != ZunResult::ZunSuccess {
             return ChainCallbackResult::ContinueAndRemoveJob;
         }
         for vm in ending.vms.iter_mut() {
@@ -611,7 +632,7 @@ fn on_update(ending: &mut Ending) -> ChainCallbackResult {
     }
 }
 
-fn on_draw(ending: &mut Ending) -> ChainCallbackResult {
+fn OnDraw(ending: &mut Ending) -> ChainCallbackResult {
     anm_manager().copy_surface_to_back_buffer_rect(
         0,
         0,
@@ -627,11 +648,11 @@ fn on_draw(ending: &mut Ending) -> ChainCallbackResult {
             anm_manager().draw_2d(vm);
         }
     }
-    ending.fading_effect();
+    ending.DrawFade();
     ChainCallbackResult::Continue
 }
 
-fn added(ending: &mut Ending) -> ZunResult {
+fn AddedCallback(ending: &mut Ending) -> ZunResult {
     with_game_manager(|gm| {
         let _unused_shottype = gm.current_shottype();
         gm.is_game_completed = 1;
@@ -685,7 +706,7 @@ fn added(ending: &mut Ending) -> ZunResult {
         } else {
             "data/end10b.end"
         };
-        if ending.load_ending(path) != ZunResult::ZunSuccess {
+        if ending.Load(path) != ZunResult::ZunSuccess {
             return ZunResult::ZunError;
         }
     } else {
@@ -696,14 +717,14 @@ fn added(ending: &mut Ending) -> ZunResult {
             (1, _) => "data/end11.end",
             _ => "data/end00.end",
         };
-        if ending.load_ending(path) != ZunResult::ZunSuccess {
+        if ending.Load(path) != ZunResult::ZunSuccess {
             return ZunResult::ZunError;
         }
     }
     ZunResult::ZunSuccess
 }
 
-fn deleted(ending: &mut Ending) -> ZunResult {
+fn DeletedCallback(ending: &mut Ending) -> ZunResult {
     let anm = anm_manager();
     anm.unload_anm(AnmFileIdx::AnmFileStaff01 as i32);
     anm.unload_anm(AnmFileIdx::AnmFileStaff02 as i32);
@@ -722,16 +743,16 @@ fn deleted(ending: &mut Ending) -> ZunResult {
 }
 
 extern "C" fn on_update_cb(_arg: *mut c_void) -> ChainCallbackResult {
-    with_ending(on_update)
+    with_ending(OnUpdate)
 }
 extern "C" fn on_draw_cb(_arg: *mut c_void) -> ChainCallbackResult {
-    with_ending(on_draw)
+    with_ending(OnDraw)
 }
 extern "C" fn added_cb(_arg: *mut c_void) -> ZunResult {
-    with_ending(added)
+    with_ending(AddedCallback)
 }
 extern "C" fn deleted_cb(_arg: *mut c_void) -> ZunResult {
-    let result = with_ending(deleted);
+    let result = with_ending(DeletedCallback);
     // `ZUN_DELETE(ending)` runs after the chain cut in the original.
     ENDING_STATE.with(|cell| {
         let _ = cell.borrow_mut().take();
@@ -739,8 +760,8 @@ extern "C" fn deleted_cb(_arg: *mut c_void) -> ZunResult {
     result
 }
 
-/// `Ending_RegisterChain`
-pub fn ending_register_chain() -> ZunResult {
+/// `int Ending::RegisterChain()`
+pub fn RegisterChain() -> ZunResult {
     ENDING_STATE.with(|cell| {
         *cell.borrow_mut() = Some(Box::new(Ending::default()));
     });
@@ -767,6 +788,10 @@ pub fn ending_register_chain() -> ZunResult {
     });
     let _ = func_chain().add_to_draw_chain(draw_chain, TH_CHAIN_PRIO_DRAW_ENDING);
     ZunResult::ZunSuccess
+}
+
+pub fn ending_register_chain() -> ZunResult {
+    RegisterChain()
 }
 
 #[cfg(test)]
@@ -810,24 +835,24 @@ mod tests {
             fade_duration: 8,
             ..Ending::default()
         };
-        ending.fading_effect();
+        ending.DrawFade();
         assert_eq!(ending.fade_color, crate::core::color_set_alpha(COLOR_BLACK, 255));
         assert_eq!(ending.fade_timer, 1);
         ending.fade_timer = 8;
-        ending.fading_effect();
+        ending.DrawFade();
         assert_eq!(ending.fade_type, EndingFadeType::NoFade);
         assert_eq!(ending.fade_color, COLOR_TRANSPARENT);
 
         ending.fade_type = EndingFadeType::FadeOutWhite;
         ending.fade_timer = 0;
         ending.fade_duration = 8;
-        ending.fading_effect();
+        ending.DrawFade();
         assert_eq!(ending.fade_color, crate::core::color_set_alpha(COLOR_WHITE, 0));
         ending.fade_timer = 4;
-        ending.fading_effect();
+        ending.DrawFade();
         assert_eq!(ending.fade_color, crate::core::color_set_alpha(COLOR_WHITE, 127));
         ending.fade_timer = 8;
-        ending.fading_effect();
+        ending.DrawFade();
         assert_eq!(ending.fade_color, COLOR_WHITE);
     }
 

@@ -7,6 +7,8 @@
 //! TODO(port): real `AnmManager`, `AsciiManager`, `SoundPlayer`, `GameManager`
 //! and `Supervisor` implementations.
 
+#![allow(non_snake_case)]
+
 use std::ffi::c_char;
 use std::mem::size_of;
 use std::ptr;
@@ -494,7 +496,7 @@ fn read_hscr(bytes: &[u8], at: usize) -> Hscr {
 }
 
 /// `OpenScore` — reads, decrypts and validates `score.dat`.
-pub fn open_score(path: &str) -> Box<ScoreDat> {
+pub fn LoadScoreDat(path: &str) -> Box<ScoreDat> {
     let bytes = shims::file_bytes(path);
     let file_size = bytes.as_ref().map_or(0, |b| b.len());
     crate::core::set_read_file_size(file_size as i32);
@@ -567,7 +569,7 @@ pub fn open_score(path: &str) -> Box<ScoreDat> {
 }
 
 /// `ReleaseScoreDat` — frees the list, the header and its backing bytes.
-pub fn release_score_dat(_score_dat: Option<Box<ScoreDat>>) {
+pub fn ReleaseScoreDat(_score_dat: Option<Box<ScoreDat>>) {
     with_storage(|store| {
         store.bytes.clear();
         store.dat_scores.clear();
@@ -575,7 +577,7 @@ pub fn release_score_dat(_score_dat: Option<Box<ScoreDat>>) {
 }
 
 /// `GetHighScore` — links every matching `Hscr` and clamps the minimum to 1M.
-pub fn get_high_score(
+pub fn LoadHighScores(
     score_dat: &ScoreDat,
     target: Option<(usize, usize)>,
     shottype_id: u32,
@@ -687,7 +689,7 @@ fn read_pscr(bytes: &[u8], at: usize) -> Pscr {
 }
 
 /// `ParseCatk`
-pub fn parse_catk(score_dat: &ScoreDat, out: &mut [Catk]) -> ZunResult {
+pub fn LoadSpellCards(score_dat: &ScoreDat, out: &mut [Catk]) -> ZunResult {
     let data_offset = score_dat.data_offset as usize;
     let file_len = score_dat.file_len as usize;
     with_storage(|store| {
@@ -711,7 +713,7 @@ pub fn parse_catk(score_dat: &ScoreDat, out: &mut [Catk]) -> ZunResult {
 }
 
 /// `ParseClrd` — fills defaults first, then overlays records from score.dat.
-pub fn parse_clrd(score_dat: &ScoreDat, out: &mut [Clrd]) -> ZunResult {
+pub fn LoadClears(score_dat: &ScoreDat, out: &mut [Clrd]) -> ZunResult {
     if out.len() < 4 {
         return ZunResult::ZunError;
     }
@@ -750,7 +752,7 @@ pub fn parse_clrd(score_dat: &ScoreDat, out: &mut [Clrd]) -> ZunResult {
 }
 
 /// `ParsePscr` — fills defaults first, then overlays records from score.dat.
-pub fn parse_pscr(
+pub fn LoadPracticeScores(
     score_dat: &ScoreDat,
     out: &mut [[[Pscr; PSCR_NUM_DIFFICULTIES]; PSCR_NUM_STAGES]; 4],
 ) -> ZunResult {
@@ -869,13 +871,13 @@ fn random_byte() -> u8 {
 }
 
 /// `WriteScore` — serializes the score table back to `score.dat`.
-pub fn write_score(result: &ResultScreen) {
+pub fn SaveScoreDat(result: &ResultScreen) {
     if let Some(file) = build_score_file(result) {
         shims::write_file("score.dat", &file);
     }
 }
 
-/// Pure serializer used by [`write_score`]; returns the obfuscated on-disk
+/// Pure serializer used by [`SaveScoreDat`]; returns the obfuscated on-disk
 /// `score.dat` image.
 fn build_score_file(result: &ResultScreen) -> Option<Vec<u8>> {
     let mut file = Vec::with_capacity(shims::SCORE_DAT_FILE_BUFFER_SIZE);
@@ -1065,7 +1067,7 @@ impl ResultScreen {
     }
 
     /// `LinkScoreEx`
-    pub fn link_score_ex(&mut self, out: Hscr, difficulty: i32, shottype: i32) -> i32 {
+    pub fn AddScore(&mut self, out: Hscr, difficulty: i32, shottype: i32) -> i32 {
         with_storage(|store| {
             link_score_entry(
                 &mut store.screen_scores[difficulty as usize][shottype as usize],
@@ -1076,7 +1078,7 @@ impl ResultScreen {
     }
 
     /// `FreeScore`
-    pub fn free_score(&mut self, difficulty: i32, shottype: i32) {
+    pub fn ReleaseScores(&mut self, difficulty: i32, shottype: i32) {
         with_storage(|store| {
             store.screen_scores[difficulty as usize][shottype as usize].clear();
         });
@@ -1157,7 +1159,7 @@ impl ResultScreen {
     }
 
     /// `HandleResultKeyboard`
-    pub fn handle_result_keyboard(&mut self) -> i32 {
+    pub fn HandleNameEntry(&mut self) -> i32 {
         if self.state_timer == 0 {
             let (character, difficulty, shot_type, score, is_game_completed, current_stage) =
                 with_game_manager(|gm| {
@@ -1297,7 +1299,7 @@ impl ResultScreen {
     }
 
     /// `DrawFinalStats` — keeps the exact rating formula from C++.
-    pub fn draw_final_stats(&mut self) -> u32 {
+    pub fn DrawStatistics(&mut self) -> u32 {
         const DIFFICULTY_LIST: [&str; 5] = [
             "     Easy",
             "   Normal",
@@ -1430,7 +1432,7 @@ impl ResultScreen {
     }
 
     /// `HandleReplaySaveKeyboard`
-    pub fn handle_replay_save_keyboard(&mut self) -> i32 {
+    pub fn HandleReplaySaving(&mut self) -> i32 {
         match self.state {
             s if s == ResultScreenState::SaveReplayQuestion as i32 => {
                 let save_interrupt = if with_game_manager(|gm| gm.continues_used) != 0 {
@@ -1453,7 +1455,7 @@ impl ResultScreen {
                 if self.state_timer < 80 {
                     return 0;
                 }
-                self.move_result_cursor_horizontally(2);
+                self.MoveCursorHorizontal(2);
                 if was_pressed(button::TH_BUTTON_RETURNMENU) || was_pressed(button::TH_BUTTON_MENU)
                 {
                     self.exit_with_sound();
@@ -1529,7 +1531,7 @@ impl ResultScreen {
                 if self.state_timer < 20 {
                     return 0;
                 }
-                self.move_result_cursor_horizontally(2);
+                self.MoveCursorHorizontal(2);
                 if was_pressed(button::TH_BUTTON_RETURNMENU) || was_pressed(button::TH_BUTTON_MENU)
                 {
                     self.go_to_choose_replay_file();
@@ -1602,7 +1604,7 @@ impl ResultScreen {
         if self.state_timer < 20 {
             return;
         }
-        self.move_result_cursor(NORMAL_REPLAY_COUNT as i32);
+        self.MoveCursorVertical(NORMAL_REPLAY_COUNT as i32);
         self.replay_number = self.cursor;
         if was_pressed(button::TH_BUTTON_SELECTMENU) {
             sound_player().play_sound_id(SOUND_MENU_SELECT);
@@ -1640,7 +1642,7 @@ impl ResultScreen {
     }
 
     /// `MoveResultCursor`
-    pub fn move_result_cursor(&mut self, length: i32) {
+    pub fn MoveCursorVertical(&mut self, length: i32) {
         if was_pressed_repeating(button::TH_BUTTON_UP) {
             self.cursor -= 1;
             if self.cursor < 0 {
@@ -1658,7 +1660,7 @@ impl ResultScreen {
     }
 
     /// `MoveResultCursorHorizontally`
-    pub fn move_result_cursor_horizontally(&mut self, length: i32) -> BOOL {
+    pub fn MoveCursorHorizontal(&mut self, length: i32) -> BOOL {
         if was_pressed_repeating(button::TH_BUTTON_LEFT) {
             self.cursor -= 1;
             if self.cursor < 0 {
@@ -1676,6 +1678,37 @@ impl ResultScreen {
         } else {
             FALSE
         }
+    }
+}
+
+/// Gensokyo-era method names kept as compatibility aliases.
+impl ResultScreen {
+    pub fn link_score_ex(&mut self, out: Hscr, difficulty: i32, shottype: i32) -> i32 {
+        self.AddScore(out, difficulty, shottype)
+    }
+
+    pub fn free_score(&mut self, difficulty: i32, shottype: i32) {
+        self.ReleaseScores(difficulty, shottype);
+    }
+
+    pub fn handle_result_keyboard(&mut self) -> i32 {
+        self.HandleNameEntry()
+    }
+
+    pub fn handle_replay_save_keyboard(&mut self) -> i32 {
+        self.HandleReplaySaving()
+    }
+
+    pub fn draw_final_stats(&mut self) -> u32 {
+        self.DrawStatistics()
+    }
+
+    pub fn move_result_cursor(&mut self, length: i32) {
+        self.MoveCursorVertical(length);
+    }
+
+    pub fn move_result_cursor_horizontally(&mut self, length: i32) -> BOOL {
+        self.MoveCursorHorizontal(length)
     }
 }
 
@@ -1712,7 +1745,7 @@ fn set_all_interrupts(result: &mut ResultScreen, interrupt: i16) {
 }
 
 fn choosing_difficulty_case(result: &mut ResultScreen) {
-    result.move_result_cursor(7);
+    result.MoveCursorVertical(7);
     set_menu_item_colors(result, 7);
     if was_pressed(button::TH_BUTTON_SELECTMENU) {
         match ResultScreenMainMenuCursor::try_from_i32(result.cursor) {
@@ -1756,7 +1789,7 @@ fn choosing_difficulty_case(result: &mut ResultScreen) {
     }
 }
 
-fn on_update(result: &mut ResultScreen) -> ChainCallbackResult {
+fn OnUpdate(result: &mut ResultScreen) -> ChainCallbackResult {
     match ResultScreenState::try_from_i32(result.state) {
         Some(ResultScreenState::Exit) => {
             with_supervisor(|s| s.cur_state = shims::SUPERVISOR_STATE_MAINMENU);
@@ -1830,7 +1863,7 @@ fn on_update(result: &mut ResultScreen) -> ChainCallbackResult {
                 }
             }
             if result.state_timer >= 30 {
-                if result.move_result_cursor_horizontally(TOTAL_SPELL_PAGES as i32) != FALSE {
+                if result.MoveCursorHorizontal(TOTAL_SPELL_PAGES as i32) != FALSE {
                     result.state_timer = 0;
                     set_all_interrupts(result, (result.difficulty + 3) as i16);
                 }
@@ -1845,7 +1878,7 @@ fn on_update(result: &mut ResultScreen) -> ChainCallbackResult {
             }
         }
         Some(ResultScreenState::WritingHighscoreName) => {
-            result.handle_result_keyboard();
+            result.HandleNameEntry();
         }
         Some(
             ResultScreenState::SaveReplayQuestion
@@ -1854,7 +1887,7 @@ fn on_update(result: &mut ResultScreen) -> ChainCallbackResult {
             | ResultScreenState::WritingReplayName
             | ResultScreenState::OverwriteReplayFile,
         ) => {
-            result.handle_replay_save_keyboard();
+            result.HandleReplaySaving();
         }
         Some(ResultScreenState::StatsScreen | ResultScreenState::StatsToSaveTransition) => {
             let _ = result.check_confirm_button();
@@ -1929,7 +1962,7 @@ fn update_score_browser(result: &mut ResultScreen, extra: bool) {
     if result.state_timer < 30 {
         return;
     }
-    if result.move_result_cursor_horizontally(2) != FALSE {
+    if result.MoveCursorHorizontal(2) != FALSE {
         result.state_timer = 0;
         set_all_interrupts(result, (result.difficulty + 3) as i16);
     }
@@ -1985,7 +2018,7 @@ impl ResultScreenMainMenuCursor {
     }
 }
 
-fn on_draw(result: &mut ResultScreen) -> ChainCallbackResult {
+fn OnDraw(result: &mut ResultScreen) -> ChainCallbackResult {
     const SHORT_CHARACTER_LIST: [&str; 4] = ["ReimuA ", "ReimuB ", "MarisaA", "MarisaB"];
     with_supervisor(|sup| {
         sup.viewport.x = 0;
@@ -2296,11 +2329,11 @@ fn on_draw(result: &mut ResultScreen) -> ChainCallbackResult {
         }
     }
     ascii_manager().set_color(COLOR_WHITE);
-    result.draw_final_stats();
+    result.DrawStatistics();
     ChainCallbackResult::Continue
 }
 
-fn added(result: &mut ResultScreen) -> ZunResult {
+fn AddedCallback(result: &mut ResultScreen) -> ZunResult {
     if result.state != ResultScreenState::Exit as i32 {
         let anm = anm_manager();
         if anm.load_surface(0, "data/result/result.jpg") != ZunResult::ZunSuccess {
@@ -2370,15 +2403,15 @@ fn added(result: &mut ResultScreen) -> ZunResult {
                 score.base.flag_9 = 0;
                 score.set_name(DEFAULT_HIGH_SCORE_NAME);
                 let copy = *score;
-                result.link_score_ex(copy, difficulty as i32, shottype as i32);
+                result.AddScore(copy, difficulty as i32, shottype as i32);
             }
         }
     }
     result.saved_cursor_scores = 0;
-    let score_dat = open_score("score.dat");
+    let score_dat = LoadScoreDat("score.dat");
     for difficulty in 0..HSCR_NUM_DIFFICULTIES {
         for shottype in 0..4 {
-            get_high_score(
+            LoadHighScores(
                 &score_dat,
                 Some((difficulty, shottype)),
                 shottype as u32,
@@ -2390,9 +2423,9 @@ fn added(result: &mut ResultScreen) -> ZunResult {
         && result.state != ResultScreenState::Exit as i32
     {
         with_game_manager(|gm| {
-            parse_catk(&score_dat, &mut gm.catk);
-            parse_clrd(&score_dat, &mut gm.clrd);
-            parse_pscr(&score_dat, &mut gm.pscr);
+            LoadSpellCards(&score_dat, &mut gm.catk);
+            LoadClears(&score_dat, &mut gm.clrd);
+            LoadPracticeScores(&score_dat, &mut gm.pscr);
         });
     }
     result.score_dat = Some(score_dat);
@@ -2413,14 +2446,14 @@ fn added(result: &mut ResultScreen) -> ZunResult {
     ZunResult::ZunSuccess
 }
 
-fn deleted(result: &mut ResultScreen) -> ZunResult {
+fn DeletedCallback(result: &mut ResultScreen) -> ZunResult {
     if result.score_dat.is_some() {
-        write_score(result);
-        release_score_dat(result.score_dat.take());
+        SaveScoreDat(result);
+        ReleaseScoreDat(result.score_dat.take());
     }
     for difficulty in 0..HSCR_NUM_DIFFICULTIES {
         for shottype in 0..4 {
-            result.free_score(difficulty as i32, shottype);
+            result.ReleaseScores(difficulty as i32, shottype);
         }
     }
     let anm = anm_manager();
@@ -2448,24 +2481,24 @@ fn with_result_screen<R>(f: impl FnOnce(&mut ResultScreen) -> R) -> R {
 }
 
 extern "C" fn on_update_cb(_arg: *mut c_void) -> ChainCallbackResult {
-    with_result_screen(on_update)
+    with_result_screen(OnUpdate)
 }
 extern "C" fn on_draw_cb(_arg: *mut c_void) -> ChainCallbackResult {
-    with_result_screen(on_draw)
+    with_result_screen(OnDraw)
 }
 extern "C" fn added_cb(_arg: *mut c_void) -> ZunResult {
-    with_result_screen(added)
+    with_result_screen(AddedCallback)
 }
 extern "C" fn deleted_cb(_arg: *mut c_void) -> ZunResult {
-    let result = with_result_screen(deleted);
+    let result = with_result_screen(DeletedCallback);
     RESULT_SCREEN_STATE.with(|cell| {
         let _ = cell.borrow_mut().take();
     });
     result
 }
 
-/// `ResultScreen_RegisterChain`
-pub fn result_screen_register_chain(unk: BOOL) -> ZunResult {
+/// `int ResultScreen::RegisterChain(int unk)`
+pub fn RegisterChain(unk: BOOL) -> ZunResult {
     shims::clear_replay_stage_cache();
     let mut screen = Box::new(ResultScreen::new());
     crate::debug_print!("counat = {}", with_game_manager(|gm| gm.gameplay_ticks));
@@ -2500,6 +2533,47 @@ pub fn result_screen_register_chain(unk: BOOL) -> ZunResult {
     });
     let _ = func_chain().add_to_draw_chain(draw_chain, TH_CHAIN_PRIO_DRAW_RESULTSCREEN);
     ZunResult::ZunSuccess
+}
+
+/// Gensokyo-era free-function names kept as compatibility aliases.
+pub fn open_score(path: &str) -> Box<ScoreDat> {
+    LoadScoreDat(path)
+}
+
+pub fn release_score_dat(score_dat: Option<Box<ScoreDat>>) {
+    ReleaseScoreDat(score_dat);
+}
+
+pub fn get_high_score(
+    score_dat: &ScoreDat,
+    target: Option<(usize, usize)>,
+    shottype_id: u32,
+    difficulty: u32,
+) -> u32 {
+    LoadHighScores(score_dat, target, shottype_id, difficulty)
+}
+
+pub fn parse_catk(score_dat: &ScoreDat, out: &mut [Catk]) -> ZunResult {
+    LoadSpellCards(score_dat, out)
+}
+
+pub fn parse_clrd(score_dat: &ScoreDat, out: &mut [Clrd]) -> ZunResult {
+    LoadClears(score_dat, out)
+}
+
+pub fn parse_pscr(
+    score_dat: &ScoreDat,
+    out: &mut [[[Pscr; PSCR_NUM_DIFFICULTIES]; PSCR_NUM_STAGES]; 4],
+) -> ZunResult {
+    LoadPracticeScores(score_dat, out)
+}
+
+pub fn write_score(result: &ResultScreen) {
+    SaveScoreDat(result);
+}
+
+pub fn result_screen_register_chain(unk: BOOL) -> ZunResult {
+    RegisterChain(unk)
 }
 
 #[cfg(test)]
@@ -2666,12 +2740,12 @@ mod tests {
             }
         });
 
-        assert_eq!(get_high_score(&score_dat, None, 0, 1), 1_500_000);
-        assert_eq!(get_high_score(&score_dat, None, 1, 1), 1_000_000);
+        assert_eq!(LoadHighScores(&score_dat, None, 0, 1), 1_500_000);
+        assert_eq!(LoadHighScores(&score_dat, None, 1, 1), 1_000_000);
 
         // Same filter again, but populated into the UI score list for
         // Normal/Reimu-A (difficulty 1, shottype 0).
-        let _ = get_high_score(&score_dat, Some((1, 0)), 0, 1);
+        let _ = LoadHighScores(&score_dat, Some((1, 0)), 0, 1);
         with_storage(|store| {
             let list = &store.screen_scores[1][0];
             assert_eq!(list.len(), 2);
@@ -2732,7 +2806,7 @@ mod tests {
         });
         let mut out =
             [[[Pscr::new(); PSCR_NUM_DIFFICULTIES]; PSCR_NUM_STAGES]; 4];
-        assert_eq!(parse_pscr(&score_dat, &mut out), ZunResult::ZunSuccess);
+        assert_eq!(LoadPracticeScores(&score_dat, &mut out), ZunResult::ZunSuccess);
         assert_eq!(out[0][1][0].score, 111);
         assert_eq!(out[0][1][0].difficulty, PSCR_NUM_DIFFICULTIES as u8);
         assert_eq!(out[1][0][0].score, 222);
