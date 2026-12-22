@@ -1,15 +1,15 @@
 scenario	kind	evidence	notes
-config_defaults_and_validation	headless	test:src/system/supervisor.rs::config_roundtrip_preserves_alignment_padding	Config defaults, padding and round-trip validation
-single_instance_and_inactive_render	headless	test:src/system/main_loop.rs::running_instance_guard_and_inactive_render	Abstract Unix socket single-instance guard and inactive frame early-out
-window_proc_transitions	headless	test:src/system/main_loop.rs::window_proc_state_transitions	Windows message state transitions used by the main loop
-d3d_device_recovery	headless	test:src/system/main_loop.rs::d3d_interface_device_retry_and_present_paths	Interface setup, retry branches, device init, present failure reset
+config_defaults_and_validation	headless	test:src/system.rs::config_roundtrip_preserves_alignment_padding	Config defaults, padding and round-trip validation
+single_instance_and_inactive_render	headless	test:src/system.rs::running_instance_guard_and_inactive_render	Abstract Unix socket single-instance guard and inactive frame early-out
+window_proc_transitions	headless	test:src/system.rs::window_proc_state_transitions	Windows message state transitions used by the main loop
+d3d_device_recovery	headless	test:src/system.rs::d3d_interface_device_retry_and_present_paths	Interface setup, retry branches, device init, present failure reset
 pbg3_golden_archive	headless	test:tools/byte_exact.rs::pbg3_lzss_archive_matches_cpp_golden_bytes	Encode/decode round-trip against independent C golden bytes
 replay_validation	headless	test:tools/byte_exact.rs::obfuscated_replay_with_golden_checksum_validates	Checksum, obfuscation and replay acceptance
 score_dat_serialization	headless	test:src/resultscreen.rs::write_score_layout_and_pscr_order_match_cpp	Score table serialization ordering and layout
-midi_playback	headless	test:src/sound/midi_output.rs::end_to_end_playback_pumps_timer_and_sends_note_on	SMF parse, timer pump, note-on forwarding
-wav_dsound_streaming	headless	test:src/audio/zwave.rs::sound_manager_creates_plays_and_streams_buffers	WAV buffers, notification positions, streaming notification, fadeout
+midi_playback	headless	test:src/sound.rs::end_to_end_playback_pumps_timer_and_sends_note_on	SMF parse, timer pump, note-on forwarding
+wav_dsound_streaming	headless	test:src/audio.rs::sound_manager_creates_plays_and_streams_buffers	WAV buffers, notification positions, streaming notification, fadeout
 text_helper_pipeline	headless	test:src/textsurface.rs::render_text_to_texture_copies_glyph_pixels_to_output_surface	DIB glyph rasterization through texture copy and clipping
-anm_vm	headless	test:src/spriteengine/anm_manager.rs::run_anm_interprets_instructions_until_static	ANM bytecode interpreter execution
+anm_vm	headless	test:src/spriteengine.rs::run_anm_interprets_instructions_until_static	ANM bytecode interpreter execution
 ecl_vm	headless	test:src/enemyscript.rs::opcode_discriminants	ECL opcode dispatch table
 player_collision	headless	test:src/player.rs::collisions_and_item_box	Player hitbox, graze and item collection checks
 music_room_parser	headless	test:src/musicscreen.rs::parse_musiccmt_reads_paths_titles_and_lines	Music room comment/track parser

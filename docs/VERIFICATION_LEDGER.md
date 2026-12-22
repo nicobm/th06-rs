@@ -133,10 +133,10 @@ Guardrails passing: 3 / 3 (100.00%).
 | replay checksum + obfuscation | replay | `test:tools/byte_exact.rs::replay_obfuscation_matches_independent_golden_bytes` | covered | Independent golden bytes for de/re-obfuscation |
 | replay validation | replay | `test:tools/byte_exact.rs::obfuscated_replay_with_golden_checksum_validates` | covered | Obfuscated replay with golden checksum accepted by validator |
 | WAV fmt/data | audio | `test:tools/byte_exact.rs::wave_fmt_chunk_is_byte_exact` | covered | 16-byte PCMWAVEFORMAT field extraction |
-| MIDI SMF + timer playback | audio | `test:src/sound/midi_output.rs::end_to_end_playback_pumps_timer_and_sends_note_on` | covered | SMF parse, timer pump, note-on dispatch and synth naming |
-| DirectSound buffer model | audio | `test:src/audio/dsound_shim.rs::buffer_tracks_position_volume_loop_and_notify_positions` | covered | Position cursor, looping, stop, volume clamp and notify positions |
+| MIDI SMF + timer playback | audio | `test:src/sound.rs::end_to_end_playback_pumps_timer_and_sends_note_on` | covered | SMF parse, timer pump, note-on dispatch and synth naming |
+| DirectSound buffer model | audio | `test:src/audio.rs::buffer_tracks_position_volume_loop_and_notify_positions` | covered | Position cursor, looping, stop, volume clamp and notify positions |
 | TextHelper DIB/texture pipeline | ui | `test:src/textsurface.rs::render_text_to_texture_copies_glyph_pixels_to_output_surface` | covered | Glyph rasterization, alpha inversion, surface copy, scaled blit and clip rect |
-| ANM VM execution | anm | `test:src/spriteengine/anm_manager.rs::run_anm_interprets_instructions_until_static` | covered | ANM opcode execution and stop conditions |
+| ANM VM execution | anm | `test:src/spriteengine.rs::run_anm_interprets_instructions_until_static` | covered | ANM opcode execution and stop conditions |
 | ECL opcode discriminants | ecl | `test:src/enemyscript.rs::opcode_discriminants` | covered | Tagged ECL opcode table values |
 | STD stage layout | stage | `test:src/stage.rs::raw_instruction_args` | covered | STD instruction argument layout |
 | CLI version identity | cli | `test:tools/cli.rs::version_reports_package_and_commit_without_assets` | covered | --version/-V report package version and embedded git commit without assets |
@@ -145,17 +145,17 @@ Guardrails passing: 3 / 3 (100.00%).
 
 | Scenario | Kind | Evidence | Status | Notes |
 | :--- | :--- | :--- | :--- | :--- |
-| config_defaults_and_validation | headless | `test:src/system/supervisor.rs::config_roundtrip_preserves_alignment_padding` | covered | Config defaults, padding and round-trip validation |
-| single_instance_and_inactive_render | headless | `test:src/system/main_loop.rs::running_instance_guard_and_inactive_render` | covered | Abstract Unix socket single-instance guard and inactive frame early-out |
-| window_proc_transitions | headless | `test:src/system/main_loop.rs::window_proc_state_transitions` | covered | Windows message state transitions used by the main loop |
-| d3d_device_recovery | headless | `test:src/system/main_loop.rs::d3d_interface_device_retry_and_present_paths` | covered | Interface setup, retry branches, device init, present failure reset |
+| config_defaults_and_validation | headless | `test:src/system.rs::config_roundtrip_preserves_alignment_padding` | covered | Config defaults, padding and round-trip validation |
+| single_instance_and_inactive_render | headless | `test:src/system.rs::running_instance_guard_and_inactive_render` | covered | Abstract Unix socket single-instance guard and inactive frame early-out |
+| window_proc_transitions | headless | `test:src/system.rs::window_proc_state_transitions` | covered | Windows message state transitions used by the main loop |
+| d3d_device_recovery | headless | `test:src/system.rs::d3d_interface_device_retry_and_present_paths` | covered | Interface setup, retry branches, device init, present failure reset |
 | pbg3_golden_archive | headless | `test:tools/byte_exact.rs::pbg3_lzss_archive_matches_cpp_golden_bytes` | covered | Encode/decode round-trip against independent C golden bytes |
 | replay_validation | headless | `test:tools/byte_exact.rs::obfuscated_replay_with_golden_checksum_validates` | covered | Checksum, obfuscation and replay acceptance |
 | score_dat_serialization | headless | `test:src/resultscreen.rs::write_score_layout_and_pscr_order_match_cpp` | covered | Score table serialization ordering and layout |
-| midi_playback | headless | `test:src/sound/midi_output.rs::end_to_end_playback_pumps_timer_and_sends_note_on` | covered | SMF parse, timer pump, note-on forwarding |
-| wav_dsound_streaming | headless | `test:src/audio/zwave.rs::sound_manager_creates_plays_and_streams_buffers` | covered | WAV buffers, notification positions, streaming notification, fadeout |
+| midi_playback | headless | `test:src/sound.rs::end_to_end_playback_pumps_timer_and_sends_note_on` | covered | SMF parse, timer pump, note-on forwarding |
+| wav_dsound_streaming | headless | `test:src/audio.rs::sound_manager_creates_plays_and_streams_buffers` | covered | WAV buffers, notification positions, streaming notification, fadeout |
 | text_helper_pipeline | headless | `test:src/textsurface.rs::render_text_to_texture_copies_glyph_pixels_to_output_surface` | covered | DIB glyph rasterization through texture copy and clipping |
-| anm_vm | headless | `test:src/spriteengine/anm_manager.rs::run_anm_interprets_instructions_until_static` | covered | ANM bytecode interpreter execution |
+| anm_vm | headless | `test:src/spriteengine.rs::run_anm_interprets_instructions_until_static` | covered | ANM bytecode interpreter execution |
 | ecl_vm | headless | `test:src/enemyscript.rs::opcode_discriminants` | covered | ECL opcode dispatch table |
 | player_collision | headless | `test:src/player.rs::collisions_and_item_box` | covered | Player hitbox, graze and item collection checks |
 | music_room_parser | headless | `test:src/musicscreen.rs::parse_musiccmt_reads_paths_titles_and_lines` | covered | Music room comment/track parser |

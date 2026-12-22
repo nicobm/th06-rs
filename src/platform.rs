@@ -6,7 +6,104 @@
 //! Everything here is feature-gated (`vulkan`). With `--no-default-features`
 //! the crate stays headless and its tests need no display or GPU.
 
-pub mod render_demo;
+pub mod render_demo {
+//! Optional end-to-end rendering check for the real binary.
+//!
+//! Set `TH06_RENDER_ANM=1` to draw a real title-screen ANM sprite each frame
+//! through the same `SpriteEngine` and Vulkan textured pipeline used by the port.
+//! Off by default: the managers still route their draws through shims.
+
+use std::cell::RefCell;
+
+use crate::spriteengine::{anm_manager, current_draw_vertices, sprite_texture_id};
+use crate::game::{AnmVm, ANM_OFFSET_TITLE01};
+use crate::platform;
+
+struct Demo {
+    vertices: Vec<u8>,
+    rgba: Vec<u8>,
+    width: u32,
+    height: u32,
+}
+
+thread_local! {
+    static DEMO: RefCell<Option<Demo>> = const { RefCell::new(None) };
+}
+
+fn prepare() -> Option<Demo> {
+    anm_manager(|manager| {
+        if manager
+            .LoadAnm(0, "data/title01.anm", ANM_OFFSET_TITLE01)
+            .is_error()
+        {
+            return None;
+        }
+
+        let scripts: Vec<i32> = manager
+            .scripts
+            .iter()
+            .enumerate()
+            .filter(|&(_, &script)| script != 0)
+            .map(|(idx, _)| idx as i32)
+            .collect();
+        let mut vm = AnmVm::new();
+        for script_id in scripts {
+            manager.SetNewScript(&mut vm, script_id);
+            let _ = manager.RunAnm(&mut vm);
+            vm.flags.set_is_visible(true);
+            vm.flags.set_is_visible_override(true);
+            if vm.color == crate::core::COLOR_NONE {
+                vm.color = crate::core::COLOR_WHITE;
+            }
+            if manager.Draw2D(&vm).is_success() {
+                break;
+            }
+        }
+
+        let texture_id = sprite_texture_id(&vm)?;
+        let (width, height, pixels) = manager.texture_rgba(texture_id)?;
+        let mut vertices = current_draw_vertices();
+        // ANM vertices are screen-space; map them to a full-screen clip quad
+        // for this end-to-end check.
+        let corners: [[f32; 2]; 4] = [[-1.0, -1.0], [1.0, -1.0], [-1.0, 1.0], [1.0, 1.0]];
+        let uvs: [[f32; 2]; 4] = [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0], [1.0, 1.0]];
+        for (vertex, (corner, uv)) in vertices
+            .as_chunks_mut::<24>().0.iter_mut()
+            .zip(corners.into_iter().zip(uvs))
+        {
+            vertex[0..4].copy_from_slice(&corner[0].to_le_bytes());
+            vertex[4..8].copy_from_slice(&corner[1].to_le_bytes());
+            vertex[16..20].copy_from_slice(&uv[0].to_le_bytes());
+            vertex[20..24].copy_from_slice(&uv[1].to_le_bytes());
+        }
+        Some(Demo {
+            vertices,
+            rgba: pixels.to_vec(),
+            width,
+            height,
+        })
+    })
+}
+
+pub fn draw() {
+    DEMO.with(|cell| {
+        let mut slot = cell.borrow_mut();
+        if slot.is_none() {
+            *slot = prepare();
+        }
+        if let Some(demo) = slot.as_ref() {
+            platform::draw_textured_vertices_dump(
+                &demo.vertices,
+                4,
+                &demo.rgba,
+                demo.width,
+                demo.height,
+            );
+        }
+    });
+}
+
+}
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU32, AtomicU64, Ordering};

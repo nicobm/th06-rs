@@ -2633,7 +2633,7 @@ mod tests {
         enemy.current_context.current_instr = sub_off as usize;
         enemy.current_context.time.set(0);
 
-        // Previously panicked at src/combat/shims.rs:535 (`RefCell already borrowed`)
+        // Previously panicked at src/combat.rs:535 (`RefCell already borrowed`)
         // because SpellcardEnd called `current_shottype()` inside `game_manager(|g| ...)`.
         let res = run_ecl(&mut enemy);
         assert_eq!(res, ZunResult::ZunSuccess);
