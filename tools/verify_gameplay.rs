@@ -324,6 +324,166 @@ fn main() -> ExitCode {
     );
     assert!(gl_stats.non_black_pct > 15.0, "gl_fallback looks blank");
 
+    // --- Additional live-asset screens/scenarios ---
+    let pause_png = Path::new("/tmp/th06_test_pause.png");
+    let pause_keys = "45-48:shoot,85-88:shoot,175-178:shoot,230-233:shoot,270-273:shoot,350-455:shoot,350-395:right,395-455:up,480-482:menu";
+    let (rc, _) = run_case(
+        &binary,
+        "pause_menu",
+        &assets_dir,
+        pause_png,
+        525,
+        530,
+        Some(pause_keys),
+        None,
+    )
+    .expect("pause_menu execution error");
+    assert!(rc == 0 && pause_png.exists(), "pause_menu failed");
+    let (_, _, pause_rgb) = decode_png_rgb(pause_png).expect("decode pause_png");
+    let pause_diff = diff_pct(&stage_rgb, &pause_rgb);
+    println!("  pause diff vs stage1: {pause_diff:.2}%");
+    assert!(pause_diff > 2.0, "pause menu did not change stage view");
+    assert!(image_stats(&pause_rgb).non_black_pct > 15.0, "pause looks blank");
+
+    let options_png = Path::new("/tmp/th06_test_options.png");
+    let options_keys = "45-48:shoot,85-88:down,105-108:down,125-128:down,145-148:down,165-168:down,185-188:shoot";
+    let (rc, _) = run_case(
+        &binary,
+        "options_menu",
+        &assets_dir,
+        options_png,
+        260,
+        265,
+        Some(options_keys),
+        None,
+    )
+    .expect("options_menu execution error");
+    assert!(rc == 0 && options_png.exists(), "options_menu failed");
+    let (_, _, options_rgb) = decode_png_rgb(options_png).expect("decode options_png");
+    let options_diff = diff_pct(&menu_base_rgb, &options_rgb);
+    println!("  options diff vs main menu: {options_diff:.2}%");
+    assert!(options_diff > 1.0, "options menu did not open");
+    assert!(image_stats(&options_rgb).non_black_pct > 15.0, "options looks blank");
+
+    let keyconfig_png = Path::new("/tmp/th06_test_keyconfig.png");
+    let keyconfig_keys = "45-48:shoot,85-88:down,105-108:down,125-128:down,145-148:down,165-168:down,185-188:shoot,240-243:down,255-258:down,270-273:down,285-288:down,300-303:down,315-318:down,330-333:down,345-348:shoot";
+    let (rc, _) = run_case(
+        &binary,
+        "key_config_menu",
+        &assets_dir,
+        keyconfig_png,
+        520,
+        525,
+        Some(keyconfig_keys),
+        None,
+    )
+    .expect("key_config_menu execution error");
+    assert!(rc == 0 && keyconfig_png.exists(), "key_config_menu failed");
+    let (_, _, keyconfig_rgb) = decode_png_rgb(keyconfig_png).expect("decode keyconfig_png");
+    let keyconfig_diff = diff_pct(&options_rgb, &keyconfig_rgb);
+    println!("  keyconfig diff vs options: {keyconfig_diff:.2}%");
+    assert!(keyconfig_diff > 1.0, "key config menu did not open");
+    assert!(image_stats(&keyconfig_rgb).non_black_pct > 15.0, "keyconfig looks blank");
+
+    let music_open_png = Path::new("/tmp/th06_test_music_open.png");
+    let music_down_png = Path::new("/tmp/th06_test_music_down.png");
+    let music_open_keys = "45-48:shoot,85-88:down,105-108:down,125-128:down,145-148:down,165-168:shoot";
+    let music_down_keys = "45-48:shoot,85-88:down,105-108:down,125-128:down,145-148:down,165-168:shoot,290-293:down";
+    let (rc, _) = run_case(
+        &binary,
+        "music_room_open",
+        &assets_dir,
+        music_open_png,
+        300,
+        305,
+        Some(music_open_keys),
+        None,
+    )
+    .expect("music_room_open execution error");
+    assert!(rc == 0 && music_open_png.exists(), "music_room_open failed");
+    let (_, _, music_open_rgb) = decode_png_rgb(music_open_png).expect("decode music_open_png");
+    let (rc, _) = run_case(
+        &binary,
+        "music_room_navigation",
+        &assets_dir,
+        music_down_png,
+        340,
+        345,
+        Some(music_down_keys),
+        None,
+    )
+    .expect("music_room_navigation execution error");
+    assert!(rc == 0 && music_down_png.exists(), "music_room_navigation failed");
+    let (_, _, music_down_rgb) = decode_png_rgb(music_down_png).expect("decode music_down_png");
+    let music_open_diff = diff_pct(&menu_base_rgb, &music_open_rgb);
+    let music_nav_diff = diff_pct(&music_open_rgb, &music_down_rgb);
+    println!("  music diff vs menu: {music_open_diff:.2}%, navigation: {music_nav_diff:.2}%");
+    assert!(music_open_diff > 1.0, "music room did not open");
+    assert!(music_nav_diff > 0.3, "music room cursor did not move");
+    assert!(image_stats(&music_open_rgb).non_black_pct > 15.0, "music room looks blank");
+
+    let result_open_png = Path::new("/tmp/th06_test_result_open.png");
+    let result_down_png = Path::new("/tmp/th06_test_result_down.png");
+    let result_open_keys = "45-48:shoot,85-88:down,105-108:down,125-128:down,145-148:shoot";
+    let result_down_keys = "45-48:shoot,85-88:down,105-108:down,125-128:down,145-148:shoot,350-353:down";
+    let (rc, _) = run_case(
+        &binary,
+        "result_screen_open",
+        &assets_dir,
+        result_open_png,
+        320,
+        325,
+        Some(result_open_keys),
+        None,
+    )
+    .expect("result_screen_open execution error");
+    assert!(rc == 0 && result_open_png.exists(), "result_screen_open failed");
+    let (_, _, result_open_rgb) = decode_png_rgb(result_open_png).expect("decode result_open_png");
+    let (rc, _) = run_case(
+        &binary,
+        "result_screen_navigation",
+        &assets_dir,
+        result_down_png,
+        420,
+        425,
+        Some(result_down_keys),
+        None,
+    )
+    .expect("result_screen_navigation execution error");
+    assert!(
+        rc == 0 && result_down_png.exists(),
+        "result_screen_navigation failed"
+    );
+    let (_, _, result_down_rgb) = decode_png_rgb(result_down_png).expect("decode result_down_png");
+    let result_open_diff = diff_pct(&menu_base_rgb, &result_open_rgb);
+    let result_nav_diff = diff_pct(&result_open_rgb, &result_down_rgb);
+    println!(
+        "  result diff vs menu: {result_open_diff:.2}%, navigation: {result_nav_diff:.2}%"
+    );
+    assert!(result_open_diff > 1.0, "result screen did not open");
+    assert!(result_nav_diff > 0.3, "result screen cursor did not move");
+    assert!(image_stats(&result_open_rgb).non_black_pct > 15.0, "result looks blank");
+
+    let replay_png = Path::new("/tmp/th06_test_replay.png");
+    let replay_keys = "45-48:shoot,85-88:down,105-108:down,145-148:shoot";
+    let (rc, _) = run_case(
+        &binary,
+        "replay_menu_screen",
+        &assets_dir,
+        replay_png,
+        260,
+        265,
+        Some(replay_keys),
+        None,
+    )
+    .expect("replay_menu_screen execution error");
+    assert!(rc == 0 && replay_png.exists(), "replay_menu_screen failed");
+    let (_, _, replay_rgb) = decode_png_rgb(replay_png).expect("decode replay_png");
+    let replay_diff = diff_pct(&menu_base_rgb, &replay_rgb);
+    println!("  replay menu diff vs main menu: {replay_diff:.2}%");
+    assert!(replay_diff > 1.0, "replay menu did not open");
+    assert!(image_stats(&replay_rgb).non_black_pct > 15.0, "replay menu looks blank");
+
     println!("ALL GAMEPLAY CHECKS PASSED");
     ExitCode::SUCCESS
 }

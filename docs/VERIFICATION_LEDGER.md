@@ -106,8 +106,8 @@ diagnostic; do not copy its output by hand into these tables.
 | :--- | ---: | ---: | ---: |
 | Golden format / pipeline checks | 13 | 13 | 100.00% |
 | Headless scenarios | 16 | 16 | 100.00% |
-| Live-asset scenarios | 5 | 15 | 33.33% |
-| All required scenarios | 21 | 31 | 67.74% |
+| Live-asset scenarios | 11 | 20 | 55.00% |
+| All required scenarios | 27 | 36 | 75.00% |
 | Engineering guardrails | 3 | 3 | 100.00% |
 
 Detected Rust `#[test]` functions: 314.
@@ -166,10 +166,15 @@ Guardrails passing: 3 / 3 (100.00%).
 | stage1_vulkan | live-assets | `example:tools/verify_gameplay.rs::stage1_vulkan` | covered | Stage 1 gameplay frame differs from title and is non-blank |
 | gl_zink_fallback | live-assets | `example:tools/verify_gameplay.rs::gl_zink_fallback` | covered | Title renders through OpenGL/Zink fallback |
 | stage1_boss_and_spellcard | live-assets | — | uncovered | Full stage 1 boss fight and spellcard flow not scripted yet |
-| pause_and_retry | live-assets | — | uncovered | Pause menu and retry flow not scripted yet |
-| options_and_key_config | live-assets | — | uncovered | Options menu, configuration save and key remap flow not scripted yet |
-| music_room_navigation | live-assets | — | uncovered | Music room menu and track playback not scripted yet |
-| result_screen_and_name_entry | live-assets | — | uncovered | Result screen and name-entry flow not scripted yet |
+| pause_menu | live-assets | `example:tools/verify_gameplay.rs::pause_menu` | covered | Open pause menu over stage 1 and verify frame contrast and overlay |
+| retry_after_death | live-assets | — | uncovered | Retry menu after player death and retry-count flow not scripted yet |
+| options_menu | live-assets | `example:tools/verify_gameplay.rs::options_menu` | covered | Open options menu from title screen and verify screen change |
+| key_config_menu | live-assets | `example:tools/verify_gameplay.rs::key_config_menu` | covered | Navigate options to key-config screen and verify screen change |
+| music_room_navigation | live-assets | `example:tools/verify_gameplay.rs::music_room_navigation` | covered | Open music room and verify cursor movement changes the frame |
+| music_room_track_playback | live-assets | — | uncovered | Music room track selection and audible playback not asserted in the automated scenario |
+| result_screen_navigation | live-assets | `example:tools/verify_gameplay.rs::result_screen_navigation` | covered | Open score/result screen and verify cursor movement changes the frame |
+| result_name_entry | live-assets | — | uncovered | High-score name entry and saving flow not scripted yet |
+| replay_menu_screen | live-assets | `example:tools/verify_gameplay.rs::replay_menu_screen` | covered | Open replay browser screen from title menu |
 | replay_record_and_playback | live-assets | — | uncovered | Replay record, save and playback flow not scripted yet |
 | stages_2_to_6_and_extra | live-assets | — | uncovered | Stages 2-6 and Extra flow not scripted yet |
 | ending_playback | live-assets | — | uncovered | Ending playback from real ED/TL archives not scripted yet |
