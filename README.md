@@ -47,6 +47,24 @@ Also provide `bgm/th06_01.wav` … `bgm/th06_17.wav` (17 PCM tracks). ASCII name
 - Pure-Rust `oxisound-pulse` stereo audio over PulseAudio/PipeWire sockets.
 - `ab_glyph`, `flate2` pure-Rust backend, `png`, `jpeg-decoder`; no SDL, X11, or C/C++ build dependencies.
 
+## Translation Ledger
+
+The generated coverage and verification ledger is documented in
+[docs/TRANSLATION_LEDGER.md](docs/TRANSLATION_LEDGER.md). Percentages are
+computed by `cargo run --release --bin port-ledger` from the C++ authored
+function snapshot and the Rust module ledger.
+
+<!-- PORT-LEDGER:START -->
+| Measure | Functions | Authored C++ bytes |
+| :--- | ---: | ---: |
+| C++ reference authored functions exact | 510 / 510 (100.00%) | 241,266 / 241,266 (100.00%) |
+| Rust implementation present (verified + ported + partial) | 510 / 510 (100.00%) | 241,266 / 241,266 (100.00%) |
+| Rust verified by module tests | 422 / 510 (82.75%) | 220,308 / 241,266 (91.31%) |
+| Rust ported (not unit-verified per module) | 20 / 510 (3.92%) | 6,231 / 241,266 (2.58%) |
+| Rust partial / approximate | 68 / 510 (13.33%) | 14,727 / 241,266 (6.10%) |
+| Excluded (debug-only C++ code) | 0 / 510 (0.00%) | 0 / 241,266 (0.00%) |
+<!-- PORT-LEDGER:END -->
+
 ## Thanks
 
 - [GensokyoClub/th06](https://github.com/GensokyoClub/th06) for the byte-matching C++ decompilation.

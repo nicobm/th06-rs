@@ -1,0 +1,31 @@
+cxx_module	rust_targets	status	notes
+AnmManager	src/anm/anm_manager.rs;src/anm/shims.rs;src/game/anm_vm.rs;src/game/anm_idx.rs;src/compat/d3dx.rs	verified	ANM archive loading, VM opcodes, sprites, draw transforms, surfaces and text/surface helpers; GPU state bridged to the wgpu platform
+ResultScreen	src/screens/result_screen.rs;src/screens/shims.rs	verified	Score.dat parsing/writing, rankings, name entry, replay save/load and result menu flows
+MainMenu	src/screens/main_menu.rs;src/screens/shims.rs	verified	Title, options, replay browser, difficulty/character selection, cursor and configuration flows
+Gui	src/ui/gui.rs;src/ui/shims.rs	verified	HUD, spellcard and MSG dialogue VM, portraits, bonus panels and pause/result state
+EclManager	src/combat/ecl_manager.rs;src/combat/enemy.rs	verified	ECL bytecode VM, tagged stack, arithmetic, jumps and host opcodes
+Player	src/player/player.rs;src/player/shims.rs	verified	Movement, options, shots, collision, bombs, death/respawn and draw routines
+BulletManager	src/combat/bullet.rs;src/combat/shims.rs	verified	Bullet and laser pools, spawn patterns, EX state machine, graze/cancel items and draw passes
+EnemyEclInstr	src/combat/enemy_ecl_instr.rs	verified	Seventeen boss and stage EX instructions with original difficulty branches and bugs
+EnemyManager	src/combat/enemy_manager.rs;src/combat/enemy.rs;src/combat/shims.rs	verified	Enemy slots, ECL timeline, spell effects, callbacks and drops
+AsciiManager	src/ui/ascii_manager.rs;src/ui/shims.rs	verified	ASCII queues, popups, StageMenu pause/retry menus, formatting and glyph selection
+Global	src/core/chain.rs;src/core/global.rs;src/core/rng.rs;src/core/zun_math.rs;src/system/controller.rs;src/system/main_loop.rs;src/compat/d3dx.rs	verified	Chain, RNG, error context, file-system helpers, controller input, D3DX math and running-instance guard; Linux input backend replaces Win32/DirectInput
+BombData	src/combat/bomb_data.rs	verified	Reimu and Marisa bomb calc/draw routines, damage regions, timers and ANM scripts
+Supervisor	src/system/supervisor.rs;src/system/shims.rs	verified	Configuration, PBG3 archive setup, state machine, chain registration, audio selection and frame timing
+Stage	src/player/stage.rs;src/player/shims.rs	verified	STD stage-data interpreter, object scripts, camera/fog helpers and draw passes
+zwave	src/audio/zwave.rs;src/audio/dsound_shim.rs;src/audio/output.rs	partial	DirectSound COM/WinMM device layer is replaced by an inert shim plus the pure-Rust oxisound mixer; WAV format parsing, buffer state and class control flow are implemented and tested
+Ending	src/screens/ending.rs;src/screens/shims.rs	verified	Staff-roll opcode interpreter, fades, ending selection, parser and chain callbacks
+MidiOutput	src/sound/midi_output.rs;src/sound/shims.rs;src/audio/output.rs	partial	MIDI file parsing, delta-time decoding, timer and message packing are implemented and tested; WinMM MIDI device output is inert and playback falls back to WAV through oxisound instead of reproducing the MIDI synthesizer
+main	src/system/main_loop.rs;src/system/shims.rs;src/platform/mod.rs	ported	WinMain/GameWindow frame loop and state wiring run on the Wayland/winit + wgpu platform; frame/time and window-proc helpers are tested, while full window and device setup is platform I/O wiring
+SoundPlayer	src/sound/sound_player.rs;src/sound/shims.rs;src/audio/output.rs;src/audio/dsound_shim.rs	verified	Sound queues, WAV/BGM loading, loop points, fades and SE/BGM playback through the pure-Rust oxisound mixer
+EffectManager	src/game/effect_manager.rs;src/game/effect.rs	verified	Particle pool, effect callbacks, spawning, update and draw jobs
+GameManager	src/system/game_manager.rs	verified	Stage lifecycle, score/config state, camera setup and update/draw chain callbacks
+ItemManager	src/game/item_manager.rs	verified	Item pool, gravity, attraction, pickup, power conversion and draw routines
+MusicRoom	src/game/music_room.rs	verified	Music room menu, track selection, comments parser and chain callbacks
+ReplayManager	src/replay/manager.rs;src/replay/file_format.rs;src/replay/shims.rs;src/game/replay_data.rs	verified	Replay recording, playback, fast-forward, stage snapshots, checksum/obfuscation and on-disk format
+ScreenEffect	src/game/screen_effect.rs;src/game/shims.rs	verified	Fade in/out, screen shake, viewport and rectangle draw jobs
+TextHelper	src/sound/text_helper.rs;src/anm/shims.rs;src/sound/shims.rs	partial	Buffer allocation, format conversion, alpha inversion and draw sequencing are ported, but GDI glyph rasterization is replaced by a pure-Rust ab_glyph/bitmap fallback instead of the original Win32 font pipeline
+Pbg3Archive	src/pbg3/pbg3_archive.rs;src/pbg3/pbg3_entry.rs	verified	PBG3 header parsing, entry lookup, LZSS decompression and archive loading
+Pbg3Reader	src/pbg3/pbg3_reader.rs	ported	Bit-level PBG3 archive reader, seeks and offset helpers; wired into archive loading and exercised indirectly, but the target has no module-local unit tests
+FileAbstraction	src/pbg3/file_abstraction.rs	verified	Win32 file API wrapper mapped to safe std::fs handles while preserving open/read/write/seek semantics
+IPbg3Reader	src/pbg3/ipbg3_reader.rs	verified	Base archive reader trait, varint/string decoding and shared virtual method defaults

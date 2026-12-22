@@ -1,0 +1,61 @@
+# Agent instructions
+
+## Source of truth
+
+- C++ reference: [GensokyoClub/th06](https://github.com/GensokyoClub/th06) (the byte-matching v1.02h decompilation).
+- This repository (`th06-rs`) is a pure-Rust port. Keep it safe Rust: `#![forbid(unsafe_code)]` and the crate's `unwrap`/`panic` clippy denies must stay satisfied.
+- Compare functions, opcodes, states and mechanics directly against the C++ reference. Do not invent rules or "improve" game behavior.
+- Keep the existing architecture, module layout, naming and style.
+- Add or update tests for pure logic, formats, replay, ECL, RNG, collisions and edge cases when behavior changes.
+- Avoid long visual-debugging loops: use the C++ source, logs and tests to isolate differences. Inspect captures only when verifying rendering or UI.
+
+## Workflow
+
+- Read this file and inspect neighboring code before editing.
+- Make focused changes consistent with the local style.
+- Verify before committing:
+
+```bash
+cargo test
+cargo clippy --all-targets -- -D warnings
+cargo build --release
+cargo run --release --bin port-ledger -- --check
+```
+
+- If the C++ checkout is available locally, also validate the snapshot:
+
+```bash
+cargo run --release --bin port-ledger -- --reference /path/to/GensokyoClub/th06 --check
+```
+
+- Commit in English with a summary and technical description. Do not push.
+
+## Translation ledger
+
+Ledger files:
+
+- `tools/port-ledger/ledger.tsv`: C++ module -> Rust target(s), status and notes.
+- `tools/port-ledger/cxx-authored.csv`: aggregated snapshot of authored byte-exact C++ functions and bytes per module.
+- `tools/bin/port-ledger.rs`: Rust generator/validator.
+- `docs/TRANSLATION_LEDGER.md`: methodology, reference limitations and generated module table.
+- `README.md`: generated **Translation Ledger** summary section.
+
+Allowed statuses in `ledger.tsv`:
+
+- `verified`: Rust implementation exists and at least one mapped target has tests (`#[test]` or `#[cfg(test)]`).
+- `ported`: Rust implementation exists and is wired, but does not meet the `verified` test rule (or is platform/startup wiring).
+- `partial`: Rust implementation exists with a known approximation or difference; explain it in `notes`.
+- `excluded`: debug/test/non-runtime C++ code intentionally not ported; use `-` as target and explain in `notes`.
+
+The `th06` reference does not publish th10-style `functions.csv`, `function-origins.csv` or `matches.csv`; its inventory comes from `config/mapping.csv` up to the third-party boundary `0x43d160`, `config/implemented.csv` and `config/ghidra_ns_to_obj.csv`. Do not claim more precision than that; document any change to the reference in `docs/TRANSLATION_LEDGER.md`.
+
+Whenever a translation, file move, test, approximation or parity change happens:
+
+1. Update the matching row(s) in `tools/port-ledger/ledger.tsv` in the same change.
+2. If C++ coverage changed, refresh `tools/port-ledger/cxx-authored.csv` from the reference checkout and validate with `--reference`.
+3. Regenerate docs with `cargo run --release --bin port-ledger -- --write`.
+4. Verify with `cargo run --release --bin port-ledger -- --check`.
+5. Never hand-edit the generated marker blocks in `README.md` or `docs/TRANSLATION_LEDGER.md`.
+6. Do not inflate statuses: coverage percentage is translated C++ code, not proof of full semantic/behavioral correctness.
+
+A change is not finished until it compiles, tests pass, clippy passes, the ledger passes `--check`, the touched module row reflects its real state, and the commit is in English without pushing.
