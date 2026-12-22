@@ -1,4 +1,4 @@
-//! `pbg3/Pbg3Reader.{hpp,cpp}`
+//! `pbg3/FileBitStream.{hpp,cpp}`
 
 #![allow(non_snake_case)]
 
@@ -7,26 +7,33 @@ use crate::file::FileAbstraction;
 use crate::bitstream::{IPbg3Reader, IPbg3ReaderOps};
 use crate::archive::PBG_EOF;
 
-pub struct Pbg3Reader {
+pub struct FileBitStream {
     /// C++ base class `IPbg3Reader`.
     pub reader: IPbg3Reader,
     /// C++ base class `FileAbstraction`.
     pub fileAbstraction: FileAbstraction,
 }
 
-impl Default for Pbg3Reader {
+/// Gensokyo-era alias kept while call sites migrate to `FileBitStream`.
+pub type Pbg3Reader = FileBitStream;
+
+impl Default for FileBitStream {
     fn default() -> Self {
         Self::new()
     }
 }
 
-impl Pbg3Reader {
+impl FileBitStream {
     #[must_use]
     pub fn new() -> Self {
         Self {
             reader: IPbg3Reader::new(),
             fileAbstraction: FileAbstraction::new(),
         }
+    }
+
+    pub fn Open(&mut self, path: &str) -> BOOL {
+        self.OpenArchive(path)
     }
 
     pub fn OpenArchive(&mut self, path: &str) -> BOOL {
@@ -147,7 +154,7 @@ impl Pbg3Reader {
     }
 }
 
-impl IPbg3ReaderOps for Pbg3Reader {
+impl IPbg3ReaderOps for FileBitStream {
     fn reader_base(&self) -> &IPbg3Reader {
         &self.reader
     }
@@ -155,30 +162,30 @@ impl IPbg3ReaderOps for Pbg3Reader {
         &mut self.reader
     }
     fn ReadBit(&mut self) -> BOOL {
-        Pbg3Reader::ReadBit(self)
+        FileBitStream::ReadBit(self)
     }
     fn ReadBits(&mut self, numBits: u32) -> u32 {
-        Pbg3Reader::ReadBits(self, numBits)
+        FileBitStream::ReadBits(self, numBits)
     }
     fn ReadByte(&mut self) -> i32 {
-        Pbg3Reader::ReadByte(self)
+        FileBitStream::ReadByte(self)
     }
     fn SeekToOffset(&mut self, fileOffset: DWORD) -> BOOL {
-        Pbg3Reader::SeekToOffset(self, fileOffset)
+        FileBitStream::SeekToOffset(self, fileOffset)
     }
     fn SeekToNextByte(&mut self) -> BOOL {
-        Pbg3Reader::SeekToNextByte(self)
+        FileBitStream::SeekToNextByte(self)
     }
     fn Read(&mut self, data: &mut [u8]) -> BOOL {
-        Pbg3Reader::Read(self, data)
+        FileBitStream::Read(self, data)
     }
     fn GetLastWriteTime(&mut self, lastWriteTime: &mut FILETIME) -> BOOL {
         // The C++ method is non-const but does not mutate anything.
-        Pbg3Reader::GetLastWriteTime(self, lastWriteTime)
+        FileBitStream::GetLastWriteTime(self, lastWriteTime)
     }
 }
 
-impl Drop for Pbg3Reader {
+impl Drop for FileBitStream {
     fn drop(&mut self) {
         self.Close();
     }
@@ -201,7 +208,7 @@ mod tests {
     fn open_read_bits_byte_seek_and_filetime() {
         let path = temp_path("bits");
         assert!(fs::write(&path, [0xa5u8, 0x3c, 0x7f, 0x5a]).is_ok());
-        let mut reader = Pbg3Reader::new();
+        let mut reader = FileBitStream::new();
         assert_eq!(reader.OpenArchive(&path), TRUE);
         assert_eq!(reader.reader.fileSize, 4);
         assert_eq!(reader.GetSize(), 4);
@@ -249,7 +256,7 @@ mod tests {
     fn missing_archive_and_trait_helpers() {
         let missing = temp_path("missing");
         let _ = fs::remove_file(&missing);
-        let mut reader = Pbg3Reader::new();
+        let mut reader = FileBitStream::new();
         assert_eq!(reader.OpenArchive(&missing), FALSE);
 
         let path = temp_path("int");

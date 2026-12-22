@@ -1,4 +1,4 @@
-//! `pbg3/Pbg3Archive.{hpp,cpp}`
+//! `pbg3/DatArchive.{hpp,cpp}`
 //!
 //! Archive header parsing, entry lookup and the LZSS decompressor. The
 //! decompressor keeps the original `DEC_*` macro logic, expressed as small
@@ -18,16 +18,19 @@ const LZSS_DICTSIZE: usize = 0x2000;
 const LZSS_DICTSIZE_MASK: u32 = 0x1fff;
 const LZSS_MIN_MATCH: i32 = 3;
 
-pub struct Pbg3Archive {
+pub struct DatArchive {
     /// `IPbg3Reader *reader`; a boxed trait object stands in for the vtable.
     reader: Option<Box<dyn IPbg3ReaderOps>>,
     numOfEntries: u32,
     fileTableOffset: u32,
-    /// `Pbg3Entry *entries`; empty is the C++ `NULL`.
+    /// `DatArchiveEntry *entries`; empty is the C++ `NULL`.
     entries: Vec<Pbg3Entry>,
 }
 
-impl Default for Pbg3Archive {
+/// Gensokyo-era alias kept while unmigrated call sites move to `DatArchive`.
+pub type Pbg3Archive = DatArchive;
+
+impl Default for DatArchive {
     fn default() -> Self {
         Self::new()
     }
@@ -63,7 +66,7 @@ impl BitCursor<'_> {
 
     /// DEC_NEXT_BIT
     fn next_bit(&mut self) {
-        Pbg3Archive::next_bit(&mut self.inBitMask);
+        DatArchive::next_bit(&mut self.inBitMask);
     }
 
     /// DEC_READ_FLAG_BIT
@@ -112,7 +115,7 @@ impl DictWriter {
     }
 }
 
-impl Pbg3Archive {
+impl DatArchive {
     #[must_use]
     pub fn new() -> Self {
         Self {
@@ -121,6 +124,18 @@ impl Pbg3Archive {
             fileTableOffset: 0,
             entries: Vec::new(),
         }
+    }
+
+    pub fn Open(&mut self, path: &str) -> BOOL {
+        self.Load(path)
+    }
+
+    pub fn ReadTable(&mut self) -> BOOL {
+        self.ParseHeader()
+    }
+
+    pub fn Decode(&mut self, entryIdx: u32, filename: &str) -> Option<Vec<u8>> {
+        self.ReadDecompressEntry(entryIdx, filename)
     }
 
     pub fn Release(&mut self) -> BOOL {
@@ -338,7 +353,7 @@ impl Pbg3Archive {
     }
 }
 
-impl Drop for Pbg3Archive {
+impl Drop for DatArchive {
     fn drop(&mut self) {
         self.Release();
     }
@@ -351,7 +366,7 @@ mod tests {
 
     #[test]
     fn fresh_archive_is_empty() {
-        let archive = Pbg3Archive::new();
+        let archive = DatArchive::new();
         assert_eq!(archive.GetNumFiles(), 0);
         assert_eq!(archive.FindEntry(""), -1);
         assert_eq!(archive.GetEntrySize(0), 0);
@@ -367,12 +382,12 @@ mod tests {
     #[test]
     fn decompress_bit_helpers() {
         let mut mask = 0x80u8;
-        Pbg3Archive::next_bit(&mut mask);
+        DatArchive::next_bit(&mut mask);
         assert_eq!(mask, 0x40);
         // 0x40 -> 0x20 -> 0x10 -> 0x08 -> 0x04 -> 0x02 -> 0x01, and the
         // seventh shift produces 0, which DEC_NEXT_BIT wraps back to 0x80.
         for _ in 0..7 {
-            Pbg3Archive::next_bit(&mut mask);
+            DatArchive::next_bit(&mut mask);
         }
         assert_eq!(mask, 0x80);
     }

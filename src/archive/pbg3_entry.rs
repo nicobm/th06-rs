@@ -1,4 +1,4 @@
-//! `pbg3/Pbg3Entry.hpp`
+//! `pbg3/DatArchiveEntry.hpp`
 
 #![allow(non_snake_case)]
 
@@ -6,7 +6,7 @@ use crate::compat::FILETIME;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
-pub struct Pbg3Entry {
+pub struct DatArchiveEntry {
     pub lastWriteTime: FILETIME,
     pub uncompressedSize: u32,
     pub dataOffset: u32,
@@ -15,7 +15,10 @@ pub struct Pbg3Entry {
     pub filename: [u8; 256],
 }
 
-impl Pbg3Entry {
+/// Gensokyo-era alias kept while call sites migrate to `DatArchiveEntry`.
+pub type Pbg3Entry = DatArchiveEntry;
+
+impl DatArchiveEntry {
     /// The filename up to its terminating NUL.
     #[must_use]
     pub fn filename_bytes(&self) -> &[u8] {
@@ -32,7 +35,7 @@ impl Pbg3Entry {
     }
 }
 
-impl Default for Pbg3Entry {
+impl Default for DatArchiveEntry {
     fn default() -> Self {
         Self {
             lastWriteTime: FILETIME::default(),
@@ -51,6 +54,6 @@ mod tests {
 
     #[test]
     fn entry_layout_matches_cpp() {
-        assert_eq!(size_of::<Pbg3Entry>(), 0x114);
+        assert_eq!(size_of::<DatArchiveEntry>(), 0x114);
     }
 }

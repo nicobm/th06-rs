@@ -9,6 +9,9 @@
 
 use crate::compat::{BOOL, DWORD, FALSE, FILETIME, TRUE};
 
+/// Cirno `bitstream.cpp` base type name (the trait remains `IPbg3ReaderOps`).
+pub type BitStream = IPbg3Reader;
+
 /// Fields of the C++ `IPbg3Reader` base class.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]

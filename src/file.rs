@@ -13,7 +13,7 @@ use crate::compat::{
     GENERIC_WRITE, OPEN_EXISTING, TRUE,
 };
 use crate::archive::PBG_EOF;
-use std::fs::{File, OpenOptions};
+use std::fs::{File as StdFile, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::time::SystemTime;
 
@@ -53,9 +53,12 @@ pub(crate) fn until_nul(bytes: &[u8]) -> &[u8] {
 #[derive(Debug, Default)]
 pub struct FileAbstraction {
     /// C++ `HANDLE handle`; `None` is `INVALID_HANDLE_VALUE`.
-    file: Option<File>,
+    file: Option<StdFile>,
     access: DWORD,
 }
+
+/// Cirno `file.cpp` type name; `FileAbstraction` is kept as the Gensokyo alias.
+pub type File = FileAbstraction;
 
 impl FileAbstraction {
     #[must_use]
@@ -74,7 +77,7 @@ impl FileAbstraction {
 
     /// `CreateFileA` with the access mode and creation disposition the C++
     /// code uses; every other flag is irrelevant on Linux.
-    fn create_file(filename: &str, access: DWORD, creation_disposition: DWORD) -> Option<File> {
+    fn create_file(filename: &str, access: DWORD, creation_disposition: DWORD) -> Option<StdFile> {
         let mut options = OpenOptions::new();
         if access & GENERIC_READ != 0 {
             options.read(true);
