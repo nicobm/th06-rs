@@ -10,6 +10,7 @@
 //! [`crate::sound::sound_player::SoundPlayer`] for BGM (`.wav` + `.pos` loop
 //! points and fade-out) and polyphonic SFX.
 
+use std::io::Write;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
@@ -356,6 +357,7 @@ impl MixerState {
         let out_rate = f64::from(self.output_rate.max(8000));
 
         if self.bgm.playing
+            && !bgm_muted()
             && let Some(clip) = &self.bgm.clip {
                 if clip.frames > 0 {
                     let (l, r) = clip.sample_at(self.bgm.cursor);
@@ -443,6 +445,22 @@ impl MixerState {
     }
 }
 
+fn record_audio_event(event: &str) {
+    if let Some(path) = std::env::var_os("TH06_AUDIO_EVENTS")
+        && let Ok(mut file) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+    {
+        let _ = writeln!(file, "{event}");
+    }
+}
+
+fn bgm_muted() -> bool {
+    static MUTED: OnceLock<bool> = OnceLock::new();
+    *MUTED.get_or_init(|| std::env::var_os("TH06_AUDIO_MUTE_BGM").is_some())
+}
+
 struct AudioEngine {
     mixer: Arc<Mutex<MixerState>>,
 }
@@ -450,7 +468,50 @@ struct AudioEngine {
 static ENGINE: OnceLock<AudioEngine> = OnceLock::new();
 
 fn start_audio_thread(mixer: Arc<Mutex<MixerState>>) {
-    if cfg!(test) || std::env::var_os("TH06_NO_AUDIO").is_some() {
+    if cfg!(test) {
+        return;
+    }
+    if let Some(capture_path) = std::env::var_os("TH06_AUDIO_CAPTURE") {
+        let max_frames = std::env::var("TH06_AUDIO_CAPTURE_FRAMES")
+            .ok()
+            .and_then(|value| value.parse::<u64>().ok())
+            .filter(|&frames| frames > 0)
+            .unwrap_or(44_100 * 4);
+        let capture_path = std::path::PathBuf::from(capture_path);
+        let _ = std::thread::Builder::new()
+            .name("th06-audio-capture".to_owned())
+            .spawn(move || {
+                let Ok(mut file) = std::fs::File::create(&capture_path) else {
+                    return;
+                };
+                let mut buf = [0.0f32; CHUNK_FRAMES * 2];
+                let mut written = 0u64;
+                while written < max_frames {
+                    if let Ok(mut guard) = mixer.lock() {
+                        for frame in buf.as_chunks_mut::<2>().0 {
+                            let (l, r) = guard.mix_stereo_frame();
+                            frame[0] = l;
+                            frame[1] = r;
+                        }
+                    } else {
+                        buf.fill(0.0);
+                    }
+                    let mut bytes = Vec::with_capacity(CHUNK_FRAMES * 2 * 4);
+                    for sample in &buf {
+                        bytes.extend_from_slice(&sample.to_le_bytes());
+                    }
+                    if file.write_all(&bytes).is_err() {
+                        return;
+                    }
+                    written += CHUNK_FRAMES as u64;
+                    std::thread::sleep(Duration::from_secs_f64(
+                        f64::from(CHUNK_FRAMES as u32) / f64::from(MIXER_SAMPLE_RATE),
+                    ));
+                }
+            });
+        return;
+    }
+    if std::env::var_os("TH06_NO_AUDIO").is_some() {
         return;
     }
     let config = StreamConfig::builder()
@@ -529,6 +590,7 @@ pub fn load_bgm_wav(path: &str) -> bool {
         guard.bgm.gain = 1.0;
         guard.bgm.fade_step_per_sample = 0.0;
     }
+    record_audio_event(&format!("bgm_load {path}"));
     true
 }
 
@@ -556,6 +618,7 @@ pub fn play_bgm(is_looping: bool) {
             guard.bgm.cursor = 0.0;
             guard.bgm.gain = 1.0;
             guard.bgm.fade_step_per_sample = 0.0;
+            record_audio_event(&format!("bgm_play looping={is_looping}"));
         }
 }
 
@@ -633,6 +696,7 @@ pub fn play_sfx(file_idx: usize, volume_mb: i32) {
             cursor: 0.0,
             gain,
         });
+        record_audio_event(&format!("sfx {file_idx} gain={gain:.4}"));
     }
 }
 

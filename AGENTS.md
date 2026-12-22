@@ -80,3 +80,9 @@ cargo run --release --bin verify-ledger -- --check
 ```
 
 Do not mark a scenario covered from a test that does not exist or invent coverage numbers; `-` rows are honest documented gaps. Run `cargo test` and `verify_gameplay` with real assets to prove the listed evidence passes.
+
+## Interactive live testing vs headless verification
+
+- When improving actual game features/behavior and doing live tests or playtests, the human participates and watches the screen. Use the normal visible Wayland window and do **not** set `TH06_HEADLESS` or `TH06_FAST_FRAMES`.
+- The headless/fast-forward mode (`TH06_HEADLESS=1`, `TH06_FAST_FRAMES=1`) exists **only for automated verification tests backing the Verification Ledger** (`tools/verify_gameplay.rs` / `verify_gameplay` cases and verification captures). It must not be used for manual debugging, interactive sessions, or gameplay work where a person needs to observe or intervene.
+- The test-only environment hooks must leave the normal visible game path unchanged when unset.

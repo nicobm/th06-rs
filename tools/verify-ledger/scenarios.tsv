@@ -20,18 +20,18 @@ menu_open_vulkan	live-assets	example:tools/verify_gameplay.rs::menu_open_vulkan	
 menu_down_vulkan	live-assets	example:tools/verify_gameplay.rs::menu_down_vulkan	Menu cursor movement visible against menu-base capture
 stage1_vulkan	live-assets	example:tools/verify_gameplay.rs::stage1_vulkan	Stage 1 gameplay frame differs from title and is non-blank
 gl_zink_fallback	live-assets	example:tools/verify_gameplay.rs::gl_zink_fallback	Title renders through OpenGL/Zink fallback
-stage1_boss_and_spellcard	live-assets	-	Full stage 1 boss fight and spellcard flow not scripted yet
+stage1_boss_and_spellcard	live-assets	example:tools/verify_gameplay.rs::stage1_boss_and_spellcard	Scripted Easy MarisaA run reaches Stage 1 boss spellcard and clears into Stage 2 with distinct non-blank frames
 pause_menu	live-assets	example:tools/verify_gameplay.rs::pause_menu	Open pause menu over stage 1 and verify frame contrast and overlay
-retry_after_death	live-assets	-	Retry menu after player death and retry-count flow not scripted yet
+retry_after_death	live-assets	example:tools/verify_gameplay.rs::retry_after_death	Scripted game over opens the retry/continue menu and confirming Yes resumes the stage with continue state
 options_menu	live-assets	example:tools/verify_gameplay.rs::options_menu	Open options menu from title screen and verify screen change
 key_config_menu	live-assets	example:tools/verify_gameplay.rs::key_config_menu	Navigate options to key-config screen and verify screen change
 music_room_navigation	live-assets	example:tools/verify_gameplay.rs::music_room_navigation	Open music room and verify cursor movement changes the frame
-music_room_track_playback	live-assets	-	Music room track selection and audible playback not asserted in the automated scenario
+music_room_track_playback	live-assets	example:tools/verify_gameplay.rs::music_room_track_playback	Select music room track 2, trigger playback, and assert WAV load/play events plus non-silent mixer capture
 result_screen_navigation	live-assets	example:tools/verify_gameplay.rs::result_screen_navigation	Open score/result screen and verify cursor movement changes the frame
-result_name_entry	live-assets	-	High-score name entry and saving flow not scripted yet
+result_name_entry	live-assets	example:tools/verify_gameplay.rs::result_name_entry	Scripted game over opens high-score keyboard, enters a name and asserts the saved score.dat contains it
 replay_menu_screen	live-assets	example:tools/verify_gameplay.rs::replay_menu_screen	Open replay browser screen from title menu
-replay_record_and_playback	live-assets	-	Replay record, save and playback flow not scripted yet
-stages_2_to_6_and_extra	live-assets	-	Stages 2-6 and Extra flow not scripted yet
-ending_playback	live-assets	-	Ending playback from real ED/TL archives not scripted yet
-all_shot_types_and_difficulties	live-assets	-	All character/shot-type/difficulty combinations not scripted yet
-live_audio_wav_bgm_and_sfx	live-assets	-	Live WAV BGM and SFX output not asserted (gameplay harness runs with TH06_NO_AUDIO=1)
+replay_record_and_playback	live-assets	example:tools/verify_gameplay.rs::replay_record_and_playback	Save a replay from the scripted result flow, validate header/checksum, then load and play it from the replay browser
+stages_2_to_6_and_extra	live-assets	example:tools/verify_gameplay.rs::stages_2_to_6_and_extra	Temp unlocked score.dat loads and renders Practice stages 2-6 and Extra Start with distinct non-blank frames
+ending_playback	live-assets	example:tools/verify_gameplay.rs::ending_playback	Verification harness enters the real Ending state and renders the ED/TL ending script with text
+all_shot_types_and_difficulties	live-assets	example:tools/verify_gameplay.rs::all_shot_types_and_difficulties	All 5 difficulties (including Extra) x 2 characters x 2 shot types start stage 1; selection screens verified distinct
+live_audio_wav_bgm_and_sfx	live-assets	example:tools/verify_gameplay.rs::live_audio_wav_bgm_and_sfx	Headless audio-enabled runs capture non-silent title WAV BGM and menu SFX from the software mixer

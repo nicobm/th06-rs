@@ -379,7 +379,13 @@ pub fn game_window_render() -> RenderResult {
         if (wayland_live || is_windowed != FALSE || run_at_60 != FALSE) && cur_ticks != 0 {
             with_supervisor(|s| s.framerate_multiplier = 1.0);
             shims::time_begin_period(1);
-            let cur_time = shims::time_get_time() as f64;
+            let cur_time = if std::env::var_os("TH06_FAST_FRAMES").is_some() {
+                // Test harness fast-forward: let each logical frame advance one
+                // 60 Hz tick without waiting on the compositor's wall clock.
+                last_frame_time() + FRAME_TIME + 1.0
+            } else {
+                shims::time_get_time() as f64
+            };
             let (last, delta) = frame_delta(last_frame_time(), cur_time);
             set_last_frame_time(last);
             shims::time_end_period(1);

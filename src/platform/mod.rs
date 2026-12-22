@@ -878,11 +878,15 @@ fn fs_textured(input: VertexOutput) -> @location(0) vec4f {
                             .map_err(|e| format!("Wayland event loop: {e}"))?;
                         let _ = EVENT_PROXY.set(event_loop.create_proxy());
 
+                        let headless = std::env::var_os("TH06_HEADLESS").is_some();
                         let mut attrs = WindowAttributes::default()
                             .with_title(&owned_title)
                             .with_inner_size(winit::dpi::PhysicalSize::new(width, height))
                             .with_resizable(false)
-                            .with_fullscreen(Some(Fullscreen::Borderless(None)));
+                            .with_visible(!headless);
+                        if !headless {
+                            attrs = attrs.with_fullscreen(Some(Fullscreen::Borderless(None)));
+                        }
                         if std::env::var_os("TH06_ALWAYS_ON_TOP").is_some() {
                             attrs = attrs.with_window_level(WindowLevel::AlwaysOnTop);
                         }
@@ -1535,23 +1539,74 @@ fn fs_textured(input: VertexOutput) -> @location(0) vec4f {
         );
     }
 
+    fn render_to_offscreen_and_dump(
+        &self,
+        clear: wgpu::Color,
+        vertex_buffer: Option<&wgpu::Buffer>,
+        batches: &[Batch],
+    ) {
+        let offscreen = self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("th06-dump-offscreen"),
+            size: wgpu::Extent3d {
+                width: self.width.max(1),
+                height: self.height.max(1),
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            texture_binding_view_dimension: None,
+            format: self.surface_config.format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let offscreen_view = offscreen.create_view(&wgpu::TextureViewDescriptor::default());
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        self.encode_batches(
+            &mut encoder,
+            &offscreen_view,
+            clear,
+            vertex_buffer,
+            batches,
+        );
+        self.queue.submit(std::iter::once(encoder.finish()));
+        self.dump_frame(&offscreen);
+    }
+
     fn render_batched(&mut self, clear_color: Option<u32>, quads: &[DrawQuad]) {
         self.resize_if_needed();
-        let frame = match self.surface.get_current_texture() {
-            wgpu::CurrentSurfaceTexture::Success(frame) => frame,
-            wgpu::CurrentSurfaceTexture::Suboptimal(frame) => {
-                // Drop the acquired image before reconfiguring the surface;
-                // reconfiguring while `frame` is alive invalidates it and
-                // panics in `Surface::release_texture` on present/drop.
-                drop(frame);
-                self.surface.configure(&self.device, &self.surface_config);
-                return;
+        let frame_no = self.frames.fetch_add(1, Ordering::Relaxed);
+        let fast_frames = std::env::var_os("TH06_FAST_FRAMES").is_some();
+        let should_dump = self.dump_path.is_some() && frame_no == self.dump_at_frame;
+        if fast_frames && !should_dump {
+            if let Some(limit) = self.exit_after_frames
+                && frame_no + 1 >= limit
+            {
+                self.input.closing.store(true, Ordering::Relaxed);
             }
-            wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
-                self.surface.configure(&self.device, &self.surface_config);
-                return;
-            }
-            _ => return,
+            return;
+        }
+        let frame = if fast_frames {
+            None
+        } else {
+            Some(match self.surface.get_current_texture() {
+                wgpu::CurrentSurfaceTexture::Success(frame) => frame,
+                wgpu::CurrentSurfaceTexture::Suboptimal(frame) => {
+                    // Drop the acquired image before reconfiguring the surface;
+                    // reconfiguring while `frame` is alive invalidates it and
+                    // panics in `Surface::release_texture` on present/drop.
+                    drop(frame);
+                    self.surface.configure(&self.device, &self.surface_config);
+                    return;
+                }
+                wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
+                    self.surface.configure(&self.device, &self.surface_config);
+                    return;
+                }
+                _ => return,
+            })
         };
 
         let pillarboxed =
@@ -1607,54 +1662,31 @@ fn fs_textured(input: VertexOutput) -> @location(0) vec4f {
             self.vertex_buffer.as_ref()
         };
 
-        let view = frame
-            .texture
-            .create_view(&wgpu::TextureViewDescriptor::default());
-        let mut encoder = self
-            .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-        self.encode_batches(&mut encoder, &view, clear, vertex_buffer, &batches);
-        self.queue.submit(std::iter::once(encoder.finish()));
-
-        let frame_no = self.frames.fetch_add(1, Ordering::Relaxed);
-        if self.dump_path.is_some() && frame_no == self.dump_at_frame {
-            if self.surface_supports_copy_src {
-                self.dump_frame(&frame.texture);
-            } else {
-                let offscreen = self.device.create_texture(&wgpu::TextureDescriptor {
-                    label: Some("th06-dump-offscreen"),
-                    size: wgpu::Extent3d {
-                        width: self.width.max(1),
-                        height: self.height.max(1),
-                        depth_or_array_layers: 1,
-                    },
-                    mip_level_count: 1,
-                    sample_count: 1,
-                    dimension: wgpu::TextureDimension::D2,
-                    texture_binding_view_dimension: None,
-                    format: self.surface_config.format,
-                    usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
-                    view_formats: &[],
-                });
-                let offscreen_view = offscreen.create_view(&wgpu::TextureViewDescriptor::default());
-                let mut off_encoder = self
-                    .device
-                    .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-                self.encode_batches(
-                    &mut off_encoder,
-                    &offscreen_view,
-                    clear,
-                    vertex_buffer,
-                    &batches,
-                );
-                self.queue.submit(std::iter::once(off_encoder.finish()));
-                self.dump_frame(&offscreen);
+        if let Some(frame) = frame.as_ref() {
+            let view = frame
+                .texture
+                .create_view(&wgpu::TextureViewDescriptor::default());
+            let mut encoder = self
+                .device
+                .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+            self.encode_batches(&mut encoder, &view, clear, vertex_buffer, &batches);
+            self.queue.submit(std::iter::once(encoder.finish()));
+            if should_dump {
+                if self.surface_supports_copy_src {
+                    self.dump_frame(&frame.texture);
+                } else {
+                    self.render_to_offscreen_and_dump(clear, vertex_buffer, &batches);
+                }
             }
+        } else if should_dump {
+            self.render_to_offscreen_and_dump(clear, vertex_buffer, &batches);
         }
         self.scratch_vertices = all_vertices;
         self.scratch_vertex_bytes = vertex_bytes;
         self.scratch_batches = batches;
-        self.queue.present(frame);
+        if let Some(frame) = frame {
+            self.queue.present(frame);
+        }
         if let Some(limit) = self.exit_after_frames
             && frame_no + 1 >= limit
         {

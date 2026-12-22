@@ -10,6 +10,11 @@ use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
+use th06::core::ZunResult;
+use th06::replay::{ReplayFileHeader, validate_replay_data};
+use th06::screens::{ResultScreen, Th6k, open_score, write_score};
+use th06::system::game_manager::with_game_manager;
+
 fn repo_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
 }
@@ -116,6 +121,31 @@ fn run_case(
     script_keys: Option<&str>,
     backend: Option<&str>,
 ) -> Result<(i32, String), String> {
+    run_case_with_env(
+        binary,
+        name,
+        assets_dir,
+        dump_path,
+        dump_at,
+        exit_after,
+        script_keys,
+        backend,
+        &[],
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_case_with_env(
+    binary: &Path,
+    name: &str,
+    assets_dir: &Path,
+    dump_path: &Path,
+    dump_at: u32,
+    exit_after: u32,
+    script_keys: Option<&str>,
+    backend: Option<&str>,
+    extra_env: &[(&str, Option<&str>)],
+) -> Result<(i32, String), String> {
     if dump_path.exists() {
         let _ = fs::remove_file(dump_path);
     }
@@ -129,6 +159,8 @@ fn run_case(
     }
     cmd.env("TH06_ASSETS_DIR", assets_dir)
         .env("TH06_FAST_BOOT", "1")
+        .env("TH06_FAST_FRAMES", "1")
+        .env("TH06_HEADLESS", "1")
         .env("TH06_NO_AUDIO", "1")
         .env("TH06_DUMP_FRAME", dump_path)
         .env("TH06_DUMP_AT_FRAME", dump_at.to_string())
@@ -148,6 +180,16 @@ fn run_case(
         }
         None => {
             cmd.env_remove("TH06_BACKEND");
+        }
+    }
+    for &(key, value) in extra_env {
+        match value {
+            Some(value) => {
+                cmd.env(key, value);
+            }
+            None => {
+                cmd.env_remove(key);
+            }
         }
     }
 
@@ -176,6 +218,134 @@ fn run_case(
     Ok((code, combined))
 }
 
+fn fresh_sandbox(assets_dir: &Path, tag: &str) -> PathBuf {
+    let sandbox = env::temp_dir().join(format!("th06_verify_{tag}"));
+    let _ = fs::remove_dir_all(&sandbox);
+    fs::create_dir_all(&sandbox).expect("create verification sandbox");
+    fs::create_dir_all(sandbox.join("replay")).expect("create sandbox replay dir");
+    for entry in fs::read_dir(assets_dir).expect("read assets dir") {
+        let entry = entry.expect("read asset entry");
+        let file_name = entry.file_name();
+        let name = file_name.to_string_lossy();
+        if matches!(
+            name.as_ref(),
+            "score.dat" | "cfg.cfg" | "東方紅魔郷.cfg" | "log.txt" | "replay"
+        ) {
+            continue;
+        }
+        if !entry.file_type().expect("asset file type").is_file() {
+            continue;
+        }
+        let src = entry.path();
+        let dst = sandbox.join(&file_name);
+        if fs::hard_link(&src, &dst).is_err() {
+            fs::copy(&src, &dst).expect("copy asset into sandbox");
+        }
+    }
+    sandbox
+}
+
+fn write_unlocked_score_dat(sandbox: &Path) {
+    let old_dir = env::current_dir().expect("current dir");
+    env::set_current_dir(sandbox).expect("enter sandbox dir");
+    let mut screen = ResultScreen::new();
+    screen.score_dat = Some(open_score("__missing_score__.dat"));
+    screen.file_header = Th6k::new();
+    with_game_manager(|gm| {
+        for clrd in &mut gm.clrd {
+            for difficulty in 0..5 {
+                clrd.stages_cleared[difficulty] = 6;
+                clrd.stages_cleared_without_continues[difficulty] =
+                    if difficulty == 0 { 6 } else { 99 };
+            }
+        }
+    });
+    write_score(&screen);
+    env::set_current_dir(old_dir).expect("restore working dir");
+    let path = sandbox.join("score.dat");
+    let bytes = fs::read(&path).expect("read generated score.dat");
+    assert!(bytes.len() > 0x50, "generated score.dat is too small");
+}
+
+fn assert_score_dat_contains_name(path: &Path, expected_name: &[u8]) {
+    let bytes = fs::read(path).expect("read score.dat for name check");
+    let mut buf = bytes.clone();
+    let file_size = buf.len();
+    if file_size >= 0x16 {
+        let mut xor_value = 0u8;
+        for i in 0..file_size.saturating_sub(2) {
+            xor_value = xor_value.wrapping_add(buf[i + 1]);
+            xor_value = (xor_value & 0xe0) >> 5 | (xor_value & 0x1f) << 3;
+            buf[i + 2] ^= xor_value;
+        }
+    }
+    assert!(
+        buf.windows(expected_name.len())
+            .any(|window| window == expected_name),
+        "saved score.dat does not contain high-score name {:?}",
+        expected_name
+    );
+}
+
+fn pcm_capture_stats(path: &Path) -> (f32, u64) {
+    let bytes = fs::read(path).expect("read PCM capture");
+    let mut peak = 0.0f32;
+    let mut nonzero = 0u64;
+    for frame in bytes.as_chunks::<8>().0 {
+        let l = f32::from_le_bytes([frame[0], frame[1], frame[2], frame[3]]);
+        let r = f32::from_le_bytes([frame[4], frame[5], frame[6], frame[7]]);
+        if l != 0.0 || r != 0.0 {
+            nonzero += 1;
+        }
+        peak = peak.max(l.abs()).max(r.abs());
+    }
+    (peak, nonzero)
+}
+
+fn read_audio_events(path: &Path) -> String {
+    fs::read_to_string(path).unwrap_or_default()
+}
+
+fn assert_valid_saved_replay(path: &Path) -> ReplayFileHeader {
+    assert!(path.exists(), "replay file was not saved at {}", path.display());
+    let mut bytes = fs::read(path).expect("read saved replay");
+    assert!(
+        bytes.len() >= th06::replay::REPLAY_HEADER_SIZE,
+        "saved replay is shorter than the header"
+    );
+    assert_eq!(
+        validate_replay_data(&mut bytes),
+        ZunResult::ZunSuccess,
+        "saved replay failed validation"
+    );
+    let header = ReplayFileHeader::from_bytes(&bytes).expect("parse saved replay header");
+    assert_eq!(&header.magic, b"T6RP");
+    assert_eq!(
+        &header.name[..8],
+        b"AAAAAAAA",
+        "replay name was not persisted: {:?}",
+        header.name
+    );
+    assert!(
+        header.stage_replay_data[0] != 0,
+        "saved replay has no stage 1 data"
+    );
+    header
+}
+
+fn stage1_boss_script() -> String {
+    let mut keys = String::from(
+        "45-48:shoot,85-88:shoot,150-153:up,175-178:shoot,210-213:right,230-233:shoot,275-278:shoot,350-4500:shoot",
+    );
+    for step in 0..65 {
+        let start = 1900 + step * 40;
+        let direction = if step % 2 == 0 { "left" } else { "right" };
+        keys.push_str(&format!(",{}-{}:{direction}", start, start + 40));
+    }
+    keys.push_str(",2600-2603:bomb,2950-2953:bomb,3300-3303:bomb");
+    keys
+}
+
 fn main() -> ExitCode {
     let binary = repo_root().join("target").join("debug").join("th06");
     if !binary.exists() {
@@ -197,6 +367,9 @@ fn main() -> ExitCode {
         );
         return ExitCode::from(2);
     };
+    // Never mutate the user's asset folder (cfg.cfg, score.dat, replay/).
+    // Hard-link the static game assets into a fresh sandbox and run there.
+    let assets_dir = fresh_sandbox(&assets_dir, "baseline");
 
     let title_png = Path::new("/tmp/th06_test_title.png");
     let menu_base_png = Path::new("/tmp/th06_test_menu_base.png");
@@ -483,6 +656,648 @@ fn main() -> ExitCode {
     println!("  replay menu diff vs main menu: {replay_diff:.2}%");
     assert!(replay_diff > 1.0, "replay menu did not open");
     assert!(image_stats(&replay_rgb).non_black_pct > 15.0, "replay menu looks blank");
+
+    let fast = &[("TH06_FAST_FRAMES", Some("1"))][..];
+
+    // --- Retry / continue menu after game over ---
+    let game_over_keys = "45-48:shoot,85-88:shoot,175-178:shoot,230-233:shoot,270-273:shoot,350-3400:shoot";
+    let retry_png = Path::new("/tmp/th06_test_retry_menu.png");
+    let (rc, _) = run_case_with_env(
+        &binary,
+        "retry_after_death",
+        &assets_dir,
+        retry_png,
+        3500,
+        3505,
+        Some(game_over_keys),
+        None,
+        fast,
+    )
+    .expect("retry_after_death execution error");
+    assert!(rc == 0 && retry_png.exists(), "retry_after_death failed");
+    let (_, _, retry_rgb) = decode_png_rgb(retry_png).expect("decode retry_png");
+    assert!(
+        image_stats(&retry_rgb).non_black_pct > 10.0,
+        "retry menu looks blank"
+    );
+    let retry_resume_png = Path::new("/tmp/th06_test_retry_resume.png");
+    let retry_yes_keys = format!("{game_over_keys},3450-3453:down,3480-3483:shoot");
+    let (rc, _) = run_case_with_env(
+        &binary,
+        "retry_after_death_resume",
+        &assets_dir,
+        retry_resume_png,
+        3650,
+        3655,
+        Some(&retry_yes_keys),
+        None,
+        fast,
+    )
+    .expect("retry_after_death_resume execution error");
+    assert!(
+        rc == 0 && retry_resume_png.exists(),
+        "retry_after_death_resume failed"
+    );
+    let (_, _, retry_resume_rgb) =
+        decode_png_rgb(retry_resume_png).expect("decode retry_resume_png");
+    let retry_diff = diff_pct(&retry_rgb, &retry_resume_rgb);
+    println!("  retry menu diff vs resumed stage: {retry_diff:.2}%");
+    assert!(retry_diff > 1.0, "retry Yes did not resume gameplay");
+    assert!(
+        image_stats(&retry_resume_rgb).non_black_pct > 15.0,
+        "resumed stage looks blank"
+    );
+
+    // --- High-score result name entry and saving ---
+    let name_png = Path::new("/tmp/th06_test_result_name_entry.png");
+    let name_result_script = "45-48:shoot,85-88:shoot,175-178:shoot,230-233:shoot,270-273:shoot,350-3400:shoot,3450-3453:shoot,3800-3802:shoot,3830-3832:shoot,3860-3862:shoot,3890-3892:shoot,3920-3922:shoot,3950-3952:shoot,3980-3982:shoot,4010-4012:shoot,4050-4052:shoot,4200-4202:shoot,4350-4352:shoot,4420-4422:shoot,4500-4502:shoot,4530-4532:shoot,4560-4562:shoot,4590-4592:shoot,4620-4622:shoot,4650-4652:shoot,4680-4682:shoot,4710-4712:shoot,4760-4762:shoot";
+    let name_sandbox = fresh_sandbox(&assets_dir, "result_name");
+    let (rc, _) = run_case_with_env(
+        &binary,
+        "result_name_entry",
+        &name_sandbox,
+        name_png,
+        3650,
+        4900,
+        Some(name_result_script),
+        None,
+        fast,
+    )
+    .expect("result_name_entry execution error");
+    assert!(rc == 0 && name_png.exists(), "result_name_entry failed");
+    let (_, _, name_rgb) = decode_png_rgb(name_png).expect("decode name_png");
+    let name_diff = diff_pct(&menu_base_rgb, &name_rgb);
+    println!("  result name-entry diff vs menu: {name_diff:.2}%");
+    assert!(name_diff > 1.0, "result name-entry screen did not open");
+    assert!(
+        image_stats(&name_rgb).non_black_pct > 15.0,
+        "result name-entry looks blank"
+    );
+    let saved_score_path = name_sandbox.join("score.dat");
+    assert!(
+        saved_score_path.exists(),
+        "result name-entry did not persist score.dat"
+    );
+    let saved_score_path_str = saved_score_path.to_string_lossy().into_owned();
+    let score_dat = open_score(&saved_score_path_str);
+    assert!(
+        score_dat.file_len > th06::screens::SCORE_DAT_HEADER_SIZE,
+        "saved score.dat has no records"
+    );
+    assert_score_dat_contains_name(&saved_score_path, b"AAAAAAAA");
+    let saved_high_score = th06::screens::get_high_score(&score_dat, None, 0, 1);
+    println!("  saved high score (ReimuA Normal): {saved_high_score}");
+
+    // --- Replay record/save and playback from the replay browser ---
+    let replay_save_png = Path::new("/tmp/th06_test_replay_save_done.png");
+    let replay_sandbox = fresh_sandbox(&assets_dir, "replay_flow");
+    let (rc, _) = run_case_with_env(
+        &binary,
+        "replay_record_and_playback",
+        &replay_sandbox,
+        replay_save_png,
+        4900,
+        4905,
+        Some(name_result_script),
+        None,
+        fast,
+    )
+    .expect("replay_record_and_playback execution error");
+    assert!(
+        rc == 0 && replay_save_png.exists(),
+        "replay_record_and_playback failed"
+    );
+    let saved_replay = replay_sandbox.join("replay").join("th6_01.rpy");
+    let _header = assert_valid_saved_replay(&saved_replay);
+    let replay_menu_png = Path::new("/tmp/th06_test_replay_saved_menu.png");
+    let replay_menu_keys = "45-48:shoot,85-88:down,105-108:down,145-148:shoot";
+    let (rc, _) = run_case_with_env(
+        &binary,
+        "replay_record_and_playback_menu",
+        &replay_sandbox,
+        replay_menu_png,
+        260,
+        265,
+        Some(replay_menu_keys),
+        None,
+        fast,
+    )
+    .expect("replay playback menu execution error");
+    assert!(
+        rc == 0 && replay_menu_png.exists(),
+        "replay playback menu failed"
+    );
+    let (_, _, replay_menu_rgb) =
+        decode_png_rgb(replay_menu_png).expect("decode replay_menu_png");
+    assert!(
+        image_stats(&replay_menu_rgb).non_black_pct > 2.0,
+        "saved replay menu looks blank"
+    );
+    let replay_play_png = Path::new("/tmp/th06_test_replay_saved_play.png");
+    let replay_play_keys =
+        "45-48:shoot,85-88:down,105-108:down,145-148:shoot,280-283:shoot,340-343:shoot";
+    let (rc, _) = run_case_with_env(
+        &binary,
+        "replay_record_and_playback_play",
+        &replay_sandbox,
+        replay_play_png,
+        600,
+        605,
+        Some(replay_play_keys),
+        None,
+        fast,
+    )
+    .expect("replay playback execution error");
+    assert!(
+        rc == 0 && replay_play_png.exists(),
+        "replay playback failed"
+    );
+    let (_, _, replay_play_rgb) =
+        decode_png_rgb(replay_play_png).expect("decode replay_play_png");
+    let replay_play_diff = diff_pct(&replay_menu_rgb, &replay_play_rgb);
+    println!("  replay playback diff vs replay menu: {replay_play_diff:.2}%");
+    assert!(replay_play_diff > 5.0, "replay did not start gameplay");
+    assert!(
+        image_stats(&replay_play_rgb).non_black_pct > 15.0,
+        "replay playback looks blank"
+    );
+
+    // --- Stages 2-6 via Practice mode and Extra via Extra Start ---
+    let stages_sandbox = fresh_sandbox(&assets_dir, "stages");
+    write_unlocked_score_dat(&stages_sandbox);
+    let stage_case_base = "stages_2_to_6_and_extra";
+    let mut stage_frames: Vec<(String, Vec<u8>)> = Vec::new();
+    for stage_idx in 1..=5usize {
+        let mut keys = String::from(
+            "45-48:shoot,85-88:down,105-108:down,125-128:shoot,215-218:shoot,270-273:shoot,310-313:shoot",
+        );
+        for step in 0..stage_idx {
+            let start = 350 + step * 20;
+            keys.push_str(&format!(",{}-{}:down", start, start + 3));
+        }
+        let launch = 360 + stage_idx * 20;
+        keys.push_str(&format!(",{}-{}:shoot,500-650:shoot", launch, launch + 3));
+        let png_path = PathBuf::from(format!(
+            "/tmp/th06_test_stage_practice_{}.png",
+            stage_idx + 1
+        ));
+        let case_name = format!("{stage_case_base}_stage{}", stage_idx + 1);
+        let (rc, _) = run_case_with_env(
+            &binary,
+            &case_name,
+            &stages_sandbox,
+            &png_path,
+            650,
+            655,
+            Some(&keys),
+            None,
+            fast,
+        )
+        .expect("stage practice execution error");
+        assert!(rc == 0 && png_path.exists(), "{case_name} failed");
+        let (_, _, rgb) = decode_png_rgb(&png_path).expect("decode stage practice png");
+        assert!(
+            image_stats(&rgb).non_black_pct > 10.0,
+            "{case_name} looks blank"
+        );
+        let diff_from_stage1 = diff_pct(&stage_rgb, &rgb);
+        println!("  {case_name} diff vs stage1: {diff_from_stage1:.2}%");
+        assert!(
+            diff_from_stage1 > 1.0,
+            "{case_name} does not look like a distinct stage"
+        );
+        stage_frames.push((case_name, rgb));
+    }
+    let extra_stage_png = Path::new("/tmp/th06_test_stage_extra.png");
+    let extra_stage_keys =
+        "45-48:shoot,85-88:down,105-108:shoot,195-198:shoot,250-253:shoot,290-293:shoot,450-650:shoot";
+    let extra_case_name = format!("{stage_case_base}_extra");
+    let (rc, _) = run_case_with_env(
+        &binary,
+        &extra_case_name,
+        &stages_sandbox,
+        extra_stage_png,
+        650,
+        655,
+        Some(extra_stage_keys),
+        None,
+        fast,
+    )
+    .expect("extra stage execution error");
+    assert!(rc == 0 && extra_stage_png.exists(), "{extra_case_name} failed");
+    let (_, _, extra_stage_rgb) =
+        decode_png_rgb(extra_stage_png).expect("decode extra stage png");
+    assert!(
+        image_stats(&extra_stage_rgb).non_black_pct > 10.0,
+        "{extra_case_name} looks blank"
+    );
+    let extra_diff = diff_pct(&stage_rgb, &extra_stage_rgb);
+    println!("  {extra_case_name} diff vs stage1: {extra_diff:.2}%");
+    assert!(extra_diff > 1.0, "extra stage does not look distinct");
+    stage_frames.push((extra_case_name, extra_stage_rgb));
+    for (i, (name_a, rgb_a)) in stage_frames.iter().enumerate() {
+        for (name_b, rgb_b) in stage_frames.iter().skip(i + 1) {
+            let diff = diff_pct(rgb_a, rgb_b);
+            assert!(
+                diff > 0.5,
+                "{name_a} and {name_b} look identical ({diff:.2}%)"
+            );
+        }
+    }
+
+    // --- All 5 difficulties and all 4 character/shot-type combinations ---
+    let matrix_sandbox = fresh_sandbox(&assets_dir, "shot_matrix");
+    write_unlocked_score_dat(&matrix_sandbox);
+    let matrix_case_base = "all_shot_types_and_difficulties";
+    let mut matrix_frames: Vec<((usize, usize, usize), Vec<u8>)> = Vec::new();
+    for difficulty in 0..5usize {
+        for character in 0..2usize {
+            for shot_type in 0..2usize {
+                let mut keys = String::from("45-48:shoot");
+                if difficulty < 4 {
+                    keys.push_str(",85-88:shoot");
+                    match difficulty {
+                        0 => keys.push_str(",150-153:up"),
+                        1 => {}
+                        2 => keys.push_str(",150-153:down"),
+                        _ => keys.push_str(",150-153:down,165-168:down"),
+                    }
+                    keys.push_str(",175-178:shoot");
+                    if character == 1 {
+                        keys.push_str(",210-213:right");
+                    }
+                    keys.push_str(",230-233:shoot");
+                    if shot_type == 1 {
+                        keys.push_str(",265-268:down");
+                    }
+                    keys.push_str(",275-278:shoot,350-530:shoot");
+                } else {
+                    keys.push_str(",85-88:down,105-108:shoot,195-198:shoot");
+                    if character == 1 {
+                        keys.push_str(",228-231:right");
+                    }
+                    keys.push_str(",250-253:shoot");
+                    if shot_type == 1 {
+                        keys.push_str(",285-288:down");
+                    }
+                    keys.push_str(",295-298:shoot,350-530:shoot");
+                }
+                let png_path = PathBuf::from(format!(
+                    "/tmp/th06_test_shot_d{difficulty}_c{character}_s{shot_type}.png"
+                ));
+                let case_name = format!(
+                    "{matrix_case_base}_d{difficulty}_c{character}_s{shot_type}"
+                );
+                let (rc, _) = run_case_with_env(
+                    &binary,
+                    &case_name,
+                    &matrix_sandbox,
+                    &png_path,
+                    530,
+                    535,
+                    Some(&keys),
+                    None,
+                    fast,
+                )
+                .expect("shot matrix execution error");
+                assert!(rc == 0 && png_path.exists(), "{case_name} failed");
+                let (_, _, rgb) = decode_png_rgb(&png_path).expect("decode shot matrix png");
+                assert!(
+                    image_stats(&rgb).non_black_pct > 10.0,
+                    "{case_name} looks blank"
+                );
+                let diff_vs_title = diff_pct(&title_rgb, &rgb);
+                assert!(diff_vs_title > 10.0, "{case_name} stayed on the title screen");
+                matrix_frames.push(((difficulty, character, shot_type), rgb));
+            }
+        }
+    }
+    println!("  shot/difficulty matrix: {} stage combinations verified", matrix_frames.len());
+
+    // Selection-screen evidence for every difficulty and every character/shot pair.
+    let mut difficulty_frames: Vec<Vec<u8>> = Vec::new();
+    for difficulty in 0..5usize {
+        let mut keys = String::from("45-48:shoot");
+        if difficulty < 4 {
+            keys.push_str(",85-88:shoot");
+            match difficulty {
+                0 => keys.push_str(",150-153:up"),
+                1 => {}
+                2 => keys.push_str(",150-153:down"),
+                _ => keys.push_str(",150-153:down,165-168:down"),
+            }
+        } else {
+            keys.push_str(",85-88:down,105-108:shoot");
+        }
+        let png_path = PathBuf::from(format!("/tmp/th06_test_select_difficulty_{difficulty}.png"));
+        let case_name = format!("{matrix_case_base}_difficulty{difficulty}");
+        let (rc, _) = run_case_with_env(
+            &binary,
+            &case_name,
+            &matrix_sandbox,
+            &png_path,
+            190,
+            195,
+            Some(&keys),
+            None,
+            fast,
+        )
+        .expect("difficulty selection execution error");
+        assert!(rc == 0 && png_path.exists(), "{case_name} failed");
+        let (_, _, rgb) = decode_png_rgb(&png_path).expect("decode difficulty screen png");
+        assert!(
+            image_stats(&rgb).non_black_pct > 10.0,
+            "{case_name} looks blank"
+        );
+        difficulty_frames.push(rgb);
+    }
+    for i in 0..difficulty_frames.len() {
+        for j in (i + 1)..difficulty_frames.len() {
+            let diff = diff_pct(&difficulty_frames[i], &difficulty_frames[j]);
+            assert!(
+                diff > 0.1,
+                "difficulty screens {i} and {j} look identical ({diff:.2}%)"
+            );
+        }
+    }
+    let mut shot_select_frames: Vec<Vec<u8>> = Vec::new();
+    for character in 0..2usize {
+        for shot_type in 0..2usize {
+            let mut keys = String::from("45-48:shoot,85-88:shoot,175-178:shoot");
+            if character == 1 {
+                keys.push_str(",210-213:right");
+            }
+            keys.push_str(",230-233:shoot");
+            if shot_type == 1 {
+                keys.push_str(",265-268:down");
+            }
+            let png_path = PathBuf::from(format!(
+                "/tmp/th06_test_select_c{character}_s{shot_type}.png"
+            ));
+            let case_name =
+                format!("{matrix_case_base}_select_c{character}_s{shot_type}");
+            let (rc, _) = run_case_with_env(
+                &binary,
+                &case_name,
+                &matrix_sandbox,
+                &png_path,
+                270,
+                275,
+                Some(&keys),
+                None,
+                fast,
+            )
+            .expect("shot selection execution error");
+            assert!(rc == 0 && png_path.exists(), "{case_name} failed");
+            let (_, _, rgb) = decode_png_rgb(&png_path).expect("decode shot select png");
+            assert!(
+                image_stats(&rgb).non_black_pct > 10.0,
+                "{case_name} looks blank"
+            );
+            shot_select_frames.push(rgb);
+        }
+    }
+    for i in 0..shot_select_frames.len() {
+        for j in (i + 1)..shot_select_frames.len() {
+            let diff = diff_pct(&shot_select_frames[i], &shot_select_frames[j]);
+            assert!(
+                diff > 0.1,
+                "shot-selection screens {i} and {j} look identical ({diff:.2}%)"
+            );
+        }
+    }
+
+    // --- Live WAV BGM and SFX output through the software mixer capture ---
+    let bgm_pcm = "/tmp/th06_test_audio_bgm.pcm";
+    let bgm_events = "/tmp/th06_test_audio_bgm.events";
+    let _ = fs::remove_file(bgm_pcm);
+    let _ = fs::remove_file(bgm_events);
+    let bgm_sandbox = fresh_sandbox(&assets_dir, "audio_bgm");
+    let bgm_png = Path::new("/tmp/th06_test_audio_bgm.png");
+    let (rc, _) = run_case_with_env(
+        &binary,
+        "live_audio_wav_bgm_and_sfx",
+        &bgm_sandbox,
+        bgm_png,
+        100,
+        200,
+        None,
+        None,
+        &[
+            ("TH06_FAST_FRAMES", None),
+            ("TH06_NO_AUDIO", None),
+            ("TH06_AUDIO_CAPTURE", Some(bgm_pcm)),
+            ("TH06_AUDIO_CAPTURE_FRAMES", Some("176400")),
+            ("TH06_AUDIO_EVENTS", Some(bgm_events)),
+        ],
+    )
+    .expect("live WAV BGM execution error");
+    assert!(rc == 0 && bgm_png.exists(), "live WAV BGM run failed");
+    let (bgm_peak, bgm_nonzero) = pcm_capture_stats(Path::new(bgm_pcm));
+    let bgm_event_log = read_audio_events(Path::new(bgm_events));
+    println!(
+        "  WAV BGM capture peak={bgm_peak:.4} nonzero_frames={bgm_nonzero}"
+    );
+    assert!(
+        bgm_peak > 0.005 && bgm_nonzero > 1000,
+        "WAV BGM capture is silent or too short"
+    );
+    assert!(
+        bgm_event_log.contains("bgm_load") && bgm_event_log.contains("th06_01.wav"),
+        "title WAV BGM was not loaded: {bgm_event_log}"
+    );
+    assert!(
+        bgm_event_log.contains("bgm_play"),
+        "title WAV BGM was not started: {bgm_event_log}"
+    );
+
+    let sfx_pcm = "/tmp/th06_test_audio_sfx.pcm";
+    let sfx_events = "/tmp/th06_test_audio_sfx.events";
+    let _ = fs::remove_file(sfx_pcm);
+    let _ = fs::remove_file(sfx_events);
+    let sfx_sandbox = fresh_sandbox(&assets_dir, "audio_sfx");
+    let sfx_png = Path::new("/tmp/th06_test_audio_sfx.png");
+    let (rc, _) = run_case_with_env(
+        &binary,
+        "live_audio_wav_bgm_and_sfx_sfx",
+        &sfx_sandbox,
+        sfx_png,
+        120,
+        170,
+        Some("45-48:shoot,70-73:down,90-93:shoot,115-118:shoot"),
+        None,
+        &[
+            ("TH06_FAST_FRAMES", None),
+            ("TH06_NO_AUDIO", None),
+            ("TH06_AUDIO_MUTE_BGM", Some("1")),
+            ("TH06_AUDIO_CAPTURE", Some(sfx_pcm)),
+            ("TH06_AUDIO_CAPTURE_FRAMES", Some("176400")),
+            ("TH06_AUDIO_EVENTS", Some(sfx_events)),
+        ],
+    )
+    .expect("live SFX execution error");
+    assert!(rc == 0 && sfx_png.exists(), "live SFX run failed");
+    let (sfx_peak, sfx_nonzero) = pcm_capture_stats(Path::new(sfx_pcm));
+    let sfx_event_log = read_audio_events(Path::new(sfx_events));
+    println!("  SFX capture peak={sfx_peak:.4} nonzero_frames={sfx_nonzero}");
+    assert!(
+        sfx_peak > 0.0005 && sfx_nonzero > 10,
+        "SFX capture is silent: peak={sfx_peak} nonzero={sfx_nonzero}"
+    );
+    assert!(
+        sfx_event_log.contains("sfx "),
+        "no SFX voice was triggered: {sfx_event_log}"
+    );
+
+    // --- Music room track selection and WAV playback ---
+    let music_audio_pcm = "/tmp/th06_test_audio_music.pcm";
+    let music_audio_events = "/tmp/th06_test_audio_music.events";
+    let _ = fs::remove_file(music_audio_pcm);
+    let _ = fs::remove_file(music_audio_events);
+    let music_audio_sandbox = fresh_sandbox(&assets_dir, "audio_music");
+    let music_track2_png = Path::new("/tmp/th06_test_music_track2.png");
+    let music_play_keys = "45-48:shoot,85-88:down,105-108:down,125-128:down,145-148:down,165-168:shoot,290-293:down,340-343:shoot";
+    let (rc, _) = run_case_with_env(
+        &binary,
+        "music_room_track_playback",
+        &music_audio_sandbox,
+        music_track2_png,
+        420,
+        520,
+        Some(music_play_keys),
+        None,
+        &[
+            ("TH06_FAST_FRAMES", None),
+            ("TH06_NO_AUDIO", None),
+            ("TH06_AUDIO_CAPTURE", Some(music_audio_pcm)),
+            ("TH06_AUDIO_CAPTURE_FRAMES", Some("441000")),
+            ("TH06_AUDIO_EVENTS", Some(music_audio_events)),
+        ],
+    )
+    .expect("music_room_track_playback execution error");
+    assert!(
+        rc == 0 && music_track2_png.exists(),
+        "music_room_track_playback failed"
+    );
+    let (_, _, music_track2_rgb) =
+        decode_png_rgb(music_track2_png).expect("decode music track2 png");
+    assert!(
+        image_stats(&music_track2_rgb).non_black_pct > 10.0,
+        "music room track2 screen looks blank"
+    );
+    let (music_peak, music_nonzero) = pcm_capture_stats(Path::new(music_audio_pcm));
+    let music_event_log = read_audio_events(Path::new(music_audio_events));
+    println!(
+        "  music room capture peak={music_peak:.4} nonzero_frames={music_nonzero}"
+    );
+    assert!(
+        music_peak > 0.005 && music_nonzero > 1000,
+        "music room track capture is silent"
+    );
+    assert!(
+        music_event_log.contains("th06_02.wav"),
+        "track 2 WAV was not loaded: {music_event_log}"
+    );
+    assert!(
+        music_event_log.matches("bgm_play").count() >= 2,
+        "music room track 2 did not start playback: {music_event_log}"
+    );
+
+    // --- Stage 1 boss spellcard and clear into Stage 2 ---
+    let boss_sandbox = fresh_sandbox(&assets_dir, "stage1_boss");
+    let boss_script = stage1_boss_script();
+    let boss_spell_png = Path::new("/tmp/th06_test_stage1_boss_spellcard.png");
+    let (rc, _) = run_case_with_env(
+        &binary,
+        "stage1_boss_and_spellcard",
+        &boss_sandbox,
+        boss_spell_png,
+        3000,
+        3005,
+        Some(&boss_script),
+        None,
+        fast,
+    )
+    .expect("stage1_boss_and_spellcard execution error");
+    assert!(
+        rc == 0 && boss_spell_png.exists(),
+        "stage1_boss_and_spellcard failed"
+    );
+    let (_, _, boss_spell_rgb) =
+        decode_png_rgb(boss_spell_png).expect("decode boss_spell_png");
+    let boss_spell_diff = diff_pct(&stage_rgb, &boss_spell_rgb);
+    println!("  stage1 boss spellcard diff vs stage1: {boss_spell_diff:.2}%");
+    assert!(
+        boss_spell_diff > 5.0,
+        "stage1 boss spellcard frame did not change gameplay"
+    );
+    assert!(
+        image_stats(&boss_spell_rgb).non_black_pct > 10.0,
+        "stage1 boss spellcard frame looks blank"
+    );
+    let boss_clear_png = Path::new("/tmp/th06_test_stage1_boss_clear.png");
+    let (rc, _) = run_case_with_env(
+        &binary,
+        "stage1_boss_and_spellcard_clear",
+        &boss_sandbox,
+        boss_clear_png,
+        4050,
+        4055,
+        Some(&boss_script),
+        None,
+        fast,
+    )
+    .expect("stage1 boss clear execution error");
+    assert!(
+        rc == 0 && boss_clear_png.exists(),
+        "stage1 boss clear execution failed"
+    );
+    let (_, _, boss_clear_rgb) =
+        decode_png_rgb(boss_clear_png).expect("decode boss_clear_png");
+    let boss_clear_diff_spell = diff_pct(&boss_spell_rgb, &boss_clear_rgb);
+    let boss_clear_diff_stage1 = diff_pct(&stage_rgb, &boss_clear_rgb);
+    println!(
+        "  stage1 clear diff vs spellcard: {boss_clear_diff_spell:.2}%, vs stage1: {boss_clear_diff_stage1:.2}%"
+    );
+    assert!(
+        boss_clear_diff_spell > 5.0,
+        "stage1 boss clear frame did not advance past the spellcard"
+    );
+    assert!(
+        boss_clear_diff_stage1 > 1.0,
+        "stage1 clear frame does not look like the next stage"
+    );
+    assert!(
+        image_stats(&boss_clear_rgb).non_black_pct > 10.0,
+        "stage1 clear frame looks blank"
+    );
+
+    // --- Ending playback from real ED/TL assets ---
+    let ending_sandbox = fresh_sandbox(&assets_dir, "ending");
+    let ending_png = Path::new("/tmp/th06_test_ending.png");
+    let (rc, _) = run_case_with_env(
+        &binary,
+        "ending_playback",
+        &ending_sandbox,
+        ending_png,
+        600,
+        605,
+        None,
+        None,
+        &[
+            ("TH06_VERIFY_START_ENDING", Some("1")),
+        ],
+    )
+    .expect("ending_playback execution error");
+    assert!(rc == 0 && ending_png.exists(), "ending_playback failed");
+    let (_, _, ending_rgb) = decode_png_rgb(ending_png).expect("decode ending_png");
+    let ending_diff = diff_pct(&title_rgb, &ending_rgb);
+    println!("  ending diff vs title: {ending_diff:.2}%");
+    assert!(ending_diff > 10.0, "ending screen did not render");
+    assert!(
+        image_stats(&ending_rgb).non_black_pct > 15.0,
+        "ending screen looks blank"
+    );
 
     println!("ALL GAMEPLAY CHECKS PASSED");
     ExitCode::SUCCESS

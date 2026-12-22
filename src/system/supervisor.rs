@@ -1209,6 +1209,33 @@ pub extern "C" fn supervisor_on_update(arg: *mut c_void) -> ChainCallbackResult 
     }
     update_input_state();
 
+    // Verification-only direct state entry used by `verify_gameplay` to
+    // exercise the real ending loader/script with real ED/TL assets without
+    // replaying a full six-stage run. Normal runs never set this variable.
+    if with_supervisor(|s| s.cur_state == -1)
+        && std::env::var_os("TH06_VERIFY_START_ENDING").is_some()
+    {
+        crate::system::game_manager::with_game_manager(|gm| {
+            gm.difficulty = crate::system::game_manager::Difficulty::Normal as i32;
+            gm.character = 0;
+            gm.shot_type = 0;
+            gm.current_stage = crate::system::game_manager::StageNumber::Stage6 as i32;
+            gm.is_in_practice_mode = 0;
+            gm.is_in_replay = FALSE;
+            gm.continues_used = 0;
+            gm.current_power = 0;
+            gm.is_game_completed = 0;
+        });
+        with_supervisor(|s| {
+            s.cur_state = SupervisorState::Ending as i32;
+            s.wanted_state = s.cur_state;
+        });
+        if shims::ending_register_chain().is_error() {
+            return ChainCallbackResult::ExitGameSuccess;
+        }
+        return ChainCallbackResult::Continue;
+    }
+
     let transition = with_supervisor(|s| {
         if s.wanted_state != s.cur_state {
             s.prev_state = s.wanted_state;

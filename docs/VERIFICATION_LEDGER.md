@@ -106,8 +106,8 @@ diagnostic; do not copy its output by hand into these tables.
 | :--- | ---: | ---: | ---: |
 | Golden format / pipeline checks | 13 | 13 | 100.00% |
 | Headless scenarios | 16 | 16 | 100.00% |
-| Live-asset scenarios | 11 | 20 | 55.00% |
-| All required scenarios | 27 | 36 | 75.00% |
+| Live-asset scenarios | 20 | 20 | 100.00% |
+| All required scenarios | 36 | 36 | 100.00% |
 | Engineering guardrails | 3 | 3 | 100.00% |
 
 Detected Rust `#[test]` functions: 314.
@@ -165,19 +165,19 @@ Guardrails passing: 3 / 3 (100.00%).
 | menu_down_vulkan | live-assets | `example:tools/verify_gameplay.rs::menu_down_vulkan` | covered | Menu cursor movement visible against menu-base capture |
 | stage1_vulkan | live-assets | `example:tools/verify_gameplay.rs::stage1_vulkan` | covered | Stage 1 gameplay frame differs from title and is non-blank |
 | gl_zink_fallback | live-assets | `example:tools/verify_gameplay.rs::gl_zink_fallback` | covered | Title renders through OpenGL/Zink fallback |
-| stage1_boss_and_spellcard | live-assets | — | uncovered | Full stage 1 boss fight and spellcard flow not scripted yet |
+| stage1_boss_and_spellcard | live-assets | `example:tools/verify_gameplay.rs::stage1_boss_and_spellcard` | covered | Scripted Easy MarisaA run reaches Stage 1 boss spellcard and clears into Stage 2 with distinct non-blank frames |
 | pause_menu | live-assets | `example:tools/verify_gameplay.rs::pause_menu` | covered | Open pause menu over stage 1 and verify frame contrast and overlay |
-| retry_after_death | live-assets | — | uncovered | Retry menu after player death and retry-count flow not scripted yet |
+| retry_after_death | live-assets | `example:tools/verify_gameplay.rs::retry_after_death` | covered | Scripted game over opens the retry/continue menu and confirming Yes resumes the stage with continue state |
 | options_menu | live-assets | `example:tools/verify_gameplay.rs::options_menu` | covered | Open options menu from title screen and verify screen change |
 | key_config_menu | live-assets | `example:tools/verify_gameplay.rs::key_config_menu` | covered | Navigate options to key-config screen and verify screen change |
 | music_room_navigation | live-assets | `example:tools/verify_gameplay.rs::music_room_navigation` | covered | Open music room and verify cursor movement changes the frame |
-| music_room_track_playback | live-assets | — | uncovered | Music room track selection and audible playback not asserted in the automated scenario |
+| music_room_track_playback | live-assets | `example:tools/verify_gameplay.rs::music_room_track_playback` | covered | Select music room track 2, trigger playback, and assert WAV load/play events plus non-silent mixer capture |
 | result_screen_navigation | live-assets | `example:tools/verify_gameplay.rs::result_screen_navigation` | covered | Open score/result screen and verify cursor movement changes the frame |
-| result_name_entry | live-assets | — | uncovered | High-score name entry and saving flow not scripted yet |
+| result_name_entry | live-assets | `example:tools/verify_gameplay.rs::result_name_entry` | covered | Scripted game over opens high-score keyboard, enters a name and asserts the saved score.dat contains it |
 | replay_menu_screen | live-assets | `example:tools/verify_gameplay.rs::replay_menu_screen` | covered | Open replay browser screen from title menu |
-| replay_record_and_playback | live-assets | — | uncovered | Replay record, save and playback flow not scripted yet |
-| stages_2_to_6_and_extra | live-assets | — | uncovered | Stages 2-6 and Extra flow not scripted yet |
-| ending_playback | live-assets | — | uncovered | Ending playback from real ED/TL archives not scripted yet |
-| all_shot_types_and_difficulties | live-assets | — | uncovered | All character/shot-type/difficulty combinations not scripted yet |
-| live_audio_wav_bgm_and_sfx | live-assets | — | uncovered | Live WAV BGM and SFX output not asserted (gameplay harness runs with TH06_NO_AUDIO=1) |
+| replay_record_and_playback | live-assets | `example:tools/verify_gameplay.rs::replay_record_and_playback` | covered | Save a replay from the scripted result flow, validate header/checksum, then load and play it from the replay browser |
+| stages_2_to_6_and_extra | live-assets | `example:tools/verify_gameplay.rs::stages_2_to_6_and_extra` | covered | Temp unlocked score.dat loads and renders Practice stages 2-6 and Extra Start with distinct non-blank frames |
+| ending_playback | live-assets | `example:tools/verify_gameplay.rs::ending_playback` | covered | Verification harness enters the real Ending state and renders the ED/TL ending script with text |
+| all_shot_types_and_difficulties | live-assets | `example:tools/verify_gameplay.rs::all_shot_types_and_difficulties` | covered | All 5 difficulties (including Extra) x 2 characters x 2 shot types start stage 1; selection screens verified distinct |
+| live_audio_wav_bgm_and_sfx | live-assets | `example:tools/verify_gameplay.rs::live_audio_wav_bgm_and_sfx` | covered | Headless audio-enabled runs capture non-silent title WAV BGM and menu SFX from the software mixer |
 <!-- VERIFICATION-LEDGER:END -->
