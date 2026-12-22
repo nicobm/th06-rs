@@ -22,7 +22,7 @@ pub const MIDI_CHANNEL_COUNT: usize = 16;
 /// `struct MidiTimer` (0x10 bytes on the original 32-bit build). The first
 /// field stands in for the C++ vtable pointer so field offsets match.
 #[repr(C)]
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct MidiTimer {
     /// TODO(port): real C++ vtable for the virtual `OnTimerElapsed`.
     pub vtable: *mut c_void,
@@ -118,6 +118,12 @@ impl MidiTimer {
     }
 }
 
+impl Drop for MidiTimer {
+    fn drop(&mut self) {
+        self.drop_timer();
+    }
+}
+
 /// `void CALLBACK MidiTimer_DefaultTimerCallback(...)`
 pub extern "C" fn midi_timer_default_timer_callback(
     _uTimerID: UINT,
@@ -141,7 +147,7 @@ use crate::compat::UINT;
 
 /// `class MidiDevice` (0x8 bytes on the original 32-bit build).
 #[repr(C)]
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct MidiDevice {
     pub handle: dev::HMIDIOUT,
     pub deviceId: u32,
@@ -254,6 +260,12 @@ impl MidiDevice {
         if let Some(slot) = name.get_mut(count) {
             *slot = 0;
         }
+    }
+}
+
+impl Drop for MidiDevice {
+    fn drop(&mut self) {
+        self.drop_device();
     }
 }
 
@@ -879,6 +891,16 @@ impl MidiOutput {
     }
 }
 
+impl Drop for MidiOutput {
+    fn drop(&mut self) {
+        self.StopPlayback();
+        self.ClearTracks();
+        for index in 0..MAX_MIDI_FILES {
+            self.ReleaseFileData(index);
+        }
+    }
+}
+
 // `static MidiOutput g_MidiOutput;` — the default timer callback needs to
 // reach the live instance; C++ passes `this` through `dwUser` instead.
 thread_local! {
@@ -971,16 +993,24 @@ mod tests {
 
     #[test]
     fn set_fade_out_sets_all_state_fields() {
-        let mut output = MidiOutput {
-            prevFadeOutVolume: 90,
-            ..Default::default()
-        };
+        let mut output = MidiOutput::default();
+        output.prevFadeOutVolume = 90;
         assert_eq!(output.SetFadeOut(1000), 0);
         assert!(output.volumeMultiplier == 0.0);
         assert_eq!(output.fadeOutDuration, 1000);
         assert_eq!(output.fadeOutTimer, 0);
         assert_eq!(output.prevFadeOutVolume, 90);
         assert_eq!(output.isFadingOut, TRUE);
+    }
+
+    #[test]
+    fn midi_timer_allocates_and_stops_periodic_timer() {
+        let mut timer = MidiTimer::new();
+        let id = timer.StartTimer(1, None, 0);
+        assert_ne!(id, 0);
+        assert_eq!(timer.timerId, id);
+        assert_eq!(timer.StopTimer(), 1);
+        assert_eq!(timer.timerId, 0);
     }
 
     #[test]
@@ -997,27 +1027,23 @@ mod tests {
 
     #[test]
     fn on_timer_elapsed_without_tracks_restarts_playback_timing() {
-        let mut output = MidiOutput {
-            tempo: 500_000,
-            numTracks: 0,
-            volumeMultiplier: 0.0,
-            isFadingOut: FALSE,
-            msSinceLastTempoEvent: 5,
-            ..Default::default()
-        };
+        let mut output = MidiOutput::default();
+        output.tempo = 500_000;
+        output.numTracks = 0;
+        output.volumeMultiplier = 0.0;
+        output.isFadingOut = FALSE;
+        output.msSinceLastTempoEvent = 5;
         output.OnTimerElapsed();
         assert!(output.volumeMultiplier == 1.0);
         assert_eq!(output.isFadingOut, FALSE);
         assert_eq!(output.msSinceLastTempoEvent, 0);
         assert_eq!(output.unk2dc, 0);
 
-        let mut output = MidiOutput {
-            tempo: 0,
-            isFadingOut: TRUE,
-            fadeOutDuration: 10,
-            fadeOutTimer: 0,
-            ..Default::default()
-        };
+        let mut output = MidiOutput::default();
+        output.tempo = 0;
+        output.isFadingOut = TRUE;
+        output.fadeOutDuration = 10;
+        output.fadeOutTimer = 0;
         output.OnTimerElapsed();
         assert_eq!(output.fadeOutTimer, 1);
     }

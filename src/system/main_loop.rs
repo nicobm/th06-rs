@@ -270,6 +270,7 @@ pub fn game_window_render() -> RenderResult {
     if with_game_window(|w| w.is_app_active == FALSE) {
         return RenderResult::KeepRunning;
     }
+    crate::sound::shims::pump_timers();
 
     // C++ uses `goto skip_frame` / `goto end_frame_skip`. `skip_frame` is the
     // label inside the `curFrameTicks == 0` block that runs the calc chain

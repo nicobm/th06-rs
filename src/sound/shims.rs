@@ -21,6 +21,8 @@ use std::cell::RefCell;
 use std::ffi::{c_char, c_void, CStr};
 use std::ptr;
 use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use ab_glyph::{Font, FontRef, GlyphId, PxScale, ScaleFont};
 
@@ -105,8 +107,8 @@ pub fn reset_device_instrumentation() {
     LONG_MSG_COUNT.store(0, Ordering::Relaxed);
 }
 
-/// TODO(port): no MIDI device. Stores a non-null sentinel handle so the
-/// original null-handle checks in `MidiDevice` stay on the success path.
+/// Opens the software MIDI sink: a non-null sentinel handle keeps the
+/// original null-handle checks in `MidiDevice` on the success path.
 #[must_use]
 pub fn midi_out_open(
     ph_midi_out: &mut HMIDIOUT,
@@ -115,24 +117,28 @@ pub fn midi_out_open(
     _dw_instance: DWORD_PTR,
     _dw_flags: DWORD,
 ) -> UINT {
+    crate::audio::output::init_mixer();
     *ph_midi_out = std::ptr::dangling_mut::<c_void>();
     MMSYSERR_NOERROR
 }
 
-/// TODO(port): no MIDI device to close/reset.
+/// Closes the software MIDI sink and releases any sounding voices.
 #[must_use]
 pub fn midi_out_close(_hmo: HMIDIOUT) -> UINT {
+    crate::audio::output::midi_reset_notes();
     MMSYSERR_NOERROR
 }
 #[must_use]
 pub fn midi_out_reset(_hmo: HMIDIOUT) -> UINT {
+    crate::audio::output::midi_reset_notes();
     MMSYSERR_NOERROR
 }
 
-/// TODO(port): records the packed message instead of sending it to a driver.
+/// Records the packed message and feeds the pure-Rust MIDI synthesizer.
 #[must_use]
 pub fn midi_out_short_msg(_hmo: HMIDIOUT, dw_msg: DWORD) -> UINT {
     LAST_SHORT_MSG.store(dw_msg, Ordering::Relaxed);
+    crate::audio::output::midi_short_message(dw_msg);
     MMSYSERR_NOERROR
 }
 
@@ -167,27 +173,94 @@ pub fn time_get_dev_caps(caps: &mut TIMECAPS, _cb_caps: UINT) -> UINT {
     caps.wPeriodMax = 1000;
     MMSYSERR_NOERROR
 }
-// TODO(port): timers never fire without a real message loop.
 pub fn time_begin_period(_u_period: UINT) -> UINT {
     MMSYSERR_NOERROR
 }
 pub fn time_end_period(_u_period: UINT) -> UINT {
     MMSYSERR_NOERROR
 }
+
+#[derive(Clone, Copy, Debug)]
+struct TimerEntry {
+    id: UINT,
+    delay_ms: u64,
+    callback: extern "C" fn(UINT, UINT, DWORD_PTR, DWORD_PTR, DWORD_PTR),
+    user: DWORD_PTR,
+    last_tick: Instant,
+}
+
+static NEXT_TIMER_ID: AtomicU32 = AtomicU32::new(1);
+
+fn timer_registry() -> &'static Mutex<Vec<TimerEntry>> {
+    static TIMERS: OnceLock<Mutex<Vec<TimerEntry>>> = OnceLock::new();
+    TIMERS.get_or_init(|| Mutex::new(Vec::new()))
+}
+
+/// Registers a periodic callback. The game's main loop drains elapsed ticks
+/// through [`pump_timers`], keeping callbacks on the same thread as the
+/// thread-local `MidiOutput` state.
 #[must_use]
 pub fn time_set_event(
-    _u_delay: UINT,
-    _u_resolution: UINT,
-    _lp_time_proc: LPTIMECALLBACK,
-    _dw_user: DWORD_PTR,
-    _u_flags: UINT,
+    delay: UINT,
+    _resolution: UINT,
+    callback: LPTIMECALLBACK,
+    user: DWORD_PTR,
+    _flags: UINT,
 ) -> UINT {
-    // TODO(port): a real timer would return a non-zero id; keep 0 so
-    // `MidiTimer::StopTimer` takes the same "no timer" path as before start.
-    0
+    let Some(callback) = callback else {
+        return 0;
+    };
+    let id = NEXT_TIMER_ID.fetch_add(1, Ordering::Relaxed).max(1);
+    let Ok(mut timers) = timer_registry().lock() else {
+        return 0;
+    };
+    timers.push(TimerEntry {
+        id,
+        delay_ms: u64::from(delay.max(1)),
+        callback,
+        user,
+        last_tick: Instant::now(),
+    });
+    id
 }
-pub fn time_kill_event(_u_timer_id: UINT) -> UINT {
+
+pub fn time_kill_event(timer_id: UINT) -> UINT {
+    if timer_id == 0 {
+        return MMSYSERR_NOERROR;
+    }
+    if let Ok(mut timers) = timer_registry().lock() {
+        timers.retain(|timer| timer.id != timer_id);
+    }
     MMSYSERR_NOERROR
+}
+
+/// Fires all periodic timer callbacks for the ticks elapsed since the last
+/// pump. Called from the frame loop so callbacks run on the main thread.
+pub fn pump_timers() {
+    let now = Instant::now();
+    let mut due = Vec::new();
+    if let Ok(mut timers) = timer_registry().lock() {
+        for timer in timers.iter_mut() {
+            let delay = timer.delay_ms.max(1);
+            let elapsed_ms = now.duration_since(timer.last_tick).as_millis() as u64;
+            if elapsed_ms < delay {
+                continue;
+            }
+            let mut ticks = (elapsed_ms / delay) as usize;
+            if ticks > 64 {
+                ticks = 64;
+                timer.last_tick = now;
+            } else {
+                timer.last_tick += Duration::from_millis(ticks as u64 * delay);
+            }
+            for _ in 0..ticks {
+                due.push((timer.id, timer.callback, timer.user));
+            }
+        }
+    }
+    for (id, callback, user) in due {
+        callback(id, 0, user, 0, 0);
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1442,5 +1515,43 @@ pub const fn from_bool(ok: BOOL) -> ZunResult {
         ZunResult::ZunError
     } else {
         ZunResult::ZunSuccess
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    static TIMER_CALLBACKS: AtomicUsize = AtomicUsize::new(0);
+
+    extern "C" fn test_timer_callback(
+        _timer_id: UINT,
+        _msg: UINT,
+        _user: DWORD_PTR,
+        _dw1: DWORD_PTR,
+        _dw2: DWORD_PTR,
+    ) {
+        TIMER_CALLBACKS.fetch_add(1, Ordering::Relaxed);
+    }
+
+    #[test]
+    fn periodic_timer_pumps_elapsed_ticks_and_stops() {
+        TIMER_CALLBACKS.store(0, Ordering::Relaxed);
+        let id = time_set_event(
+            1,
+            1,
+            Some(test_timer_callback),
+            0,
+            TIME_PERIODIC,
+        );
+        assert_ne!(id, 0);
+        std::thread::sleep(Duration::from_millis(5));
+        pump_timers();
+        let fired = TIMER_CALLBACKS.load(Ordering::Relaxed);
+        assert!(fired >= 1, "expected timer callback to fire");
+        assert_eq!(time_kill_event(id), MMSYSERR_NOERROR);
+        std::thread::sleep(Duration::from_millis(3));
+        pump_timers();
+        assert_eq!(TIMER_CALLBACKS.load(Ordering::Relaxed), fired);
     }
 }
