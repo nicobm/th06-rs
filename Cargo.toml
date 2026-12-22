@@ -43,6 +43,10 @@ path = "tools/byte_exact.rs"
 name = "port-ledger"
 path = "tools/bin/port-ledger.rs"
 
+[[bin]]
+name = "verify-ledger"
+path = "tools/bin/verify-ledger.rs"
+
 [features]
 default = ["vulkan"]
 # Wayland-only window/input + Vulkan renderer. No X11, no SDL, no native

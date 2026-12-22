@@ -65,6 +65,23 @@ function snapshot and the Rust module ledger.
 | Excluded (debug-only C++ code) | 0 / 510 (0.00%) | 0 / 241,266 (0.00%) |
 <!-- PORT-LEDGER:END -->
 
+## Verification Ledger
+
+The generated verification coverage ledger is documented in
+[docs/VERIFICATION_LEDGER.md](docs/VERIFICATION_LEDGER.md). Percentages are
+computed by `cargo run --release --bin verify-ledger` from Rust test evidence,
+required runtime scenario rows and repository guardrails.
+
+<!-- VERIFY-LEDGER:START -->
+| Metric | Covered | Required | Coverage |
+| :--- | ---: | ---: | ---: |
+| Golden format / pipeline checks | 13 | 13 | 100.00% |
+| Headless scenarios | 16 | 16 | 100.00% |
+| Live-asset scenarios | 5 | 15 | 33.33% |
+| All required scenarios | 21 | 31 | 67.74% |
+| Engineering guardrails | 3 | 3 | 100.00% |
+<!-- VERIFY-LEDGER:END -->
+
 ## Thanks
 
 - [GensokyoClub/th06](https://github.com/GensokyoClub/th06) for the byte-matching C++ decompilation.

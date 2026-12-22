@@ -1,0 +1,32 @@
+scenario	kind	evidence	notes
+config_defaults_and_validation	headless	test:src/system/supervisor.rs::config_roundtrip_preserves_alignment_padding	Config defaults, padding and round-trip validation
+single_instance_and_inactive_render	headless	test:src/system/main_loop.rs::running_instance_guard_and_inactive_render	Abstract Unix socket single-instance guard and inactive frame early-out
+window_proc_transitions	headless	test:src/system/main_loop.rs::window_proc_state_transitions	Windows message state transitions used by the main loop
+d3d_device_recovery	headless	test:src/system/main_loop.rs::d3d_interface_device_retry_and_present_paths	Interface setup, retry branches, device init, present failure reset
+pbg3_golden_archive	headless	test:tools/byte_exact.rs::pbg3_lzss_archive_matches_cpp_golden_bytes	Encode/decode round-trip against independent C golden bytes
+replay_validation	headless	test:tools/byte_exact.rs::obfuscated_replay_with_golden_checksum_validates	Checksum, obfuscation and replay acceptance
+score_dat_serialization	headless	test:src/screens/result_screen.rs::write_score_layout_and_pscr_order_match_cpp	Score table serialization ordering and layout
+midi_playback	headless	test:src/sound/midi_output.rs::end_to_end_playback_pumps_timer_and_sends_note_on	SMF parse, timer pump, note-on forwarding
+wav_dsound_streaming	headless	test:src/audio/zwave.rs::sound_manager_creates_plays_and_streams_buffers	WAV buffers, notification positions, streaming notification, fadeout
+text_helper_pipeline	headless	test:src/sound/text_helper.rs::render_text_to_texture_copies_glyph_pixels_to_output_surface	DIB glyph rasterization through texture copy and clipping
+anm_vm	headless	test:src/anm/anm_manager.rs::run_anm_interprets_instructions_until_static	ANM bytecode interpreter execution
+ecl_vm	headless	test:src/combat/ecl_manager.rs::opcode_discriminants	ECL opcode dispatch table
+player_collision	headless	test:src/player/player.rs::collisions_and_item_box	Player hitbox, graze and item collection checks
+music_room_parser	headless	test:src/game/music_room.rs::parse_musiccmt_reads_paths_titles_and_lines	Music room comment/track parser
+ending_fades	headless	test:src/screens/ending.rs::fade_ramps	Ending fade timing and ramp behavior
+result_ranking	headless	test:src/screens/result_screen.rs::get_high_score_filters_by_shottype_and_difficulty	High-score filtering by shot type and difficulty
+title_vulkan	live-assets	example:tools/verify_gameplay.rs::title_vulkan	Boot title frame on Vulkan with real assets
+menu_open_vulkan	live-assets	example:tools/verify_gameplay.rs::menu_open_vulkan	Open main menu with scripted shoot input
+menu_down_vulkan	live-assets	example:tools/verify_gameplay.rs::menu_down_vulkan	Menu cursor movement visible against menu-base capture
+stage1_vulkan	live-assets	example:tools/verify_gameplay.rs::stage1_vulkan	Stage 1 gameplay frame differs from title and is non-blank
+gl_zink_fallback	live-assets	example:tools/verify_gameplay.rs::gl_zink_fallback	Title renders through OpenGL/Zink fallback
+stage1_boss_and_spellcard	live-assets	-	Full stage 1 boss fight and spellcard flow not scripted yet
+pause_and_retry	live-assets	-	Pause menu and retry flow not scripted yet
+options_and_key_config	live-assets	-	Options menu, configuration save and key remap flow not scripted yet
+music_room_navigation	live-assets	-	Music room menu and track playback not scripted yet
+result_screen_and_name_entry	live-assets	-	Result screen and name-entry flow not scripted yet
+replay_record_and_playback	live-assets	-	Replay record, save and playback flow not scripted yet
+stages_2_to_6_and_extra	live-assets	-	Stages 2-6 and Extra flow not scripted yet
+ending_playback	live-assets	-	Ending playback from real ED/TL archives not scripted yet
+all_shot_types_and_difficulties	live-assets	-	All character/shot-type/difficulty combinations not scripted yet
+live_audio_wav_bgm_and_sfx	live-assets	-	Live WAV BGM and SFX output not asserted (gameplay harness runs with TH06_NO_AUDIO=1)

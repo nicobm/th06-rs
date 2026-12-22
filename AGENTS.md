@@ -21,6 +21,7 @@ cargo test
 cargo clippy --all-targets -- -D warnings
 cargo build --release
 cargo run --release --bin port-ledger -- --check
+cargo run --release --bin verify-ledger -- --check
 ```
 
 - If the C++ checkout is available locally, also validate the snapshot:
@@ -60,3 +61,22 @@ Whenever a translation, file move, test, approximation or parity change happens:
 6. Do not inflate statuses: coverage percentage is translated C++ code, not proof of full semantic/behavioral correctness.
 
 A change is not finished until it compiles, tests pass, clippy passes, the ledger passes `--check`, the touched module row reflects its real state, and the commit is in English without pushing.
+
+## Verification ledger
+
+The complementary verification ledger tracks golden format/pipeline coverage, required headless/live-asset scenarios and engineering guardrails:
+
+- `tools/verify-ledger/formats.tsv`: required format/pipeline checks mapped to real Rust test functions.
+- `tools/verify-ledger/scenarios.tsv`: required headless and live-asset scenarios mapped to tests or `verify_gameplay` cases (`-` marks uncovered gaps).
+- `tools/bin/verify-ledger.rs`: Rust generator/validator.
+- `docs/VERIFICATION_LEDGER.md`: methodology and generated verification tables.
+- `README.md`: generated **Verification Ledger** summary section.
+
+When adding or renaming tests, gameplay cases, formats or scenarios, update the matching TSV row with the real evidence, then run:
+
+```bash
+cargo run --release --bin verify-ledger -- --write
+cargo run --release --bin verify-ledger -- --check
+```
+
+Do not mark a scenario covered from a test that does not exist or invent coverage numbers; `-` rows are honest documented gaps. Run `cargo test` and `verify_gameplay` with real assets to prove the listed evidence passes.
