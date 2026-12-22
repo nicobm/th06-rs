@@ -64,10 +64,11 @@ and gameplay verification.
 In particular, the platform-oriented layers call into pure-Rust replacements:
 the `zwave` DirectSound device layer uses the pure-Rust `oxisound` mixer,
 `MidiOutput` keeps the parser and message packing but does not reproduce the
-WinMM MIDI synthesizer, and `TextHelper` rasterizes glyphs with `ab_glyph` or a
-bitmap fallback instead of the original GDI font pipeline. These are recorded
-as `partial`, and `main` is recorded as `ported` because full window/device
-setup is Wayland/wgpu platform I/O wiring.
+WinMM MIDI synthesizer, and `TextHelper` rasterizes its GDI `DrawText`/`TextOut`
+calls into DIB sections with `ab_glyph` or a bitmap fallback instead of the
+original Win32 font pipeline. These are recorded as `partial`, and `main` is
+recorded as `ported` because full window/device setup is Wayland/wgpu platform
+I/O wiring.
 
 ## How to run it
 
@@ -103,8 +104,8 @@ reference checkout (`config/mapping.csv` joined with
 | :--- | ---: | ---: |
 | C++ reference authored functions exact | 510 / 510 (100.00%) | 241,266 / 241,266 (100.00%) |
 | Rust implementation present (verified + ported + partial) | 510 / 510 (100.00%) | 241,266 / 241,266 (100.00%) |
-| Rust verified by module tests | 422 / 510 (82.75%) | 220,308 / 241,266 (91.31%) |
-| Rust ported (not unit-verified per module) | 20 / 510 (3.92%) | 6,231 / 241,266 (2.58%) |
+| Rust verified by module tests | 434 / 510 (85.10%) | 221,029 / 241,266 (91.61%) |
+| Rust ported (not unit-verified per module) | 8 / 510 (1.57%) | 5,510 / 241,266 (2.28%) |
 | Rust partial / approximate | 68 / 510 (13.33%) | 14,727 / 241,266 (6.10%) |
 | Excluded (debug-only C++ code) | 0 / 510 (0.00%) | 0 / 241,266 (0.00%) |
 
@@ -137,9 +138,9 @@ reference checkout (`config/mapping.csv` joined with
 | `MusicRoom` | `src/game/music_room.rs` | verified | 8 | 3,956 | Music room menu, track selection, comments parser and chain callbacks |
 | `ReplayManager` | `src/replay/manager.rs`<br>`src/replay/file_format.rs`<br>`src/replay/shims.rs`<br>`src/game/replay_data.rs` | verified | 11 | 3,918 | Replay recording, playback, fast-forward, stage snapshots, checksum/obfuscation and on-disk format |
 | `ScreenEffect` | `src/game/screen_effect.rs`<br>`src/game/shims.rs` | verified | 11 | 2,910 | Fade in/out, screen shake, viewport and rectangle draw jobs |
-| `TextHelper` | `src/sound/text_helper.rs`<br>`src/anm/shims.rs`<br>`src/sound/shims.rs` | partial | 11 | 2,283 | Buffer allocation, format conversion, alpha inversion and draw sequencing are ported, but GDI glyph rasterization is replaced by a pure-Rust ab_glyph/bitmap fallback instead of the original Win32 font pipeline |
+| `TextHelper` | `src/sound/text_helper.rs`<br>`src/anm/shims.rs`<br>`src/sound/shims.rs` | partial | 11 | 2,283 | Buffer allocation, format conversion, alpha inversion and draw sequencing are ported, and the GDI DrawText/TextOut calls now rasterize glyphs into DIB sections with a pure-Rust ab_glyph/bitmap fallback instead of the original Win32 font pipeline |
 | `Pbg3Archive` | `src/pbg3/pbg3_archive.rs`<br>`src/pbg3/pbg3_entry.rs` | verified | 9 | 1,651 | PBG3 header parsing, entry lookup, LZSS decompression and archive loading |
-| `Pbg3Reader` | `src/pbg3/pbg3_reader.rs` | ported | 12 | 721 | Bit-level PBG3 archive reader, seeks and offset helpers; wired into archive loading and exercised indirectly, but the target has no module-local unit tests |
+| `Pbg3Reader` | `src/pbg3/pbg3_reader.rs` | verified | 12 | 721 | Bit-level PBG3 archive reader, seeks, offset and checksum tracking with module-local bit-stream and file round-trip tests |
 | `FileAbstraction` | `src/pbg3/file_abstraction.rs` | verified | 12 | 700 | Win32 file API wrapper mapped to safe std::fs handles while preserving open/read/write/seek semantics |
 | `IPbg3Reader` | `src/pbg3/ipbg3_reader.rs` | verified | 6 | 290 | Base archive reader trait, varint/string decoding and shared virtual method defaults |
 <!-- TRANSLATION-LEDGER:END -->

@@ -183,3 +183,84 @@ impl Drop for Pbg3Reader {
         self.Close();
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::pbg3::ipbg3_reader::IPbg3ReaderOps;
+    use std::fs;
+
+    fn temp_path(tag: &str) -> String {
+        std::env::temp_dir()
+            .join(format!("th06_pbg3_reader_{}_{tag}.bin", std::process::id()))
+            .to_string_lossy()
+            .into_owned()
+    }
+
+    #[test]
+    fn open_read_bits_byte_seek_and_filetime() {
+        let path = temp_path("bits");
+        assert!(fs::write(&path, [0xa5u8, 0x3c, 0x7f, 0x5a]).is_ok());
+        let mut reader = Pbg3Reader::new();
+        assert_eq!(reader.OpenArchive(&path), TRUE);
+        assert_eq!(reader.reader.fileSize, 4);
+        assert_eq!(reader.GetSize(), 4);
+
+        // 0xa5 = 1010_0101: first bit 1, remaining 7 bits 0x25.
+        assert_eq!(reader.ReadBit(), TRUE);
+        assert_eq!(reader.ReadBits(7), 0x25);
+        assert_eq!(reader.reader.offset, 1);
+        assert_eq!(reader.reader.checksum, 0xa5);
+
+        assert_eq!(reader.ReadBits(8), 0x3c);
+        assert_eq!(reader.reader.offset, 2);
+        assert_eq!(reader.reader.checksum, 0xa5 + 0x3c);
+
+        // Consume one bit of 0x7f, then align to the next byte and read it.
+        assert_eq!(reader.ReadBit(), FALSE);
+        assert_eq!(reader.SeekToNextByte(), TRUE);
+        let mut one = [0u8; 1];
+        assert_eq!(reader.Read(&mut one), TRUE);
+        assert_eq!(one[0], 0x5a);
+
+        let mut last_write = FILETIME::default();
+        assert_eq!(reader.GetLastWriteTime(&mut last_write), TRUE);
+
+        assert_eq!(reader.SeekToOffset(1), TRUE);
+        assert_eq!(reader.reader.offset, 1);
+        assert_eq!(reader.reader.checksum, 0);
+        assert_eq!(reader.reader.bitMask, 0x80);
+        assert_eq!(reader.ReadByte(), 0x3c);
+        assert_eq!(reader.reader.offset, 2);
+        assert_eq!(reader.SeekToOffset(4), FALSE);
+
+        reader.Close();
+        let mut closed_time = FILETIME::default();
+        assert_eq!(reader.GetLastWriteTime(&mut closed_time), FALSE);
+        assert_eq!(reader.ReadBit(), FALSE);
+        assert_eq!(reader.ReadBits(8), 0);
+        assert_eq!(reader.SeekToNextByte(), FALSE);
+        assert_eq!(reader.SeekToOffset(0), FALSE);
+
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn missing_archive_and_trait_helpers() {
+        let missing = temp_path("missing");
+        let _ = fs::remove_file(&missing);
+        let mut reader = Pbg3Reader::new();
+        assert_eq!(reader.OpenArchive(&missing), FALSE);
+
+        let path = temp_path("int");
+        assert!(fs::write(&path, [0x78u8, 0x56, 0x34, 0x12]).is_ok());
+        assert_eq!(reader.OpenArchive(&path), TRUE);
+        assert_eq!(reader.ReadInt(), 0x1234_5678);
+        assert_eq!(reader.ReadBits(0), 0);
+        assert_eq!(reader.ReadBits(33), 0);
+        assert_eq!(reader.SeekToOffset(0), TRUE);
+        assert_eq!(reader.ReadBits(32), 0x7856_3412);
+        reader.Close();
+        let _ = fs::remove_file(&path);
+    }
+}

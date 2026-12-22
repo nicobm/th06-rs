@@ -318,7 +318,7 @@ pub fn fatal_fmt(fmt: &str, args: &[&dyn std::fmt::Display]) {
     crate::core::GAME_ERROR_CONTEXT.with(|ctx| ctx.borrow_mut().fatal_fmt_str(fmt, args));
 }
 
-fn load_system_fonts() -> &'static [Vec<u8>] {
+pub(crate) fn load_system_fonts() -> &'static [Vec<u8>] {
     static FONTS: OnceLock<Vec<Vec<u8>>> = OnceLock::new();
     FONTS
         .get_or_init(|| {
@@ -361,7 +361,7 @@ fn load_system_fonts() -> &'static [Vec<u8>] {
 
 /// Tiny 5x7 ASCII bitmap glyphs (columns LSB=top) as a fallback when no TTF is
 /// available on the host.
-fn fallback_glyph_5x7(ch: char) -> [u8; 5] {
+pub(crate) fn fallback_glyph_5x7(ch: char) -> [u8; 5] {
     match ch {
         ' ' => [0x00, 0x00, 0x00, 0x00, 0x00],
         '!' => [0x00, 0x00, 0x5f, 0x00, 0x00],

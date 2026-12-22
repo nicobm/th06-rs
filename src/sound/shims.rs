@@ -22,7 +22,10 @@ use std::ffi::{c_char, c_void, CStr};
 use std::ptr;
 use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 
-use crate::compat::{BOOL, DWORD, HRESULT, LPARAM, LPCTSTR, MSG, S_OK, UINT, WPARAM};
+use ab_glyph::{Font, FontRef, GlyphId, PxScale, ScaleFont};
+
+use crate::anm::shims::{fallback_glyph_5x7, load_system_fonts};
+use crate::compat::{BOOL, D3DCOLOR, DWORD, HRESULT, LPARAM, LPCTSTR, MSG, S_OK, UINT, WPARAM};
 pub use crate::compat::{FALSE, HDC, HWND, TRUE};
 use crate::core::ZunResult;
 
@@ -339,19 +342,90 @@ pub struct DibSectionShim {
     /// Backing pixels; the pointer handed to GDI (and stored in `TextHelper`)
     /// points into this allocation.
     pub data: Vec<u8>,
+    pub width: i32,
+    pub height: i32,
+    pub bit_count: u16,
+    pub stride: usize,
+    pub red_mask: DWORD,
+    pub green_mask: DWORD,
+    pub blue_mask: DWORD,
+    pub alpha_mask: DWORD,
 }
 
 const DIB_HANDLE_BASE: usize = 10;
+const DC_HANDLE_BASE: usize = 0x10000;
+const FONT_HANDLE_BASE: usize = 0x20000;
 
 thread_local! {
     static DIB_SECTIONS: RefCell<Vec<Option<DibSectionShim>>> = const { RefCell::new(Vec::new()) };
 }
 
-/// TODO(port): no real DIB section; allocate the pixel buffer in `DIB_SECTIONS`
-/// and return an opaque handle through both the return value and `ppvBits`.
+#[derive(Clone, Debug)]
+struct FontState {
+    height: i32,
+    width: i32,
+    weight: i32,
+    face: String,
+}
+
+thread_local! {
+    static FONT_OBJECTS: RefCell<Vec<Option<FontState>>> = const { RefCell::new(Vec::new()) };
+}
+
+fn default_dib_masks(bit_count: u16) -> (DWORD, DWORD, DWORD, DWORD) {
+    match bit_count {
+        32 => (0x00ff_0000, 0x0000_ff00, 0x0000_00ff, 0),
+        16 => (0x0000_7c00, 0x0000_03e0, 0x0000_001f, 0),
+        _ => (0, 0, 0, 0),
+    }
+}
+
+/// Allocates a DIB section backed by a CPU byte buffer. The Win32 GDI text
+/// calls are implemented over this buffer below.
 pub fn create_dib_section(info: &BITMAPV4HEADER, ppvBits: &mut *mut c_void) -> HBITMAP {
+    let bit_count = info.bV4BitCount;
+    let width = info.bV4Width.max(0);
+    let bytes_per_row = (width as usize)
+        .saturating_mul(bit_count as usize)
+        .div_ceil(8);
+    let stride = bytes_per_row.div_ceil(4) * 4;
+    let rows = if info.bV4Height < 0 {
+        (info.bV4Height.unsigned_abs() as usize).saturating_sub(1)
+    } else {
+        info.bV4Height as usize
+    };
+    let data_len = (info.bV4SizeImage as usize).max(stride.saturating_mul(rows));
+    let (default_red, default_green, default_blue, default_alpha) =
+        default_dib_masks(bit_count);
+    let has_bitfields = info.bV4RedMask != 0
+        || info.bV4GreenMask != 0
+        || info.bV4BlueMask != 0
+        || info.bV4AlphaMask != 0;
+    let (red_mask, green_mask, blue_mask, alpha_mask) = if has_bitfields {
+        (
+            info.bV4RedMask,
+            info.bV4GreenMask,
+            info.bV4BlueMask,
+            info.bV4AlphaMask,
+        )
+    } else {
+        (
+            default_red,
+            default_green,
+            default_blue,
+            default_alpha,
+        )
+    };
     let section = DibSectionShim {
-        data: vec![0u8; info.bV4SizeImage as usize],
+        data: vec![0u8; data_len],
+        width,
+        height: rows as i32,
+        bit_count,
+        stride,
+        red_mask,
+        green_mask,
+        blue_mask,
+        alpha_mask,
     };
     let handle = DIB_SECTIONS.with(|cell| {
         let mut list = cell.borrow_mut();
@@ -363,6 +437,8 @@ pub fn create_dib_section(info: &BITMAPV4HEADER, ppvBits: &mut *mut c_void) -> H
             list.len() - 1 + DIB_HANDLE_BASE
         }
     });
+    // Keep the historical opaque pointer as a non-null sentinel; the actual
+    // bytes are addressed by the handle through `DIB_SECTIONS`.
     let ptr = handle as *mut c_void;
     *ppvBits = ptr;
     ptr
@@ -383,46 +459,184 @@ pub fn with_dib_bytes_mut<R>(handle: HGDIOBJ, f: impl FnOnce(&mut [u8]) -> R) ->
     })
 }
 
-/// TODO(port): no real device context. A sentinel handle keeps the
-/// allocate/release branches of `TextHelper` intact.
-#[must_use]
-pub fn create_compatible_dc(_hdc: HDC) -> HDC {
-    2usize as *mut c_void
+fn with_dib_section_mut<R>(
+    handle: HGDIOBJ,
+    f: impl FnOnce(&mut DibSectionShim) -> R,
+) -> Option<R> {
+    let idx = (handle as usize).checked_sub(DIB_HANDLE_BASE)?;
+    DIB_SECTIONS.with(|cell| cell.borrow_mut().get_mut(idx)?.as_mut().map(f))
+}
+
+fn mask_channel(value: u32, mask: DWORD) -> u8 {
+    if mask == 0 {
+        return 0;
+    }
+    let shift = mask.trailing_zeros();
+    let max = mask >> shift;
+    if max == 0 {
+        return 0;
+    }
+    let raw = (value & mask) >> shift;
+    ((raw * 255 + max / 2) / max) as u8
+}
+
+fn channel_to_mask(value: u8, mask: DWORD) -> u32 {
+    if mask == 0 {
+        return 0;
+    }
+    let shift = mask.trailing_zeros();
+    let max = mask >> shift;
+    let scaled = (u32::from(value) * max + 127) / 255;
+    (scaled << shift) & mask
+}
+
+impl DibSectionShim {
+    fn bpp(&self) -> Option<usize> {
+        match self.bit_count {
+            32 => Some(4),
+            16 => Some(2),
+            _ => None,
+        }
+    }
+
+    fn pixel_offset(&self, x: i32, y: i32) -> Option<usize> {
+        let bpp = self.bpp()?;
+        if x < 0 || y < 0 || x >= self.width || y >= self.height {
+            return None;
+        }
+        let offset = (y as usize)
+            .checked_mul(self.stride)?
+            .checked_add((x as usize).checked_mul(bpp)?)?;
+        (offset + bpp <= self.data.len()).then_some(offset)
+    }
+
+    fn read_rgb(&self, x: i32, y: i32) -> Option<[u8; 3]> {
+        let offset = self.pixel_offset(x, y)?;
+        let raw = match self.bit_count {
+            32 => u32::from_le_bytes([
+                self.data[offset],
+                self.data[offset + 1],
+                self.data[offset + 2],
+                self.data[offset + 3],
+            ]),
+            16 => u32::from(u16::from_le_bytes([self.data[offset], self.data[offset + 1]])),
+            _ => return None,
+        };
+        Some([
+            mask_channel(raw, self.red_mask),
+            mask_channel(raw, self.green_mask),
+            mask_channel(raw, self.blue_mask),
+        ])
+    }
+
+    fn write_text_pixel(&mut self, x: i32, y: i32, rgb: [u8; 3], coverage: u8) {
+        if coverage == 0 {
+            return;
+        }
+        let Some(offset) = self.pixel_offset(x, y) else {
+            return;
+        };
+        let existing = self.read_rgb(x, y).unwrap_or([0, 0, 0]);
+        let cov = f32::from(coverage) / 255.0;
+        let mut out = [0u8; 3];
+        for channel in 0..3 {
+            let blended = f32::from(existing[channel]) * (1.0 - cov)
+                + f32::from(rgb[channel]) * cov;
+            out[channel] = blended.round().clamp(0.0, 255.0) as u8;
+        }
+        // Transparent GDI text overwrites foreground bits and clears the
+        // alpha bit; the second `InvertAlpha` pass turns that into the
+        // visible glyph mask.
+        let encoded = channel_to_mask(out[0], self.red_mask)
+            | channel_to_mask(out[1], self.green_mask)
+            | channel_to_mask(out[2], self.blue_mask);
+        match self.bit_count {
+            32 => {
+                self.data[offset..offset + 4].copy_from_slice(&encoded.to_le_bytes());
+            }
+            16 => {
+                self.data[offset..offset + 2]
+                    .copy_from_slice(&(encoded as u16).to_le_bytes());
+            }
+            _ => {}
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+struct DcState {
+    bitmap: HGDIOBJ,
+    font: HFONT,
+    text_color: D3DCOLOR,
+    bk_mode: i32,
 }
 
 thread_local! {
-    static SELECTED_GDI_OBJECTS: RefCell<std::collections::HashMap<usize, HGDIOBJ>> =
-        RefCell::new(std::collections::HashMap::new());
+    static DC_STATES: RefCell<Vec<Option<DcState>>> = const { RefCell::new(Vec::new()) };
 }
 
-/// TODO(port): remembers the selected object per DC but does not rasterize
-/// anything. Returns the previous GDI object like Win32 `SelectObject`.
+fn dc_index(hdc: HDC) -> Option<usize> {
+    (hdc as usize).checked_sub(DC_HANDLE_BASE)
+}
+
+fn with_dc_mut<R>(hdc: HDC, f: impl FnOnce(&mut DcState) -> R) -> Option<R> {
+    let index = dc_index(hdc)?;
+    DC_STATES.with(|cell| cell.borrow_mut().get_mut(index)?.as_mut().map(f))
+}
+
+/// Allocates a device context with its own selected bitmap/font/colour state.
+#[must_use]
+pub fn create_compatible_dc(_hdc: HDC) -> HDC {
+    DC_STATES.with(|cell| {
+        let mut list = cell.borrow_mut();
+        if let Some(idx) = list.iter().position(Option::is_none) {
+            list[idx] = Some(DcState::default());
+            (idx + DC_HANDLE_BASE) as HDC
+        } else {
+            list.push(Some(DcState::default()));
+            (list.len() - 1 + DC_HANDLE_BASE) as HDC
+        }
+    })
+}
+
+fn is_font_handle(hgdiobj: HGDIOBJ) -> bool {
+    let raw = hgdiobj as usize;
+    let Some(idx) = raw.checked_sub(FONT_HANDLE_BASE) else {
+        return false;
+    };
+    FONT_OBJECTS.with(|cell| {
+        cell.borrow()
+            .get(idx)
+            .is_some_and(Option::is_some)
+    })
+}
+
+/// Tracks the selected bitmap and font separately, like `SelectObject` on a
+/// Win32 device context.
 #[must_use]
 pub fn select_object(hdc: HDC, hgdiobj: HGDIOBJ) -> HGDIOBJ {
     if hdc.is_null() {
         return ptr::null_mut();
     }
-    SELECTED_GDI_OBJECTS.with(|cell| {
-        let previous = cell
-            .borrow_mut()
-            .insert(hdc as usize, hgdiobj)
-            .unwrap_or_else(std::ptr::dangling_mut::<c_void>);
-        if previous.is_null() {
-            std::ptr::dangling_mut::<c_void>()
+    let is_font = is_font_handle(hgdiobj);
+    with_dc_mut(hdc, |state| {
+        if is_font {
+            let previous = state.font;
+            state.font = hgdiobj;
+            previous
         } else {
+            let previous = state.bitmap;
+            state.bitmap = hgdiobj;
             previous
         }
     })
+    .unwrap_or(ptr::null_mut())
 }
-pub fn delete_dc(_hdc: HDC) -> BOOL {
-    TRUE
-}
-/// TODO(port): frees the DIB section created by [`create_dib_section`].
-pub fn delete_object(obj: HGDIOBJ) -> BOOL {
-    if let Some(idx) = (obj as usize).checked_sub(DIB_HANDLE_BASE) {
-        DIB_SECTIONS.with(|cell| {
-            let mut list = cell.borrow_mut();
-            if let Some(slot) = list.get_mut(idx) {
+
+pub fn delete_dc(hdc: HDC) -> BOOL {
+    if let Some(index) = dc_index(hdc) {
+        DC_STATES.with(|cell| {
+            if let Some(slot) = cell.borrow_mut().get_mut(index) {
                 *slot = None;
             }
         });
@@ -430,15 +644,41 @@ pub fn delete_object(obj: HGDIOBJ) -> BOOL {
     TRUE
 }
 
-/// TODO(port): returns a sentinel font handle; no real GDI font is created.
+/// Frees a DIB section or font object handle.
+pub fn delete_object(obj: HGDIOBJ) -> BOOL {
+    let raw = obj as usize;
+    let mut removed = false;
+    if let Some(idx) = raw.checked_sub(DIB_HANDLE_BASE) {
+        DIB_SECTIONS.with(|cell| {
+            if let Some(slot) = cell.borrow_mut().get_mut(idx)
+                && slot.is_some()
+            {
+                *slot = None;
+                removed = true;
+            }
+        });
+    }
+    if !removed
+        && let Some(idx) = raw.checked_sub(FONT_HANDLE_BASE)
+    {
+        FONT_OBJECTS.with(|cell| {
+            if let Some(slot) = cell.borrow_mut().get_mut(idx) {
+                *slot = None;
+            }
+        });
+    }
+    TRUE
+}
+
+/// Creates a pure-Rust font description used by the GDI text subset.
 #[must_use]
 #[allow(clippy::too_many_arguments)]
 pub fn create_font(
-    _height: i32,
-    _width: i32,
+    height: i32,
+    width: i32,
     _escapement: i32,
     _orientation: i32,
-    _weight: i32,
+    weight: i32,
     _italic: BOOL,
     _underline: BOOL,
     _strike_out: BOOL,
@@ -447,16 +687,57 @@ pub fn create_font(
     _clip_precision: u8,
     _quality: u8,
     _pitch_and_family: u8,
-    _face_name: &CStr,
+    face_name: &CStr,
 ) -> HFONT {
-    3usize as *mut c_void
+    let font = FontState {
+        height: if height == 0 { 16 } else { height },
+        width,
+        weight,
+        face: face_name.to_string_lossy().into_owned(),
+    };
+    let idx = FONT_OBJECTS.with(|cell| {
+        let mut list = cell.borrow_mut();
+        if let Some(idx) = list.iter().position(Option::is_none) {
+            list[idx] = Some(font);
+            idx
+        } else {
+            list.push(Some(font));
+            list.len() - 1
+        }
+    });
+    (idx + FONT_HANDLE_BASE) as HFONT
 }
 
-pub fn set_bk_mode(_hdc: HDC, _mode: i32) -> BOOL {
-    TRUE
+fn get_font_states(handle: HFONT) -> Vec<FontState> {
+    let Some(idx) = (handle as usize).checked_sub(FONT_HANDLE_BASE) else {
+        return Vec::new();
+    };
+    FONT_OBJECTS.with(|cell| {
+        cell.borrow()
+            .get(idx)
+            .and_then(Option::as_ref)
+            .cloned()
+            .into_iter()
+            .collect()
+    })
 }
-pub fn set_text_color(_hdc: HDC, _color: crate::compat::D3DCOLOR) -> crate::compat::D3DCOLOR {
-    0
+
+pub fn set_bk_mode(hdc: HDC, mode: i32) -> BOOL {
+    with_dc_mut(hdc, |state| {
+        let previous = state.bk_mode;
+        state.bk_mode = mode;
+        previous
+    })
+    .unwrap_or(0)
+}
+
+pub fn set_text_color(hdc: HDC, color: D3DCOLOR) -> D3DCOLOR {
+    with_dc_mut(hdc, |state| {
+        let previous = state.text_color;
+        state.text_color = color;
+        previous
+    })
+    .unwrap_or(0)
 }
 
 /// Instrumentation: number of `DrawText`/`TextOut` calls made by the ports.
@@ -469,19 +750,188 @@ pub fn reset_gdi_instrumentation() {
     GDI_DRAW_CALLS.store(0, Ordering::Relaxed);
 }
 
-/// TODO(port): no glyph rasterization; count the call and return the
-/// conventional "text drawn" result.
-#[must_use]
-pub fn draw_text(_hdc: HDC, _text: &[u8], rect: *mut crate::compat::RECT, _flags: UINT) -> i32 {
-    if !rect.is_null() {
-        GDI_DRAW_CALLS.fetch_add(1, Ordering::Relaxed);
-    }
-    1
+fn decode_gdi_text(text: &[u8]) -> String {
+    let end = text.iter().position(|&byte| byte == 0).unwrap_or(text.len());
+    crate::compat::decode_shift_jis(&text[..end])
 }
+
+#[allow(clippy::too_many_arguments)]
+fn rasterize_text_into_dib(
+    section: &mut DibSectionShim,
+    font: &FontState,
+    color: D3DCOLOR,
+    text: &str,
+    x_start: i32,
+    y_start: i32,
+    clip: (i32, i32, i32, i32),
+) {
+    if text.is_empty() {
+        return;
+    }
+    let clip_left = clip.0.max(0);
+    let clip_top = clip.1.max(0);
+    let clip_right = clip.2.min(section.width);
+    let clip_bottom = clip.3.min(section.height);
+    if clip_left >= clip_right || clip_top >= clip_bottom {
+        return;
+    }
+    // GDI `SetTextColor` takes a `COLORREF` (0x00BBGGRR); the C++ passes
+    // D3DCOLOR values straight through, so the low byte is red here.
+    let rgb = [
+        (color & 0xff) as u8,
+        ((color >> 8) & 0xff) as u8,
+        ((color >> 16) & 0xff) as u8,
+    ];
+    let px_height = font.height.unsigned_abs().max(1) as f32;
+    let fonts: Vec<FontRef<'_>> = load_system_fonts()
+        .iter()
+        .filter_map(|bytes| FontRef::try_from_slice(bytes).ok())
+        .collect();
+    if !fonts.is_empty() {
+        let scale = PxScale::from(px_height);
+        let baseline = y_start as f32 + fonts[0].as_scaled(scale).ascent();
+        let mut caret_x = x_start as f32;
+        let mut previous: Option<(usize, GlyphId)> = None;
+        for ch in text.chars() {
+            let (font_index, glyph_id) = fonts
+                .iter()
+                .enumerate()
+                .find_map(|(index, font_ref)| {
+                    let glyph = font_ref.glyph_id(ch);
+                    (glyph != GlyphId(0)).then_some((index, glyph))
+                })
+                .unwrap_or((0, fonts[0].glyph_id(ch)));
+            let font_ref = &fonts[font_index];
+            let scaled = font_ref.as_scaled(scale);
+            if let Some((prev_index, prev_glyph)) = previous
+                && prev_index == font_index
+            {
+                caret_x += scaled.kern(prev_glyph, glyph_id);
+            }
+            let glyph = glyph_id
+                .with_scale_and_position(scale, ab_glyph::point(caret_x, baseline));
+            if let Some(outlined) = font_ref.outline_glyph(glyph) {
+                let bounds = outlined.px_bounds();
+                outlined.draw(|gx, gy, cov| {
+                    let px = bounds.min.x as i32 + gx as i32;
+                    let py = bounds.min.y as i32 + gy as i32;
+                    if px >= clip_left
+                        && px < clip_right
+                        && py >= clip_top
+                        && py < clip_bottom
+                    {
+                        let coverage =
+                            (cov * 255.0).round().clamp(0.0, 255.0) as u8;
+                        section.write_text_pixel(px, py, rgb, coverage);
+                    }
+                });
+            }
+            caret_x += scaled.h_advance(glyph_id);
+            previous = Some((font_index, glyph_id));
+        }
+        return;
+    }
+
+    let scale = (font.height.unsigned_abs() / 8).max(1) as i32;
+    let mut pen_x = x_start;
+    for ch in text.chars() {
+        let columns = fallback_glyph_5x7(ch);
+        for (cx, column) in columns.iter().enumerate() {
+            for cy in 0..7 {
+                if (column >> cy) & 1 == 0 {
+                    continue;
+                }
+                for sy in 0..scale {
+                    for sx in 0..scale {
+                        let px = pen_x + cx as i32 * scale + sx;
+                        let py = y_start + cy * scale + sy;
+                        if px >= clip_left
+                            && px < clip_right
+                            && py >= clip_top
+                            && py < clip_bottom
+                        {
+                            section.write_text_pixel(px, py, rgb, 255);
+                        }
+                    }
+                }
+            }
+        }
+        pen_x += 6 * scale;
+    }
+}
+
+fn current_draw_target(
+    hdc: HDC,
+) -> Option<(HGDIOBJ, Vec<FontState>, D3DCOLOR)> {
+    let (bitmap, font_handle, color) = with_dc_mut(hdc, |state| {
+        (state.bitmap, state.font, state.text_color)
+    })?;
+    let fonts = get_font_states(font_handle);
+    Some((bitmap, fonts, color))
+}
+
+/// Renders GDI `DrawText(..., flags = 0)` single-line left/top text into the
+/// selected DIB section, clipped to `rect`.
 #[must_use]
-pub fn text_out(_hdc: HDC, _x: i32, _y: i32, _text: &[u8]) -> BOOL {
+pub fn draw_text(
+    hdc: HDC,
+    text: &[u8],
+    rect: Option<&crate::compat::RECT>,
+    _flags: UINT,
+) -> i32 {
+    let Some(rect) = rect else {
+        return 0;
+    };
+    GDI_DRAW_CALLS.fetch_add(1, Ordering::Relaxed);
+    let Some((bitmap, fonts, color)) = current_draw_target(hdc) else {
+        return 0;
+    };
+    let font = fonts
+        .first()
+        .cloned()
+        .unwrap_or(FontState {
+            height: 16,
+            width: 0,
+            weight: FW_REGULAR,
+            face: String::new(),
+        });
+    let text = decode_gdi_text(text);
+    let left = rect.left as i32;
+    let top = rect.top as i32;
+    let clip = (
+        left,
+        top,
+        rect.right as i32,
+        rect.bottom as i32,
+    );
+    let drawn = with_dib_section_mut(bitmap, |section| {
+        rasterize_text_into_dib(section, &font, color, &text, left, top, clip);
+    });
+    if drawn.is_some() { 1 } else { 0 }
+}
+
+/// Renders GDI `TextOut(hdc, x, y, text)` into the selected DIB section.
+#[must_use]
+pub fn text_out(hdc: HDC, x: i32, y: i32, text: &[u8]) -> BOOL {
     // `TextOut` is called even for an empty string by the original.
     GDI_DRAW_CALLS.fetch_add(1, Ordering::Relaxed);
+    let Some((bitmap, fonts, color)) = current_draw_target(hdc) else {
+        return TRUE;
+    };
+    let font = fonts
+        .first()
+        .cloned()
+        .unwrap_or(FontState {
+            height: 16,
+            width: 0,
+            weight: FW_REGULAR,
+            face: String::new(),
+        });
+    let text = decode_gdi_text(text);
+    let _ = with_dib_section_mut(bitmap, |section| {
+        let clip = (0, 0, section.width, section.height);
+        rasterize_text_into_dib(section, &font, color, &text, x, y, clip);
+    });
     TRUE
 }
 

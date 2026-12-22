@@ -1,7 +1,8 @@
 #![allow(non_snake_case)]
 //! `TextHelper.hpp` / `TextHelper.cpp` — the GDI text-to-texture helper.
 //!
-//! GDI and D3D device calls go through the inert objects in [`super::shims`].
+//! The GDI text drawing calls are implemented as a pure-Rust subset over the
+//! DIB buffers in [`super::shims`] (`ab_glyph` with a 5x7 bitmap fallback).
 //! The pixel-format table, buffer stride calculation, alpha manipulation and
 //! the ordering of the text/shadow draws are ported from the C++ source.
 
@@ -509,21 +510,21 @@ impl TextHelper {
         if shadow != COLOR_WHITE {
             dev::set_text_color(self.hdc, shadow);
             let r0 = make_rect(x, y, x + self.width - 2, y + self.height - 2);
-            let _ = dev::draw_text(self.hdc, text, &r0 as *const RECT as *mut RECT, 0);
+            let _ = dev::draw_text(self.hdc, text, Some(&r0), 0);
             let r1 = make_rect(x + 2, y, x + self.width + 2, y + self.height);
             let r2 = make_rect(x + 1, y + 2, x + self.width + 1, y + self.height + 2);
             let r3 = r1;
             let r4 = make_rect(x, y + 2, x + self.width, y + self.height + 2);
             let r5 = make_rect(x + 2, y + 2, x + self.width + 2, y + self.height + 2);
-            let _ = dev::draw_text(self.hdc, text, &r1 as *const RECT as *mut RECT, 0);
-            let _ = dev::draw_text(self.hdc, text, &r2 as *const RECT as *mut RECT, 0);
-            let _ = dev::draw_text(self.hdc, text, &r3 as *const RECT as *mut RECT, 0);
-            let _ = dev::draw_text(self.hdc, text, &r4 as *const RECT as *mut RECT, 0);
-            let _ = dev::draw_text(self.hdc, text, &r5 as *const RECT as *mut RECT, 0);
+            let _ = dev::draw_text(self.hdc, text, Some(&r1), 0);
+            let _ = dev::draw_text(self.hdc, text, Some(&r2), 0);
+            let _ = dev::draw_text(self.hdc, text, Some(&r3), 0);
+            let _ = dev::draw_text(self.hdc, text, Some(&r4), 0);
+            let _ = dev::draw_text(self.hdc, text, Some(&r5), 0);
         }
         dev::set_text_color(self.hdc, color);
         let r = make_rect(x + 1, y + 1, x + self.width + 1, y + self.height + 1);
-        let _ = dev::draw_text(self.hdc, text, &r as *const RECT as *mut RECT, 0);
+        let _ = dev::draw_text(self.hdc, text, Some(&r), 0);
         let _ = dev::select_object(self.hdc, previous);
         true
     }
@@ -767,6 +768,66 @@ mod tests {
         // A8R8G8B8 is stored BGRA in memory.
         assert_eq!(&dst.pixels[0..4], &[0, 0, 255, 255]);
         assert_eq!(&dst.pixels[4..8], &[255, 0, 0, 255]);
+    }
+
+    #[test]
+    fn draw_string_rasterizes_glyphs_into_dib_buffer() {
+        dev::reset_gdi_instrumentation();
+        let mut helper = TextHelper::new();
+        assert!(helper.TryAllocateBuffer(64, 24, dev::D3DFormat::A1R5G5B5));
+        assert!(helper.DrawString(
+            1,
+            1,
+            16,
+            crate::core::COLOR_WHITE,
+            crate::core::COLOR_WHITE,
+            b"A",
+        ));
+        let bytes = helper.buffer_slice().expect("buffer allocated");
+        let words: Vec<u16> = bytes
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|pair| u16::from_le_bytes(*pair))
+            .collect();
+        // White glyph pixels retain the RGB bits and clear the alpha bit so
+        // the second `InvertAlpha` pass exposes them as the text mask.
+        assert!(words
+            .iter()
+            .any(|&word| (word & 0x7fff) != 0 && (word & 0x8000) == 0));
+        assert!(dev::gdi_draw_calls() >= 1);
+        assert!(helper.ReleaseBuffer());
+
+        let mut text_out_helper = TextHelper::new();
+        assert!(text_out_helper.TryAllocateBuffer(64, 24, dev::D3DFormat::A8R8G8B8));
+        let hdc = text_out_helper.GetHDC();
+        let font = dev::create_font(
+            16,
+            0,
+            0,
+            0,
+            dev::FW_BOLD,
+            dev::FALSE,
+            dev::FALSE,
+            dev::FALSE,
+            dev::DEFAULT_CHARSET,
+            dev::OUT_DEFAULT_PRECIS,
+            dev::CLIP_DEFAULT_PRECIS,
+            dev::DEFAULT_QUALITY,
+            dev::FF_MODERN | dev::DEFAULT_PITCH,
+            c"MS Gothic",
+        );
+        let previous = dev::select_object(hdc, font);
+        dev::set_text_color(hdc, 0x0033_2211);
+        assert_eq!(dev::text_out(hdc, 2, 2, b"B"), dev::TRUE);
+        let pixels = text_out_helper.buffer_slice().expect("buffer allocated");
+        // GDI COLORREF is 0x00BBGGRR, so D3DCOLOR 0x00332211 paints
+        // [blue=0x33, green=0x22, red=0x11, alpha=0] in BGRA memory.
+        assert!(pixels.as_chunks::<4>().0.iter().any(|px| {
+            px[0] == 0x33 && px[1] == 0x22 && px[2] == 0x11 && px[3] == 0
+        }));
+        let _ = dev::select_object(hdc, previous);
+        let _ = dev::delete_object(font);
     }
 
     #[test]
