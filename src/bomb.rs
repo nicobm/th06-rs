@@ -13,8 +13,8 @@ use crate::core::{
 };
 use crate::game::AnmScriptFace;
 
-use super::bullet::sprite_height;
-use super::shims::*;
+use crate::bullet::sprite_height;
+use crate::combat::shims::*;
 
 /// `struct BombData` — the `calc`/`draw` callbacks for one character/shottype.
 #[repr(C)]

@@ -10,17 +10,17 @@
 
 pub mod anm_idx;
 pub mod anm_vm;
-pub mod effect;
-pub mod effect_manager;
 pub mod replay_data;
 pub mod shims;
 
 pub use anm_idx::*;
 pub use anm_vm::*;
-pub use effect::*;
-pub use effect_manager::*;
 pub use replay_data::*;
 pub use shims::*;
+pub use crate::effect as effect_data;
+pub use crate::effect::*;
+pub use crate::effect_manager as effect;
+pub use crate::effect_manager::*;
 pub use crate::item as item_manager;
 pub use crate::item::*;
 pub use crate::musicscreen as music_room;

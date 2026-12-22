@@ -2,13 +2,13 @@
 //!
 //! The four characters/shottypes each have nine power levels. Every
 //! `ShtEntry` and `PowerData` value is transcribed from the 1.02h data;
-//! symbolic C++ macros become the constants in [`super::shims`].
+//! symbolic C++ macros become the constants in [`crate::combat::shims`].
 
 #![allow(non_snake_case)]
 
 use crate::core::Float2;
 
-use super::shims::*;
+use crate::combat::shims::*;
 
 /// `ANGLE_UP` from `BulletData.cpp`.
 pub const ANGLE_UP: f32 = -std::f32::consts::PI / 2.0;

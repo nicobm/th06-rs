@@ -1387,10 +1387,10 @@ pub fn music_room_register_chain() -> ZunResult {
     crate::musicscreen::music_room_register_chain()
 }
 pub fn effect_manager_register_chain() -> ZunResult {
-    crate::game::effect_manager::effect_manager_register_chain()
+    crate::effect_manager::effect_manager_register_chain()
 }
 pub fn effect_manager_cut_chain() {
-    crate::game::effect_manager::effect_manager_cut_chain();
+    crate::effect_manager::effect_manager_cut_chain();
 }
 pub fn screen_effect_set_viewport(color: crate::compat::D3DCOLOR) {
     crate::screeneffect::screen_effect_set_viewport(color);

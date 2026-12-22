@@ -109,7 +109,7 @@ pub const MAX_SPELL_ATTEMPTS: i32 = 9999;
 // Real managers backed by their canonical thread-local singletons.
 pub use crate::gui::{with_gui as gui, Gui};
 
-pub use crate::game::effect_manager::{
+pub use crate::effect_manager::{
     effect_manager, with_effect, EffectManager, MAX_EFFECT_COUNT,
 };
 

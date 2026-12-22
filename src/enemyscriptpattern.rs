@@ -23,13 +23,13 @@ const fn vec_lerp(a: D3DXVECTOR3, b: D3DXVECTOR3, t: f32) -> D3DXVECTOR3 {
     )
 }
 
-use super::bullet::{
+use crate::bullet::{
     self, bullet_manager, BulletAimMode, BulletColor16, BulletColor8, BulletState, BulletType,
     LaserAimMode, LaserSprite, EX_ACCELERATION, MAX_ENEMY_BULLETS,
 };
-use super::ecl_manager::{arg_i32, ecl_manager};
-use super::enemy::{self, Enemy, EnemyShooter};
-use super::shims::*;
+use crate::enemyscript::{arg_i32, ecl_manager};
+use crate::enemy::{self, Enemy, EnemyShooter};
+use crate::combat::shims::*;
 
 const ENEMY_POS: usize = 0;
 const PLAYER_POS: usize = 1;
@@ -624,7 +624,7 @@ pub fn ExInsBatTransformation(
 
 /// `void ExInsStage4Func12(Enemy *, EclRawInstr *)`.
 fn active_laser_snapshot(handle: usize) -> Option<(f32, D3DXVECTOR3, f32, f32)> {
-    super::bullet::with_laser(handle, |l| {
+    crate::bullet::with_laser(handle, |l| {
         (l.in_use != FALSE).then_some((l.angle, l.pos, l.start_offset, l.end_offset))
     })
     .flatten()

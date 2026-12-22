@@ -10,9 +10,10 @@ use crate::compat::{BOOL, D3DCOLOR, D3DXVECTOR3, FALSE, TRUE};
 use crate::core::{FloatRect, ZunTimer, ZUN_PI};
 use crate::game::{is_valid_script_id, AnmVm, NO_SCRIPT};
 
-use super::ecl_manager::ExInsn;
-use super::shims::*;
-use super::{bullet, ecl_manager, enemy_manager};
+use crate::enemyscript::ExInsn;
+use crate::combat::shims::*;
+use crate::enemy_manager::{self, enemy_manager};
+use crate::{bullet, enemyscript as ecl_manager};
 
 /// `NO_SUB` / `IS_VALID_SUB_ID` from `EclManager.hpp`.
 pub const NO_SUB: i32 = -1;

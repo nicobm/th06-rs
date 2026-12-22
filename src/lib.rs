@@ -52,6 +52,10 @@ pub mod game;
 // HUD, spellcard and MSG dialogue VM (Cirno `gui.cpp`).
 pub mod gui;
 
+// Effects and particles (Cirno `effect.cpp`).
+pub mod effect;
+pub mod effect_manager;
+
 // Items (Cirno `item.cpp`), music room menu (Cirno `musicscreen.cpp`) and
 // screen effects (Cirno `screeneffect.cpp`).
 pub mod item;
@@ -61,6 +65,13 @@ pub mod screeneffect;
 // Shots, enemies, ECL and stage scripts (Cirno `bomb.cpp`, `bullet.cpp`,
 // `enemy.cpp`, `enemyscript.cpp`, `enemyscriptpattern.cpp`, `stage.cpp`,
 // `player.cpp`).
+pub mod bomb;
+pub mod bullet;
+pub mod bullet_data;
+pub mod enemy;
+pub mod enemy_manager;
+pub mod enemyscript;
+pub mod enemyscriptpattern;
 pub mod combat;
 pub mod player;
 

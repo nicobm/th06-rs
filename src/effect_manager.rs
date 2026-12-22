@@ -8,11 +8,11 @@ use crate::core::{
     TH_CHAIN_PRIO_CALC_EFFECTMANAGER, TH_CHAIN_PRIO_DRAW_EFFECTMANAGER, ZUN_2PI, ZUN_PI,
 };
 
-use super::anm_idx::{
+use crate::game::anm_idx::{
     AnmFileIdx, AnmScriptBullet4, ANM_OFFSET_EFFECTS, ANM_SCRIPT_EFFECTS_SPELLCARD_BACKGROUND,
 };
-use super::effect::{Effect, EffectCallbackResult, EffectInfo};
-use super::shims::{StageNumber, SCRIPT_RUNNING};
+use crate::effect::{Effect, EffectCallbackResult, EffectInfo};
+use crate::game::shims::{StageNumber, SCRIPT_RUNNING};
 use crate::spriteengine::anm_manager;
 use crate::gamemanager::with_game_manager as game_manager;
 use crate::system::supervisor::with_supervisor as supervisor;

@@ -137,7 +137,7 @@ Guardrails passing: 3 / 3 (100.00%).
 | DirectSound buffer model | audio | `test:src/audio/dsound_shim.rs::buffer_tracks_position_volume_loop_and_notify_positions` | covered | Position cursor, looping, stop, volume clamp and notify positions |
 | TextHelper DIB/texture pipeline | ui | `test:src/textsurface.rs::render_text_to_texture_copies_glyph_pixels_to_output_surface` | covered | Glyph rasterization, alpha inversion, surface copy, scaled blit and clip rect |
 | ANM VM execution | anm | `test:src/spriteengine/anm_manager.rs::run_anm_interprets_instructions_until_static` | covered | ANM opcode execution and stop conditions |
-| ECL opcode discriminants | ecl | `test:src/combat/ecl_manager.rs::opcode_discriminants` | covered | Tagged ECL opcode table values |
+| ECL opcode discriminants | ecl | `test:src/enemyscript.rs::opcode_discriminants` | covered | Tagged ECL opcode table values |
 | STD stage layout | stage | `test:src/stage.rs::raw_instruction_args` | covered | STD instruction argument layout |
 | CLI version identity | cli | `test:tools/cli.rs::version_reports_package_and_commit_without_assets` | covered | --version/-V report package version and embedded git commit without assets |
 
@@ -156,7 +156,7 @@ Guardrails passing: 3 / 3 (100.00%).
 | wav_dsound_streaming | headless | `test:src/audio/zwave.rs::sound_manager_creates_plays_and_streams_buffers` | covered | WAV buffers, notification positions, streaming notification, fadeout |
 | text_helper_pipeline | headless | `test:src/textsurface.rs::render_text_to_texture_copies_glyph_pixels_to_output_surface` | covered | DIB glyph rasterization through texture copy and clipping |
 | anm_vm | headless | `test:src/spriteengine/anm_manager.rs::run_anm_interprets_instructions_until_static` | covered | ANM bytecode interpreter execution |
-| ecl_vm | headless | `test:src/combat/ecl_manager.rs::opcode_discriminants` | covered | ECL opcode dispatch table |
+| ecl_vm | headless | `test:src/enemyscript.rs::opcode_discriminants` | covered | ECL opcode dispatch table |
 | player_collision | headless | `test:src/player/player.rs::collisions_and_item_box` | covered | Player hitbox, graze and item collection checks |
 | music_room_parser | headless | `test:src/musicscreen.rs::parse_musiccmt_reads_paths_titles_and_lines` | covered | Music room comment/track parser |
 | ending_fades | headless | `test:src/ending.rs::fade_ramps` | covered | Ending fade timing and ramp behavior |

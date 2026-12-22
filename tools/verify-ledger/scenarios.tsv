@@ -10,7 +10,7 @@ midi_playback	headless	test:src/sound/midi_output.rs::end_to_end_playback_pumps_
 wav_dsound_streaming	headless	test:src/audio/zwave.rs::sound_manager_creates_plays_and_streams_buffers	WAV buffers, notification positions, streaming notification, fadeout
 text_helper_pipeline	headless	test:src/textsurface.rs::render_text_to_texture_copies_glyph_pixels_to_output_surface	DIB glyph rasterization through texture copy and clipping
 anm_vm	headless	test:src/spriteengine/anm_manager.rs::run_anm_interprets_instructions_until_static	ANM bytecode interpreter execution
-ecl_vm	headless	test:src/combat/ecl_manager.rs::opcode_discriminants	ECL opcode dispatch table
+ecl_vm	headless	test:src/enemyscript.rs::opcode_discriminants	ECL opcode dispatch table
 player_collision	headless	test:src/player/player.rs::collisions_and_item_box	Player hitbox, graze and item collection checks
 music_room_parser	headless	test:src/musicscreen.rs::parse_musiccmt_reads_paths_titles_and_lines	Music room comment/track parser
 ending_fades	headless	test:src/ending.rs::fade_ramps	Ending fade timing and ramp behavior

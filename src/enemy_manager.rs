@@ -17,10 +17,11 @@ use crate::core::{
 };
 use crate::game::AnmAutoRotate;
 
-use super::bullet::{self, BULLET_CLEAR};
-use super::ecl_manager::{self, TimelineOpcode};
-use super::enemy::{self, Enemy, EnemyDeathMode, NO_SUB};
-use super::shims::*;
+use crate::bullet::{self, BULLET_CLEAR};
+use crate::enemyscript as ecl_manager;
+use crate::enemyscript::TimelineOpcode;
+use crate::enemy::{self, Enemy, EnemyDeathMode, NO_SUB};
+use crate::combat::shims::*;
 
 pub const MAX_ENEMY_COUNT: usize = 256;
 pub const MAX_BOSS_COUNT: usize = 8;
@@ -514,7 +515,7 @@ pub fn kill_nonboss_enemies(current_enemy: &mut Enemy) {
     if current_enemy.flags.is_slot_occupied() && !current_enemy.flags.is_boss() {
         current_enemy.life = 0;
         if !current_enemy.flags.is_interactable()
-            && super::enemy::IS_VALID_SUB_ID(current_enemy.death_callback_sub)
+            && crate::enemy::IS_VALID_SUB_ID(current_enemy.death_callback_sub)
         {
             ecl_manager::set_context_sub(
                 current_enemy,
@@ -532,7 +533,7 @@ pub fn kill_nonboss_enemies(current_enemy: &mut Enemy) {
                 continue;
             }
             e.life = 0;
-            if !e.flags.is_interactable() && super::enemy::IS_VALID_SUB_ID(e.death_callback_sub) {
+            if !e.flags.is_interactable() && crate::enemy::IS_VALID_SUB_ID(e.death_callback_sub) {
                 ecl_manager::set_context_sub(e, e.death_callback_sub as i16);
                 e.death_callback_sub = NO_SUB;
             }
@@ -563,8 +564,8 @@ pub fn draw() -> ChainCallbackResult {
 fn update_enemy_slot(i: usize, cur: &mut Enemy) {
     cur.Move();
     cur.ClampPos();
-    let sprite_width = super::bullet::sprite_width(&cur.primary_vm);
-    let sprite_height = super::bullet::sprite_height(&cur.primary_vm);
+    let sprite_width = crate::bullet::sprite_width(&cur.primary_vm);
+    let sprite_height = crate::bullet::sprite_height(&cur.primary_vm);
     let in_bounds = game_manager(|g| {
         g.IsInBounds(cur.position.x, cur.position.y, sprite_width, sprite_height)
     });
@@ -746,7 +747,7 @@ fn update_enemy_slot(i: usize, cur: &mut Enemy) {
                     COLOR_WHITE,
                 );
             });
-            if super::enemy::IS_VALID_SUB_ID(cur.death_callback_sub) {
+            if crate::enemy::IS_VALID_SUB_ID(cur.death_callback_sub) {
                 cur.ResetRank();
                 cur.stack_depth = 0;
                 ecl_manager::set_context_sub(cur, cur.death_callback_sub as i16);

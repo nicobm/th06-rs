@@ -3,7 +3,7 @@
 //! The update/draw logic is a direct translation: bullet slot allocation,
 //! aim modes, the EX flag state machine (speedup/acceleration/velocity/angle/
 //! bounce), laser phases, graze/cancel item spawning and the two draw passes.
-//! Direct3D calls are no-ops; see [`super::shims::D3dDeviceShim`].
+//! Direct3D calls are no-ops; see [`crate::combat::shims::D3dDeviceShim`].
 
 #![allow(non_snake_case)]
 
@@ -18,8 +18,8 @@ use crate::core::{
 };
 use crate::game::{AnmAutoRotate, AnmVm, ANM_SPRITE_BULLET_SPAWN_BIG_BALL};
 
-use super::enemy::EnemyShooter;
-use super::shims::*;
+use crate::enemy::EnemyShooter;
+use crate::combat::shims::*;
 
 pub const MAX_ENEMY_BULLET_TYPES: usize = 16;
 pub const MAX_ENEMY_BULLETS: usize = 640;

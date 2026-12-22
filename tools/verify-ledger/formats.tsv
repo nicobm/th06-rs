@@ -10,6 +10,6 @@ MIDI SMF + timer playback	audio	test:src/sound/midi_output.rs::end_to_end_playba
 DirectSound buffer model	audio	test:src/audio/dsound_shim.rs::buffer_tracks_position_volume_loop_and_notify_positions	Position cursor, looping, stop, volume clamp and notify positions
 TextHelper DIB/texture pipeline	ui	test:src/textsurface.rs::render_text_to_texture_copies_glyph_pixels_to_output_surface	Glyph rasterization, alpha inversion, surface copy, scaled blit and clip rect
 ANM VM execution	anm	test:src/spriteengine/anm_manager.rs::run_anm_interprets_instructions_until_static	ANM opcode execution and stop conditions
-ECL opcode discriminants	ecl	test:src/combat/ecl_manager.rs::opcode_discriminants	Tagged ECL opcode table values
+ECL opcode discriminants	ecl	test:src/enemyscript.rs::opcode_discriminants	Tagged ECL opcode table values
 STD stage layout	stage	test:src/stage.rs::raw_instruction_args	STD instruction argument layout
 CLI version identity	cli	test:tools/cli.rs::version_reports_package_and_commit_without_assets	--version/-V report package version and embedded git commit without assets

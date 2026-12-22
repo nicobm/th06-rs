@@ -18,14 +18,14 @@ use crate::core::{
 };
 use crate::game::is_valid_script_id;
 
-use super::bullet::{self, effects_color, BULLET_CANCEL};
-use super::enemy::{
+use crate::bullet::{self, effects_color, BULLET_CANCEL};
+use crate::enemy::{
     EclValueType, Enemy, EnemyInterpMode, EnemyMoveMode, EnemyPose, ENEMY_ANM_SLOTS,
     MAX_ECL_STACK_DEPTH, MAX_ENEMY_SPELL_EFFECTS, NO_SUB,
 };
-use super::enemy_ecl_instr;
-use super::enemy_manager;
-use super::shims::*;
+use crate::enemyscriptpattern as enemy_ecl_instr;
+use crate::enemy_manager::{self, enemy_manager};
+use crate::combat::shims::*;
 
 // ---------------------------------------------------------------------------
 // ECL variable ids and opcodes
@@ -1296,7 +1296,7 @@ impl EclManager {
     }
 
     /// `ZunResult EclManager::SetContextSub(EclContext *, i16)`.
-    pub fn SetContextSub(&self, ctx: &mut super::enemy::EclContext, sub_id: i16) {
+    pub fn SetContextSub(&self, ctx: &mut crate::enemy::EclContext, sub_id: i16) {
         if sub_id < 0 {
             ctx.current_instr = 0;
         } else {

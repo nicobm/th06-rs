@@ -146,9 +146,9 @@ pub fn enemy_manager<R>(f: impl FnOnce(&mut crate::combat::enemy_manager::EnemyM
 }
 
 pub fn effect_manager<R>(
-    f: impl FnOnce(&mut crate::game::effect_manager::EffectManager) -> R,
+    f: impl FnOnce(&mut crate::effect_manager::EffectManager) -> R,
 ) -> R {
-    crate::game::effect_manager::effect_manager(f)
+    crate::effect_manager::effect_manager(f)
 }
 
 pub fn item_manager<R>(f: impl FnOnce(&mut crate::item::ItemManager) -> R) -> R {
