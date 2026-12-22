@@ -1,4 +1,4 @@
-//! `AsciiManager.hpp` / `AsciiManager.cpp` — text, popups and the in-game
+//! `AsciiText.hpp` / `AsciiText.cpp` — text, popups and the in-game
 //! pause/retry menus.
 //!
 //! Layouts stay `#[repr(C)]` with the original field order and asserted sizes
@@ -6,6 +6,8 @@
 //! all rendering goes through the no-op shims.
 //!
 //! TODO(port): real hardware texturing, ANM sprites and menu animation.
+
+#![allow(non_snake_case)]
 
 use std::ffi::{c_char, c_void};
 #[cfg(target_pointer_width = "32")]
@@ -168,17 +170,17 @@ pub const RETRY_MENU_SPRITES_START: usize = RETRY_MENU_SPRITE_TITLE;
 pub const RETRY_MENU_SPRITES_COUNT: usize = 4;
 pub const RETRY_MENU_SPRITES_END: usize = RETRY_MENU_SPRITES_START + RETRY_MENU_SPRITES_COUNT;
 
-/// `class StageMenu` (0x778 bytes on the original 32-bit build).
+/// `class PauseMenu` (0x778 bytes on the original 32-bit build).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
-pub struct StageMenu {
+pub struct PauseMenu {
     pub cur_state: u32,
     pub state_timer: i32,
     pub vms: [AnmVm; 6],
     pub background: AnmVm,
 }
 
-impl Default for StageMenu {
+impl Default for PauseMenu {
     fn default() -> Self {
         Self {
             cur_state: 0,
@@ -190,11 +192,11 @@ impl Default for StageMenu {
 }
 
 #[cfg(target_pointer_width = "32")]
-const _: () = assert!(size_of::<StageMenu>() == 0x778);
+const _: () = assert!(size_of::<PauseMenu>() == 0x778);
 
-impl StageMenu {
-    /// `StageMenu::OnUpdateGameMenu()`.
-    pub fn on_update_game_menu(&mut self) -> i32 {
+impl PauseMenu {
+    /// `PauseMenu::OnUpdateGameMenu()`.
+    pub fn UpdatePauseMenu(&mut self) -> i32 {
         if self.cur_state != UpdateGameMenuState::PauseOpening as u32
             && self.state_timer >= 4
             && (was_pressed(button::TH_BUTTON_ENTER) || was_pressed(button::TH_BUTTON_MENU))
@@ -389,7 +391,7 @@ impl StageMenu {
         }
     }
 
-    pub fn on_draw_game_menu(&mut self) {
+    pub fn DrawPauseMenu(&mut self) {
         if with_game_manager(|gm| gm.is_in_game_menu) == 0 {
             return;
         }
@@ -416,8 +418,8 @@ impl StageMenu {
         }
     }
 
-    /// `StageMenu::OnUpdateRetryMenu()`.
-    pub fn on_update_retry_menu(&mut self) -> i32 {
+    /// `PauseMenu::OnUpdateRetryMenu()`.
+    pub fn UpdateContinueMenu(&mut self) -> i32 {
         let early_state = with_game_manager(|gm| {
             if gm.is_in_practice_mode != 0 {
                 gm.is_in_retry_menu = 0;
@@ -592,7 +594,7 @@ impl StageMenu {
         }
     }
 
-    pub fn on_draw_retry_menu(&mut self) {
+    pub fn DrawContinueMenu(&mut self) {
         if with_game_manager(|gm| gm.is_in_retry_menu) == 0 {
             return;
         }
@@ -632,9 +634,9 @@ impl StageMenu {
     }
 }
 
-/// `struct AsciiManager` (0xc1ac bytes on the original 32-bit build).
+/// `struct AsciiText` (0xc1ac bytes on the original 32-bit build).
 #[repr(C)]
-pub struct AsciiManager {
+pub struct AsciiText {
     pub font_vm: AnmVm,
     pub popup_vm: AnmVm,
     pub strings: [AsciiManagerString; ASCII_STRING_COUNT],
@@ -649,15 +651,19 @@ pub struct AsciiManager {
     pub next_star_popup: i32,
     /// `unreferenced_fields(0x4)` in the C++ struct.
     pub unreferenced: [u8; 4],
-    pub game_menu: StageMenu,
-    pub retry_menu: StageMenu,
+    pub game_menu: PauseMenu,
+    pub retry_menu: PauseMenu,
     pub popups: [AsciiManagerPopup; ASCII_TOTAL_POPUPS_COUNT],
 }
 
 #[cfg(target_pointer_width = "32")]
-const _: () = assert!(size_of::<AsciiManager>() == 0xc1ac);
+const _: () = assert!(size_of::<AsciiText>() == 0xc1ac);
 
-impl AsciiManager {
+/// Gensokyo-era names for the Cirno `AsciiText` and `PauseMenu` types.
+pub type AsciiManager = AsciiText;
+pub type StageMenu = PauseMenu;
+
+impl AsciiText {
     fn zeroed() -> Self {
         Self {
             font_vm: AnmVm::ZERO,
@@ -671,8 +677,8 @@ impl AsciiManager {
             next_score_popup: 0,
             next_star_popup: 0,
             unreferenced: [0; 4],
-            game_menu: StageMenu::default(),
-            retry_menu: StageMenu::default(),
+            game_menu: PauseMenu::default(),
+            retry_menu: PauseMenu::default(),
             popups: [AsciiManagerPopup::default(); ASCII_TOTAL_POPUPS_COUNT],
         }
     }
@@ -680,12 +686,12 @@ impl AsciiManager {
     #[must_use]
     pub fn new() -> Self {
         let mut this = Self::zeroed();
-        this.initialize_vms();
+        this.Initialize();
         this
     }
 
-    /// `AsciiManager::InitializeVms()`.
-    pub fn initialize_vms(&mut self) {
+    /// `AsciiText::InitializeVms()`.
+    pub fn Initialize(&mut self) {
         *self = Self::zeroed();
         self.color = COLOR_WHITE;
         self.scale.x = 1.0;
@@ -702,11 +708,11 @@ impl AsciiManager {
         self.is_selected = FALSE;
     }
 
-    pub fn add_string(&mut self, position: &D3DXVECTOR3, text: &str) {
+    pub fn AddString(&mut self, position: &D3DXVECTOR3, text: &str) {
         self.add_bytes(position, text.as_bytes());
     }
 
-    /// Raw-byte version of [`Self::add_string`] for callers that emit single-byte
+    /// Raw-byte version of [`Self::AddString`] for callers that emit single-byte
     /// `ascii.anm` icon codes (such as `0x80` right-arrow / BS and `0x81` END).
     pub fn add_bytes(&mut self, position: &D3DXVECTOR3, bytes: &[u8]) {
         if self.num_strings as usize >= ASCII_STRING_COUNT {
@@ -739,14 +745,14 @@ impl AsciiManager {
         }
     }
 
-    /// `AsciiManager::AddFormatText()` — C varargs replaced by [`FormatArg`].
-    pub fn add_format_text(&mut self, position: &D3DXVECTOR3, fmt: &str, args: &[FormatArg<'_>]) {
+    /// `AsciiText::AddFormatText()` — C varargs replaced by [`FormatArg`].
+    pub fn AddFormat(&mut self, position: &D3DXVECTOR3, fmt: &str, args: &[FormatArg<'_>]) {
         let text = shims::format_text(fmt, args);
-        self.add_string(position, &text);
+        self.AddString(position, &text);
     }
 
-    /// `AsciiManager::DrawStrings()`.
-    pub fn draw_strings(&mut self) {
+    /// `AsciiText::DrawStrings()`.
+    pub fn DrawStrings(&mut self) {
         let mut gui_string: BOOL = TRUE;
         self.font_vm.base.flags.set_is_visible(true);
         self.font_vm
@@ -839,7 +845,7 @@ impl AsciiManager {
         // uses the hardware path here.
     }
 
-    pub fn create_score_popup(&mut self, position: &D3DXVECTOR3, score: i32, color: D3DCOLOR) {
+    pub fn AddPopup(&mut self, position: &D3DXVECTOR3, score: i32, color: D3DCOLOR) {
         if self.next_score_popup as usize >= ASCII_SCORE_POPUPS_COUNT {
             self.next_score_popup = 0;
         }
@@ -849,7 +855,7 @@ impl AsciiManager {
         self.next_score_popup += 1;
     }
 
-    pub fn create_star_popup(&mut self, position: &D3DXVECTOR3, score: i32, color: D3DCOLOR) {
+    pub fn AddPopup2(&mut self, position: &D3DXVECTOR3, score: i32, color: D3DCOLOR) {
         if self.next_star_popup as usize >= ASCII_STAR_POPUPS_COUNT {
             self.next_star_popup = 0;
         }
@@ -860,13 +866,13 @@ impl AsciiManager {
     }
 
     pub fn create_power_up_popup(&mut self, position: &D3DXVECTOR3, color: D3DCOLOR) {
-        self.create_score_popup(position, -1, color);
+        self.AddPopup(position, -1, color);
     }
 
     pub fn reset_strings(&mut self) {
         self.num_strings = 0;
     }
-    pub fn set_color(&mut self, color: D3DCOLOR) {
+    pub fn SetColor(&mut self, color: D3DCOLOR) {
         self.color = color;
     }
     pub fn set_scale(&mut self, x: f32, y: f32) {
@@ -876,7 +882,7 @@ impl AsciiManager {
     pub fn set_is_gui_mode(&mut self, is_gui: BOOL) {
         self.is_gui = is_gui;
     }
-    pub fn set_is_selected(&mut self, is_selected: BOOL) {
+    pub fn SetHighlight(&mut self, is_selected: BOOL) {
         self.is_selected = is_selected;
     }
 
@@ -918,23 +924,83 @@ impl AsciiManager {
         }
     }
 
-    pub fn draw_popups_with_hw_vertex_processing(&mut self) {
+    pub fn DrawPopups(&mut self) {
         self.draw_popups(true);
     }
-    pub fn draw_popups_without_hw_vertex_processing(&mut self) {
+    pub fn DrawPopups2(&mut self) {
         self.draw_popups(false);
     }
 }
 
-/// C++-named helper retained for the translated combat modules.
+/// Gensokyo-era method names kept as compatibility aliases.
 #[allow(non_snake_case)]
-impl AsciiManager {
-    pub fn CreateScorePopup(&mut self, position: &D3DXVECTOR3, score: i32, color: D3DCOLOR) {
-        self.create_score_popup(position, score, color);
+impl PauseMenu {
+    pub fn on_update_game_menu(&mut self) -> i32 {
+        self.UpdatePauseMenu()
+    }
+
+    pub fn on_draw_game_menu(&mut self) {
+        self.DrawPauseMenu();
+    }
+
+    pub fn on_update_retry_menu(&mut self) -> i32 {
+        self.UpdateContinueMenu()
+    }
+
+    pub fn on_draw_retry_menu(&mut self) {
+        self.DrawContinueMenu();
     }
 }
 
-impl Default for AsciiManager {
+/// Gensokyo-era method names kept as compatibility aliases.
+#[allow(non_snake_case)]
+impl AsciiText {
+    pub fn initialize_vms(&mut self) {
+        self.Initialize();
+    }
+
+    pub fn add_string(&mut self, position: &D3DXVECTOR3, text: &str) {
+        self.AddString(position, text);
+    }
+
+    pub fn add_format_text(&mut self, position: &D3DXVECTOR3, fmt: &str, args: &[FormatArg<'_>]) {
+        self.AddFormat(position, fmt, args);
+    }
+
+    pub fn draw_strings(&mut self) {
+        self.DrawStrings();
+    }
+
+    pub fn create_score_popup(&mut self, position: &D3DXVECTOR3, score: i32, color: D3DCOLOR) {
+        self.AddPopup(position, score, color);
+    }
+
+    pub fn create_star_popup(&mut self, position: &D3DXVECTOR3, score: i32, color: D3DCOLOR) {
+        self.AddPopup2(position, score, color);
+    }
+
+    pub fn set_color(&mut self, color: D3DCOLOR) {
+        self.SetColor(color);
+    }
+
+    pub fn set_is_selected(&mut self, is_selected: BOOL) {
+        self.SetHighlight(is_selected);
+    }
+
+    pub fn draw_popups_with_hw_vertex_processing(&mut self) {
+        self.DrawPopups();
+    }
+
+    pub fn draw_popups_without_hw_vertex_processing(&mut self) {
+        self.DrawPopups2();
+    }
+
+    pub fn CreateScorePopup(&mut self, position: &D3DXVECTOR3, score: i32, color: D3DCOLOR) {
+        self.AddPopup(position, score, color);
+    }
+}
+
+impl Default for AsciiText {
     fn default() -> Self {
         Self::new()
     }
@@ -963,10 +1029,10 @@ pub extern "C" fn AsciiManager_OnUpdate(_arg: *mut c_void) -> ChainCallbackResul
                 }
             }
         } else if in_game_menu != 0 {
-            mgr.game_menu.on_update_game_menu();
+            mgr.game_menu.UpdatePauseMenu();
         }
         if in_retry_menu != 0 {
-            mgr.retry_menu.on_update_retry_menu();
+            mgr.retry_menu.UpdateContinueMenu();
         }
         ChainCallbackResult::Continue
     })
@@ -976,10 +1042,10 @@ pub extern "C" fn AsciiManager_OnUpdate(_arg: *mut c_void) -> ChainCallbackResul
 #[must_use]
 pub extern "C" fn AsciiManager_OnDrawMenus(_arg: *mut c_void) -> ChainCallbackResult {
     with_ascii_manager(|mgr| {
-        mgr.draw_strings();
+        mgr.DrawStrings();
         mgr.reset_strings();
-        mgr.game_menu.on_draw_game_menu();
-        mgr.retry_menu.on_draw_retry_menu();
+        mgr.game_menu.DrawPauseMenu();
+        mgr.retry_menu.DrawContinueMenu();
         ChainCallbackResult::Continue
     })
 }
@@ -989,9 +1055,9 @@ pub extern "C" fn AsciiManager_OnDrawMenus(_arg: *mut c_void) -> ChainCallbackRe
 pub extern "C" fn AsciiManager_OnDrawPopups(_arg: *mut c_void) -> ChainCallbackResult {
     with_ascii_manager(|mgr| {
         if with_supervisor(|s| i32::from(s.has_d3d_hardware_vertex_processing) != FALSE) {
-            mgr.draw_popups_with_hw_vertex_processing();
+            mgr.DrawPopups();
         } else {
-            mgr.draw_popups_without_hw_vertex_processing();
+            mgr.DrawPopups2();
         }
         ChainCallbackResult::Continue
     })
@@ -1025,7 +1091,7 @@ pub extern "C" fn AsciiManager_AddedCallback(_arg: *mut c_void) -> ZunResult {
     {
         return ZunResult::ZunError;
     }
-    with_ascii_manager(|mgr| mgr.initialize_vms());
+    with_ascii_manager(|mgr| mgr.Initialize());
     ZunResult::ZunSuccess
 }
 
@@ -1040,15 +1106,15 @@ pub extern "C" fn AsciiManager_DeletedCallback(_arg: *mut c_void) -> ZunResult {
 }
 
 thread_local! {
-    static G_ASCII_MANAGER: std::cell::RefCell<Option<AsciiManager>> =
+    static G_ASCII_MANAGER: std::cell::RefCell<Option<AsciiText>> =
         const { std::cell::RefCell::new(None) };
 }
 
 /// Applies `f` to the global `g_AsciiManager`, initializing it on first use.
-pub fn with_ascii_manager<R>(f: impl FnOnce(&mut AsciiManager) -> R) -> R {
+pub fn with_ascii_manager<R>(f: impl FnOnce(&mut AsciiText) -> R) -> R {
     G_ASCII_MANAGER.with(|cell| {
         let mut slot = cell.borrow_mut();
-        f(slot.get_or_insert_with(AsciiManager::new))
+        f(slot.get_or_insert_with(AsciiText::new))
     })
 }
 
@@ -1098,6 +1164,37 @@ pub fn ascii_manager_cut_chain() {
     // Faithful to the original: the popup chain element is never cut.
 }
 
+/// Cirno `AsciiText` static chain callbacks and registration entry points.
+impl AsciiText {
+    pub extern "C" fn OnUpdate(arg: *mut c_void) -> ChainCallbackResult {
+        AsciiManager_OnUpdate(arg)
+    }
+
+    pub extern "C" fn OnDraw(arg: *mut c_void) -> ChainCallbackResult {
+        AsciiManager_OnDrawMenus(arg)
+    }
+
+    pub extern "C" fn OnDraw2(arg: *mut c_void) -> ChainCallbackResult {
+        AsciiManager_OnDrawPopups(arg)
+    }
+
+    pub extern "C" fn AddedCallback(arg: *mut c_void) -> ZunResult {
+        AsciiManager_AddedCallback(arg)
+    }
+
+    pub extern "C" fn DeletedCallback(arg: *mut c_void) -> ZunResult {
+        AsciiManager_DeletedCallback(arg)
+    }
+
+    pub fn RegisterChain() -> ZunResult {
+        ascii_manager_register_chain()
+    }
+
+    pub fn RemoveChain() {
+        ascii_manager_cut_chain();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::mem::offset_of;
@@ -1128,13 +1225,13 @@ mod tests {
 
     #[test]
     fn popup_digits_match_cpp() {
-        assert_eq!(AsciiManager::digits_for_score(0), ([0; 8], 1));
+        assert_eq!(AsciiText::digits_for_score(0), ([0; 8], 1));
         assert_eq!(
-            AsciiManager::digits_for_score(123),
+            AsciiText::digits_for_score(123),
             ([3, 2, 1, 0, 0, 0, 0, 0], 3)
         );
         assert_eq!(
-            AsciiManager::digits_for_score(-1),
+            AsciiText::digits_for_score(-1),
             ([10, 0, 0, 0, 0, 0, 0, 0], 1)
         );
     }
@@ -1158,21 +1255,21 @@ mod tests {
         assert!(
             offset_of!(AsciiManagerPopup, in_use) < offset_of!(AsciiManagerPopup, character_count)
         );
-        assert_eq!(offset_of!(StageMenu, cur_state), 0);
-        assert!(offset_of!(StageMenu, state_timer) < offset_of!(StageMenu, vms));
-        assert!(offset_of!(StageMenu, vms) < offset_of!(StageMenu, background));
-        assert_eq!(offset_of!(AsciiManager, font_vm), 0);
-        assert!(offset_of!(AsciiManager, font_vm) < offset_of!(AsciiManager, popup_vm));
-        assert!(offset_of!(AsciiManager, popup_vm) < offset_of!(AsciiManager, strings));
-        assert!(offset_of!(AsciiManager, strings) < offset_of!(AsciiManager, num_strings));
-        assert!(offset_of!(AsciiManager, num_strings) < offset_of!(AsciiManager, color));
-        assert!(offset_of!(AsciiManager, color) < offset_of!(AsciiManager, scale));
-        assert!(offset_of!(AsciiManager, is_gui) < offset_of!(AsciiManager, is_selected));
-        assert!(offset_of!(AsciiManager, is_selected) < offset_of!(AsciiManager, next_score_popup));
-        assert!(offset_of!(AsciiManager, next_star_popup) < offset_of!(AsciiManager, unreferenced));
-        assert!(offset_of!(AsciiManager, unreferenced) < offset_of!(AsciiManager, game_menu));
-        assert!(offset_of!(AsciiManager, game_menu) < offset_of!(AsciiManager, retry_menu));
-        assert!(offset_of!(AsciiManager, retry_menu) < offset_of!(AsciiManager, popups));
+        assert_eq!(offset_of!(PauseMenu, cur_state), 0);
+        assert!(offset_of!(PauseMenu, state_timer) < offset_of!(PauseMenu, vms));
+        assert!(offset_of!(PauseMenu, vms) < offset_of!(PauseMenu, background));
+        assert_eq!(offset_of!(AsciiText, font_vm), 0);
+        assert!(offset_of!(AsciiText, font_vm) < offset_of!(AsciiText, popup_vm));
+        assert!(offset_of!(AsciiText, popup_vm) < offset_of!(AsciiText, strings));
+        assert!(offset_of!(AsciiText, strings) < offset_of!(AsciiText, num_strings));
+        assert!(offset_of!(AsciiText, num_strings) < offset_of!(AsciiText, color));
+        assert!(offset_of!(AsciiText, color) < offset_of!(AsciiText, scale));
+        assert!(offset_of!(AsciiText, is_gui) < offset_of!(AsciiText, is_selected));
+        assert!(offset_of!(AsciiText, is_selected) < offset_of!(AsciiText, next_score_popup));
+        assert!(offset_of!(AsciiText, next_star_popup) < offset_of!(AsciiText, unreferenced));
+        assert!(offset_of!(AsciiText, unreferenced) < offset_of!(AsciiText, game_menu));
+        assert!(offset_of!(AsciiText, game_menu) < offset_of!(AsciiText, retry_menu));
+        assert!(offset_of!(AsciiText, retry_menu) < offset_of!(AsciiText, popups));
     }
 
     #[cfg(target_pointer_width = "32")]
@@ -1180,17 +1277,17 @@ mod tests {
     fn original_sizes() {
         assert_eq!(size_of::<AsciiManagerString>(), 0x60);
         assert_eq!(size_of::<AsciiManagerPopup>(), 0x28);
-        assert_eq!(size_of::<StageMenu>(), 0x778);
-        assert_eq!(size_of::<AsciiManager>(), 0xc1ac);
+        assert_eq!(size_of::<PauseMenu>(), 0x778);
+        assert_eq!(size_of::<AsciiText>(), 0xc1ac);
     }
 
     #[test]
     fn add_string_and_reset() {
-        let mut mgr = AsciiManager::new();
-        mgr.set_color(0xff010203);
+        let mut mgr = AsciiText::new();
+        mgr.SetColor(0xff010203);
         mgr.set_scale(2.0, 3.0);
         mgr.set_is_gui_mode(TRUE);
-        mgr.add_string(&D3DXVECTOR3::new(1.0, 2.0, 3.0), "Hi");
+        mgr.AddString(&D3DXVECTOR3::new(1.0, 2.0, 3.0), "Hi");
         assert_eq!(mgr.num_strings, 1);
         assert_eq!(mgr.strings[0].text[0], b'H' as c_char);
         assert_eq!(mgr.strings[0].text[1], b'i' as c_char);
@@ -1201,9 +1298,9 @@ mod tests {
         mgr.reset_strings();
         assert_eq!(mgr.num_strings, 0);
         // Reusing slot 0 with a shorter string must NUL-terminate immediately.
-        mgr.add_string(&D3DXVECTOR3::default(), "STAGE 3");
+        mgr.AddString(&D3DXVECTOR3::default(), "STAGE 3");
         mgr.reset_strings();
-        mgr.add_string(&D3DXVECTOR3::default(), "112");
+        mgr.AddString(&D3DXVECTOR3::default(), "112");
         assert_eq!(mgr.strings[0].text[0], b'1' as c_char);
         assert_eq!(mgr.strings[0].text[1], b'1' as c_char);
         assert_eq!(mgr.strings[0].text[2], b'2' as c_char);
@@ -1218,13 +1315,13 @@ mod tests {
 
     #[test]
     fn create_score_and_star_popups() {
-        let mut mgr = AsciiManager::new();
-        mgr.create_score_popup(&D3DXVECTOR3::new(4.0, 5.0, 0.0), 45, 0xffffff);
+        let mut mgr = AsciiText::new();
+        mgr.AddPopup(&D3DXVECTOR3::new(4.0, 5.0, 0.0), 45, 0xffffff);
         assert_eq!(mgr.popups[0].character_count, 2);
         assert_eq!(mgr.popups[0].digits[0], 5);
         assert_eq!(mgr.popups[0].in_use, 1);
         assert_eq!(mgr.next_score_popup, 1);
-        mgr.create_star_popup(&D3DXVECTOR3::default(), -1, 0);
+        mgr.AddPopup2(&D3DXVECTOR3::default(), -1, 0);
         assert_eq!(
             mgr.popups[ASCII_STAR_POPUPS_START].digits[0],
             POWER_UP_DIGIT_HACK
