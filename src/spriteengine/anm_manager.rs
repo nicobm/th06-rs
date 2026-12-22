@@ -1,4 +1,4 @@
-//! `AnmManager.hpp` + `AnmManager.cpp` (1.02h).
+//! `SpriteEngine.hpp` + `SpriteEngine.cpp` (1.02h).
 //!
 //! The animation manager owns the sprite table, the loaded ANM archives and
 //! the raw script pointers that `AnmVm` executes. The C++ code reads archives
@@ -6,9 +6,11 @@
 //! layout (and the original byte-level arithmetic) but bounds every access to
 //! the allocation the archive came from.
 //!
-//! Direct3D calls go through the inert shims in [`super::shims`]: the script
-//! interpreter, sprite loading and VM lifecycle are real, while GPU state
-//! changes and texture decoding are `TODO(port)`.
+//! Direct3D calls go through the inert shims in [`crate::spriteengine::shims`]:
+//! the script interpreter, sprite loading and VM lifecycle are real, while GPU
+//! state changes and texture decoding are `TODO(port)`.
+
+#![allow(non_snake_case)]
 
 use std::ffi::c_void;
 use std::ptr;
@@ -27,7 +29,7 @@ use crate::game::{
 use super::shims::*;
 
 // ---------------------------------------------------------------------------
-// Constants from AnmManager.hpp
+// Constants from SpriteEngine.hpp
 // ---------------------------------------------------------------------------
 
 pub const MAX_TEXTURE_FILES: usize = 256;
@@ -44,7 +46,7 @@ pub const RENDER_VERTICES_ROUND_INPUTS: BOOL = TRUE;
 pub const SCRIPT_RUNNING: i32 = 0;
 pub const SCRIPT_STOPPED: i32 = 1;
 
-/// `TextureFormat` from `AnmManager.hpp`.
+/// `TextureFormat` from `SpriteEngine.hpp`.
 #[repr(i32)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TextureFormat {
@@ -85,7 +87,7 @@ pub const fn texture_format_d3d8_mapping(format: i32) -> u32 {
 }
 
 // ---------------------------------------------------------------------------
-// Vertex and on-disk ANM structures from AnmManager.hpp
+// Vertex and on-disk ANM structures from SpriteEngine.hpp
 // ---------------------------------------------------------------------------
 
 /// FVF `DIFFUSE | XYZRHW`, 0x14 bytes.
@@ -191,14 +193,14 @@ impl AnmRawEntry {
 // Manager
 // ---------------------------------------------------------------------------
 
-/// `struct AnmManager`; fields are declared in the exact C++ order.
+/// `struct SpriteEngine`; fields are declared in the exact C++ order.
 ///
-/// The C++ header asserts `sizeof(AnmManager) == 0x2112c`; the fields it
+/// The C++ header asserts `sizeof(SpriteEngine) == 0x2112c`; the fields it
 /// declares sum to `0x2122c` on a 32-bit build (the 128-entry `MAX_ANM_FILES`
 /// branch). The port mirrors the declared fields rather than silently
 /// dropping 0x100 bytes, and documents the mismatch in the size test below.
 #[repr(C)]
-pub struct AnmManager {
+pub struct SpriteEngine {
     pub sprites: [AnmLoadedSprite; MAX_ANM_SPRITES],
     /// `unused_field(AnmVm)` in the header.
     pub unused_vm: [u8; 0x110],
@@ -231,6 +233,9 @@ pub struct AnmManager {
     pub back_buffer_copy_width: i32,
     pub back_buffer_copy_height: i32,
 }
+
+/// Gensokyo-era alias kept while call sites migrate to `SpriteEngine`.
+pub type AnmManager = SpriteEngine;
 
 /// The C++ `u8` state fields hold sign-extended enum values (e.g. `-1` for
 /// "not set"). This reproduces the original truncation/sign-extension.
@@ -277,10 +282,10 @@ fn valid_sprite_index(sprite_id: i32) -> Option<usize> {
 }
 
 // ---------------------------------------------------------------------------
-// Globals from AnmManager.cpp (draw buffers, g_AnmManager) and archive memory
+// Globals from SpriteEngine.cpp (draw buffers, g_SpriteEngine) and archive memory
 // ---------------------------------------------------------------------------
 
-/// The three global vertex arrays from `AnmManager.cpp`.
+/// The three global vertex arrays from `SpriteEngine.cpp`.
 pub struct AnmDrawState {
     pub primitives_to_draw_vertex_buf: [VertexTex1Xyzrwh; 4],
     pub quads_to_draw_no_vertex_buf: [VertexTex1DiffuseXyzrwh; 4],
@@ -316,9 +321,9 @@ impl AnmDrawState {
 thread_local! {
     static ANM_DRAW_STATE: std::cell::RefCell<AnmDrawState> =
         std::cell::RefCell::new(AnmDrawState::new());
-    /// `g_AnmManager` singleton (thread-local so tests stay isolated).
-    pub static G_ANM_MANAGER: std::cell::RefCell<Box<AnmManager>> =
-        std::cell::RefCell::new(AnmManager::new());
+    /// `g_SpriteEngine` singleton (thread-local so tests stay isolated).
+    pub static G_ANM_MANAGER: std::cell::RefCell<Box<SpriteEngine>> =
+        std::cell::RefCell::new(SpriteEngine::new());
     /// Fast thread-local cache of texture/surface generations already uploaded
     /// to the GPU backend, avoiding per-quad `Mutex` locks during dense patterns.
     #[cfg(feature = "vulkan")]
@@ -473,9 +478,14 @@ pub fn current_draw_vertices() -> Vec<u8> {
     })
 }
 
-/// Applies `f` to `g_AnmManager`.
-pub fn anm_manager<R>(f: impl FnOnce(&mut AnmManager) -> R) -> R {
+/// Applies `f` to `g_SpriteEngine`.
+pub fn anm_manager<R>(f: impl FnOnce(&mut SpriteEngine) -> R) -> R {
     G_ANM_MANAGER.with(|cell| f(cell.borrow_mut().as_mut()))
+}
+
+/// Cirno `SpriteEngine` accessor name.
+pub fn sprite_engine<R>(f: impl FnOnce(&mut SpriteEngine) -> R) -> R {
+    anm_manager(f)
 }
 
 /// Size header in front of every ANM archive buffer, mirroring the original
@@ -552,13 +562,13 @@ fn set_color_channel(color: &mut D3DCOLOR, channel: usize, value: u8) {
 }
 
 /// `vm->sprite->width` / `vm->sprite->height`.
-fn sprite_size(manager: &AnmManager, vm: &AnmVm) -> (f32, f32) {
+fn sprite_size(manager: &SpriteEngine, vm: &AnmVm) -> (f32, f32) {
     manager.sprite_for(vm).map_or((0.0, 0.0), |s| (s.width, s.height))
 }
 
 /// `this->idOffsetsByScript[vm->scriptId]`, guarded so an out-of-range script
 /// ID cannot panic the interpreter.
-fn script_id_offset(manager: &AnmManager, vm: &AnmVm) -> i32 {
+fn script_id_offset(manager: &SpriteEngine, vm: &AnmVm) -> i32 {
     match valid_script_index(vm.script_id as i32) {
         Some(index) => manager.id_offsets_by_script[index],
         None => 0,
@@ -596,7 +606,7 @@ fn instruction_at(script: usize, byte_offset: i32) -> usize {
     encode_instr_ref(slot, target as usize)
 }
 
-impl AnmManager {
+impl SpriteEngine {
     fn instr_bytes(&self, handle: usize) -> Option<&[u8]> {
         let (slot, offset) = decode_instr_ref(handle)?;
         let data = self.anm_files.get(slot)?.as_deref()?;
@@ -663,7 +673,7 @@ fn set_flip_bits(vm: &mut AnmVm, mask: AnmVmMirror) {
 }
 
 /// `ANM_OPCODE_MOVE_POSITION_INTERP_*` shared tail (the C++ `goto` label).
-fn move_position_interp_common(mgr: &AnmManager, vm: &mut AnmVm, cur: usize) {
+fn move_position_interp_common(mgr: &SpriteEngine, vm: &mut AnmVm, cur: usize) {
     if vm.flags.position_mode() == crate::game::AnmPositionMode::AnmPositionModeUsePosition {
         vm.pos_interp_initial = vm.pos;
     } else {
@@ -677,7 +687,7 @@ fn move_position_interp_common(mgr: &AnmManager, vm: &mut AnmVm, cur: usize) {
 
 /// Result of the interrupt scanner: `true` means "continue the parser loop",
 /// `false` means the C++ `goto break_parser` path was taken.
-fn scan_interrupt(mgr: &AnmManager, vm: &mut AnmVm) -> bool {
+fn scan_interrupt(mgr: &SpriteEngine, vm: &mut AnmVm) -> bool {
     let mut next_instr: usize = 0;
     let mut cur = vm.script;
     while let Some(opcode) = mgr.raw_opcode(cur) {
@@ -713,7 +723,7 @@ fn scan_interrupt(mgr: &AnmManager, vm: &mut AnmVm) -> bool {
     true
 }
 
-impl AnmManager {
+impl SpriteEngine {
     /// Returns the decoded RGBA pixels of a texture slot, when available.
     #[must_use]
     pub fn texture_rgba(&self, texture_id: i32) -> Option<(u32, u32, &[u8])> {
@@ -726,7 +736,7 @@ impl AnmManager {
         }
     }
 
-    /// `AnmManager::AnmManager()`. Initializes storage in place and applies the
+    /// `SpriteEngine::SpriteEngine()`. Initializes storage in place and applies the
     /// constructor's explicit initializers.
     #[must_use]
     pub fn new() -> Box<Self> {
@@ -767,7 +777,7 @@ impl AnmManager {
         this
     }
 
-    /// `AnmManager::~AnmManager()`.
+    /// `SpriteEngine::~SpriteEngine()`.
     pub fn release(&mut self) {
         self.release_current_surfaces();
         self.surfaces.fill(None);
@@ -2844,7 +2854,7 @@ fn sprite_bounds(
 /// `(textureId, bounds.left, bounds.top, textureWidth, textureHeight)`.
 /// The float coordinates stay float until passed to `DrawTextToTexture`,
 /// which truncates them exactly like the C++ implicit conversion does.
-fn sprite_text_metrics(manager: &AnmManager, vm: &AnmVm) -> (i32, f32, f32, i32, i32) {
+fn sprite_text_metrics(manager: &SpriteEngine, vm: &AnmVm) -> (i32, f32, f32, i32, i32) {
     manager.sprite_for(vm).map_or((NO_TEXTURE, 0.0, 0.0, 0, 0), |s| {
         (
             s.texture_id,
@@ -2876,7 +2886,103 @@ fn center_text_start_x(left: f32, width: i32, text: &str, font_width: i32) -> i3
         as i32
 }
 
-impl Default for AnmManager {
+impl SpriteEngine {
+    // Cirno `spriteengine.cpp` method names kept as thin aliases while call
+    // sites migrate from the Gensokyo snake_case names.
+    pub fn SetScript(&mut self, vm: &mut AnmVm, script_id: i32) {
+        self.set_script(vm, script_id);
+    }
+    pub fn SetNewScript(&mut self, vm: &mut AnmVm, script_id: i32) {
+        self.set_new_script(vm, script_id);
+    }
+    pub fn LoadAnm(&mut self, slot: i32, path: &str, first_sprite: i32) -> ZunResult {
+        self.load_anm(slot, path, first_sprite)
+    }
+    pub fn ReleaseAnm(&mut self, slot: i32) {
+        self.unload_anm(slot);
+    }
+    pub fn SetSprite(&mut self, vm: &mut AnmVm, sprite_id: i32) -> ZunResult {
+        self.set_sprite(vm, sprite_id)
+    }
+    pub fn RunAnm(&mut self, vm: &mut AnmVm) -> i32 {
+        self.run_anm(vm)
+    }
+    pub fn Draw2D(&mut self, vm: &AnmVm) -> ZunResult {
+        self.draw_2d(vm)
+    }
+    pub fn Draw3D(&mut self, vm: &AnmVm) -> ZunResult {
+        self.draw_3d(vm)
+    }
+    pub fn Draw2DRotated(&mut self, vm: &AnmVm) -> ZunResult {
+        self.draw_2d_rotated(vm)
+    }
+    pub fn Draw3DRotated(&mut self, vm: &AnmVm) -> ZunResult {
+        self.draw_3d_rotated(vm)
+    }
+    pub fn LoadTexture(
+        &mut self,
+        texture_id: i32,
+        path: &str,
+        format: i32,
+        color_key: u32,
+    ) -> ZunResult {
+        self.load_texture(texture_id, path, format, color_key)
+    }
+    pub fn LoadTextureAlpha(
+        &mut self,
+        texture_id: i32,
+        path: &str,
+        format: i32,
+        color_key: u32,
+    ) -> ZunResult {
+        self.load_texture_alpha_channel(texture_id, path, format, color_key)
+    }
+    pub fn LoadSurface(&mut self, surface_idx: i32, path: &str) -> ZunResult {
+        self.load_surface(surface_idx, path)
+    }
+    pub fn ReleaseSurface(&mut self, surface_idx: i32) {
+        self.unload_surface(surface_idx);
+    }
+    pub fn ReleaseVertexBuffer(&mut self) {
+        self.release_vertex_buffer();
+    }
+    pub fn ClearTexture(&mut self) {
+        self.clear_texture();
+    }
+    pub fn ClearBlendMode(&mut self) {
+        self.clear_blend_mode();
+    }
+    pub fn ClearColorOp(&mut self) {
+        self.clear_color_op();
+    }
+    pub fn ClearVertexFormat(&mut self) {
+        self.clear_vertex_shader();
+    }
+    pub fn ClearZWrite(&mut self) {
+        self.clear_z_write();
+    }
+    pub fn ClearSpriteData(&mut self) {
+        self.clear_sprite();
+    }
+    pub fn SetPendingCopy(&mut self, texture_id: i32, left: i32, top: i32, width: i32, height: i32) {
+        self.request_back_buffer_copy(texture_id, left, top, width, height);
+    }
+    pub fn CopySurfaceToBackBuffer(&mut self, surface_idx: i32, left: i32, top: i32, x: i32, y: i32) {
+        self.copy_surface_to_back_buffer(surface_idx, left, top, x, y);
+    }
+    pub fn CopyBackBufferToTexture(
+        &mut self,
+        texture_id: i32,
+        left: i32,
+        top: i32,
+        width: i32,
+        height: i32,
+    ) {
+        self.copy_back_buffer_to_texture(texture_id, left, top, width, height);
+    }
+}
+
+impl Default for SpriteEngine {
     fn default() -> Self {
         *Self::new()
     }
@@ -2930,42 +3036,42 @@ mod tests {
         );
         assert!(offset_of!(AnmRawEntry, next_offset) < offset_of!(AnmRawEntry, sprite_offsets));
 
-        let mgr = offset_of!(AnmManager, sprites);
-        assert!(mgr < offset_of!(AnmManager, unused_vm));
-        assert!(offset_of!(AnmManager, unused_vm) < offset_of!(AnmManager, textures));
-        assert!(offset_of!(AnmManager, textures) < offset_of!(AnmManager, texture_files));
-        assert!(offset_of!(AnmManager, texture_files) < offset_of!(AnmManager, sprite_count));
-        assert!(offset_of!(AnmManager, sprite_count) < offset_of!(AnmManager, scripts));
-        assert!(offset_of!(AnmManager, scripts) < offset_of!(AnmManager, id_offsets_by_script));
-        assert!(offset_of!(AnmManager, id_offsets_by_script) < offset_of!(AnmManager, anm_files));
-        assert!(offset_of!(AnmManager, anm_files) < offset_of!(AnmManager, id_offsets_by_file));
-        assert!(offset_of!(AnmManager, current_surfaces) < offset_of!(AnmManager, surfaces));
-        assert!(offset_of!(AnmManager, surfaces) < offset_of!(AnmManager, surface_info));
+        let mgr = offset_of!(SpriteEngine, sprites);
+        assert!(mgr < offset_of!(SpriteEngine, unused_vm));
+        assert!(offset_of!(SpriteEngine, unused_vm) < offset_of!(SpriteEngine, textures));
+        assert!(offset_of!(SpriteEngine, textures) < offset_of!(SpriteEngine, texture_files));
+        assert!(offset_of!(SpriteEngine, texture_files) < offset_of!(SpriteEngine, sprite_count));
+        assert!(offset_of!(SpriteEngine, sprite_count) < offset_of!(SpriteEngine, scripts));
+        assert!(offset_of!(SpriteEngine, scripts) < offset_of!(SpriteEngine, id_offsets_by_script));
+        assert!(offset_of!(SpriteEngine, id_offsets_by_script) < offset_of!(SpriteEngine, anm_files));
+        assert!(offset_of!(SpriteEngine, anm_files) < offset_of!(SpriteEngine, id_offsets_by_file));
+        assert!(offset_of!(SpriteEngine, current_surfaces) < offset_of!(SpriteEngine, surfaces));
+        assert!(offset_of!(SpriteEngine, surfaces) < offset_of!(SpriteEngine, surface_info));
         assert!(
-            offset_of!(AnmManager, surface_info) < offset_of!(AnmManager, current_texture_factor)
+            offset_of!(SpriteEngine, surface_info) < offset_of!(SpriteEngine, current_texture_factor)
         );
         assert!(
-            offset_of!(AnmManager, current_blend_mode) < offset_of!(AnmManager, current_color_op)
+            offset_of!(SpriteEngine, current_blend_mode) < offset_of!(SpriteEngine, current_color_op)
         );
         assert!(
-            offset_of!(AnmManager, current_color_op)
-                < offset_of!(AnmManager, current_vertex_shader)
+            offset_of!(SpriteEngine, current_color_op)
+                < offset_of!(SpriteEngine, current_vertex_shader)
         );
         assert!(
-            offset_of!(AnmManager, current_vertex_shader)
-                < offset_of!(AnmManager, current_z_write_disable)
+            offset_of!(SpriteEngine, current_vertex_shader)
+                < offset_of!(SpriteEngine, current_z_write_disable)
         );
         assert!(
-            offset_of!(AnmManager, current_z_write_disable)
-                < offset_of!(AnmManager, current_sprite)
+            offset_of!(SpriteEngine, current_z_write_disable)
+                < offset_of!(SpriteEngine, current_sprite)
         );
-        assert!(offset_of!(AnmManager, current_sprite) < offset_of!(AnmManager, vertex_buffer));
+        assert!(offset_of!(SpriteEngine, current_sprite) < offset_of!(SpriteEngine, vertex_buffer));
         assert!(
-            offset_of!(AnmManager, vertex_buffer) < offset_of!(AnmManager, vertex_buffer_contents)
+            offset_of!(SpriteEngine, vertex_buffer) < offset_of!(SpriteEngine, vertex_buffer_contents)
         );
         assert!(
-            offset_of!(AnmManager, vertex_buffer_contents)
-                < offset_of!(AnmManager, back_buffer_copy_texture_id)
+            offset_of!(SpriteEngine, vertex_buffer_contents)
+                < offset_of!(SpriteEngine, back_buffer_copy_texture_id)
         );
     }
 
@@ -2975,7 +3081,7 @@ mod tests {
         // The declared C++ fields total 0x2122c for the 128-file build. The
         // header's own ZUN_ASSERT_TYPE says 0x2112c, a 0x100-byte discrepancy
         // with its declarations; this port keeps every declared field.
-        assert_eq!(size_of::<AnmManager>(), 0x2122c);
+        assert_eq!(size_of::<SpriteEngine>(), 0x2122c);
     }
 
     #[test]
@@ -2995,7 +3101,7 @@ mod tests {
         bytes[4..8].copy_from_slice(&(-3i32).to_le_bytes());
         bytes[8..12].copy_from_slice(&2.5f32.to_le_bytes());
         bytes[12..14].copy_from_slice(&9u16.to_le_bytes());
-        let mut mgr = AnmManager::new();
+        let mut mgr = SpriteEngine::new();
         mgr.anm_files[0] = Some(bytes.to_vec());
         let instr = encode_instr_ref(0, 0);
         assert_eq!(mgr.raw_time(instr), Some(7));
@@ -3058,7 +3164,7 @@ mod tests {
         script[wait_off..wait_off + 2].copy_from_slice(&100i16.to_le_bytes());
         script[wait_off + 2] = AnmOpcode::AnmOpcodeNop as u8;
 
-        let mut mgr = AnmManager::default();
+        let mut mgr = SpriteEngine::default();
         mgr.anm_files[0] = Some(script.to_vec());
         let mut vm = AnmVm::new();
         vm.scale_x = 1.5;
@@ -3101,7 +3207,7 @@ mod tests {
         );
         write_instr(&mut script.0, 20, 2, AnmOpcode::AnmOpcodeAnmStatic, &[]);
 
-        let mut mgr = AnmManager::new();
+        let mut mgr = SpriteEngine::new();
         mgr.anm_files[0] = Some(script.0.to_vec());
         let mut vm = AnmVm::new();
         vm.script = encode_instr_ref(0, 0);
@@ -3132,7 +3238,7 @@ mod tests {
         off += 8;
         write_instr(&mut script.0, off, 0, AnmOpcode::AnmOpcodeAnmStatic, &[]);
 
-        let mut mgr = AnmManager::new();
+        let mut mgr = SpriteEngine::new();
         mgr.anm_files[0] = Some(script.0.to_vec());
         let mut vm = AnmVm::new();
         vm.script = encode_instr_ref(0, 0);
@@ -3148,7 +3254,7 @@ mod tests {
 
     #[test]
     fn set_new_script_resets_vm_state() {
-        let mut mgr = AnmManager::new();
+        let mut mgr = SpriteEngine::new();
         let mut vm = AnmVm::new();
         vm.pos = crate::compat::D3DXVECTOR3::new(10.0, 20.0, 30.0);
         vm.offset = crate::compat::D3DXVECTOR3::new(1.0, 2.0, 3.0);
@@ -3166,7 +3272,7 @@ mod tests {
 
     #[test]
     fn constructor_state() {
-        let mgr = AnmManager::new();
+        let mgr = SpriteEngine::new();
         assert_eq!(mgr.sprite_count, 0);
         assert!(mgr.sprites.iter().all(|s| s.texture_id == NO_TEXTURE));
         assert!(mgr.vertex_buffer.is_none());
