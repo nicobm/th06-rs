@@ -2147,6 +2147,41 @@ impl Gui {
     }
 }
 
+/// Cirno `gui.cpp` method aliases kept while call sites migrate.
+#[allow(non_snake_case)]
+impl Gui {
+    pub fn LoadResources(&mut self) -> ZunResult {
+        self.actual_added_callback()
+    }
+    pub fn IsMsgSkippable(&self) -> BOOL {
+        self.is_dialogue_skippable()
+    }
+    pub fn IsMsgRunning(&self) -> BOOL {
+        self.is_msg_active()
+    }
+    pub fn ShowBombName(&mut self, sprite: i32, name: &str) {
+        self.show_bomb_name_portrait(sprite as u32, name);
+    }
+    pub fn ShowSpellCardName(&mut self, sprite: i32, text: &str) {
+        self.show_spellcard(sprite, text);
+    }
+    pub fn ShowFullPowerPopup(&mut self, arg: i32) {
+        self.show_full_power_mode(arg);
+    }
+    pub fn ShowBonusPopup(&mut self, bonus: i32) {
+        self.show_bonus_score(bonus as u32);
+    }
+    pub fn LoadMsg(&mut self, path: &str) -> ZunResult {
+        self.load_msg(path)
+    }
+    pub fn FreeMsgFile(&mut self) {
+        self.free_msg_file();
+    }
+    pub fn StartMsg(&mut self, index: i32) {
+        self.msg_read(index);
+    }
+}
+
 pub fn with_gui<R>(f: impl FnOnce(&mut Gui) -> R) -> R {
     G_GUI.with(|cell| f(&mut cell.borrow_mut()))
 }
@@ -2186,6 +2221,17 @@ pub fn gui_register_chain() -> ZunResult {
 pub fn gui_cut_chain() {
     func_chain().cut(GUI_EXEC_HANDLE.with(|c| c.replace(std::ptr::null_mut())));
     func_chain().cut(GUI_DRAW_HANDLE.with(|c| c.replace(std::ptr::null_mut())));
+}
+
+/// Cirno `Gui::RegisterChain` / `RemoveChain` aliases.
+#[allow(non_snake_case)]
+pub fn RegisterChain() -> ZunResult {
+    gui_register_chain()
+}
+
+#[allow(non_snake_case)]
+pub fn RemoveChain() {
+    gui_cut_chain();
 }
 
 #[cfg(test)]
