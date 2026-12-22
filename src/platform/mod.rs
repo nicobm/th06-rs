@@ -862,7 +862,7 @@ fn fs_textured(input: VertexOutput) -> @location(0) vec4f {
         Ok((instance, surface, adapter))
     }
 
-    fn new(width: u32, height: u32, title: &str) -> Result<Self, String> {
+    fn new(width: u32, height: u32, title: &str, windowed: bool) -> Result<Self, String> {
         let owned_title = title.to_owned();
         let (tx, rx) = std::sync::mpsc::channel::<Result<Self, String>>();
 
@@ -879,12 +879,13 @@ fn fs_textured(input: VertexOutput) -> @location(0) vec4f {
                         let _ = EVENT_PROXY.set(event_loop.create_proxy());
 
                         let headless = std::env::var_os("TH06_HEADLESS").is_some();
+                        IS_FULLSCREEN.store(!headless && !windowed, Ordering::Relaxed);
                         let mut attrs = WindowAttributes::default()
                             .with_title(&owned_title)
                             .with_inner_size(winit::dpi::PhysicalSize::new(width, height))
                             .with_resizable(false)
                             .with_visible(!headless);
-                        if !headless {
+                        if !headless && !windowed {
                             attrs = attrs.with_fullscreen(Some(Fullscreen::Borderless(None)));
                         }
                         if std::env::var_os("TH06_ALWAYS_ON_TOP").is_some() {
@@ -2058,11 +2059,22 @@ fn backend() -> Option<MutexGuard<'static, Option<VulkanBackend>>> {
 
 /// Creates the Wayland window and GPU device. Idempotent.
 pub fn init(width: u32, height: u32, title: &str) -> Result<(), String> {
+    init_windowed(width, height, title, false)
+}
+
+/// Creates the Wayland window and GPU device, honoring the configured
+/// windowed/fullscreen start mode. Idempotent.
+pub fn init_windowed(
+    width: u32,
+    height: u32,
+    title: &str,
+    windowed: bool,
+) -> Result<(), String> {
     let mut guard = backend().ok_or_else(|| "platform mutex poisoned".to_owned())?;
     if guard.is_some() {
         return Ok(());
     }
-    let created = VulkanBackend::new(width, height, title)?;
+    let created = VulkanBackend::new(width, height, title, windowed)?;
     *guard = Some(created);
     Ok(())
 }

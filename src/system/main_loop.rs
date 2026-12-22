@@ -529,10 +529,11 @@ pub fn game_window_create_game_window(h_instance: HINSTANCE) {
         )
     };
     #[cfg(feature = "vulkan")]
-    if let Err(error) = crate::platform::init(
+    if let Err(error) = crate::platform::init_windowed(
         super::shims::WAYLAND_WINDOW_WIDTH,
         super::shims::WAYLAND_WINDOW_HEIGHT,
         crate::GAME_TITLE,
+        is_windowed,
     ) {
         crate::debug_print!("Wayland/Vulkan init failed: {error}");
     }
