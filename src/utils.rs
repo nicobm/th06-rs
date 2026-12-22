@@ -161,7 +161,7 @@ pub fn rotate_point(out: &mut D3DXVECTOR3, point: &D3DXVECTOR3, angle: f32) {
 }
 
 /// `RotatePoint(&point, &point, angle)`: the second statement observes the
-/// already-updated `x`, matching the in-place alias call in `ExInsStage4Func12`.
+/// already-updated `x`, matching the in-place alias call in `ScriptShootFromLasers`.
 pub fn rotate_point_in_place(point: &mut D3DXVECTOR3, angle: f32) {
     let (s, c) = angle.sin_cos();
     point.x = c * point.x + s * point.y;

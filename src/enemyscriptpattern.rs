@@ -1,8 +1,9 @@
-//! `EnemyEclInstr.hpp` / `EnemyEclInstr.cpp` — the 17 ECL "ex instructions".
+//! `enemyscriptpattern.cpp` — the 17 ECL "ex instructions".
 //!
 //! These are the boss-specific helpers called by `ECL_OPCODE_EX_INS_CALL` and
 //! once per frame by `ECL_OPCODE_EX_INS_REPEAT` (`funcSetFunc`). The original
 //! control flow, per-difficulty branches and documented bugs are preserved.
+//! Gensokyo `ExIns*` names remain as aliases below.
 
 #![allow(non_snake_case)]
 
@@ -86,8 +87,8 @@ const PATCHOULI_SPELL_ORDER: [u8; 5] = [
 ];
 const _: () = assert!(PATCHOULI_SPELL_ORDER.len() == 5);
 
-/// `void ExInsCirnoRainbowBallJank(Enemy *, EclRawInstr *)`.
-pub fn ExInsCirnoRainbowBallJank(
+/// `void ScriptFreezeBullets(Enemy *, EclRawInstr *)`.
+pub fn ScriptFreezeBullets(
     enemy: &mut Enemy,
     cur_instr: usize,
 ) {
@@ -125,8 +126,8 @@ pub fn ExInsCirnoRainbowBallJank(
     });
 }
 
-/// `void ExInsShootAtRandomArea(Enemy *, EclRawInstr *)`.
-pub fn ExInsShootAtRandomArea(
+/// `void ScriptShootFromRandomPoint(Enemy *, EclRawInstr *)`.
+pub fn ScriptShootFromRandomPoint(
     enemy: &mut Enemy,
     cur_instr: usize,
 ) {
@@ -146,8 +147,8 @@ pub fn ExInsShootAtRandomArea(
     bullet_manager(|mgr| mgr.SpawnBulletPattern(&enemy.bullet_props));
 }
 
-/// `void ExInsShootStarPattern(Enemy *, EclRawInstr *)`.
-pub fn ExInsShootStarPattern(
+/// `void ScriptStarPattern(Enemy *, EclRawInstr *)`.
+pub fn ScriptStarPattern(
     enemy: &mut Enemy,
     _cur_instr: usize,
 ) {
@@ -222,8 +223,8 @@ pub fn ExInsShootStarPattern(
     enemy.current_context.int2 += 1;
 }
 
-/// `void ExInsPatchouliShottypeSetVars(Enemy *, EclRawInstr *)`.
-pub fn ExInsPatchouliShottypeSetVars(
+/// `void ScriptGetShotTypeValues(Enemy *, EclRawInstr *)`.
+pub fn ScriptGetShotTypeValues(
     enemy: &mut Enemy,
     _cur_instr: usize,
 ) {
@@ -236,8 +237,8 @@ pub fn ExInsPatchouliShottypeSetVars(
     enemy.current_context.int3 = vars[2];
 }
 
-/// `void ExInsStage56Func4(Enemy *, EclRawInstr *)`.
-pub fn ExInsStage56Func4(enemy: &mut Enemy, cur_instr: usize) {
+/// `void ScriptFreezeOrSendOff(Enemy *, EclRawInstr *)`.
+pub fn ScriptFreezeOrSendOff(enemy: &mut Enemy, cur_instr: usize) {
     // SAFETY: the instruction has one initialized i32 argument.
     let time_stop = arg_i32(cur_instr, 1);
     if time_stop < 2 {
@@ -297,8 +298,8 @@ pub fn ExInsStage56Func4(enemy: &mut Enemy, cur_instr: usize) {
     enemy.current_context.int2 = 0;
 }
 
-/// `void ExInsStage5Func5(Enemy *, EclRawInstr *)`.
-pub fn ExInsStage5Func5(enemy: &mut Enemy, _cur_instr: usize) {
+/// `void ScriptSideArcFans(Enemy *, EclRawInstr *)`.
+pub fn ScriptSideArcFans(enemy: &mut Enemy, _cur_instr: usize) {
     let enemy_pos = enemy.position;
     let int2 = enemy.current_context.int2;
     if int2 % 9 != 0 {
@@ -366,8 +367,8 @@ pub fn ExInsStage5Func5(enemy: &mut Enemy, _cur_instr: usize) {
     enemy.current_context.int2 += 1;
 }
 
-/// `void ExInsBatWingEffect(Enemy *, EclRawInstr *)`.
-pub fn ExInsBatWingEffect(enemy: &mut Enemy, _cur_instr: usize) {
+/// `void ScriptSparkCircle(Enemy *, EclRawInstr *)`.
+pub fn ScriptSparkCircle(enemy: &mut Enemy, _cur_instr: usize) {
     if enemy.flags.is_invisible() {
         enemy::ResetSpellEffects(enemy);
         return;
@@ -416,8 +417,8 @@ pub fn ExInsBatWingEffect(enemy: &mut Enemy, _cur_instr: usize) {
     enemy.bat_wing_effect_timer.tick();
 }
 
-/// `void ExInsStage6Func7(Enemy *, EclRawInstr *)`.
-pub fn ExInsStage6Func7(enemy: &mut Enemy, cur_instr: usize) {
+/// `void ScriptTwoRingShots(Enemy *, EclRawInstr *)`.
+pub fn ScriptTwoRingShots(enemy: &mut Enemy, cur_instr: usize) {
     // SAFETY: the instruction has one initialized i32 argument.
     let attack_type = arg_i32(cur_instr, 1);
     let enemy_pos = enemy.position;
@@ -487,8 +488,8 @@ pub fn ExInsStage6Func7(enemy: &mut Enemy, cur_instr: usize) {
     }
 }
 
-/// `void ExInsStage6Func8(Enemy *, EclRawInstr *)`.
-pub fn ExInsStage6Func8(enemy: &mut Enemy, _cur_instr: usize) {
+/// `void ScriptShootFromLargeBullets(Enemy *, EclRawInstr *)`.
+pub fn ScriptShootFromLargeBullets(enemy: &mut Enemy, _cur_instr: usize) {
     let mut changed_bullets = 0i32;
     bullet_manager(|mgr| {
         for i in 0..MAX_ENEMY_BULLETS {
@@ -518,8 +519,8 @@ pub fn ExInsStage6Func8(enemy: &mut Enemy, _cur_instr: usize) {
     enemy.current_context.int3 = changed_bullets;
 }
 
-/// `void ExInsStage6Func9(Enemy *, EclRawInstr *)`.
-pub fn ExInsStage6Func9(enemy: &mut Enemy, _cur_instr: usize) {
+/// `void ScriptSwirlStoppedBullets(Enemy *, EclRawInstr *)`.
+pub fn ScriptSwirlStoppedBullets(enemy: &mut Enemy, _cur_instr: usize) {
     let enemy_pos = enemy.position;
     let random_angle_modifier = with_rng(|rng| rng.get_random_f32_in_range(ZUN_2PI)) - ZUN_PI;
     effect_manager(|mgr| {
@@ -557,8 +558,8 @@ pub fn ExInsStage6Func9(enemy: &mut Enemy, _cur_instr: usize) {
     });
 }
 
-/// `void ExInsStage6Func11(Enemy *, EclRawInstr *)`.
-pub fn ExInsStage6Func11(enemy: &mut Enemy, _cur_instr: usize) {
+/// `void ScriptScatterStoppedBullets(Enemy *, EclRawInstr *)`.
+pub fn ScriptScatterStoppedBullets(enemy: &mut Enemy, _cur_instr: usize) {
     let enemy_pos = enemy.position;
     // The C++ computes `unusedRandomAngle` before spawning the flash even
     // though it never reads it; keep the RNG advancement for determinism.
@@ -593,15 +594,15 @@ pub fn ExInsStage6Func11(enemy: &mut Enemy, _cur_instr: usize) {
     });
 }
 
-/// `void ExInsBatTransformation(Enemy *, EclRawInstr *)`.
-pub fn ExInsBatTransformation(
+/// `void ScriptSparksAndBombShield(Enemy *, EclRawInstr *)`.
+pub fn ScriptSparksAndBombShield(
     enemy: &mut Enemy,
     cur_instr: usize,
 ) {
     if enemy.life <= 0 {
         return;
     }
-    ExInsBatWingEffect(enemy, cur_instr);
+    ScriptSparkCircle(enemy, cur_instr);
     let bomb_active = player(|p| p.bomb.is_active != FALSE);
     if bomb_active {
         if is_valid_script_id(enemy.anm_pose_left as i32) {
@@ -622,7 +623,7 @@ pub fn ExInsBatTransformation(
     }
 }
 
-/// `void ExInsStage4Func12(Enemy *, EclRawInstr *)`.
+/// `void ScriptShootFromLasers(Enemy *, EclRawInstr *)`.
 fn active_laser_snapshot(handle: usize) -> Option<(f32, D3DXVECTOR3, f32, f32)> {
     crate::bullet::with_laser(handle, |l| {
         (l.in_use != FALSE).then_some((l.angle, l.pos, l.start_offset, l.end_offset))
@@ -630,7 +631,7 @@ fn active_laser_snapshot(handle: usize) -> Option<(f32, D3DXVECTOR3, f32, f32)> 
     .flatten()
 }
 
-pub fn ExInsStage4Func12(enemy: &mut Enemy, _cur_instr: usize) {
+pub fn ScriptShootFromLasers(enemy: &mut Enemy, _cur_instr: usize) {
     for i in 0..8 {
         let Some((angle, _, _, _)) = active_laser_snapshot(enemy.lasers[i]) else {
             continue;
@@ -643,8 +644,8 @@ pub fn ExInsStage4Func12(enemy: &mut Enemy, _cur_instr: usize) {
     }
 }
 
-/// `void ExInsStageXFunc13(Enemy *, EclRawInstr *)`.
-pub fn ExInsStageXFunc13(enemy: &mut Enemy, cur_instr: usize) {
+/// `void ScriptArenaCircleShots(Enemy *, EclRawInstr *)`.
+pub fn ScriptArenaCircleShots(enemy: &mut Enemy, cur_instr: usize) {
     // SAFETY: the instruction has one initialized i32 argument.
     let num_patterns = arg_i32(cur_instr, 1);
     let props0 = enemy.bullet_props;
@@ -666,8 +667,8 @@ pub fn ExInsStageXFunc13(enemy: &mut Enemy, cur_instr: usize) {
     enemy.current_context.int3 += 1;
 }
 
-/// `void ExInsStageXFunc14(Enemy *, EclRawInstr *)`.
-pub fn ExInsStageXFunc14(enemy: &mut Enemy, _cur_instr: usize) {
+/// `void ScriptShootAlongLasers(Enemy *, EclRawInstr *)`.
+pub fn ScriptShootAlongLasers(enemy: &mut Enemy, _cur_instr: usize) {
     enemy.current_context.int3 = 0;
     for i in 0..8 {
         let Some((angle, laser_pos, start_offset, end_offset)) =
@@ -692,8 +693,8 @@ pub fn ExInsStageXFunc14(enemy: &mut Enemy, _cur_instr: usize) {
     }
 }
 
-/// `void ExInsStageXFunc15(Enemy *, EclRawInstr *)`.
-pub fn ExInsStageXFunc15(enemy: &mut Enemy, cur_instr: usize) {
+/// `void ScriptBurstAroundLargeBullets(Enemy *, EclRawInstr *)`.
+pub fn ScriptBurstAroundLargeBullets(enemy: &mut Enemy, cur_instr: usize) {
     let mut total_iterations = 0i32;
     let enemy_pos = enemy.position;
     bullet_manager(|mgr| {
@@ -741,14 +742,14 @@ pub fn ExInsStageXFunc15(enemy: &mut Enemy, cur_instr: usize) {
             }
         }
     });
-    ExInsBatTransformation(enemy, cur_instr);
+    ScriptSparksAndBombShield(enemy, cur_instr);
     enemy.current_context.int3 = total_iterations;
 }
 
 const RAGE_TIME_THRESHOLD: i32 = 7200;
 
-/// `void ExInsFlandreFinalContextUpdate(Enemy *, EclRawInstr *)`.
-pub fn ExInsFlandreFinalContextUpdate(
+/// `void ScriptFollowLife(Enemy *, EclRawInstr *)`.
+pub fn ScriptFollowLife(
     enemy: &mut Enemy,
     cur_instr: usize,
 ) {
@@ -772,6 +773,59 @@ pub fn ExInsFlandreFinalContextUpdate(
         ctx.float3 = with_rng(|rng| rng.get_random_f32_in_range(range_modifier))
             + (96.0 - range_modifier / 2.0);
     }
+}
+
+/// Gensokyo-era `ExIns*` aliases for the Cirno `Script*` instruction names.
+pub fn ExInsCirnoRainbowBallJank(enemy: &mut Enemy, cur_instr: usize) {
+    ScriptFreezeBullets(enemy, cur_instr);
+}
+pub fn ExInsShootAtRandomArea(enemy: &mut Enemy, cur_instr: usize) {
+    ScriptShootFromRandomPoint(enemy, cur_instr);
+}
+pub fn ExInsShootStarPattern(enemy: &mut Enemy, cur_instr: usize) {
+    ScriptStarPattern(enemy, cur_instr);
+}
+pub fn ExInsPatchouliShottypeSetVars(enemy: &mut Enemy, cur_instr: usize) {
+    ScriptGetShotTypeValues(enemy, cur_instr);
+}
+pub fn ExInsStage56Func4(enemy: &mut Enemy, cur_instr: usize) {
+    ScriptFreezeOrSendOff(enemy, cur_instr);
+}
+pub fn ExInsStage5Func5(enemy: &mut Enemy, cur_instr: usize) {
+    ScriptSideArcFans(enemy, cur_instr);
+}
+pub fn ExInsBatWingEffect(enemy: &mut Enemy, cur_instr: usize) {
+    ScriptSparkCircle(enemy, cur_instr);
+}
+pub fn ExInsStage6Func7(enemy: &mut Enemy, cur_instr: usize) {
+    ScriptTwoRingShots(enemy, cur_instr);
+}
+pub fn ExInsStage6Func8(enemy: &mut Enemy, cur_instr: usize) {
+    ScriptShootFromLargeBullets(enemy, cur_instr);
+}
+pub fn ExInsStage6Func9(enemy: &mut Enemy, cur_instr: usize) {
+    ScriptSwirlStoppedBullets(enemy, cur_instr);
+}
+pub fn ExInsBatTransformation(enemy: &mut Enemy, cur_instr: usize) {
+    ScriptSparksAndBombShield(enemy, cur_instr);
+}
+pub fn ExInsStage6Func11(enemy: &mut Enemy, cur_instr: usize) {
+    ScriptScatterStoppedBullets(enemy, cur_instr);
+}
+pub fn ExInsStage4Func12(enemy: &mut Enemy, cur_instr: usize) {
+    ScriptShootFromLasers(enemy, cur_instr);
+}
+pub fn ExInsStageXFunc13(enemy: &mut Enemy, cur_instr: usize) {
+    ScriptArenaCircleShots(enemy, cur_instr);
+}
+pub fn ExInsStageXFunc14(enemy: &mut Enemy, cur_instr: usize) {
+    ScriptShootAlongLasers(enemy, cur_instr);
+}
+pub fn ExInsStageXFunc15(enemy: &mut Enemy, cur_instr: usize) {
+    ScriptBurstAroundLargeBullets(enemy, cur_instr);
+}
+pub fn ExInsFlandreFinalContextUpdate(enemy: &mut Enemy, cur_instr: usize) {
+    ScriptFollowLife(enemy, cur_instr);
 }
 
 #[cfg(test)]
