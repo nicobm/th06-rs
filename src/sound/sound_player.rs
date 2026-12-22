@@ -444,7 +444,11 @@ impl SoundPlayer {
         let Some(ds) = self.dsoundHdl.as_deref() else {
             return ZunResult::ZunError;
         };
-        if failed(ds.create_sound_buffer_box(&bufDesc, &mut self.initSoundBuffer)) {
+        if failed(ds.create_sound_buffer_with_format(
+            &bufDesc,
+            Some(wavFormat),
+            &mut self.initSoundBuffer,
+        )) {
             return ZunResult::ZunError;
         }
         let Some(buf) = self.initSoundBuffer.as_deref_mut() else {
@@ -543,7 +547,7 @@ impl SoundPlayer {
         let Some(ds) = self.dsoundHdl.as_deref() else {
             return ZunResult::ZunError;
         };
-        let hr = ds.create_sound_buffer_box(&dsBuffer, &mut self.soundBuffers[idx]);
+        let hr = ds.create_sound_buffer_with_format(&dsBuffer, Some(wavData), &mut self.soundBuffers[idx]);
         if failed(hr) {
             return ZunResult::ZunError;
         }

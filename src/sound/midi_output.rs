@@ -1014,6 +1014,46 @@ mod tests {
     }
 
     #[test]
+    fn end_to_end_playback_pumps_timer_and_sends_note_on() {
+        // One track, division 1, tempo 1,000,000: note on at 0, note off at 10,
+        // then end of track.
+        let track: [u8; 16] = [
+            0x00, 0x90, 0x45, 0x7f, // delta 0, note on A4 velocity 127
+            0x0a, 0x80, 0x45, 0x00, // delta 10, note off
+            0x00, 0xff, 0x2f, 0x00, // delta 0, end of track
+            0x00, 0x00, 0x00, 0x00,
+        ];
+        let mut smf = Vec::new();
+        smf.extend_from_slice(b"MThd");
+        smf.extend_from_slice(&6u32.to_be_bytes());
+        smf.extend_from_slice(&0u16.to_be_bytes());
+        smf.extend_from_slice(&1u16.to_be_bytes());
+        smf.extend_from_slice(&1u16.to_be_bytes());
+        smf.extend_from_slice(b"MTrk");
+        smf.extend_from_slice(&(track.len() as u32).to_be_bytes());
+        smf.extend_from_slice(&track);
+
+        dev::reset_device_instrumentation();
+        let played = with_midi_output_or_init(|output| {
+            output.midiFileData[0] = Some(smf);
+            assert_eq!(output.ParseFile(0), ZunResult::ZunSuccess);
+            output.Play()
+        });
+        assert_eq!(played, ZunResult::ZunSuccess);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        dev::pump_timers();
+        assert_eq!(dev::last_short_msg(), 0x007f_4590);
+
+        let stopped = with_midi_output(|output| output.StopPlayback());
+        assert_eq!(stopped, Some(ZunResult::ZunSuccess));
+
+        let device = MidiDevice::new();
+        let mut name = [0u8; 32];
+        device.GetDeviceName(0, &mut name);
+        assert!(name.starts_with(b"OxiSynth MIDI"));
+    }
+
+    #[test]
     fn midi_device_opens_a_handle_and_submits_messages() {
         dev::reset_device_instrumentation();
         let mut device = MidiDevice::new();

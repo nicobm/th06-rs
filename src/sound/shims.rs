@@ -4,18 +4,13 @@
     non_camel_case_types,
     dead_code
 )]
-//! Device-side stand-ins used by the three `src/sound/` ports.
+//! Pure-Rust device backends used by the three `src/sound/` ports.
 //!
-//! The original files talk to WinMM, GDI, Win32 timers and DirectX 8. None of
-//! those device APIs exist in a portable build, so the objects below preserve
-//! their signatures and call order but do no real work. Every such body is
-//! marked `TODO(port)`. The *logic* that feeds them — MIDI delta-time/event
-//! parsing, SFX queueing/mixing and the text pixel buffers — lives in the
-//! corresponding ported module and is fully implemented.
-//!
-//! TODO(port): replace `SupervisorShim`, `GameManagerShim` and
-//! `Pbg3ArchiveShim` with the real types once those modules are ported. This
-//! file deliberately does not touch `src/game/shims.rs` (another agent owns it).
+//! The original files talk to WinMM, GDI, Win32 timers and DirectX 8. Here the
+//! MIDI output feeds the software synthesizer in `crate::audio::output`, the
+//! multimedia timers are pumped by the frame loop, and the GDI text calls
+//! rasterize glyphs into DIB sections. Win32 timer/event/message helpers keep
+//! the original call signatures and call order.
 
 use std::cell::RefCell;
 use std::ffi::{c_char, c_void, CStr};
@@ -159,10 +154,14 @@ pub fn midi_out_unprepare_header(_hmo: HMIDIOUT, _pmh: *mut MIDIHDR, _cb_mdh: UI
     MMSYSERR_NOERROR
 }
 
-/// TODO(port): no driver caps; leaves the name buffer empty.
+/// Reports the pure-Rust synthesizer backend as the MIDI output device.
 #[must_use]
 pub fn midi_out_get_dev_caps(_u_device_id: u32, caps: &mut MIDIOUTCAPS, _cb_caps: UINT) -> UINT {
     *caps = MIDIOUTCAPS::default();
+    let name = b"OxiSynth MIDI";
+    for (dst, &src) in caps.szPname.iter_mut().zip(name.iter()) {
+        *dst = src as c_char;
+    }
     MMSYSERR_NOERROR
 }
 

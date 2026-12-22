@@ -831,6 +831,66 @@ mod tests {
     }
 
     #[test]
+    fn render_text_to_texture_copies_glyph_pixels_to_output_surface() {
+        let text_surface = dev::Direct3DSurface8 {
+            desc: dev::D3DSurfaceDesc {
+                format: dev::D3DFormat::A1R5G5B5,
+                width: 640,
+                height: 64,
+            },
+            pitch: 1280,
+            pixels: vec![0u8; 1280 * 64],
+        };
+        dev::set_text_buffer_surface(Some(Box::new(text_surface)));
+        let mut texture = dev::Direct3DTexture8 {
+            surface: dev::Direct3DSurface8 {
+                desc: dev::D3DSurfaceDesc {
+                    format: dev::D3DFormat::A8R8G8B8,
+                    width: 640,
+                    height: 64,
+                },
+                pitch: 2560,
+                pixels: vec![0u8; 2560 * 64],
+            },
+        };
+        TextHelper_RenderTextToTexture(
+            4,
+            4,
+            320,
+            16,
+            16,
+            0,
+            crate::core::COLOR_WHITE,
+            crate::core::COLOR_WHITE,
+            b"A",
+            Some(&mut texture),
+        );
+        let visible = texture
+            .surface
+            .pixels
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .filter(|pixel| pixel[3] != 0)
+            .count();
+        assert!(visible > 0, "expected glyph pixels with non-zero alpha");
+        for row in 0..64usize {
+            for col in 0..640usize {
+                let idx = (row * 640 + col) * 4;
+                if !(4..20).contains(&row) || col >= 320 {
+                    assert!(
+                        texture.surface.pixels[idx..idx + 4]
+                            .iter()
+                            .all(|&byte| byte == 0),
+                        "unexpected pixel outside destination rect at {row},{col}"
+                    );
+                }
+            }
+        }
+        dev::release_text_buffer_surface();
+    }
+
+    #[test]
     fn default_text_helper_is_unallocated() {
         let mut helper = TextHelper::new();
         assert!(!helper.IsAllocated());

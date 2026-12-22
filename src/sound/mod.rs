@@ -1,12 +1,10 @@
 //! Translation of `SoundPlayer.{hpp,cpp}`, `MidiOutput.{hpp,cpp}` and
 //! `TextHelper.{hpp,cpp}` from the th06 1.02h decompilation.
 //!
-//! The DirectSound/WinMM/GDI/D3D device calls are inert stand-ins in
-//! [`shims`]; the game logic (sound-effect queue, MIDI event parser and text
-//! pixel-buffer manipulation) is ported faithfully.
-//!
-//! TODO(port): add `pub mod sound;` to `src/lib.rs` once all concurrent ports
-//! have settled (the crate owner does this).
+//! The DirectSound/WinMM/GDI/D3D device calls are implemented by the
+//! pure-Rust backends in [`shims`] and `crate::audio::output`; the WAV parsing,
+//! sound-effect queue, MIDI playback and text pixel-buffer logic are ported
+//! faithfully.
 
 pub mod midi_output;
 pub mod shims;

@@ -3,7 +3,9 @@
 //! used by th06 (`CSoundManager`, `CSound`, `CStreamingSound`, `CWaveFile`).
 //!
 //! Class/struct names, field order and control flow follow the C++ source.
-//! COM calls go through the inert objects in [`crate::audio::dsound_shim`].
+//! COM calls go through the pure-Rust buffer/device layer in
+//! [`crate::audio::dsound_shim`], while the actual PCM mixer is
+//! [`crate::audio::output`].
 
 use crate::audio::dsound_shim::*;
 use crate::compat::{
@@ -192,7 +194,7 @@ impl CSoundManager {
 
         self.m_pDS = None;
 
-        // TODO(port): DirectSoundCreate8 no longer opens a device.
+        // DirectSoundCreate8 returns the pure-Rust device façade.
         hr = direct_sound_create8(null(), &mut self.m_pDS, null_mut());
         if failed(hr) {
             return dxtrace_err("DirectSoundCreate8", hr);
@@ -253,7 +255,7 @@ impl CSoundManager {
         let Some(mut primary) = pDSBPrimary else {
             return E_FAIL;
         };
-        let hr = primary.SetFormat(&wfx);
+        let hr = primary.SetFormatValue(&wfx);
         if failed(hr) {
             return dxtrace_err("SetFormat", hr);
         }
@@ -282,13 +284,14 @@ impl CSoundManager {
         pWaveFile.Open(strWaveFileName, None, WAVEFILE_READ);
         let dwDSBufferSize = pWaveFile.GetSize();
 
-        let mut wfx = pWaveFile.m_wfx.unwrap_or_default();
+        let format = pWaveFile.m_wfx;
+        let mut wfx = format.unwrap_or_default();
         let dsbd = DSBUFFERDESC {
             dwSize: std::mem::size_of::<DSBUFFERDESC>() as DWORD,
             dwFlags: dwCreationFlags,
             dwBufferBytes: dwDSBufferSize,
             guid3DAlgorithm,
-            lpwfxFormat: if pWaveFile.m_wfx.is_some() {
+            lpwfxFormat: if format.is_some() {
                 &mut wfx
             } else {
                 null_mut()
@@ -296,7 +299,7 @@ impl CSoundManager {
             ..Default::default()
         };
 
-        ds.create_sound_buffer_box(&dsbd, &mut apDSBuffer[0]);
+        ds.create_sound_buffer_with_format(&dsbd, format, &mut apDSBuffer[0]);
         for i in 1..count {
             let src = apDSBuffer[0].as_deref();
             let mut dup = None;
@@ -350,7 +353,7 @@ impl CSoundManager {
             ..Default::default()
         };
 
-        ds.create_sound_buffer_box(&dsbd, &mut apDSBuffer[0]);
+        ds.create_sound_buffer_with_format(&dsbd, pwfx, &mut apDSBuffer[0]);
         for i in 1..count {
             let src = apDSBuffer[0].as_deref();
             let mut dup = None;
@@ -392,7 +395,8 @@ impl CSoundManager {
 
         let dwDSBufferSize = dwNotifySize * dwNotifyCount;
 
-        let mut wfx = pWaveFile.m_wfx.unwrap_or_default();
+        let format = pWaveFile.m_wfx;
+        let mut wfx = format.unwrap_or_default();
         let dsbd = DSBUFFERDESC {
             dwSize: std::mem::size_of::<DSBUFFERDESC>() as DWORD,
             dwFlags: dwCreationFlags
@@ -403,7 +407,7 @@ impl CSoundManager {
                 | DSBCAPS_LOCSOFTWARE,
             dwBufferBytes: dwDSBufferSize,
             guid3DAlgorithm,
-            lpwfxFormat: if pWaveFile.m_wfx.is_some() {
+            lpwfxFormat: if format.is_some() {
                 &mut wfx
             } else {
                 null_mut()
@@ -411,7 +415,7 @@ impl CSoundManager {
             ..Default::default()
         };
 
-        let create_hr = ds.create_sound_buffer_box(&dsbd, &mut pDSBuffer);
+        let create_hr = ds.create_sound_buffer_with_format(&dsbd, format, &mut pDSBuffer);
         if failed(create_hr) {
             return E_FAIL;
         }
@@ -1470,5 +1474,107 @@ mod tests {
         assert_eq!(wave.Read(&mut out, &mut read), S_OK);
         assert_eq!(read, 32);
         assert!(out.iter().all(|b| *b == 0x80));
+    }
+
+    #[test]
+    fn sound_manager_creates_plays_and_streams_buffers() {
+        let path = std::env::temp_dir()
+            .join(format!("th06_zwave_{}.wav", std::process::id()))
+            .to_string_lossy()
+            .into_owned();
+        assert!(std::fs::write(&path, make_wave(WAVE_FORMAT_PCM, &[])).is_ok());
+
+        let mut manager = CSoundManager::new();
+        assert_eq!(
+            manager.Initialize(std::ptr::null_mut(), 2, 2, 44_100, 16),
+            S_OK
+        );
+        assert!(manager.GetDirectSound().is_some());
+
+        let mut sound = None;
+        assert_eq!(
+            manager.Create(&mut sound, &path, 0, GUID::default(), 2),
+            S_OK
+        );
+        let sound = sound.as_deref_mut().expect("CSound created");
+        assert_eq!(sound.m_apDSBuffer.len(), 2);
+        assert_eq!(sound.GetBuffer(0).expect("buffer 0").data.len(), 32);
+        assert!(sound
+            .GetBuffer(0)
+            .expect("buffer 0")
+            .data
+            .iter()
+            .all(|byte| *byte == 0x80));
+        assert_eq!(sound.IsSoundPlaying(), FALSE);
+        assert_eq!(sound.Play(0, DSBPLAY_LOOPING), S_OK);
+        assert_eq!(sound.IsSoundPlaying(), TRUE);
+
+        let mut three_d = None;
+        assert_eq!(sound.Get3DBufferInterface(0, &mut three_d), S_OK);
+        assert!(three_d.is_some());
+        assert_eq!(
+            sound.Get3DBufferInterface(2, &mut three_d),
+            E_INVALIDARG
+        );
+        assert_eq!(sound.Stop(), S_OK);
+        assert_eq!(sound.IsSoundPlaying(), FALSE);
+        assert!(sound.GetFreeBuffer().is_some());
+
+        let mut streaming = None;
+        assert_eq!(
+            manager.CreateStreaming(
+                &mut streaming,
+                &path,
+                0,
+                GUID::default(),
+                2,
+                16,
+                std::ptr::null_mut(),
+            ),
+            S_OK
+        );
+        let streaming = streaming.as_mut().expect("CStreamingSound created");
+        assert_eq!(streaming.base.m_apDSBuffer.len(), 1);
+        let buffer = streaming.base.GetBuffer(0).expect("stream buffer");
+        assert_eq!(buffer.notify_positions.borrow().len(), 2);
+        assert_eq!(buffer.notify_positions.borrow()[0].dwOffset, 15);
+        assert_eq!(buffer.notify_positions.borrow()[1].dwOffset, 31);
+        assert_eq!(streaming.Reset(), S_OK);
+        assert_eq!(streaming.base.Play(0, DSBPLAY_LOOPING), S_OK);
+        assert_eq!(streaming.HandleWaveStreamNotification(TRUE), S_OK);
+        streaming.StartFadeOut(1.0);
+        assert_eq!(streaming.UpdateFadeOut(), 0);
+        assert_eq!(streaming.base.Stop(), S_OK);
+
+        let pcm = parse_wave_fmt_chunk(&make_wave(WAVE_FORMAT_PCM, &[]))
+            .expect("PCM chunk")
+            .pcm;
+        let (wfx, _) = build_waveformatex(&pcm, &[]);
+        let mut memory_sound = None;
+        let wave_bytes = make_wave(WAVE_FORMAT_PCM, &[]);
+        assert_eq!(
+            manager.CreateFromMemory(
+                &mut memory_sound,
+                &wave_bytes[44..],
+                32,
+                Some(wfx),
+                0,
+                GUID::default(),
+                1,
+            ),
+            S_OK
+        );
+        assert!(memory_sound.is_some());
+
+        let mut playable = Some(Box::new(CSound::new(
+            vec![None],
+            0,
+            0,
+            None,
+        )));
+        assert_eq!(DSUtil_PlaySound(playable.as_deref_mut()), ());
+        assert_eq!(DSUtil_StopSound(playable.as_deref_mut()), ());
+        let _ = manager.GetDirectSound();
+        let _ = std::fs::remove_file(&path);
     }
 }

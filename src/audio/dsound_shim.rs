@@ -1,16 +1,18 @@
 #![allow(non_snake_case, non_upper_case_globals)]
-//! Minimal stand-ins for the DirectSound 8 / WinMM surface used by `zwave.cpp`.
+//! Pure-Rust model of the DirectSound 8 / WinMM surface used by `zwave.cpp`.
 //!
-//! The original talks to COM interfaces and to the multimedia I/O API. Keeping
-//! small Rust objects with the same method names lets `zwave.rs` follow the C++
-//! control flow while remaining buildable without Windows or external crates.
-//! The audio hardware itself is of course not emulated: every method records
-//! what would have happened with a `// TODO(port):` note and returns the same
-//! `HRESULT` the original expects. `mmio_*` is the exception — it works over a
-//! fully buffered, in-memory WAVE image so header parsing can be tested.
+//! The original talks to COM interfaces and the multimedia I/O API. Keeping
+//! Rust objects with the same method names lets `zwave.rs` follow the C++
+//! control flow without Windows. Sound buffers track format, playback cursor,
+//! loop mode, volume and notification positions; actual PCM output is mixed by
+//! [`crate::audio::output`] through the OxiSound backend. `mmio_*` is fully
+//! implemented over a buffered WAVE image.
 
 use crate::compat::{c_void, DWORD, HANDLE, HRESULT, HWND, LONG, S_OK, UINT};
+use std::cell::RefCell;
 use std::ffi::c_char;
+use std::rc::Rc;
+use std::time::Instant;
 
 pub type ULONG = u32;
 /// `LPTSTR` is `LPSTR` in the non-unicode build used by the decompilation.
@@ -422,7 +424,6 @@ pub fn direct_sound_create8(
     out: &mut Option<Box<DirectSound8>>,
     _outer: *mut c_void,
 ) -> HRESULT {
-    // TODO(port): no audio device; just hand back an inert interface.
     *out = Some(Box::new(DirectSound8));
     S_OK
 }
@@ -430,7 +431,7 @@ pub fn direct_sound_create8(
 pub struct DirectSound8;
 
 impl DirectSound8 {
-    // TODO(port): cooperative level has no meaning without a real device.
+    /// The Linux backend has no DirectSound cooperative focus levels.
     pub fn SetCooperativeLevel(&mut self, _hWnd: HWND, _dwLevel: DWORD) -> HRESULT {
         S_OK
     }
@@ -440,10 +441,20 @@ impl DirectSound8 {
         dsbd: &DSBUFFERDESC,
         out: &mut Option<Box<DirectSoundBuffer>>,
     ) -> HRESULT {
-        *out = Some(Box::new(DirectSoundBuffer {
-            data: vec![0u8; dsbd.dwBufferBytes as usize],
-            playing: false,
-        }));
+        self.create_sound_buffer_with_format(dsbd, None, out)
+    }
+
+    /// Creates a buffer while keeping the format safely readable in Rust.
+    pub fn create_sound_buffer_with_format(
+        &self,
+        dsbd: &DSBUFFERDESC,
+        format: Option<WAVEFORMATEX>,
+        out: &mut Option<Box<DirectSoundBuffer>>,
+    ) -> HRESULT {
+        *out = Some(Box::new(DirectSoundBuffer::new(
+            vec![0u8; dsbd.dwBufferBytes as usize],
+            format,
+        )));
         S_OK
     }
 
@@ -453,10 +464,8 @@ impl DirectSound8 {
         out: &mut Option<Box<DirectSoundBuffer>>,
     ) -> HRESULT {
         let data = src.map_or_else(Vec::new, |s| s.data.clone());
-        *out = Some(Box::new(DirectSoundBuffer {
-            data,
-            playing: false,
-        }));
+        let format = src.and_then(|s| s.format);
+        *out = Some(Box::new(DirectSoundBuffer::new(data, format)));
         S_OK
     }
 }
@@ -466,17 +475,73 @@ pub struct DirectSoundBuffer {
     pub data: Vec<u8>,
     /// Whether `Play` has started this buffer and `Stop` has not ended it.
     pub playing: bool,
+    pub looping: bool,
+    pub format: Option<WAVEFORMATEX>,
+    pub volume: i32,
+    /// Playback cursor anchor in bytes while stopped, or at `play_started`.
+    pub position: u32,
+    pub play_started: Option<Instant>,
+    pub notify_positions: Rc<RefCell<Vec<DSBPOSITIONNOTIFY>>>,
 }
 
 impl DirectSoundBuffer {
-    // TODO(port): SetFormat is a no-op; the format is remembered in `wfx`.
+    fn new(data: Vec<u8>, format: Option<WAVEFORMATEX>) -> Self {
+        Self {
+            data,
+            playing: false,
+            looping: false,
+            format,
+            volume: 0,
+            position: 0,
+            play_started: None,
+            notify_positions: Rc::new(RefCell::new(Vec::new())),
+        }
+    }
+
+    fn bytes_per_second(&self) -> u32 {
+        let Some(format) = self.format else {
+            return 0;
+        };
+        if format.nAvgBytesPerSec != 0 {
+            return format.nAvgBytesPerSec;
+        }
+        let block_align = u32::from(format.nBlockAlign).max(1);
+        format.nSamplesPerSec.saturating_mul(block_align)
+    }
+
+    fn current_position_at(&self, now: Instant) -> u32 {
+        let len = self.data.len() as u32;
+        if len == 0 {
+            return 0;
+        }
+        if !self.playing {
+            return self.position.min(len);
+        }
+        let started = self.play_started.unwrap_or(now);
+        let elapsed = now.saturating_duration_since(started).as_secs_f64();
+        let advance = (elapsed * f64::from(self.bytes_per_second())) as u64;
+        let raw = u64::from(self.position).saturating_add(advance);
+        if self.looping {
+            (raw % u64::from(len)) as u32
+        } else {
+            raw.min(u64::from(len)) as u32
+        }
+    }
+
+    pub fn SetFormatValue(&mut self, pwfx: &WAVEFORMATEX) -> HRESULT {
+        self.format = Some(*pwfx);
+        S_OK
+    }
+
     pub fn SetFormat(&mut self, _pwfx: *const WAVEFORMATEX) -> HRESULT {
         S_OK
     }
 
-    // TODO(port): buffers never get lost in the shim; only report playing.
     pub fn GetStatus(&self, lpdwStatus: &mut DWORD) -> HRESULT {
-        *lpdwStatus = if self.playing { DSBSTATUS_PLAYING } else { 0 };
+        let len = self.data.len() as u32;
+        let active = self.playing
+            && (self.looping || self.current_position_at(Instant::now()) < len);
+        *lpdwStatus = if active { DSBSTATUS_PLAYING } else { 0 };
         S_OK
     }
 
@@ -484,24 +549,40 @@ impl DirectSoundBuffer {
         S_OK
     }
 
-    // TODO(port): playback position is not tracked.
-    pub fn SetCurrentPosition(&mut self, _dwNewPosition: DWORD) -> HRESULT {
+    pub fn SetCurrentPosition(&mut self, dwNewPosition: DWORD) -> HRESULT {
+        let len = self.data.len() as u32;
+        self.position = dwNewPosition.min(len);
+        if self.playing {
+            self.play_started = Some(Instant::now());
+        }
         S_OK
     }
 
-    pub fn Play(&mut self, _dwReserved1: DWORD, _dwPriority: DWORD, _dwFlags: DWORD) -> HRESULT {
-        // TODO(port): no device, so playback is a no-op but succeeds.
+    pub fn Play(&mut self, _dwReserved1: DWORD, _dwPriority: DWORD, dwFlags: DWORD) -> HRESULT {
+        let now = Instant::now();
+        if self.playing && !self.looping {
+            let len = self.data.len() as u32;
+            if self.current_position_at(now) >= len {
+                self.position = 0;
+            }
+        }
+        self.position = self.current_position_at(now);
+        self.play_started = Some(now);
         self.playing = true;
+        self.looping = (dwFlags & DSBPLAY_LOOPING) != 0;
         S_OK
     }
 
     pub fn Stop(&mut self) -> HRESULT {
+        let now = Instant::now();
+        self.position = self.current_position_at(now);
         self.playing = false;
+        self.play_started = None;
         S_OK
     }
 
-    pub fn SetVolume(&mut self, _lVolume: i32) -> HRESULT {
-        // TODO(port): volume is not applied without a device.
+    pub fn SetVolume(&mut self, lVolume: i32) -> HRESULT {
+        self.volume = lVolume.clamp(-10_000, 0);
         S_OK
     }
 
@@ -510,19 +591,21 @@ impl DirectSoundBuffer {
         lpdwCurrent: Option<&mut DWORD>,
         lpdwWrite: Option<&mut DWORD>,
     ) -> HRESULT {
-        // TODO(port): always report position 0.
+        let current = self.current_position_at(Instant::now());
         if let Some(cur) = lpdwCurrent {
-            *cur = 0;
+            *cur = current;
         }
         if let Some(write) = lpdwWrite {
-            *write = 0;
+            *write = current;
         }
         S_OK
     }
 
     #[must_use]
     pub fn query_notify(&self) -> DirectSoundNotify {
-        DirectSoundNotify
+        DirectSoundNotify {
+            positions: Rc::clone(&self.notify_positions),
+        }
     }
 
     #[must_use]
@@ -531,11 +614,13 @@ impl DirectSoundBuffer {
     }
 }
 
-pub struct DirectSoundNotify;
+pub struct DirectSoundNotify {
+    positions: Rc<RefCell<Vec<DSBPOSITIONNOTIFY>>>,
+}
 
 impl DirectSoundNotify {
-    // TODO(port): notification events are never signalled without a device.
-    pub fn SetNotificationPositions(&mut self, _positions: &[DSBPOSITIONNOTIFY]) -> HRESULT {
+    pub fn SetNotificationPositions(&mut self, positions: &[DSBPOSITIONNOTIFY]) -> HRESULT {
+        *self.positions.borrow_mut() = positions.to_vec();
         S_OK
     }
 }
@@ -545,6 +630,94 @@ pub struct DirectSound3DBuffer;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn buffer_tracks_position_volume_loop_and_notify_positions() {
+        use std::time::Duration;
+        let direct_sound = DirectSound8;
+        let wfx = WAVEFORMATEX {
+            wFormatTag: WAVE_FORMAT_PCM,
+            nChannels: 2,
+            nSamplesPerSec: 1000,
+            nAvgBytesPerSec: 4000,
+            nBlockAlign: 4,
+            wBitsPerSample: 16,
+            cbSize: 0,
+        };
+        let dsbd = DSBUFFERDESC {
+            dwSize: std::mem::size_of::<DSBUFFERDESC>() as DWORD,
+            dwBufferBytes: 4000,
+            ..Default::default()
+        };
+        let mut maybe_buffer = None;
+        assert_eq!(
+            direct_sound.create_sound_buffer_with_format(&dsbd, Some(wfx), &mut maybe_buffer),
+            S_OK
+        );
+        let buffer = maybe_buffer.as_deref_mut().expect("buffer created");
+        assert_eq!(buffer.SetCurrentPosition(0), S_OK);
+        assert_eq!(buffer.Play(0, 0, DSBPLAY_LOOPING), S_OK);
+        buffer.play_started = Some(Instant::now() - Duration::from_millis(250));
+        let mut current = 0;
+        let mut write = 0;
+        assert_eq!(
+            buffer.GetCurrentPosition(Some(&mut current), Some(&mut write)),
+            S_OK
+        );
+        assert!((900..=1100).contains(&current), "current={current}");
+        assert_eq!(current, write);
+
+        buffer.play_started = Some(Instant::now() - Duration::from_millis(1250));
+        assert_eq!(buffer.GetCurrentPosition(Some(&mut current), None), S_OK);
+        assert!((900..=1100).contains(&current), "looped={current}");
+
+        assert_eq!(buffer.Stop(), S_OK);
+        let frozen = buffer.position;
+        assert_eq!(buffer.GetCurrentPosition(Some(&mut current), None), S_OK);
+        assert_eq!(current, frozen);
+        let mut status = 0;
+        assert_eq!(buffer.GetStatus(&mut status), S_OK);
+        assert_eq!(status & DSBSTATUS_PLAYING, 0);
+
+        assert_eq!(buffer.SetCurrentPosition(0), S_OK);
+        assert_eq!(buffer.Play(0, 0, 0), S_OK);
+        buffer.play_started = Some(Instant::now() - Duration::from_secs(2));
+        assert_eq!(buffer.GetStatus(&mut status), S_OK);
+        assert_eq!(status & DSBSTATUS_PLAYING, 0);
+        assert_eq!(buffer.GetCurrentPosition(Some(&mut current), None), S_OK);
+        assert_eq!(current, 4000);
+
+        assert_eq!(buffer.SetVolume(-12_000), S_OK);
+        assert_eq!(buffer.volume, -10_000);
+        assert_eq!(buffer.SetVolume(50), S_OK);
+        assert_eq!(buffer.volume, 0);
+
+        let positions = [
+            DSBPOSITIONNOTIFY {
+                dwOffset: 100,
+                hEventNotify: std::ptr::null_mut(),
+            },
+            DSBPOSITIONNOTIFY {
+                dwOffset: 200,
+                hEventNotify: std::ptr::null_mut(),
+            },
+        ];
+        let mut notify = buffer.query_notify();
+        assert_eq!(notify.SetNotificationPositions(&positions), S_OK);
+        assert_eq!(buffer.notify_positions.borrow().len(), 2);
+        assert_eq!(buffer.notify_positions.borrow()[0].dwOffset, 100);
+
+        let source_data = buffer.data.clone();
+        let mut duplicate = None;
+        assert_eq!(
+            direct_sound.duplicate_sound_buffer_box(Some(buffer), &mut duplicate),
+            S_OK
+        );
+        let duplicate = duplicate.as_deref().expect("duplicate created");
+        assert_eq!(duplicate.data, source_data);
+        assert!(duplicate.format.is_some());
+        assert!(!duplicate.playing);
+    }
 
     #[test]
     fn mmio_info_tracks_cursor_through_win32_pointer_fields() {

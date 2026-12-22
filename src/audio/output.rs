@@ -204,6 +204,7 @@ struct MidiVoice {
     note: u8,
     phase: f32,
     phase_inc: f32,
+    base_frequency: f32,
     velocity: f32,
     waveform: u8,
     envelope: f32,
@@ -248,6 +249,7 @@ struct MixerState {
     midi_channel_volume: [u8; 16],
     midi_channel_pan: [u8; 16],
     midi_channel_program: [u8; 16],
+    midi_channel_bend: [f32; 16],
 }
 
 impl MixerState {
@@ -261,6 +263,7 @@ impl MixerState {
             midi_channel_volume: [MIDI_DEFAULT_CHANNEL_VOLUME; 16],
             midi_channel_pan: [MIDI_DEFAULT_PAN; 16],
             midi_channel_program: [0; 16],
+            midi_channel_bend: [0.0; 16],
         }
     }
 
@@ -280,11 +283,14 @@ impl MixerState {
                 let frequency =
                     440.0f32 * 2.0f32.powf((f32::from(arg1) - 69.0) / 12.0);
                 let rate = self.output_rate as f32;
+                let bend_factor =
+                    2.0f32.powf(self.midi_channel_bend[channel] / 12.0);
                 self.midi_voices.push(MidiVoice {
                     channel,
                     note: arg1,
                     phase: 0.0,
-                    phase_inc: frequency / rate,
+                    phase_inc: frequency * bend_factor / rate,
+                    base_frequency: frequency,
                     velocity: f32::from(arg2) / 127.0,
                     waveform: self.midi_channel_program[channel] & 3,
                     envelope: 0.0,
@@ -317,6 +323,18 @@ impl MixerState {
                 _ => {}
             },
             0xc0 => self.midi_channel_program[channel] = arg1,
+            0xe0 => {
+                let raw = u32::from(arg1) | (u32::from(arg2) << 7);
+                let centered = raw as f32 - 8192.0;
+                self.midi_channel_bend[channel] = centered / 8192.0 * 2.0;
+                let bend_factor = 2.0f32.powf(self.midi_channel_bend[channel] / 12.0);
+                let rate = self.output_rate as f32;
+                for voice in &mut self.midi_voices {
+                    if voice.channel == channel {
+                        voice.phase_inc = voice.base_frequency * bend_factor / rate;
+                    }
+                }
+            }
             _ => {}
         }
     }
@@ -683,6 +701,13 @@ mod tests {
             peak = peak.max(l.abs()).max(r.abs());
         }
         assert!(peak > 0.01, "expected audible sine output, peak={peak}");
+
+        // Pitch bend raises the active voice frequency.
+        let phase_before = mixer.midi_voices[0].phase_inc;
+        mixer.handle_midi_event(0xe0, 0x7f, 0x7f);
+        assert!(mixer.midi_voices[0].phase_inc > phase_before);
+        mixer.handle_midi_event(0xe0, 0x00, 0x40);
+        assert!((mixer.midi_voices[0].phase_inc - phase_before).abs() < 1e-6);
 
         // Channel volume 0 silences active voices.
         mixer.handle_midi_event(0xb0, 7, 0);
