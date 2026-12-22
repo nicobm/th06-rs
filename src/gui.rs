@@ -8,6 +8,8 @@
 //! TODO(port): real `AnmManager`, `Stage`, `GameManager`, `Supervisor` and
 //! `SoundPlayer` implementations; MSG script execution; ANM rendering.
 
+#![allow(non_snake_case)]
+
 use std::cell::RefCell;
 use std::ffi::c_void;
 #[cfg(all(test, target_pointer_width = "32"))]
@@ -333,7 +335,7 @@ impl Gui {
     }
 
     #[must_use]
-    pub fn is_stage_finished(&self) -> BOOL {
+    pub fn IsLoadingShown(&self) -> BOOL {
         let Some(imp) = self.r#impl.as_deref() else {
             return FALSE;
         };
@@ -341,14 +343,14 @@ impl Gui {
             && imp.stage_result_screen.is_stopped() != 0) as BOOL
     }
 
-    pub fn end_player_spellcard(&mut self) {
+    pub fn EndBombName(&mut self) {
         if self.r#impl.is_none() {
             return;
         }
         self.imp().bomb_spellcard_name.pending_interrupt = 1;
     }
 
-    pub fn end_enemy_spellcard(&mut self) {
+    pub fn EndSpellCardName(&mut self) {
         if self.r#impl.is_none() {
             return;
         }
@@ -356,14 +358,14 @@ impl Gui {
     }
 
     #[must_use]
-    pub fn is_dialogue_skippable(&self) -> BOOL {
+    pub fn IsMsgSkippable(&self) -> BOOL {
         let Some(imp) = self.r#impl.as_deref() else {
             return FALSE;
         };
         i32::from(imp.msg.dialogue_skippable)
     }
 
-    pub fn show_bonus_score(&mut self, bonus_score: u32) {
+    pub fn ShowBonusPopup(&mut self, bonus_score: i32) {
         if self.r#impl.is_none() {
             return;
         }
@@ -372,10 +374,10 @@ impl Gui {
         text.is_shown = TRUE;
         // C++ `timer = 0` invokes `ZunTimer::SetCurrent(0)`.
         text.timer.set_current(0);
-        text.fmt_arg = bonus_score as i32;
+        text.fmt_arg = bonus_score;
     }
 
-    pub fn show_full_power_mode(&mut self, fmt_arg: i32) {
+    pub fn ShowFullPowerPopup(&mut self, fmt_arg: i32) {
         if self.r#impl.is_none() {
             return;
         }
@@ -386,7 +388,7 @@ impl Gui {
         text.fmt_arg = fmt_arg;
     }
 
-    pub fn show_spellcard_bonus(&mut self, spellcard_score: u32) {
+    pub fn ShowSpellCardBonus(&mut self, spellcard_score: i32) {
         if self.r#impl.is_none() {
             return;
         }
@@ -394,10 +396,10 @@ impl Gui {
         text.pos = D3DXVECTOR3::new(224.0, 16.0, 0.0);
         text.is_shown = TRUE;
         text.timer.set_current(0);
-        text.fmt_arg = spellcard_score as i32;
+        text.fmt_arg = spellcard_score;
     }
 
-    pub fn show_bomb_name_portrait(&mut self, sprite: u32, bomb_name: &str) {
+    pub fn ShowBombName(&mut self, sprite: i32, bomb_name: &str) {
         if self.r#impl.is_none() {
             return;
         }
@@ -407,7 +409,7 @@ impl Gui {
             &mut imp.player_spellcard_portrait,
             AnmScriptFace::AnmScriptFaceBombPortrait as i32,
         );
-        anm.set_sprite(&mut imp.player_spellcard_portrait, sprite as i32);
+        anm.set_sprite(&mut imp.player_spellcard_portrait, sprite);
         anm.set_script(
             &mut imp.bomb_spellcard_name,
             AnmScriptText::AnmScriptTextBombName as i32,
@@ -426,7 +428,7 @@ impl Gui {
         sound_player().play_sound_id(SoundIdx::SoundSpellcard as i32);
     }
 
-    pub fn show_spellcard(&mut self, spellcard_sprite: i32, spellcard_name: &str) {
+    pub fn ShowSpellCardName(&mut self, spellcard_sprite: i32, spellcard_name: &str) {
         if self.r#impl.is_none() {
             return;
         }
@@ -456,7 +458,7 @@ impl Gui {
     }
 
     /// `Gui::ActualAddedCallback()` — load all ANM/MSG data for this stage.
-    pub fn actual_added_callback(&mut self) -> ZunResult {
+    pub fn LoadResources(&mut self) -> ZunResult {
         let not_loading_next = with_supervisor(|s| s.is_not_loading_next_stage() != FALSE);
         let anm = shims::anm_manager();
         let (character, stage_num) = with_game_manager(|gm| (gm.character as i32, gm.current_stage));
@@ -561,7 +563,7 @@ impl Gui {
                 {
                     return ZunResult::ZunError;
                 }
-                if self.load_msg("data/msg1.dat") != ZunResult::ZunSuccess {
+                if self.LoadMsg("data/msg1.dat") != ZunResult::ZunSuccess {
                     return ZunResult::ZunError;
                 }
             }
@@ -574,7 +576,7 @@ impl Gui {
                 {
                     return ZunResult::ZunError;
                 }
-                if self.load_msg("data/msg2.dat") != ZunResult::ZunSuccess {
+                if self.LoadMsg("data/msg2.dat") != ZunResult::ZunSuccess {
                     return ZunResult::ZunError;
                 }
             }
@@ -595,7 +597,7 @@ impl Gui {
                 {
                     return ZunResult::ZunError;
                 }
-                if self.load_msg("data/msg3.dat") != ZunResult::ZunSuccess {
+                if self.LoadMsg("data/msg3.dat") != ZunResult::ZunSuccess {
                     return ZunResult::ZunError;
                 }
             }
@@ -616,7 +618,7 @@ impl Gui {
                 {
                     return ZunResult::ZunError;
                 }
-                if self.load_msg("data/msg4.dat") != ZunResult::ZunSuccess {
+                if self.LoadMsg("data/msg4.dat") != ZunResult::ZunSuccess {
                     return ZunResult::ZunError;
                 }
             }
@@ -637,7 +639,7 @@ impl Gui {
                 {
                     return ZunResult::ZunError;
                 }
-                if self.load_msg("data/msg5.dat") != ZunResult::ZunSuccess {
+                if self.LoadMsg("data/msg5.dat") != ZunResult::ZunSuccess {
                     return ZunResult::ZunError;
                 }
             }
@@ -666,7 +668,7 @@ impl Gui {
                 {
                     return ZunResult::ZunError;
                 }
-                if self.load_msg("data/msg6.dat") != ZunResult::ZunSuccess {
+                if self.LoadMsg("data/msg6.dat") != ZunResult::ZunSuccess {
                     return ZunResult::ZunError;
                 }
             }
@@ -696,7 +698,7 @@ impl Gui {
                 {
                     return ZunResult::ZunError;
                 }
-                if self.load_msg("data/msg7.dat") != ZunResult::ZunSuccess {
+                if self.LoadMsg("data/msg7.dat") != ZunResult::ZunSuccess {
                     return ZunResult::ZunError;
                 }
             }
@@ -786,8 +788,8 @@ impl Gui {
     }
 
     /// `Gui::LoadMsg` — reads the MSG file and relocates its instruction list.
-    pub fn load_msg(&mut self, path: &str) -> ZunResult {
-        self.free_msg_file();
+    pub fn LoadMsg(&mut self, path: &str) -> ZunResult {
+        self.FreeMsgFile();
         let bytes = match crate::core::file_system::open_path(path, FALSE) {
             Some(bytes) => bytes,
             None => {
@@ -841,7 +843,7 @@ impl Gui {
         self.imp()
     }
 
-    pub fn free_msg_file(&mut self) {
+    pub fn FreeMsgFile(&mut self) {
         if self.r#impl.is_none() {
             return;
         }
@@ -856,18 +858,18 @@ impl Gui {
         });
     }
 
-    pub fn msg_read(&mut self, msg_id: i32) {
+    pub fn StartMsg(&mut self, msg_id: i32) {
         if self.r#impl.is_none() {
             return;
         }
-        self.imp().msg_read(msg_id);
+        self.imp().StartMsgScript(msg_id);
         if crate::core::built_since(crate::core::BUILD_ORDER_102G) {
             with_supervisor(|s| s.force_redraw_frames = 3);
         }
     }
 
     #[must_use]
-    pub fn msg_wait(&self) -> BOOL {
+    pub fn MsgHoldsTimeline(&self) -> BOOL {
         let Some(imp) = self.r#impl.as_deref() else {
             return FALSE;
         };
@@ -878,7 +880,7 @@ impl Gui {
     }
 
     #[must_use]
-    pub fn is_msg_active(&self) -> BOOL {
+    pub fn IsMsgRunning(&self) -> BOOL {
         let Some(imp) = self.r#impl.as_deref() else {
             return FALSE;
         };
@@ -886,7 +888,7 @@ impl Gui {
     }
 
     /// `Gui::UpdateStageElements()` — run all VMs and update the HUD state.
-    pub fn update_stage_elements(&mut self) {
+    pub fn UpdateInterface(&mut self) {
         let imp = self.r#impl.as_deref_mut().expect("GuiImpl not initialized");
         let anm = shims::anm_manager();
         let msg_id = imp.msg.current_msg_id;
@@ -1003,7 +1005,7 @@ impl Gui {
     }
 
     /// `Gui::DrawStageElements()`.
-    pub fn draw_stage_elements(&mut self) {
+    pub fn DrawBanners(&mut self) {
         let imp = self.r#impl.as_deref_mut().expect("GuiImpl not initialized");
         let anm = shims::anm_manager();
         let (demo_mode, current_stage, region_pos, region_size) = with_game_manager(|gm| {
@@ -1090,7 +1092,7 @@ impl Gui {
     }
 
     /// `Gui::DrawGameScene()` — HUD icons, health bar and score text.
-    pub fn draw_game_scene(&mut self) {
+    pub fn DrawHud(&mut self) {
         let imp = self.r#impl.as_deref_mut().expect("GuiImpl not initialized");
         let anm = shims::anm_manager();
         let (lives, bombs, current_power, gui_score, high_score, graze_in_stage, point_items) =
@@ -1464,7 +1466,7 @@ fn c_string_slice(args: &[u8], start: usize) -> String {
 }
 
 impl GuiImpl {
-    pub fn msg_read(&mut self, msg_id: i32) {
+    pub fn StartMsgScript(&mut self, msg_id: i32) {
         if self.msg_file_num_instrs() <= msg_id {
             return;
         }
@@ -1525,7 +1527,7 @@ impl GuiImpl {
         })
     }
 
-    pub fn run_msg(&mut self) -> ZunResult {
+    pub fn RunMsg(&mut self) -> ZunResult {
         if !is_valid_script_id(self.msg.current_msg_id) || self.msg.current_instr == 0 {
             return ZunResult::ZunError;
         }
@@ -1778,7 +1780,7 @@ impl GuiImpl {
     }
 
     /// `GuiImpl::DrawDialogue()` — draws the translucent dialogue box.
-    pub fn draw_dialogue(&mut self) -> ZunResult {
+    pub fn DrawMsg(&mut self) -> ZunResult {
         if !is_valid_script_id(self.msg.current_msg_id) {
             return ZunResult::ZunError;
         }
@@ -1866,8 +1868,8 @@ pub extern "C" fn Gui_OnUpdate(_arg: *mut c_void) -> ChainCallbackResult {
         if with_game_manager(|gm| gm.is_time_stopped) != 0 {
             return ChainCallbackResult::Continue;
         }
-        gui.update_stage_elements();
-        gui.imp().run_msg();
+        gui.UpdateInterface();
+        gui.imp().RunMsg();
         ChainCallbackResult::Continue
     })
 }
@@ -1990,9 +1992,9 @@ pub extern "C" fn Gui_OnDraw(_arg: *mut c_void) -> ChainCallbackResult {
                 am.set_color(COLOR_WHITE);
             });
         }
-        gui.imp().draw_dialogue();
-        gui.draw_stage_elements();
-        gui.draw_game_scene();
+        gui.imp().DrawMsg();
+        gui.DrawBanners();
+        gui.DrawHud();
         let bonus = gui.imp().bonus_score;
         let full_power = gui.imp().full_power_mode;
         let spell_card = gui.imp().spell_card_bonus;
@@ -2061,7 +2063,7 @@ pub extern "C" fn Gui_OnDraw(_arg: *mut c_void) -> ChainCallbackResult {
 #[allow(non_snake_case)] // C++ function names are preserved verbatim.
 #[must_use]
 pub extern "C" fn Gui_AddedCallback(_arg: *mut c_void) -> ZunResult {
-    with_gui(|gui| gui.actual_added_callback())
+    with_gui(|gui| gui.LoadResources())
 }
 
 #[allow(non_snake_case)] // C++ function names are preserved verbatim.
@@ -2073,7 +2075,7 @@ pub extern "C" fn Gui_DeletedCallback(_arg: *mut c_void) -> ZunResult {
     anm.unload_anm(AnmFileIdx::AnmFileFaceStageC as i32);
     let not_loading_next = with_supervisor(|s| s.is_not_loading_next_stage() != FALSE);
     with_gui(|gui| {
-        gui.free_msg_file();
+        gui.FreeMsgFile();
         if not_loading_next {
             anm.unload_anm(AnmFileIdx::AnmFileFront as i32);
             anm.unload_anm(AnmFileIdx::AnmFileLoading as i32);
@@ -2091,94 +2093,149 @@ thread_local! {
 }
 
 /// Applies `f` to the global `g_Gui`.
-/// C++-named helpers used by the translated ECL/bomb/enemy modules.
+/// Gensokyo-era method names kept for the translated ECL/bomb/enemy modules.
 #[allow(non_snake_case)]
 impl Gui {
+    pub fn actual_added_callback(&mut self) -> ZunResult {
+        self.LoadResources()
+    }
+
+    #[must_use]
+    pub fn is_stage_finished(&self) -> BOOL {
+        self.IsLoadingShown()
+    }
+
+    pub fn end_player_spellcard(&mut self) {
+        self.EndBombName();
+    }
+
+    pub fn end_enemy_spellcard(&mut self) {
+        self.EndSpellCardName();
+    }
+
+    #[must_use]
+    pub fn is_dialogue_skippable(&self) -> BOOL {
+        self.IsMsgSkippable()
+    }
+
+    pub fn show_bonus_score(&mut self, bonus_score: u32) {
+        self.ShowBonusPopup(bonus_score as i32);
+    }
+
+    pub fn show_full_power_mode(&mut self, fmt_arg: i32) {
+        self.ShowFullPowerPopup(fmt_arg);
+    }
+
+    pub fn show_spellcard_bonus(&mut self, spellcard_score: u32) {
+        self.ShowSpellCardBonus(spellcard_score as i32);
+    }
+
+    pub fn show_bomb_name_portrait(&mut self, sprite: u32, bomb_name: &str) {
+        self.ShowBombName(sprite as i32, bomb_name);
+    }
+
+    pub fn show_spellcard(&mut self, spellcard_sprite: i32, spellcard_name: &str) {
+        self.ShowSpellCardName(spellcard_sprite, spellcard_name);
+    }
+
+    pub fn load_msg(&mut self, path: &str) -> ZunResult {
+        self.LoadMsg(path)
+    }
+
+    pub fn free_msg_file(&mut self) {
+        self.FreeMsgFile();
+    }
+
+    pub fn msg_read(&mut self, msg_id: i32) {
+        self.StartMsg(msg_id);
+    }
+
+    #[must_use]
+    pub fn msg_wait(&self) -> BOOL {
+        self.MsgHoldsTimeline()
+    }
+
+    #[must_use]
+    pub fn is_msg_active(&self) -> BOOL {
+        self.IsMsgRunning()
+    }
+
+    pub fn update_stage_elements(&mut self) {
+        self.UpdateInterface();
+    }
+
+    pub fn draw_stage_elements(&mut self) {
+        self.DrawBanners();
+    }
+
+    pub fn draw_game_scene(&mut self) {
+        self.DrawHud();
+    }
+
     pub fn EndPlayerSpellcard(&mut self) {
-        self.end_player_spellcard();
+        self.EndBombName();
     }
+
     pub fn EndEnemySpellcard(&mut self) {
-        self.end_enemy_spellcard();
+        self.EndSpellCardName();
     }
+
     pub fn ShowBombNamePortrait(&mut self, script: i32, name: &str) {
-        self.show_bomb_name_portrait(script as u32, name);
+        self.ShowBombName(script, name);
     }
+
     pub fn ShowBonusScore(&mut self, score: i32) {
-        self.show_bonus_score(score as u32);
+        self.ShowBonusPopup(score);
     }
+
     #[must_use]
     pub fn IsMsgActive(&self) -> BOOL {
-        self.is_msg_active()
+        self.IsMsgRunning()
     }
+
     #[must_use]
     pub fn IsBossPresent(&self) -> BOOL {
         self.boss_present as BOOL
     }
+
     pub fn SetSpellcardSeconds(&mut self, seconds: i32) {
         self.spellcard_seconds_remaining = seconds;
     }
+
     pub fn MsgRead(&mut self, script: i32) {
-        self.msg_read(script);
+        self.StartMsg(script);
     }
+
     #[must_use]
     pub fn MsgWait(&mut self) -> BOOL {
-        self.msg_wait()
+        self.MsgHoldsTimeline()
     }
+
     pub fn SetBossPresent(&mut self, present: BOOL) {
         self.boss_present = present != FALSE;
     }
+
     pub fn SetBossHealthBar(&mut self, percent: f32) {
         self.boss_health_bar_value = percent;
     }
+
     pub fn ShowSpellcard(&mut self, sprite: i32, name: &[u8]) {
         let len = name.iter().position(|&b| b == 0).unwrap_or(name.len());
         let decoded = crate::compat::decode_shift_jis(&name[..len]);
-        self.show_spellcard(sprite, &decoded);
+        self.ShowSpellCardName(sprite, &decoded);
     }
+
     #[must_use]
     pub fn SpellcardSecondsRemaining(&self) -> i32 {
         self.spellcard_seconds_remaining
     }
+
     pub fn ShowSpellcardBonus(&mut self, score: i32) {
-        self.show_spellcard_bonus(score as u32);
+        self.ShowSpellCardBonus(score);
     }
+
     pub fn SetLives(&mut self, lives: i32) {
         self.boss_life_count = lives;
-    }
-}
-
-/// Cirno `gui.cpp` method aliases kept while call sites migrate.
-#[allow(non_snake_case)]
-impl Gui {
-    pub fn LoadResources(&mut self) -> ZunResult {
-        self.actual_added_callback()
-    }
-    pub fn IsMsgSkippable(&self) -> BOOL {
-        self.is_dialogue_skippable()
-    }
-    pub fn IsMsgRunning(&self) -> BOOL {
-        self.is_msg_active()
-    }
-    pub fn ShowBombName(&mut self, sprite: i32, name: &str) {
-        self.show_bomb_name_portrait(sprite as u32, name);
-    }
-    pub fn ShowSpellCardName(&mut self, sprite: i32, text: &str) {
-        self.show_spellcard(sprite, text);
-    }
-    pub fn ShowFullPowerPopup(&mut self, arg: i32) {
-        self.show_full_power_mode(arg);
-    }
-    pub fn ShowBonusPopup(&mut self, bonus: i32) {
-        self.show_bonus_score(bonus as u32);
-    }
-    pub fn LoadMsg(&mut self, path: &str) -> ZunResult {
-        self.load_msg(path)
-    }
-    pub fn FreeMsgFile(&mut self) {
-        self.free_msg_file();
-    }
-    pub fn StartMsg(&mut self, index: i32) {
-        self.msg_read(index);
     }
 }
 
