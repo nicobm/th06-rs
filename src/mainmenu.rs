@@ -3,7 +3,7 @@
 //!
 //! The 0x10f34-byte struct is mirrored with `#[repr(C)]`. Every cursor move,
 //! state transition, score-table load and config change is kept; ANM/ASCII/D3D
-//! calls go through the documented no-op shims in [`super::shims`].
+//! calls go through the documented no-op shims in [`crate::screens::shims`].
 //! TODO(port): real `AnmManager`, `AsciiManager`, `SoundPlayer`, `GameManager`,
 //! `Supervisor`, `Controller` and `ScreenEffect` implementations.
 
@@ -33,8 +33,8 @@ use crate::game::{
 };
 use crate::replay::STAGE_COUNT;
 
-use super::result_screen::{open_score, parse_clrd, parse_pscr, release_score_dat};
-use super::shims::{
+use crate::resultscreen::{open_score, parse_clrd, parse_pscr, release_score_dat};
+use crate::screens::shims::{
     self, anm_manager, ascii_manager, controller_get_state, sound_player, time_begin_period,
     time_end_period, time_get_time, with_game_manager, with_supervisor, FormatArg,
     GAME_WINDOW_HEIGHT, GAME_WINDOW_WIDTH, MUSIC_MODE_MIDI, MUSIC_MODE_OFF, REPLAYS_PER_PAGE,

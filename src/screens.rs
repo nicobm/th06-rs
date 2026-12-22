@@ -1,15 +1,12 @@
-//! Screen modules translated from the th06 decompilation.
+//! Compatibility facade for the old `screens` module grouping.
 //!
-//! The three screens (`MainMenu`, `ResultScreen`, `Ending`) keep the original
-//! structs, enums, function names and control flow. DirectX, audio and asset
-//! loading are routed through the no-op stand-ins in [`shims`]; every stub is
-//! marked `TODO(port)`.
+//! Cirno's `/src` layout has top-level `mainmenu.cpp`, `resultscreen.cpp`
+//! and `ending.cpp`; their implementations now live in the corresponding
+//! crate-root modules. Shared screen shims remain in [`shims`].
 
-pub mod ending;
-pub mod main_menu;
-pub mod result_screen;
 pub mod shims;
 
-pub use ending::*;
-pub use main_menu::*;
-pub use result_screen::*;
+pub use crate::ending::*;
+pub use crate::mainmenu::*;
+pub use crate::resultscreen::*;
+pub use shims::*;

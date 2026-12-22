@@ -1,7 +1,7 @@
 format	family	evidence	notes
 PBG3 archive + LZSS	archive	test:tools/byte_exact.rs::pbg3_lzss_archive_matches_cpp_golden_bytes	Full header, bitstream, checksum, varint table and decompression round-trip
 score.dat magic headers	score	test:tools/byte_exact.rs::pbg3_and_score_magic_are_byte_exact	TH6K/HSCR/CLRD/PSCR/CATK little-endian on-disk magic values
-score.dat serialization	score	test:src/screens/result_screen.rs::write_score_layout_and_pscr_order_match_cpp	Record layout, flat PSCR order and persisted checksum/xor image
+score.dat serialization	score	test:src/resultscreen.rs::write_score_layout_and_pscr_order_match_cpp	Record layout, flat PSCR order and persisted checksum/xor image
 replay .rpy header	replay	test:tools/byte_exact.rs::replay_header_is_exactly_0x50_bytes	0x50-byte T6RP header layout and round-trip
 replay checksum + obfuscation	replay	test:tools/byte_exact.rs::replay_obfuscation_matches_independent_golden_bytes	Independent golden bytes for de/re-obfuscation
 replay validation	replay	test:tools/byte_exact.rs::obfuscated_replay_with_golden_checksum_validates	Obfuscated replay with golden checksum accepted by validator

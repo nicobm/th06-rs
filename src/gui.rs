@@ -29,7 +29,7 @@ use crate::game::{
     ANM_SCRIPT_FRONT_START, ANM_SCRIPT_LOADING_SHOW_LOADING_SCREEN, ANM_SPRITE_FACE_STAGE_START,
     DEFAULT_ANM_FONT_SIZE, NO_SCRIPT, NO_SPRITE,
 };
-use crate::ui::ascii_manager::with_ascii_manager;
+use crate::ascii::with_ascii_manager;
 use crate::ui::shims::{
     self, sound_player, with_d3d_device, with_game_manager, with_supervisor, Character, Difficulty,
     FormatArg, SoundIdx, StageNumber, VertexDiffuseXyzrwh, D3DCMP_ALWAYS, D3DCMP_LESSEQUAL,

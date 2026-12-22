@@ -3,7 +3,7 @@
 //!
 //! Structs are `#[repr(C)]` and keep the original field order. Score/ranking
 //! arithmetic and every menu transition are preserved; text rendering, audio
-//! and asset loading go through the documented no-op shims in [`super::shims`].
+//! and asset loading go through the documented no-op shims in [`crate::screens::shims`].
 //! TODO(port): real `AnmManager`, `AsciiManager`, `SoundPlayer`, `GameManager`
 //! and `Supervisor` implementations.
 
@@ -23,7 +23,7 @@ use crate::core::{
 use crate::game::{AnmFileIdx, AnmVm, NO_SPRITE};
 use crate::replay::{save_replay, REPLAY_MAGIC};
 
-use super::shims::{
+use crate::screens::shims::{
     self, anm_manager, ascii_manager, sound_player, with_game_manager, with_supervisor,
     FormatArg, ALL_CLEARED, CATK_COUNT, CHARACTER_NAMES, CLRD_NUM_DIFFICULTIES,
     DEFAULT_HIGH_SCORE_NAME, GAME_WINDOW_HEIGHT, GAME_WINDOW_WIDTH, HSCR_NUM_DIFFICULTIES,

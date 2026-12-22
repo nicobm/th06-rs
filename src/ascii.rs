@@ -23,7 +23,7 @@ use crate::game::{
     ANM_OFFSET_ASCII, ANM_OFFSET_ASCIIS, ANM_OFFSET_CAPTURE, ANM_SCRIPT_CAPTURE_PAUSE_BG,
     ANM_SPRITE_SCORE_TEXT,
 };
-use crate::ui::gui::with_gui;
+use crate::gui::with_gui;
 use crate::ui::shims::{
     self, anm_manager, with_d3d_device, with_game_manager, with_supervisor, Difficulty, FormatArg,
     SupervisorState,

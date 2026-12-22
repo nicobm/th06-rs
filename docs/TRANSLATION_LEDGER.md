@@ -115,22 +115,22 @@ reference checkout (`config/mapping.csv` joined with
 
 | C++ module | Rust target(s) | Status | Functions | Bytes | Notes |
 | :--- | :--- | :--- | ---: | ---: | :--- |
-| `MainMenu` | `src/screens/main_menu.rs`<br>`src/screens/shims.rs` | verified | 21 | 20,301 | Title, options, replay browser, difficulty/character selection, cursor and configuration flows |
-| `ResultScreen` | `src/screens/result_screen.rs`<br>`src/screens/shims.rs` | verified | 24 | 17,904 | Score.dat parsing/writing, rankings, name entry, replay save/load and result menu flows |
+| `MainMenu` | `src/mainmenu.rs`<br>`src/screens/shims.rs` | verified | 21 | 20,301 | Title, options, replay browser, difficulty/character selection, cursor and configuration flows |
+| `ResultScreen` | `src/resultscreen.rs`<br>`src/screens/shims.rs` | verified | 24 | 17,904 | Score.dat parsing/writing, rankings, name entry, replay save/load and result menu flows |
 | `AnmManager` | `src/spriteengine/anm_manager.rs`<br>`src/spriteengine/shims.rs`<br>`src/game/anm_vm.rs`<br>`src/game/anm_idx.rs`<br>`src/compat/d3dx.rs` | verified | 37 | 17,687 | ANM archive loading, VM opcodes, sprites, draw transforms, surfaces and text/surface helpers; GPU state bridged to the wgpu platform |
-| `Gui` | `src/ui/gui.rs`<br>`src/ui/shims.rs` | verified | 29 | 17,049 | HUD, spellcard and MSG dialogue VM, portraits, bonus panels and pause/result state |
+| `Gui` | `src/gui.rs`<br>`src/ui/shims.rs` | verified | 29 | 17,049 | HUD, spellcard and MSG dialogue VM, portraits, bonus panels and pause/result state |
 | `EclManager` | `src/combat/ecl_manager.rs`<br>`src/combat/enemy.rs` | verified | 16 | 16,943 | ECL bytecode VM, tagged stack, arithmetic, jumps and host opcodes |
 | `Player` | `src/player/player.rs`<br>`src/player/shims.rs` | verified | 30 | 16,910 | Movement, options, shots, collision, bombs, death/respawn and draw routines |
 | `BulletManager` | `src/combat/bullet.rs`<br>`src/combat/shims.rs` | verified | 17 | 15,821 | Bullet and laser pools, spawn patterns, EX state machine, graze/cancel items and draw passes |
 | `EnemyEclInstr` | `src/combat/enemy_ecl_instr.rs` | verified | 17 | 10,587 | Seventeen boss and stage EX instructions with original difficulty branches and bugs |
 | `EnemyManager` | `src/combat/enemy_manager.rs`<br>`src/combat/enemy.rs`<br>`src/combat/shims.rs` | verified | 18 | 9,540 | Enemy slots, ECL timeline, spell effects, callbacks and drops |
-| `AsciiManager` | `src/ui/ascii_manager.rs`<br>`src/ui/shims.rs` | verified | 21 | 9,398 | ASCII queues, popups, StageMenu pause/retry menus, formatting and glyph selection |
+| `AsciiManager` | `src/ascii.rs`<br>`src/ui/shims.rs` | verified | 21 | 9,398 | ASCII queues, popups, StageMenu pause/retry menus, formatting and glyph selection |
 | `Global` | `src/chain.rs`<br>`src/system/global.rs`<br>`src/rng.rs`<br>`src/utils.rs`<br>`src/system/controller.rs`<br>`src/system/main_loop.rs`<br>`src/compat/d3dx.rs` | verified | 34 | 8,782 | Chain, RNG, error context, file-system helpers, controller input, D3DX math and running-instance guard; Linux input backend replaces Win32/DirectInput |
 | `BombData` | `src/combat/bomb_data.rs` | verified | 9 | 8,352 | Reimu and Marisa bomb calc/draw routines, damage regions, timers and ANM scripts |
 | `Supervisor` | `src/system/supervisor.rs`<br>`src/system/shims.rs` | verified | 23 | 6,913 | Configuration, PBG3 archive setup, state machine, chain registration, audio selection and frame timing |
 | `Stage` | `src/player/stage.rs`<br>`src/player/shims.rs` | verified | 12 | 6,722 | STD stage-data interpreter, object scripts, camera/fog helpers and draw passes |
 | `zwave` | `src/audio/zwave.rs`<br>`src/audio/dsound_shim.rs`<br>`src/audio/output.rs` | verified | 29 | 6,715 | DirectSound COM moves to the pure-Rust buffer/device layer plus oxisound mixer; WAV parsing, classes, buffer positions, volume, looping, notifications, streaming and control flow are implemented and tested |
-| `Ending` | `src/screens/ending.rs`<br>`src/screens/shims.rs` | verified | 10 | 6,179 | Staff-roll opcode interpreter, fades, ending selection, parser and chain callbacks |
+| `Ending` | `src/ending.rs`<br>`src/screens/shims.rs` | verified | 10 | 6,179 | Staff-roll opcode interpreter, fades, ending selection, parser and chain callbacks |
 | `MidiOutput` | `src/sound/midi_output.rs`<br>`src/sound/shims.rs`<br>`src/audio/output.rs` | verified | 28 | 5,729 | WinMM MIDI output is replaced by the pure-Rust software synthesizer fed by the frame-pumped multimedia timer; file parsing, delta timing, looping, fades, channel state, pitch bend, message packing and playback are implemented and tested |
 | `main` | `src/system/main_loop.rs`<br>`src/system/shims.rs`<br>`src/platform.rs` | verified | 8 | 5,510 | WinMain/GameWindow frame loop, present/device recovery, window procedure and state wiring on the Wayland/winit + wgpu platform; tests cover frame/time helpers, window placement, device retry/init/present paths, single-instance guard and live asset gameplay |
 | `SoundPlayer` | `src/sound/sound_player.rs`<br>`src/sound/shims.rs`<br>`src/audio/output.rs`<br>`src/audio/dsound_shim.rs` | verified | 14 | 4,626 | Sound queues, WAV/BGM loading, loop points, fades and SE/BGM playback through the pure-Rust oxisound mixer |

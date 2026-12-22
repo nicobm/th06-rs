@@ -477,30 +477,30 @@ fn format_ascii_bytes(fmt: &str, args: &[FormatArg]) -> Vec<u8> {
 impl AsciiManagerShim {
     pub fn set_color(&mut self, color: D3DCOLOR) {
         self.color = color;
-        crate::ui::ascii_manager::with_ascii_manager(|am| am.set_color(color));
+        crate::ascii::with_ascii_manager(|am| am.set_color(color));
     }
     pub fn add_string(&mut self, pos: &D3DXVECTOR3, text: &[u8]) {
         let end = text.iter().position(|&b| b == 0).unwrap_or(text.len());
         let text_str = crate::compat::decode_shift_jis(&text[..end]);
         self.rendered
             .push(format!("@({:.0},{:.0}) {}", pos.x, pos.y, text_str));
-        crate::ui::ascii_manager::with_ascii_manager(|am| am.add_bytes(pos, &text[..end]));
+        crate::ascii::with_ascii_manager(|am| am.add_bytes(pos, &text[..end]));
     }
     pub fn add_format_text(&mut self, pos: &D3DXVECTOR3, fmt: &str, args: &[FormatArg]) {
         let out = format_ascii_bytes(fmt, args);
         let rendered = crate::compat::decode_shift_jis(&out);
         self.rendered
             .push(format!("@({:.0},{:.0}) {}", pos.x, pos.y, rendered));
-        crate::ui::ascii_manager::with_ascii_manager(|am| am.add_bytes(pos, &out));
+        crate::ascii::with_ascii_manager(|am| am.add_bytes(pos, &out));
     }
     pub fn set_scale(&mut self, x: f32, y: f32) {
         self.scale_x = x;
         self.scale_y = y;
-        crate::ui::ascii_manager::with_ascii_manager(|am| am.set_scale(x, y));
+        crate::ascii::with_ascii_manager(|am| am.set_scale(x, y));
     }
     pub fn set_is_selected(&mut self, value: BOOL) {
         self.is_selected = value;
-        crate::ui::ascii_manager::with_ascii_manager(|am| am.set_is_selected(value));
+        crate::ascii::with_ascii_manager(|am| am.set_is_selected(value));
     }
 }
 
@@ -510,21 +510,21 @@ pub struct AsciiManagerHandle;
 
 impl AsciiManagerHandle {
     pub fn set_color(&self, color: D3DCOLOR) {
-        crate::ui::ascii_manager::with_ascii_manager(|am| am.set_color(color));
+        crate::ascii::with_ascii_manager(|am| am.set_color(color));
     }
     pub fn add_string(&self, pos: &D3DXVECTOR3, text: &[u8]) {
         let end = text.iter().position(|&b| b == 0).unwrap_or(text.len());
-        crate::ui::ascii_manager::with_ascii_manager(|am| am.add_bytes(pos, &text[..end]));
+        crate::ascii::with_ascii_manager(|am| am.add_bytes(pos, &text[..end]));
     }
     pub fn add_format_text(&self, pos: &D3DXVECTOR3, fmt: &str, args: &[FormatArg]) {
         let out = format_ascii_bytes(fmt, args);
-        crate::ui::ascii_manager::with_ascii_manager(|am| am.add_bytes(pos, &out));
+        crate::ascii::with_ascii_manager(|am| am.add_bytes(pos, &out));
     }
     pub fn set_scale(&self, x: f32, y: f32) {
-        crate::ui::ascii_manager::with_ascii_manager(|am| am.set_scale(x, y));
+        crate::ascii::with_ascii_manager(|am| am.set_scale(x, y));
     }
     pub fn set_is_selected(&self, value: BOOL) {
-        crate::ui::ascii_manager::with_ascii_manager(|am| am.set_is_selected(value));
+        crate::ascii::with_ascii_manager(|am| am.set_is_selected(value));
     }
 }
 
@@ -1124,7 +1124,7 @@ mod tests {
         );
         // 紅魔郷 is 6 Shift-JIS bytes, so `%8s` pads with two spaces.
         assert!(ascii.rendered[0].ends_with("  紅魔郷"));
-        let raw = crate::ui::ascii_manager::with_ascii_manager(|am| am.strings[0].text[..8].to_vec());
+        let raw = crate::ascii::with_ascii_manager(|am| am.strings[0].text[..8].to_vec());
         assert_eq!(
             raw,
             vec![

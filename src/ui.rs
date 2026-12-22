@@ -1,14 +1,13 @@
-//! UI translation of `Gui.{hpp,cpp}` and `AsciiManager.{hpp,cpp}`.
+//! Compatibility facade for the old `ui` module grouping.
 //!
-//! [`shims`] holds the not-yet-ported game objects and the no-op DirectX
-//! device; [`gui`] and [`ascii_manager`] keep the original C++ layout and
-//! control flow. TODO(port): wire the shims to the real modules and add this
-//! module to `src/lib.rs` when integration is complete.
+//! Cirno's `/src` layout puts `Gui` in `gui.cpp` and `AsciiManager` in
+//! `ascii.cpp`; those implementations now live in [`crate::gui`] and
+//! [`crate::ascii`]. The winsys/DirectInput helper shims stay here.
 
-pub mod ascii_manager;
-pub mod gui;
 pub mod shims;
 
+pub use crate::ascii as ascii_manager;
+pub use crate::gui;
 pub use ascii_manager::*;
 pub use gui::*;
 pub use shims::*;

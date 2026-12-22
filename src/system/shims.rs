@@ -1224,7 +1224,7 @@ pub struct PlayerShim {
 pub struct BulletManagerShim {
     pub unused: u8,
 }
-/// TODO(port): `Gui` from `Gui.hpp` (the real port lives in `crate::ui::gui`).
+/// TODO(port): `Gui` from `Gui.hpp` (the real port lives in `crate::gui`).
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
 pub struct GuiShim {
@@ -1309,17 +1309,17 @@ pub fn ecl_manager<R>(f: impl FnOnce(&mut crate::combat::ecl_manager::EclManager
 // ported (inert stand-ins, marked TODO(port)).
 // ---------------------------------------------------------------------------
 
-/// Delegates to `MainMenu_RegisterChain` in `src/screens/main_menu.rs`.
+/// Delegates to `MainMenu_RegisterChain` in `src/mainmenu.rs`.
 pub fn main_menu_register_chain(from_replay: BOOL) -> ZunResult {
-    crate::screens::main_menu::main_menu_register_chain(from_replay)
+    crate::mainmenu::main_menu_register_chain(from_replay)
 }
-/// Delegates to `ResultScreen_RegisterChain` in `src/screens/result_screen.rs`.
+/// Delegates to `ResultScreen_RegisterChain` in `src/resultscreen.rs`.
 pub fn result_screen_register_chain(from_game: bool) -> ZunResult {
-    crate::screens::result_screen::result_screen_register_chain(from_game as BOOL)
+    crate::resultscreen::result_screen_register_chain(from_game as BOOL)
 }
-/// Delegates to `Ending_RegisterChain` in `src/screens/ending.rs`.
+/// Delegates to `Ending_RegisterChain` in `src/ending.rs`.
 pub fn ending_register_chain() -> ZunResult {
-    crate::screens::ending::ending_register_chain()
+    crate::ending::ending_register_chain()
 }
 /// Delegates to `Stage_RegisterChain` in `src/player/stage.rs`.
 pub fn stage_register_chain(stage: i32) -> ZunResult {
@@ -1372,16 +1372,16 @@ pub fn text_helper_release_text_buffer() {
 }
 
 pub fn ascii_manager_register_chain() -> ZunResult {
-    crate::ui::ascii_manager::ascii_manager_register_chain()
+    crate::ascii::ascii_manager_register_chain()
 }
 pub fn ascii_manager_cut_chain() {
-    crate::ui::ascii_manager::ascii_manager_cut_chain();
+    crate::ascii::ascii_manager_cut_chain();
 }
 pub fn gui_register_chain() -> ZunResult {
-    crate::ui::gui::gui_register_chain()
+    crate::gui::gui_register_chain()
 }
 pub fn gui_cut_chain() {
-    crate::ui::gui::gui_cut_chain();
+    crate::gui::gui_cut_chain();
 }
 pub fn music_room_register_chain() -> ZunResult {
     crate::game::music_room::music_room_register_chain()

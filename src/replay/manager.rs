@@ -238,7 +238,7 @@ extern "C" fn on_update_playback_fast_forward(_arg: *mut c_void) -> ChainCallbac
         if with_game_manager(|g| g.is_in_gameplay) == 0 {
             return false;
         }
-        let skippable = crate::ui::gui::with_gui(|gui| {
+        let skippable = crate::gui::with_gui(|gui| {
             gui.is_msg_active() != 0 && gui.is_dialogue_skippable() != 0
         });
         skippable && state.manager.frame_num % 3 != 2

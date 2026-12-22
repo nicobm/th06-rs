@@ -128,7 +128,7 @@ Guardrails passing: 3 / 3 (100.00%).
 | :--- | :--- | :--- | :--- | :--- |
 | PBG3 archive + LZSS | archive | `test:tools/byte_exact.rs::pbg3_lzss_archive_matches_cpp_golden_bytes` | covered | Full header, bitstream, checksum, varint table and decompression round-trip |
 | score.dat magic headers | score | `test:tools/byte_exact.rs::pbg3_and_score_magic_are_byte_exact` | covered | TH6K/HSCR/CLRD/PSCR/CATK little-endian on-disk magic values |
-| score.dat serialization | score | `test:src/screens/result_screen.rs::write_score_layout_and_pscr_order_match_cpp` | covered | Record layout, flat PSCR order and persisted checksum/xor image |
+| score.dat serialization | score | `test:src/resultscreen.rs::write_score_layout_and_pscr_order_match_cpp` | covered | Record layout, flat PSCR order and persisted checksum/xor image |
 | replay .rpy header | replay | `test:tools/byte_exact.rs::replay_header_is_exactly_0x50_bytes` | covered | 0x50-byte T6RP header layout and round-trip |
 | replay checksum + obfuscation | replay | `test:tools/byte_exact.rs::replay_obfuscation_matches_independent_golden_bytes` | covered | Independent golden bytes for de/re-obfuscation |
 | replay validation | replay | `test:tools/byte_exact.rs::obfuscated_replay_with_golden_checksum_validates` | covered | Obfuscated replay with golden checksum accepted by validator |
@@ -151,7 +151,7 @@ Guardrails passing: 3 / 3 (100.00%).
 | d3d_device_recovery | headless | `test:src/system/main_loop.rs::d3d_interface_device_retry_and_present_paths` | covered | Interface setup, retry branches, device init, present failure reset |
 | pbg3_golden_archive | headless | `test:tools/byte_exact.rs::pbg3_lzss_archive_matches_cpp_golden_bytes` | covered | Encode/decode round-trip against independent C golden bytes |
 | replay_validation | headless | `test:tools/byte_exact.rs::obfuscated_replay_with_golden_checksum_validates` | covered | Checksum, obfuscation and replay acceptance |
-| score_dat_serialization | headless | `test:src/screens/result_screen.rs::write_score_layout_and_pscr_order_match_cpp` | covered | Score table serialization ordering and layout |
+| score_dat_serialization | headless | `test:src/resultscreen.rs::write_score_layout_and_pscr_order_match_cpp` | covered | Score table serialization ordering and layout |
 | midi_playback | headless | `test:src/sound/midi_output.rs::end_to_end_playback_pumps_timer_and_sends_note_on` | covered | SMF parse, timer pump, note-on forwarding |
 | wav_dsound_streaming | headless | `test:src/audio/zwave.rs::sound_manager_creates_plays_and_streams_buffers` | covered | WAV buffers, notification positions, streaming notification, fadeout |
 | text_helper_pipeline | headless | `test:src/textsurface.rs::render_text_to_texture_copies_glyph_pixels_to_output_surface` | covered | DIB glyph rasterization through texture copy and clipping |
@@ -159,8 +159,8 @@ Guardrails passing: 3 / 3 (100.00%).
 | ecl_vm | headless | `test:src/combat/ecl_manager.rs::opcode_discriminants` | covered | ECL opcode dispatch table |
 | player_collision | headless | `test:src/player/player.rs::collisions_and_item_box` | covered | Player hitbox, graze and item collection checks |
 | music_room_parser | headless | `test:src/game/music_room.rs::parse_musiccmt_reads_paths_titles_and_lines` | covered | Music room comment/track parser |
-| ending_fades | headless | `test:src/screens/ending.rs::fade_ramps` | covered | Ending fade timing and ramp behavior |
-| result_ranking | headless | `test:src/screens/result_screen.rs::get_high_score_filters_by_shottype_and_difficulty` | covered | High-score filtering by shot type and difficulty |
+| ending_fades | headless | `test:src/ending.rs::fade_ramps` | covered | Ending fade timing and ramp behavior |
+| result_ranking | headless | `test:src/resultscreen.rs::get_high_score_filters_by_shottype_and_difficulty` | covered | High-score filtering by shot type and difficulty |
 | title_vulkan | live-assets | `example:tools/verify_gameplay.rs::title_vulkan` | covered | Boot title frame on Vulkan with real assets |
 | menu_open_vulkan | live-assets | `example:tools/verify_gameplay.rs::menu_open_vulkan` | covered | Open main menu with scripted shoot input |
 | menu_down_vulkan | live-assets | `example:tools/verify_gameplay.rs::menu_down_vulkan` | covered | Menu cursor movement visible against menu-base capture |

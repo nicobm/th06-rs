@@ -107,7 +107,7 @@ pub use crate::system::game_manager::{
 pub const MAX_SPELL_ATTEMPTS: i32 = 9999;
 
 // Real managers backed by their canonical thread-local singletons.
-pub use crate::ui::gui::{with_gui as gui, Gui};
+pub use crate::gui::{with_gui as gui, Gui};
 
 pub use crate::game::effect_manager::{
     effect_manager, with_effect, EffectManager, MAX_EFFECT_COUNT,
@@ -116,7 +116,7 @@ pub use crate::game::effect_manager::{
 pub use crate::game::item_manager::{item_manager, ItemManager};
 pub use crate::player::stage::{with_stage as stage, Stage};
 pub use crate::sound::sound_player::{with_sound_player as sound_player, SoundIdx, SoundPlayer};
-pub use crate::ui::ascii_manager::{with_ascii_manager as ascii_manager, AsciiManager};
+pub use crate::ascii::{with_ascii_manager as ascii_manager, AsciiManager};
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]

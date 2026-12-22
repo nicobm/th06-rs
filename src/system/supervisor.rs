@@ -1446,7 +1446,7 @@ pub fn draw_fps_counter() {
     if with_supervisor(|s| s.is_in_ending == FALSE) {
         LAST_FPS_TEXT.with(|cell| {
             let text = cell.borrow();
-            crate::ui::ascii_manager::with_ascii_manager(|am| {
+            crate::ascii::with_ascii_manager(|am| {
                 am.add_string(&crate::compat::D3DXVECTOR3::new(512.0, 464.0, 0.0), &text);
             });
         });

@@ -12,7 +12,7 @@ use std::process::{Command, ExitCode};
 
 use th06::core::ZunResult;
 use th06::replay::{ReplayFileHeader, validate_replay_data};
-use th06::screens::{ResultScreen, Th6k, open_score, write_score};
+use th06::resultscreen::{ResultScreen, Th6k, open_score, write_score};
 use th06::system::game_manager::with_game_manager;
 
 fn repo_root() -> PathBuf {
@@ -741,11 +741,11 @@ fn main() -> ExitCode {
     let saved_score_path_str = saved_score_path.to_string_lossy().into_owned();
     let score_dat = open_score(&saved_score_path_str);
     assert!(
-        score_dat.file_len > th06::screens::SCORE_DAT_HEADER_SIZE,
+        score_dat.file_len > th06::resultscreen::SCORE_DAT_HEADER_SIZE,
         "saved score.dat has no records"
     );
     assert_score_dat_contains_name(&saved_score_path, b"AAAAAAAA");
-    let saved_high_score = th06::screens::get_high_score(&score_dat, None, 0, 1);
+    let saved_high_score = th06::resultscreen::get_high_score(&score_dat, None, 0, 1);
     println!("  saved high score (ReimuA Normal): {saved_high_score}");
 
     // --- Replay record/save and playback from the replay browser ---

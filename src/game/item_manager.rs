@@ -17,8 +17,8 @@ use crate::combat::bullet::bullet_manager;
 use crate::player::player::with_player as player;
 use crate::sound::sound_player::with_sound_player as sound_player;
 use crate::system::game_manager::with_game_manager as game_manager;
-use crate::ui::ascii_manager::with_ascii_manager as ascii_manager;
-use crate::ui::gui::with_gui as gui;
+use crate::ascii::with_ascii_manager as ascii_manager;
+use crate::gui::with_gui as gui;
 use crate::core::COLOR_WHITE;
 use crate::core::{COLOR_BABY_BLUE, COLOR_YELLOW};
 

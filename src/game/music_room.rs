@@ -17,7 +17,7 @@ use super::anm_vm::{AnmVm, AnmVmAnchor};
 use super::shims::{SUPERVISOR_STATE_MAINMENU, TEXT_RIGHT_ARROW};
 use crate::spriteengine::anm_manager;
 use crate::system::supervisor::with_supervisor as supervisor;
-use crate::ui::ascii_manager::with_ascii_manager as ascii_manager;
+use crate::ascii::with_ascii_manager as ascii_manager;
 
 use crate::core::color_set_alpha;
 

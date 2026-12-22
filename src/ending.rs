@@ -3,7 +3,7 @@
 //!
 //! The 0x1170-byte struct is mirrored with `#[repr(C)]`. Opcode values and
 //! control flow (including skips and `z` errors) are preserved; ANM/D3D/audio
-//! calls use the no-op shims in [`super::shims`].
+//! calls use the no-op shims in [`crate::screens::shims`].
 //! TODO(port): real `AnmManager`, `SoundPlayer`, `GameManager`, `Supervisor`
 //! and `ScreenEffect` implementations.
 
@@ -18,7 +18,7 @@ use crate::core::{
 };
 use crate::game::{AnmFileIdx, AnmScriptText, AnmVm, ANM_OFFSET_STAFF01};
 
-use super::shims::{
+use crate::screens::shims::{
     self, anm_manager, with_game_manager, with_supervisor, ALL_CLEARED, ED_PBG3_INDEX,
     GAME_WINDOW_HEIGHT, GAME_WINDOW_WIDTH, TH_ED_DAT_FILE,
 };

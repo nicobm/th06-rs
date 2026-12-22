@@ -8,7 +8,7 @@ use th06::replay::{
     replay_checksum, replay_obfuscate, validate_replay_data, ReplayFileHeader, OFF_CHECKSUM,
     OFF_KEY, OFF_RNG_VALUE_3, REPLAY_HEADER_SIZE,
 };
-use th06::screens::{CATK_MAGIC, CLRD_MAGIC, HSCR_MAGIC, PSCR_MAGIC, TH6K_MAGIC};
+use th06::resultscreen::{CATK_MAGIC, CLRD_MAGIC, HSCR_MAGIC, PSCR_MAGIC, TH6K_MAGIC};
 
 fn replay_image() -> Vec<u8> {
     let mut b = vec![0u8; REPLAY_HEADER_SIZE];

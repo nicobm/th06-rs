@@ -30,6 +30,9 @@ pub mod core;
 // `file.cpp`, `filebitstream.cpp`).
 pub mod archive;
 
+// ASCII text manager (Cirno `ascii.cpp`).
+pub mod ascii;
+
 // Sound and text (Cirno `dsutil.cpp`, `sound.cpp`, `midi.cpp`).
 pub mod sound;
 pub mod audio;
@@ -43,6 +46,9 @@ pub mod textsurface;
 // `screeneffect.cpp`, `item.cpp`, `gamemanager.cpp`).
 pub mod game;
 
+// HUD, spellcard and MSG dialogue VM (Cirno `gui.cpp`).
+pub mod gui;
+
 // Shots, enemies, ECL and stage scripts (Cirno `bomb.cpp`, `bullet.cpp`,
 // `enemy.cpp`, `enemyscript.cpp`, `enemyscriptpattern.cpp`, `stage.cpp`,
 // `player.cpp`).
@@ -52,8 +58,11 @@ pub mod player;
 // Replay recording and playback (Cirno `replay.cpp`).
 pub mod replay;
 
-// Interface and screens (Cirno `ascii.cpp`, `gui.cpp`, `mainmenu.cpp`,
-// `musicscreen.cpp`, `resultscreen.cpp`, `ending.cpp`).
+// Screens (Cirno `mainmenu.cpp`, `musicscreen.cpp`, `resultscreen.cpp`,
+// `ending.cpp`).
+pub mod mainmenu;
+pub mod resultscreen;
+pub mod ending;
 pub mod screens;
 pub mod ui;
 
