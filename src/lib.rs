@@ -12,6 +12,10 @@
 /// Canonical visible game title: kanji title, U+3000 full-width space,
 /// U+FF5E fullwidth tilde, ASCII space, official English subtitle and period.
 pub const GAME_TITLE: &str = "東方紅魔郷　～ the Embodiment of Scarlet Devil.";
+/// Crate/port version, sourced from `Cargo.toml`.
+pub const PORT_VERSION: &str = env!("CARGO_PKG_VERSION");
+/// Version of the original game this port implements.
+pub const UPSTREAM_VERSION: &str = "1.02h";
 
 pub mod anm;
 pub mod assets;

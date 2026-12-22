@@ -21,6 +21,7 @@ th06
 ```bash
 th06
 th06 --assets "/path/to/touhou6_folder"
+th06 --version
 ```
 
 Use `TH06_BACKEND=gl` to force OpenGL/Zink and `TH06_NO_AUDIO=1` to disable audio. Controls: `WASD` move, `J` shoot/confirm, `K` bomb/cancel, `L` focus, `I` skip dialogue, `F11`/`Alt+Enter` fullscreen, `Esc` pause; classic arrows/`Z`/`X`/`Shift` also work. USB/Bluetooth gamepads use the Xbox layout.

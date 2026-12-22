@@ -12,7 +12,8 @@ use std::path::{Path, PathBuf};
 
 use th06::assets::{dir_has_required_dats, init_from_dir, resolve_assets_root};
 use th06::installer::{
-    install_from_source, print_cli_help, print_missing_assets_help, verify_source,
+    install_from_source, print_cli_help, print_cli_version, print_missing_assets_help,
+    verify_source,
 };
 
 fn exit_with_err(msg: &str, code: i32) -> ! {
@@ -71,6 +72,10 @@ fn main() {
     match args.first().map(String::as_str) {
         Some("-h" | "--help" | "help") => {
             print_cli_help();
+            std::process::exit(0);
+        }
+        Some("-V" | "--version" | "version") => {
+            print_cli_version();
             std::process::exit(0);
         }
         Some("install") => {

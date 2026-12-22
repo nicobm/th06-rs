@@ -17,6 +17,7 @@ use flate2::read::DeflateDecoder;
 use crate::assets::{default_user_data_dir, ARCHIVE_SLOTS};
 use crate::compat::decode_shift_jis;
 use crate::GAME_TITLE;
+use crate::{PORT_VERSION, UPSTREAM_VERSION};
 
 /// Embedded scalable SVG launcher icon installed to XDG user icons.
 const APP_ICON_SVG: &str = include_str!("../../assets/th06-rs.svg");
@@ -664,6 +665,17 @@ pub fn print_missing_assets_help() {
     );
 }
 
+/// Returns the one-line version banner printed by `th06 --version`.
+#[must_use]
+pub fn version_line() -> String {
+    format!("th06 {PORT_VERSION} (port of original v{UPSTREAM_VERSION})")
+}
+
+/// Prints the version banner for `th06 --version` / `-V`.
+pub fn print_cli_version() {
+    println!("{}", version_line());
+}
+
 /// Prints general CLI usage.
 pub fn print_cli_help() {
     let title = GAME_TITLE;
@@ -674,6 +686,7 @@ pub fn print_cli_help() {
            th06 [--assets <DIR>]              Launch the game\n\
            th06 install <DIR_OR_ZIP>          Verify & install assets + .desktop to ~/.local\n\
            th06 verify <DIR_OR_ZIP>           Check assets & official v1.02h SHA-256 digests\n\
+           th06 --version                     Show port and original game version\n\
            th06 --help                        Show this help message"
     );
 }
@@ -1028,5 +1041,14 @@ mod tests {
         let paths = user_install_paths().expect("resolve user install paths");
         let icon_str = paths.icon_path.to_string_lossy().replace('\\', "/");
         assert!(icon_str.ends_with("icons/hicolor/scalable/apps/th06-rs.svg"));
+    }
+
+    #[test]
+    fn version_line_reports_port_and_upstream_versions() {
+        let line = version_line();
+        assert!(line.starts_with("th06 "));
+        assert!(line.contains(PORT_VERSION));
+        assert!(line.contains(UPSTREAM_VERSION));
+        assert_eq!(PORT_VERSION, env!("CARGO_PKG_VERSION"));
     }
 }
