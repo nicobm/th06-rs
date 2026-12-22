@@ -112,6 +112,18 @@ pub fn ramp_down(val: f32, time: f32, duration: f32) -> f32 {
     ramp_down_range(val, val, time, duration)
 }
 
+/// `AddNormalizeAngle` from the Cirno-Labs/th06 `utils.cpp` translation:
+/// keeps an angle in `[-PI, PI]`.
+#[must_use]
+pub fn add_normalize_angle(angle: f32, add: f32) -> f32 {
+    reduce_angle_add(angle, add)
+}
+
+/// `Rotate2D` from the Cirno-Labs/th06 `utils.cpp` translation.
+pub fn rotate2d(out: &mut D3DXVECTOR3, input: &D3DXVECTOR3, angle: f32) {
+    rotate_point(out, input, angle);
+}
+
 /// Keeps an angle in `[-PI, PI]`. Mirrors `ReduceAngleAdd` (`Global.cpp`).
 #[must_use]
 pub fn reduce_angle_add(angle: f32, add: f32) -> f32 {
@@ -170,6 +182,13 @@ mod tests {
         assert!((reduce_angle(ZUN_2PI + 0.5) - 0.5).abs() < 1e-6);
         assert!((reduce_angle(-ZUN_2PI - 0.5) - (-0.5)).abs() < 1e-6);
         assert!((reduce_angle(1.5 * ZUN_PI) - (-0.5 * ZUN_PI)).abs() < 1e-6);
+        assert!((add_normalize_angle(0.0, 1.5 * ZUN_PI) - (-0.5 * ZUN_PI)).abs() < 1e-6);
+
+        let mut out = D3DXVECTOR3::default();
+        rotate2d(&mut out, &D3DXVECTOR3::new(1.0, 0.0, 9.0), ZUN_HALF_PI);
+        assert!(out.x.abs() < 1e-6);
+        assert!((out.y - (-1.0)).abs() < 1e-6);
+        assert_eq!(out.z, 0.0);
     }
 
     #[test]

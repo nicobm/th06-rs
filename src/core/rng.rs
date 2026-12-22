@@ -1,4 +1,5 @@
-//! `Rng` from `Global.hpp` / `Global.cpp`.
+//! `Rng` from the Cirno-Labs/th06 `rng.cpp` translation (based on
+//! `Global.hpp` / `Global.cpp`).
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
