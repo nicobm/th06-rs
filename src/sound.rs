@@ -9,9 +9,7 @@
 pub mod midi_output;
 pub mod shims;
 pub mod sound_player;
-pub mod text_helper;
 
 pub use midi_output::*;
 pub use shims::*;
 pub use sound_player::*;
-pub use text_helper::*;

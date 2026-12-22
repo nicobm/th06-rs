@@ -1362,13 +1362,13 @@ pub fn enemy_manager_register_chain(anm1: Option<&str>, anm2: Option<&str>) -> Z
 pub fn enemy_manager_cut_chain() {
     crate::combat::enemy_manager::cut_chain();
 }
-/// Delegates to `TextHelper_CreateTextBuffer` in `src/sound/text_helper.rs`.
+/// Delegates to `TextHelper_CreateTextBuffer` in `src/textsurface.rs`.
 pub fn text_helper_create_text_buffer() {
-    crate::sound::text_helper::TextHelper_CreateTextBuffer();
+    crate::textsurface::TextHelper_CreateTextBuffer();
 }
-/// Delegates to `TextHelper_ReleaseTextBuffer` in `src/sound/text_helper.rs`.
+/// Delegates to `TextHelper_ReleaseTextBuffer` in `src/textsurface.rs`.
 pub fn text_helper_release_text_buffer() {
-    crate::sound::text_helper::TextHelper_ReleaseTextBuffer();
+    crate::textsurface::TextHelper_ReleaseTextBuffer();
 }
 
 pub fn ascii_manager_register_chain() -> ZunResult {

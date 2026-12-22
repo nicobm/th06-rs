@@ -8,7 +8,7 @@ replay validation	replay	test:tools/byte_exact.rs::obfuscated_replay_with_golden
 WAV fmt/data	audio	test:tools/byte_exact.rs::wave_fmt_chunk_is_byte_exact	16-byte PCMWAVEFORMAT field extraction
 MIDI SMF + timer playback	audio	test:src/sound/midi_output.rs::end_to_end_playback_pumps_timer_and_sends_note_on	SMF parse, timer pump, note-on dispatch and synth naming
 DirectSound buffer model	audio	test:src/audio/dsound_shim.rs::buffer_tracks_position_volume_loop_and_notify_positions	Position cursor, looping, stop, volume clamp and notify positions
-TextHelper DIB/texture pipeline	ui	test:src/sound/text_helper.rs::render_text_to_texture_copies_glyph_pixels_to_output_surface	Glyph rasterization, alpha inversion, surface copy, scaled blit and clip rect
+TextHelper DIB/texture pipeline	ui	test:src/textsurface.rs::render_text_to_texture_copies_glyph_pixels_to_output_surface	Glyph rasterization, alpha inversion, surface copy, scaled blit and clip rect
 ANM VM execution	anm	test:src/spriteengine/anm_manager.rs::run_anm_interprets_instructions_until_static	ANM opcode execution and stop conditions
 ECL opcode discriminants	ecl	test:src/combat/ecl_manager.rs::opcode_discriminants	Tagged ECL opcode table values
 STD stage layout	stage	test:src/player/stage.rs::raw_instruction_args	STD instruction argument layout

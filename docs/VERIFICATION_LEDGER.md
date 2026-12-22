@@ -135,7 +135,7 @@ Guardrails passing: 3 / 3 (100.00%).
 | WAV fmt/data | audio | `test:tools/byte_exact.rs::wave_fmt_chunk_is_byte_exact` | covered | 16-byte PCMWAVEFORMAT field extraction |
 | MIDI SMF + timer playback | audio | `test:src/sound/midi_output.rs::end_to_end_playback_pumps_timer_and_sends_note_on` | covered | SMF parse, timer pump, note-on dispatch and synth naming |
 | DirectSound buffer model | audio | `test:src/audio/dsound_shim.rs::buffer_tracks_position_volume_loop_and_notify_positions` | covered | Position cursor, looping, stop, volume clamp and notify positions |
-| TextHelper DIB/texture pipeline | ui | `test:src/sound/text_helper.rs::render_text_to_texture_copies_glyph_pixels_to_output_surface` | covered | Glyph rasterization, alpha inversion, surface copy, scaled blit and clip rect |
+| TextHelper DIB/texture pipeline | ui | `test:src/textsurface.rs::render_text_to_texture_copies_glyph_pixels_to_output_surface` | covered | Glyph rasterization, alpha inversion, surface copy, scaled blit and clip rect |
 | ANM VM execution | anm | `test:src/spriteengine/anm_manager.rs::run_anm_interprets_instructions_until_static` | covered | ANM opcode execution and stop conditions |
 | ECL opcode discriminants | ecl | `test:src/combat/ecl_manager.rs::opcode_discriminants` | covered | Tagged ECL opcode table values |
 | STD stage layout | stage | `test:src/player/stage.rs::raw_instruction_args` | covered | STD instruction argument layout |
@@ -154,7 +154,7 @@ Guardrails passing: 3 / 3 (100.00%).
 | score_dat_serialization | headless | `test:src/screens/result_screen.rs::write_score_layout_and_pscr_order_match_cpp` | covered | Score table serialization ordering and layout |
 | midi_playback | headless | `test:src/sound/midi_output.rs::end_to_end_playback_pumps_timer_and_sends_note_on` | covered | SMF parse, timer pump, note-on forwarding |
 | wav_dsound_streaming | headless | `test:src/audio/zwave.rs::sound_manager_creates_plays_and_streams_buffers` | covered | WAV buffers, notification positions, streaming notification, fadeout |
-| text_helper_pipeline | headless | `test:src/sound/text_helper.rs::render_text_to_texture_copies_glyph_pixels_to_output_surface` | covered | DIB glyph rasterization through texture copy and clipping |
+| text_helper_pipeline | headless | `test:src/textsurface.rs::render_text_to_texture_copies_glyph_pixels_to_output_surface` | covered | DIB glyph rasterization through texture copy and clipping |
 | anm_vm | headless | `test:src/spriteengine/anm_manager.rs::run_anm_interprets_instructions_until_static` | covered | ANM bytecode interpreter execution |
 | ecl_vm | headless | `test:src/combat/ecl_manager.rs::opcode_discriminants` | covered | ECL opcode dispatch table |
 | player_collision | headless | `test:src/player/player.rs::collisions_and_item_box` | covered | Player hitbox, graze and item collection checks |

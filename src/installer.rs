@@ -19,7 +19,7 @@ use crate::compat::decode_shift_jis;
 use crate::GAME_TITLE;
 
 /// Embedded scalable SVG launcher icon installed to XDG user icons.
-const APP_ICON_SVG: &str = include_str!("../../assets/th06-rs.svg");
+const APP_ICON_SVG: &str = include_str!("../assets/th06-rs.svg");
 
 /// Canonical archive slots, installed names (`紅魔郷*.DAT`), and official v1.02h SHA-256 digests.
 pub const EXPECTED_DATS: &[(&str, &str, &str)] = &[

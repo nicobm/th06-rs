@@ -1,10 +1,12 @@
 #![allow(non_snake_case)]
-//! `TextHelper.hpp` / `TextHelper.cpp` — the GDI text-to-texture helper.
+//! `textsurface.cpp` and the GDI/DIB text helper from the Cirno-Labs/th06
+//! `textsurface.cpp` / `unsorted41e940.cpp` / `system.cpp` layout.
 //!
 //! The GDI text drawing calls are implemented as a pure-Rust subset over the
-//! DIB buffers in [`super::shims`] (`ab_glyph` with a 5x7 bitmap fallback).
-//! The pixel-format table, buffer stride calculation, alpha manipulation and
-//! the ordering of the text/shadow draws are ported from the C++ source.
+//! DIB buffers in [`crate::sound::shims`] (`ab_glyph` with a 5x7 bitmap
+//! fallback). The pixel-format table, buffer stride calculation, alpha
+//! manipulation and the ordering of the text/shadow draws are ported from the
+//! C++ source.
 
 use std::ffi::{c_void, CStr, CString};
 use std::ptr;
@@ -12,7 +14,7 @@ use std::ptr;
 use crate::compat::{D3DCOLOR, LONG, RECT};
 use crate::core::COLOR_WHITE;
 
-use super::shims as dev;
+use crate::sound::shims as dev;
 
 /// `struct TextFont` — `std::string name` is represented by a NUL-terminated
 /// `Vec<u8>`. This is a file-local helper, so its layout is not asserted.
