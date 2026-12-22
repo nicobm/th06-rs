@@ -761,37 +761,39 @@ extern "C" fn deleted_cb(_arg: *mut c_void) -> ZunResult {
 }
 
 /// `int Ending::RegisterChain()`
-pub fn RegisterChain() -> ZunResult {
-    ENDING_STATE.with(|cell| {
-        *cell.borrow_mut() = Some(Box::new(Ending::default()));
-    });
-    let calc_chain = func_chain().create_elem_with(
-        on_update_cb,
-        std::ptr::null_mut(),
-        Some(added_cb),
-        Some(deleted_cb),
-    );
-    with_ending(|ending| {
-        ending.calc_chain = calc_chain;
-    });
-    if func_chain().add_to_calc_chain(calc_chain, TH_CHAIN_PRIO_CALC_ENDING)
-        != ZunResult::ZunSuccess
-    {
+impl Ending {
+    pub fn RegisterChain() -> ZunResult {
         ENDING_STATE.with(|cell| {
-            let _ = cell.borrow_mut().take();
+            *cell.borrow_mut() = Some(Box::new(Ending::default()));
         });
-        return ZunResult::ZunError;
+        let calc_chain = func_chain().create_elem_with(
+            on_update_cb,
+            std::ptr::null_mut(),
+            Some(added_cb),
+            Some(deleted_cb),
+        );
+        with_ending(|ending| {
+            ending.calc_chain = calc_chain;
+        });
+        if func_chain().add_to_calc_chain(calc_chain, TH_CHAIN_PRIO_CALC_ENDING)
+            != ZunResult::ZunSuccess
+        {
+            ENDING_STATE.with(|cell| {
+                let _ = cell.borrow_mut().take();
+            });
+            return ZunResult::ZunError;
+        }
+        let draw_chain = func_chain().create_elem(on_draw_cb);
+        with_ending(|ending| {
+            ending.draw_chain = draw_chain;
+        });
+        let _ = func_chain().add_to_draw_chain(draw_chain, TH_CHAIN_PRIO_DRAW_ENDING);
+        ZunResult::ZunSuccess
     }
-    let draw_chain = func_chain().create_elem(on_draw_cb);
-    with_ending(|ending| {
-        ending.draw_chain = draw_chain;
-    });
-    let _ = func_chain().add_to_draw_chain(draw_chain, TH_CHAIN_PRIO_DRAW_ENDING);
-    ZunResult::ZunSuccess
 }
 
 pub fn ending_register_chain() -> ZunResult {
-    RegisterChain()
+    Ending::RegisterChain()
 }
 
 #[cfg(test)]

@@ -2498,41 +2498,43 @@ extern "C" fn deleted_cb(_arg: *mut c_void) -> ZunResult {
 }
 
 /// `int ResultScreen::RegisterChain(int unk)`
-pub fn RegisterChain(unk: BOOL) -> ZunResult {
-    shims::clear_replay_stage_cache();
-    let mut screen = Box::new(ResultScreen::new());
-    crate::debug_print!("counat = {}", with_game_manager(|gm| gm.gameplay_ticks));
-    let calc_chain = func_chain().create_elem_with(
-        on_update_cb,
-        ptr::null_mut(),
-        Some(added_cb),
-        Some(deleted_cb),
-    );
-    screen.calc_chain = calc_chain;
-    if unk != FALSE {
-        if with_game_manager(|gm| gm.is_in_practice_mode) == 0 {
-            screen.state = ResultScreenState::WritingHighscoreName as i32;
-        } else {
-            screen.state = ResultScreenState::Exit as i32;
+impl ResultScreen {
+    pub fn RegisterChain(unk: BOOL) -> ZunResult {
+        shims::clear_replay_stage_cache();
+        let mut screen = Box::new(ResultScreen::new());
+        crate::debug_print!("counat = {}", with_game_manager(|gm| gm.gameplay_ticks));
+        let calc_chain = func_chain().create_elem_with(
+            on_update_cb,
+            ptr::null_mut(),
+            Some(added_cb),
+            Some(deleted_cb),
+        );
+        screen.calc_chain = calc_chain;
+        if unk != FALSE {
+            if with_game_manager(|gm| gm.is_in_practice_mode) == 0 {
+                screen.state = ResultScreenState::WritingHighscoreName as i32;
+            } else {
+                screen.state = ResultScreenState::Exit as i32;
+            }
         }
-    }
-    RESULT_SCREEN_STATE.with(|cell| {
-        *cell.borrow_mut() = Some(screen);
-    });
-    if func_chain().add_to_calc_chain(calc_chain, TH_CHAIN_PRIO_CALC_RESULTSCREEN)
-        != ZunResult::ZunSuccess
-    {
         RESULT_SCREEN_STATE.with(|cell| {
-            let _ = cell.borrow_mut().take();
+            *cell.borrow_mut() = Some(screen);
         });
-        return ZunResult::ZunError;
+        if func_chain().add_to_calc_chain(calc_chain, TH_CHAIN_PRIO_CALC_RESULTSCREEN)
+            != ZunResult::ZunSuccess
+        {
+            RESULT_SCREEN_STATE.with(|cell| {
+                let _ = cell.borrow_mut().take();
+            });
+            return ZunResult::ZunError;
+        }
+        let draw_chain = func_chain().create_elem(on_draw_cb);
+        with_result_screen(|s| {
+            s.draw_chain = draw_chain;
+        });
+        let _ = func_chain().add_to_draw_chain(draw_chain, TH_CHAIN_PRIO_DRAW_RESULTSCREEN);
+        ZunResult::ZunSuccess
     }
-    let draw_chain = func_chain().create_elem(on_draw_cb);
-    with_result_screen(|s| {
-        s.draw_chain = draw_chain;
-    });
-    let _ = func_chain().add_to_draw_chain(draw_chain, TH_CHAIN_PRIO_DRAW_RESULTSCREEN);
-    ZunResult::ZunSuccess
 }
 
 /// Gensokyo-era free-function names kept as compatibility aliases.
@@ -2573,7 +2575,7 @@ pub fn write_score(result: &ResultScreen) {
 }
 
 pub fn result_screen_register_chain(unk: BOOL) -> ZunResult {
-    RegisterChain(unk)
+    ResultScreen::RegisterChain(unk)
 }
 
 #[cfg(test)]
