@@ -104,13 +104,13 @@ diagnostic; do not copy its output by hand into these tables.
 
 | Metric | Covered | Required | Coverage |
 | :--- | ---: | ---: | ---: |
-| Golden format / pipeline checks | 13 | 13 | 100.00% |
+| Golden format / pipeline checks | 14 | 14 | 100.00% |
 | Headless scenarios | 16 | 16 | 100.00% |
 | Live-asset scenarios | 20 | 20 | 100.00% |
 | All required scenarios | 36 | 36 | 100.00% |
 | Engineering guardrails | 3 | 3 | 100.00% |
 
-Detected Rust `#[test]` functions: 315.
+Detected Rust `#[test]` functions: 317.
 
 ### Engineering guardrails
 
@@ -139,6 +139,7 @@ Guardrails passing: 3 / 3 (100.00%).
 | ANM VM execution | anm | `test:src/anm/anm_manager.rs::run_anm_interprets_instructions_until_static` | covered | ANM opcode execution and stop conditions |
 | ECL opcode discriminants | ecl | `test:src/combat/ecl_manager.rs::opcode_discriminants` | covered | Tagged ECL opcode table values |
 | STD stage layout | stage | `test:src/player/stage.rs::raw_instruction_args` | covered | STD instruction argument layout |
+| CLI version identity | cli | `test:tools/cli.rs::version_reports_package_and_commit_without_assets` | covered | --version/-V report package version and embedded git commit without assets |
 
 ### Required scenario coverage
 

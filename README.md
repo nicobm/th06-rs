@@ -21,7 +21,7 @@ th06
 ```bash
 th06
 th06 --assets "/path/to/touhou6_folder"
-th06 --version
+th06 --version    # th06 0.1.0 (commit <short-hash>)
 ```
 
 Use `TH06_BACKEND=gl` to force OpenGL/Zink and `TH06_NO_AUDIO=1` to disable audio. Controls: `WASD` move, `J` shoot/confirm, `K` bomb/cancel, `L` focus, `I` skip dialogue, `F11`/`Alt+Enter` fullscreen, `Esc` pause; classic arrows/`Z`/`X`/`Shift` also work. USB/Bluetooth gamepads use the Xbox layout.
@@ -76,7 +76,7 @@ required runtime scenario rows and repository guardrails.
 <!-- VERIFY-LEDGER:START -->
 | Metric | Covered | Required | Coverage |
 | :--- | ---: | ---: | ---: |
-| Golden format / pipeline checks | 13 | 13 | 100.00% |
+| Golden format / pipeline checks | 14 | 14 | 100.00% |
 | Headless scenarios | 16 | 16 | 100.00% |
 | Live-asset scenarios | 20 | 20 | 100.00% |
 | All required scenarios | 36 | 36 | 100.00% |

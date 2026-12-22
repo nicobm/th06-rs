@@ -12,3 +12,4 @@ TextHelper DIB/texture pipeline	ui	test:src/sound/text_helper.rs::render_text_to
 ANM VM execution	anm	test:src/anm/anm_manager.rs::run_anm_interprets_instructions_until_static	ANM opcode execution and stop conditions
 ECL opcode discriminants	ecl	test:src/combat/ecl_manager.rs::opcode_discriminants	Tagged ECL opcode table values
 STD stage layout	stage	test:src/player/stage.rs::raw_instruction_args	STD instruction argument layout
+CLI version identity	cli	test:tools/cli.rs::version_reports_package_and_commit_without_assets	--version/-V report package version and embedded git commit without assets

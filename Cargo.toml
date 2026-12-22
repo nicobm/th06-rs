@@ -39,6 +39,10 @@ path = "tools/verify_gameplay.rs"
 name = "byte_exact"
 path = "tools/byte_exact.rs"
 
+[[test]]
+name = "cli"
+path = "tools/cli.rs"
+
 [[bin]]
 name = "port-ledger"
 path = "tools/bin/port-ledger.rs"
