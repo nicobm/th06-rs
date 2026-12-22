@@ -1768,6 +1768,48 @@ extern "C" fn deleted_callback(_arg: *mut c_void) -> ZunResult {
 const ANM_OFFSET_BULLET3_VALUE: i32 = 0x200;
 const ANM_OFFSET_BULLET4_VALUE: i32 = 0x29a;
 
+/// Cirno `BulletManager` method aliases kept while internal call sites migrate.
+impl BulletManager {
+    pub fn SpawnBullet(
+        &mut self,
+        shooter: &EnemyShooter,
+        col: i32,
+        row: i32,
+        aim_angle: f32,
+    ) -> u32 {
+        self.SpawnSingleBullet(shooter, col, row, aim_angle)
+    }
+
+    pub fn FirePattern(&mut self, shooter: &EnemyShooter) -> ZunResult {
+        self.SpawnBulletPattern(shooter)
+    }
+
+    pub fn SpawnLaser(&mut self, shooter: &EnemyShooter) -> usize {
+        self.SpawnLaserPattern(shooter)
+    }
+
+    pub fn ClearAll(&mut self, to_items: BOOL) {
+        self.DespawnBullets(to_items);
+    }
+
+    pub fn ClearAllToItems(&mut self) {
+        self.CancelAllBullets();
+    }
+
+    pub fn ClearAllWithBonus(&mut self, max_bonus: i32, to_items: BOOL) -> i32 {
+        self.DespawnBulletsForScore(max_bonus, to_items)
+    }
+}
+
+/// Cirno `BulletManager::RegisterChain` / `RemoveChain` aliases.
+pub fn RegisterChain(bullet_anm_path: *const c_char) -> ZunResult {
+    register_chain(bullet_anm_path)
+}
+
+pub fn RemoveChain() {
+    cut_chain();
+}
+
 thread_local! {
     static BULLET_CALC_HANDLE: std::cell::Cell<*mut ChainElem> =
         const { std::cell::Cell::new(std::ptr::null_mut()) };

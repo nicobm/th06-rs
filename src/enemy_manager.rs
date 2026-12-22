@@ -923,6 +923,31 @@ pub fn cut_chain() {
     func_chain().cut(ENEMY_DRAW_HANDLE.with(|c| c.replace(std::ptr::null_mut())));
 }
 
+/// Cirno `EnemyManager` function aliases kept while call sites migrate.
+pub fn Spawn(ecl_sub_id: i32, pos: &D3DXVECTOR3, life: i16, item_drop: i16, score: i32) -> usize {
+    spawn_enemy(ecl_sub_id, pos, life, item_drop, score)
+}
+
+pub fn RunTimeline() {
+    run_ecl_timeline();
+}
+
+pub fn OnUpdate() -> ChainCallbackResult {
+    update()
+}
+
+pub fn OnDraw() -> ChainCallbackResult {
+    draw()
+}
+
+pub fn RegisterChain(stg_enm1: Option<&str>, stg_enm2: Option<&str>) -> ZunResult {
+    register_chain(stg_enm1, stg_enm2)
+}
+
+pub fn RemoveChain() {
+    cut_chain();
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
