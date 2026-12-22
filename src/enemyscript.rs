@@ -1,4 +1,4 @@
-//! `EclManager.hpp` / `EclManager.cpp` — the ECL bytecode VM.
+//! `EnemyScripts.hpp` / `EnemyScripts.cpp` — the ECL bytecode VM.
 //!
 //! The instruction stream is read with unaligned loads from the raw script
 //! bytes, exactly like the C++ casts to `EclRawInstr::args`. Control-flow
@@ -884,8 +884,8 @@ impl EclVarRef<'_> {
     }
 }
 
-/// `static i32 *EclGetVar(Enemy *, EclVarId *, EclValueType *)`.
-pub fn EclGetVar<'a>(
+/// `static i32 *ResolveOperand(Enemy *, EclVarId *, EclValueType *)`.
+pub fn ResolveOperand<'a>(
     enemy: &'a mut Enemy,
     id: i32,
     mut value_type: Option<&mut EclValueType>,
@@ -998,7 +998,7 @@ pub fn EclGetVar<'a>(
     }
 }
 
-/// C++ `MATH_INC`/`MATH_DEC` mutate the pointer returned by `EclGetVar` directly,
+/// C++ `MATH_INC`/`MATH_DEC` mutate the pointer returned by `ResolveOperand` directly,
 /// even for readonly variables. Apply those backing-field mutations explicitly.
 fn math_inc_dec_readonly(enemy: &mut Enemy, var_id: i32, delta: i32) -> bool {
     let _ = enemy;
@@ -1045,8 +1045,8 @@ pub fn shottype_id(character: i32, shot_type: i32) -> i32 {
     character * 2 + shot_type
 }
 
-/// `static f32 *EclGetVarFloat(Enemy *, f32 *, EclValueType *)`.
-pub fn EclGetVarFloat<'a>(
+/// `static f32 *ResolveFloatOperand(Enemy *, f32 *, EclValueType *)`.
+pub fn ResolveFloatOperand<'a>(
     enemy: &'a mut Enemy,
     value: f32,
     value_type: Option<&mut EclValueType>,
@@ -1055,9 +1055,9 @@ pub fn EclGetVarFloat<'a>(
     // so ECL float variable ids are stored as `-10005.0f`..`-10025.0f`, not
     // raw integer bit patterns.
     let var_id = value as i32;
-    match EclGetVar(enemy, var_id, value_type) {
+    match ResolveOperand(enemy, var_id, value_type) {
         // Read-only integer variables are backed by real pointers in C++, so
-        // reading them through `EclGetVarFloat` reinterprets those integer
+        // reading them through `ResolveFloatOperand` reinterprets those integer
         // bits as a float rather than treating the id as an immediate.
         EclVarRef::LiteralInt(bits)
             if matches!(
@@ -1074,10 +1074,10 @@ pub fn EclGetVarFloat<'a>(
     }
 }
 
-/// `static void EclSetVar(Enemy *, EclVarId, void *)`.
-pub fn EclSetVar(enemy: &mut Enemy, out_id: i32, value: EclVarRef<'_>) {
+/// `static void ScriptSet(Enemy *, EclVarId, void *)`.
+pub fn ScriptSet(enemy: &mut Enemy, out_id: i32, value: EclVarRef<'_>) {
     let mut out_type = EclValueType::Undefined;
-    let mut out = EclGetVar(enemy, out_id, Some(&mut out_type));
+    let mut out = ResolveOperand(enemy, out_id, Some(&mut out_type));
     match out_type {
         EclValueType::Int => out.set_i32(value.as_i32()),
         EclValueType::Float => out.set_f32(value.as_f32()),
@@ -1086,12 +1086,12 @@ pub fn EclSetVar(enemy: &mut Enemy, out_id: i32, value: EclVarRef<'_>) {
 }
 
 fn math_binary(enemy: &mut Enemy, out_id: i32, lhs: i32, rhs: i32, op: u8) {
-    let l_i = EclGetVar(enemy, lhs, None).as_i32();
-    let r_i = EclGetVar(enemy, rhs, None).as_i32();
-    let l_f = EclGetVarFloat(enemy, f32::from_bits(lhs as u32), None).as_f32();
-    let r_f = EclGetVarFloat(enemy, f32::from_bits(rhs as u32), None).as_f32();
+    let l_i = ResolveOperand(enemy, lhs, None).as_i32();
+    let r_i = ResolveOperand(enemy, rhs, None).as_i32();
+    let l_f = ResolveFloatOperand(enemy, f32::from_bits(lhs as u32), None).as_f32();
+    let r_f = ResolveFloatOperand(enemy, f32::from_bits(rhs as u32), None).as_f32();
     let mut out_type = EclValueType::Undefined;
-    let mut out = EclGetVar(enemy, out_id, Some(&mut out_type));
+    let mut out = ResolveOperand(enemy, out_id, Some(&mut out_type));
     match out_type {
         EclValueType::Int => {
             let result = match op {
@@ -1120,20 +1120,20 @@ fn math_binary(enemy: &mut Enemy, out_id: i32, lhs: i32, rhs: i32, op: u8) {
 }
 
 // ---------------------------------------------------------------------------
-// EclManager
+// EnemyScripts
 // ---------------------------------------------------------------------------
 
-/// `struct EclManagerExtraData` (0x160 bytes).
+/// `struct EnemyScriptsStar` (0x160 bytes).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
-pub struct EclManagerExtraData {
+pub struct EnemyScriptsStar {
     pub unreferenced0: [u8; 0x80],
     pub star_angle_table: [f32; 6],
     pub unreferenced1: [u8; 0x68],
     pub coords: [D3DXVECTOR3; 8],
 }
 
-impl Default for EclManagerExtraData {
+impl Default for EnemyScriptsStar {
     fn default() -> Self {
         Self {
             unreferenced0: [0; 0x80],
@@ -1144,28 +1144,28 @@ impl Default for EclManagerExtraData {
     }
 }
 
-/// `struct EclManager` (0x16c bytes on the original 32-bit build).
+/// `struct EnemyScripts` (0x16c bytes on the original 32-bit build).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
-pub struct EclManager {
+pub struct EnemyScripts {
     pub ecl_file: *mut EclRawHeader,
     pub sub_table: *mut *mut EclRawInstr,
     pub timeline: *mut TimelineInstr,
-    pub extra: EclManagerExtraData,
+    pub extra: EnemyScriptsStar,
 }
 
 #[cfg(target_pointer_width = "32")]
-const _: () = assert!(size_of::<EclManagerExtraData>() == 0x160);
+const _: () = assert!(size_of::<EnemyScriptsStar>() == 0x160);
 #[cfg(target_pointer_width = "32")]
-const _: () = assert!(size_of::<EclManager>() == 0x16c);
+const _: () = assert!(size_of::<EnemyScripts>() == 0x16c);
 
-impl Default for EclManager {
+impl Default for EnemyScripts {
     fn default() -> Self {
         Self {
             ecl_file: null_mut(),
             sub_table: null_mut(),
             timeline: null_mut(),
-            extra: EclManagerExtraData::default(),
+            extra: EnemyScriptsStar::default(),
         }
     }
 }
@@ -1178,8 +1178,8 @@ struct LoadedEcl {
 }
 
 thread_local! {
-    static ECL_MANAGER: RefCell<EclManager> =
-        RefCell::new(EclManager::default());
+    static ECL_MANAGER: RefCell<EnemyScripts> =
+        RefCell::new(EnemyScripts::default());
     /// Owns the loaded ECL script bytes and relocated sub/timeline byte offsets.
     static ECL_STORAGE: RefCell<LoadedEcl> = const {
         RefCell::new(LoadedEcl {
@@ -1194,7 +1194,7 @@ fn with_ecl_bytes<R>(f: impl FnOnce(&[u8]) -> R) -> R {
     ECL_STORAGE.with(|s| f(&s.borrow().bytes))
 }
 
-pub fn ecl_manager<R>(f: impl FnOnce(&mut EclManager) -> R) -> R {
+pub fn ecl_manager<R>(f: impl FnOnce(&mut EnemyScripts) -> R) -> R {
     ECL_MANAGER.with(|cell| f(&mut cell.borrow_mut()))
 }
 
@@ -1231,8 +1231,8 @@ pub static ECL_EX_INSN: [ExInsn; 17] = [
     Some(enemy_ecl_instr::ScriptFollowLife),
 ];
 
-impl EclManager {
-    /// `ZunResult EclManager::Load(const char *ecl)`.
+impl EnemyScripts {
+    /// `ZunResult EnemyScripts::Load(const char *ecl)`.
     pub fn Load(&mut self, ecl_path: &str) -> ZunResult {
         let bytes = match file_system::open_path(ecl_path, FALSE) {
             Some(bytes) => bytes.into_boxed_slice(),
@@ -1287,16 +1287,16 @@ impl EclManager {
         ZunResult::ZunSuccess
     }
 
-    /// `void EclManager::Unload()`.
-    pub fn Unload(&mut self) {
+    /// `void EnemyScripts::Unload()`.
+    pub fn Release(&mut self) {
         self.ecl_file = null_mut();
         self.sub_table = null_mut();
         self.timeline = null_mut();
         ECL_STORAGE.with(|storage| *storage.borrow_mut() = LoadedEcl::default());
     }
 
-    /// `ZunResult EclManager::SetContextSub(EclContext *, i16)`.
-    pub fn SetContextSub(&self, ctx: &mut crate::enemy::EclContext, sub_id: i16) {
+    /// `ZunResult EnemyScripts::SetContextSub(EclContext *, i16)`.
+    pub fn StartSub(&self, ctx: &mut crate::enemy::EclContext, sub_id: i16) {
         if sub_id < 0 {
             ctx.current_instr = 0;
         } else {
@@ -1313,26 +1313,26 @@ impl EclManager {
         ctx.sub_id = sub_id as u16;
     }
 
-    /// `ZunResult EclManager::RunEcl(Enemy *)`.
-    pub fn RunEcl(&mut self, enemy: &mut Enemy) -> ZunResult {
+    /// `ZunResult EnemyScripts::RunEcl(Enemy *)`.
+    pub fn RunEnemy(&mut self, enemy: &mut Enemy) -> ZunResult {
         run_ecl(enemy)
     }
 
-    /// `void EclManager::DebugWatch(i32)` — dead code in the original.
+    /// `void EnemyScripts::DebugWatch(i32)` — dead code in the original.
     pub fn DebugWatch(&mut self, _value: i32) {}
 }
 
 /// Helper used by [`Enemy::HandleLifeCallback`] and friends.
 pub fn set_context_sub(enemy: &mut Enemy, sub_id: i16) {
-    ecl_manager(|mgr| mgr.SetContextSub(&mut enemy.current_context, sub_id));
+    ecl_manager(|mgr| mgr.StartSub(&mut enemy.current_context, sub_id));
 }
 
 // ---------------------------------------------------------------------------
 // Small opcode helpers
 // ---------------------------------------------------------------------------
 
-fn ecl_move_dir_time(enemy: &mut Enemy, instr: usize) {
-    let angle = EclGetVarFloat(enemy, arg_f32(instr, 1), None).as_f32();
+fn ScriptMoveAngle(enemy: &mut Enemy, instr: usize) {
+    let angle = ResolveFloatOperand(enemy, arg_f32(instr, 1), None).as_f32();
     let duration = arg_i32(instr, 0) as f32;
     let amount = arg_f32(instr, 2);
     enemy.move_interp_offset.x = angle.cos() * amount * duration / 2.0;
@@ -1346,11 +1346,11 @@ fn ecl_move_dir_time(enemy: &mut Enemy, instr: usize) {
     enemy.flags.set_movement_mode(EnemyMoveMode::Interp);
 }
 
-fn ecl_move_pos_time(enemy: &mut Enemy, instr: usize) {
+fn ScriptMovePos(enemy: &mut Enemy, instr: usize) {
     let new_pos = D3DXVECTOR3::new(
-        EclGetVarFloat(enemy, arg_f32(instr, 1), None).as_f32(),
-        EclGetVarFloat(enemy, arg_f32(instr, 2), None).as_f32(),
-        EclGetVarFloat(enemy, arg_f32(instr, 3), None).as_f32(),
+        ResolveFloatOperand(enemy, arg_f32(instr, 1), None).as_f32(),
+        ResolveFloatOperand(enemy, arg_f32(instr, 2), None).as_f32(),
+        ResolveFloatOperand(enemy, arg_f32(instr, 3), None).as_f32(),
     );
     enemy.move_interp_offset = new_pos - enemy.position;
     enemy.move_interp_initial_pos = enemy.position;
@@ -1362,8 +1362,8 @@ fn ecl_move_pos_time(enemy: &mut Enemy, instr: usize) {
     enemy.axis_speed = D3DXVECTOR3::new(0.0, 0.0, 0.0);
 }
 
-fn ecl_move_time(enemy: &mut Enemy, instr: usize) {
-    let angle = EclGetVarFloat(enemy, enemy.angle, None).as_f32();
+fn ScriptMoveTime(enemy: &mut Enemy, instr: usize) {
+    let angle = ResolveFloatOperand(enemy, enemy.angle, None).as_f32();
     let duration = arg_i32(instr, 0) as f32;
     enemy.move_interp_offset.x = angle.cos() * enemy.speed * duration / 2.0;
     enemy.move_interp_offset.y = angle.sin() * enemy.speed * duration / 2.0;
@@ -1384,7 +1384,7 @@ fn report_ecl_error(_message: &str) {
 // The VM
 // ---------------------------------------------------------------------------
 
-/// `ZunResult EclManager::RunEcl(Enemy *enemy)`.
+/// `ZunResult EnemyScripts::RunEcl(Enemy *enemy)`.
 pub fn run_ecl(enemy: &mut Enemy) -> ZunResult {
     'restart_sub_changed: loop {
         let mut cur = enemy.current_context.current_instr;
@@ -1419,7 +1419,7 @@ pub fn run_ecl(enemy: &mut Enemy) -> ZunResult {
             match opcode {
                     Some(EclOpcode::EnemyDelete) => delete_enemy = true,
                     Some(EclOpcode::Loop) => {
-                        let mut var = EclGetVar(enemy, arg_i32(cur, 2), None);
+                        let mut var = ResolveOperand(enemy, arg_i32(cur, 2), None);
                         let value = var.as_i32() - 1;
                         var.set_i32(value);
                         if value > 0 {
@@ -1428,48 +1428,48 @@ pub fn run_ecl(enemy: &mut Enemy) -> ZunResult {
                     }
                     Some(EclOpcode::Jump) => do_jump = true,
                     Some(EclOpcode::SetInt) | Some(EclOpcode::SetFloat) => {
-                        let bits = EclGetVar(enemy, arg_i32(cur, 1), None).as_i32();
-                        EclSetVar(enemy, arg_i32(cur, 0), EclVarRef::LiteralInt(bits));
+                        let bits = ResolveOperand(enemy, arg_i32(cur, 1), None).as_i32();
+                        ScriptSet(enemy, arg_i32(cur, 0), EclVarRef::LiteralInt(bits));
                     }
                     Some(EclOpcode::MathReduceAngle) => {
-                        let mut var = EclGetVar(enemy, arg_i32(cur, 0), None);
+                        let mut var = ResolveOperand(enemy, arg_i32(cur, 0), None);
                         let reduced = reduce_angle(var.as_f32());
                         var.set_f32(reduced);
                     }
                     Some(EclOpcode::SetIntRand) => {
-                        let range = EclGetVar(enemy, arg_i32(cur, 1), None).as_i32() as u32;
+                        let range = ResolveOperand(enemy, arg_i32(cur, 1), None).as_i32() as u32;
                         let value = with_rng(|rng| rng.get_random_u32_in_range(range)) as i32;
-                        EclSetVar(enemy, arg_i32(cur, 0), EclVarRef::LiteralInt(value));
+                        ScriptSet(enemy, arg_i32(cur, 0), EclVarRef::LiteralInt(value));
                     }
                     Some(EclOpcode::SetIntRandMin) => {
-                        let range = EclGetVar(enemy, arg_i32(cur, 1), None).as_i32() as u32;
-                        let minimum = EclGetVar(enemy, arg_i32(cur, 2), None).as_i32();
+                        let range = ResolveOperand(enemy, arg_i32(cur, 1), None).as_i32() as u32;
+                        let minimum = ResolveOperand(enemy, arg_i32(cur, 2), None).as_i32();
                         let value =
                             with_rng(|rng| rng.get_random_u32_in_range(range)) as i32 + minimum;
-                        EclSetVar(enemy, arg_i32(cur, 0), EclVarRef::LiteralInt(value));
+                        ScriptSet(enemy, arg_i32(cur, 0), EclVarRef::LiteralInt(value));
                     }
                     Some(EclOpcode::SetFloatRand) => {
-                        let range = EclGetVarFloat(enemy, arg_f32(cur, 1), None).as_f32();
+                        let range = ResolveFloatOperand(enemy, arg_f32(cur, 1), None).as_f32();
                         let value = with_rng(|rng| rng.get_random_f32_in_range(range));
-                        EclSetVar(enemy, arg_i32(cur, 0), EclVarRef::LiteralFloat(value));
+                        ScriptSet(enemy, arg_i32(cur, 0), EclVarRef::LiteralFloat(value));
                     }
                     Some(EclOpcode::SetFloatRandMin) => {
-                        let range = EclGetVarFloat(enemy, arg_f32(cur, 1), None).as_f32();
-                        let minimum = EclGetVarFloat(enemy, arg_f32(cur, 2), None).as_f32();
+                        let range = ResolveFloatOperand(enemy, arg_f32(cur, 1), None).as_f32();
+                        let minimum = ResolveFloatOperand(enemy, arg_f32(cur, 2), None).as_f32();
                         let value = with_rng(|rng| rng.get_random_f32_in_range(range)) + minimum;
-                        EclSetVar(enemy, arg_i32(cur, 0), EclVarRef::LiteralFloat(value));
+                        ScriptSet(enemy, arg_i32(cur, 0), EclVarRef::LiteralFloat(value));
                     }
                     Some(EclOpcode::SetVarSelfX) => {
                         let value = EclVarRef::LiteralFloat(enemy.position.x);
-                        EclSetVar(enemy, arg_i32(cur, 0), value);
+                        ScriptSet(enemy, arg_i32(cur, 0), value);
                     }
                     Some(EclOpcode::SetVarSelfY) => {
                         let value = EclVarRef::LiteralFloat(enemy.position.y);
-                        EclSetVar(enemy, arg_i32(cur, 0), value);
+                        ScriptSet(enemy, arg_i32(cur, 0), value);
                     }
                     Some(EclOpcode::SetVarSelfZ) => {
                         let value = EclVarRef::LiteralFloat(enemy.position.z);
-                        EclSetVar(enemy, arg_i32(cur, 0), value);
+                        ScriptSet(enemy, arg_i32(cur, 0), value);
                     }
                     Some(EclOpcode::MathIntAdd) | Some(EclOpcode::MathFloatAdd) => {
                         math_binary(enemy, arg_i32(cur, 0), arg_i32(cur, 1), arg_i32(cur, 2), 0);
@@ -1487,11 +1487,11 @@ pub fn run_ecl(enemy: &mut Enemy) -> ZunResult {
                         math_binary(enemy, arg_i32(cur, 0), arg_i32(cur, 1), arg_i32(cur, 2), 4);
                     }
                     Some(EclOpcode::MathLineAngle) => {
-                        let x1 = EclGetVarFloat(enemy, arg_f32(cur, 1), None).as_f32();
-                        let y1 = EclGetVarFloat(enemy, arg_f32(cur, 2), None).as_f32();
-                        let y2 = EclGetVarFloat(enemy, arg_f32(cur, 3), None).as_f32();
-                        let x2 = EclGetVarFloat(enemy, arg_f32(cur, 4), None).as_f32();
-                        let mut out = EclGetVar(enemy, arg_i32(cur, 0), None);
+                        let x1 = ResolveFloatOperand(enemy, arg_f32(cur, 1), None).as_f32();
+                        let y1 = ResolveFloatOperand(enemy, arg_f32(cur, 2), None).as_f32();
+                        let y2 = ResolveFloatOperand(enemy, arg_f32(cur, 3), None).as_f32();
+                        let x2 = ResolveFloatOperand(enemy, arg_f32(cur, 4), None).as_f32();
+                        let mut out = ResolveOperand(enemy, arg_i32(cur, 0), None);
                         // Faithful to EclMathLineAngle's swapped lookups:
                         // atan2(x2 - y1, y2 - x1) with the C++ argument names
                         // (x1/y1/y2/x2 = args 1/2/3/4).
@@ -1502,7 +1502,7 @@ pub fn run_ecl(enemy: &mut Enemy) -> ZunResult {
                     Some(EclOpcode::MathInc) => {
                         let id = arg_i32(cur, 0);
                         if !math_inc_dec_readonly(enemy, id, 1) {
-                            let mut var = EclGetVar(enemy, id, None);
+                            let mut var = ResolveOperand(enemy, id, None);
                             let next = var.as_i32().wrapping_add(1);
                             var.set_i32(next);
                         }
@@ -1510,19 +1510,19 @@ pub fn run_ecl(enemy: &mut Enemy) -> ZunResult {
                     Some(EclOpcode::MathDec) => {
                         let id = arg_i32(cur, 0);
                         if !math_inc_dec_readonly(enemy, id, -1) {
-                            let mut var = EclGetVar(enemy, id, None);
+                            let mut var = ResolveOperand(enemy, id, None);
                             let next = var.as_i32().wrapping_sub(1);
                             var.set_i32(next);
                         }
                     }
                     Some(EclOpcode::CmpInt) => {
-                        let lhs = EclGetVar(enemy, arg_i32(cur, 0), None).as_i32();
-                        let rhs = EclGetVar(enemy, arg_i32(cur, 1), None).as_i32();
+                        let lhs = ResolveOperand(enemy, arg_i32(cur, 0), None).as_i32();
+                        let rhs = ResolveOperand(enemy, arg_i32(cur, 1), None).as_i32();
                         enemy.current_context.compare_register = compare(lhs, rhs);
                     }
                     Some(EclOpcode::CmpFloat) => {
-                        let lhs = EclGetVarFloat(enemy, arg_f32(cur, 0), None).as_f32();
-                        let rhs = EclGetVarFloat(enemy, arg_f32(cur, 1), None).as_f32();
+                        let lhs = ResolveFloatOperand(enemy, arg_f32(cur, 0), None).as_f32();
+                        let rhs = ResolveFloatOperand(enemy, arg_f32(cur, 1), None).as_f32();
                         enemy.current_context.compare_register = compare(lhs, rhs);
                     }
                     Some(EclOpcode::JumpLss) => {
@@ -1545,37 +1545,37 @@ pub fn run_ecl(enemy: &mut Enemy) -> ZunResult {
                     }
                     Some(EclOpcode::Call) => do_call = Some(arg_i32(cur, 0)),
                     Some(EclOpcode::CallLss) => {
-                        let var = EclGetVar(enemy, arg_i32(cur, 3), None);
+                        let var = ResolveOperand(enemy, arg_i32(cur, 3), None);
                         if var.as_i32() < arg_i32(cur, 4) {
                             do_call = Some(arg_i32(cur, 0));
                         }
                     }
                     Some(EclOpcode::CallLeq) => {
-                        let var = EclGetVar(enemy, arg_i32(cur, 3), None);
+                        let var = ResolveOperand(enemy, arg_i32(cur, 3), None);
                         if var.as_i32() <= arg_i32(cur, 4) {
                             do_call = Some(arg_i32(cur, 0));
                         }
                     }
                     Some(EclOpcode::CallEqu) => {
-                        let var = EclGetVar(enemy, arg_i32(cur, 3), None);
+                        let var = ResolveOperand(enemy, arg_i32(cur, 3), None);
                         if var.as_i32() == arg_i32(cur, 4) {
                             do_call = Some(arg_i32(cur, 0));
                         }
                     }
                     Some(EclOpcode::CallGre) => {
-                        let var = EclGetVar(enemy, arg_i32(cur, 3), None);
+                        let var = ResolveOperand(enemy, arg_i32(cur, 3), None);
                         if var.as_i32() > arg_i32(cur, 4) {
                             do_call = Some(arg_i32(cur, 0));
                         }
                     }
                     Some(EclOpcode::CallGeq) => {
-                        let var = EclGetVar(enemy, arg_i32(cur, 3), None);
+                        let var = ResolveOperand(enemy, arg_i32(cur, 3), None);
                         if var.as_i32() >= arg_i32(cur, 4) {
                             do_call = Some(arg_i32(cur, 0));
                         }
                     }
                     Some(EclOpcode::CallNeq) => {
-                        let var = EclGetVar(enemy, arg_i32(cur, 3), None);
+                        let var = ResolveOperand(enemy, arg_i32(cur, 3), None);
                         if var.as_i32() != arg_i32(cur, 4) {
                             do_call = Some(arg_i32(cur, 0));
                         }
@@ -1619,47 +1619,47 @@ pub fn run_ecl(enemy: &mut Enemy) -> ZunResult {
                     Some(EclOpcode::MovePosition) => {
                         let pos = arg_struct::<D3DXVECTOR3>(cur, 0);
                         enemy.position = pos;
-                        enemy.position.x = EclGetVarFloat(enemy, enemy.position.x, None).as_f32();
-                        enemy.position.y = EclGetVarFloat(enemy, enemy.position.y, None).as_f32();
-                        enemy.position.z = EclGetVarFloat(enemy, enemy.position.z, None).as_f32();
+                        enemy.position.x = ResolveFloatOperand(enemy, enemy.position.x, None).as_f32();
+                        enemy.position.y = ResolveFloatOperand(enemy, enemy.position.y, None).as_f32();
+                        enemy.position.z = ResolveFloatOperand(enemy, enemy.position.z, None).as_f32();
                         enemy.ClampPos();
                     }
                     Some(EclOpcode::MoveAxisSpeed) => {
                         enemy.axis_speed = arg_struct::<D3DXVECTOR3>(cur, 0);
                         enemy.axis_speed.x =
-                            EclGetVarFloat(enemy, enemy.axis_speed.x, None).as_f32();
+                            ResolveFloatOperand(enemy, enemy.axis_speed.x, None).as_f32();
                         enemy.axis_speed.y =
-                            EclGetVarFloat(enemy, enemy.axis_speed.y, None).as_f32();
+                            ResolveFloatOperand(enemy, enemy.axis_speed.y, None).as_f32();
                         enemy.axis_speed.z =
-                            EclGetVarFloat(enemy, enemy.axis_speed.z, None).as_f32();
+                            ResolveFloatOperand(enemy, enemy.axis_speed.z, None).as_f32();
                         enemy.flags.set_movement_mode(EnemyMoveMode::AxisSpeed);
                     }
                     Some(EclOpcode::MoveVelocity) => {
                         // BUG: encoded with 2 floats, not 3.
                         let v = arg_struct::<crate::core::Float3>(cur, 0);
-                        enemy.angle = EclGetVarFloat(enemy, v.x, None).as_f32();
-                        enemy.speed = EclGetVarFloat(enemy, v.y, None).as_f32();
+                        enemy.angle = ResolveFloatOperand(enemy, v.x, None).as_f32();
+                        enemy.speed = ResolveFloatOperand(enemy, v.y, None).as_f32();
                         enemy.flags.set_movement_mode(EnemyMoveMode::Velocity);
                     }
                     Some(EclOpcode::MoveAngularVelocity) => {
                         let v = arg_struct::<crate::core::Float3>(cur, 0);
-                        enemy.angular_velocity = EclGetVarFloat(enemy, v.x, None).as_f32();
+                        enemy.angular_velocity = ResolveFloatOperand(enemy, v.x, None).as_f32();
                         enemy.flags.set_movement_mode(EnemyMoveMode::Velocity);
                     }
                     Some(EclOpcode::MoveTowardsPlayer) => {
                         let v = arg_struct::<crate::core::Float3>(cur, 0);
                         enemy.angle = player(|p| p.AngleToPlayer(&enemy.position)) + v.x;
-                        enemy.speed = EclGetVarFloat(enemy, v.y, None).as_f32();
+                        enemy.speed = ResolveFloatOperand(enemy, v.y, None).as_f32();
                         enemy.flags.set_movement_mode(EnemyMoveMode::Velocity);
                     }
                     Some(EclOpcode::MoveSpeed) => {
                         let v = arg_struct::<crate::core::Float3>(cur, 0);
-                        enemy.speed = EclGetVarFloat(enemy, v.x, None).as_f32();
+                        enemy.speed = ResolveFloatOperand(enemy, v.x, None).as_f32();
                         enemy.flags.set_movement_mode(EnemyMoveMode::Velocity);
                     }
                     Some(EclOpcode::MoveAcceleration) => {
                         let v = arg_struct::<crate::core::Float3>(cur, 0);
-                        enemy.acceleration = EclGetVarFloat(enemy, v.x, None).as_f32();
+                        enemy.acceleration = ResolveFloatOperand(enemy, v.x, None).as_f32();
                         enemy.flags.set_movement_mode(EnemyMoveMode::Velocity);
                     }
                     Some(EclOpcode::MoveRand) => {
@@ -1704,7 +1704,7 @@ pub fn run_ecl(enemy: &mut Enemy) -> ZunResult {
                     | Some(EclOpcode::MoveVelocityInterpDecelerateFast)
                     | Some(EclOpcode::MoveVelocityInterpAccelerate)
                     | Some(EclOpcode::MoveVelocityInterpAccelerateFast) => {
-                        ecl_move_dir_time(enemy, cur);
+                        ScriptMoveAngle(enemy, cur);
                         let mode = match opcode {
                             Some(EclOpcode::MoveVelocityInterpDecelerate) => {
                                 EnemyInterpMode::Decelerate
@@ -1724,7 +1724,7 @@ pub fn run_ecl(enemy: &mut Enemy) -> ZunResult {
                     | Some(EclOpcode::MovePositionInterpDecelerateFast)
                     | Some(EclOpcode::MovePositionInterpAccelerate)
                     | Some(EclOpcode::MovePositionInterpAccelerateFast) => {
-                        ecl_move_pos_time(enemy, cur);
+                        ScriptMovePos(enemy, cur);
                         let mode = match opcode {
                             Some(EclOpcode::MovePositionInterpLinear) => EnemyInterpMode::Linear,
                             Some(EclOpcode::MovePositionInterpDecelerate) => {
@@ -1744,7 +1744,7 @@ pub fn run_ecl(enemy: &mut Enemy) -> ZunResult {
                     | Some(EclOpcode::MoveAsInterpDecelerateFast)
                     | Some(EclOpcode::MoveAsInterpAccelerate)
                     | Some(EclOpcode::MoveAsInterpAccelerateFast) => {
-                        ecl_move_time(enemy, cur);
+                        ScriptMoveTime(enemy, cur);
                         let mode = match opcode {
                             Some(EclOpcode::MoveAsInterpDecelerate) => EnemyInterpMode::Decelerate,
                             Some(EclOpcode::MoveAsInterpDecelerateFast) => {
@@ -1768,7 +1768,7 @@ pub fn run_ecl(enemy: &mut Enemy) -> ZunResult {
                         // Resolve every ECL variable before taking the mutable
                         // borrow of `bullet_props` (the C++ reads them in the
                         // same order).
-                        let mut count1 = EclGetVar(enemy, args.count1, None).as_i32() as i16;
+                        let mut count1 = ResolveOperand(enemy, args.count1, None).as_i32() as i16;
                         count1 += game_manager(|g| {
                             g.RankLerpInt(
                                 enemy.bullet_rank_amount1_low as i32,
@@ -1778,7 +1778,7 @@ pub fn run_ecl(enemy: &mut Enemy) -> ZunResult {
                         if count1 <= 0 {
                             count1 = 1;
                         }
-                        let mut count2 = EclGetVar(enemy, args.count2, None).as_i32() as i16;
+                        let mut count2 = ResolveOperand(enemy, args.count2, None).as_i32() as i16;
                         count2 += game_manager(|g| {
                             g.RankLerpInt(
                                 enemy.bullet_rank_amount2_low as i32,
@@ -1790,8 +1790,8 @@ pub fn run_ecl(enemy: &mut Enemy) -> ZunResult {
                         }
                         let position = enemy.position + enemy.shoot_offset;
                         let angle1 =
-                            reduce_angle(EclGetVarFloat(enemy, args.angle1, None).as_f32());
-                        let mut speed1 = EclGetVarFloat(enemy, args.speed1, None).as_f32();
+                            reduce_angle(ResolveFloatOperand(enemy, args.angle1, None).as_f32());
+                        let mut speed1 = ResolveFloatOperand(enemy, args.speed1, None).as_f32();
                         if speed1 != 0.0 {
                             speed1 += game_manager(|g| {
                                 g.RankLerpFloat(
@@ -1803,8 +1803,8 @@ pub fn run_ecl(enemy: &mut Enemy) -> ZunResult {
                                 speed1 = 0.3;
                             }
                         }
-                        let angle2 = EclGetVarFloat(enemy, args.angle2, None).as_f32();
-                        let mut speed2 = EclGetVarFloat(enemy, args.speed2, None).as_f32();
+                        let angle2 = ResolveFloatOperand(enemy, args.angle2, None).as_f32();
+                        let mut speed2 = ResolveFloatOperand(enemy, args.speed2, None).as_f32();
                         speed2 += game_manager(|g| {
                             g.RankLerpFloat(
                                 enemy.bullet_rank_speed_low,
@@ -1814,7 +1814,7 @@ pub fn run_ecl(enemy: &mut Enemy) -> ZunResult {
                         if speed2 < 0.3 {
                             speed2 = 0.3;
                         }
-                        let color = EclGetVar(enemy, args.color as i32, None).as_i32() as i16;
+                        let color = ResolveOperand(enemy, args.color as i32, None).as_i32() as i16;
                         let shooting_disabled = enemy.flags.shooting_disabled();
                         let shooter = &mut enemy.bullet_props;
                         shooter.sprite = args.sprite;
@@ -1836,11 +1836,11 @@ pub fn run_ecl(enemy: &mut Enemy) -> ZunResult {
                     Some(EclOpcode::BulletEffects) => {
                         for i in 0..4 {
                             enemy.bullet_props.ex_ints[i] =
-                                EclGetVar(enemy, arg_i32(cur, i), None).as_i32();
+                                ResolveOperand(enemy, arg_i32(cur, i), None).as_i32();
                         }
                         for i in 0..4 {
                             enemy.bullet_props.ex_floats[i] =
-                                EclGetVarFloat(enemy, arg_f32(cur, 4 + i), None).as_f32();
+                                ResolveFloatOperand(enemy, arg_f32(cur, 4 + i), None).as_f32();
                         }
                     }
                     Some(EclOpcode::AnmDeathEffects) => {
@@ -1876,19 +1876,19 @@ pub fn run_ecl(enemy: &mut Enemy) -> ZunResult {
                         bullet::spawn_bullet_pattern(&enemy.bullet_props);
                     }
                     Some(EclOpcode::ShootOffset) => {
-                        let x = EclGetVarFloat(enemy, arg_f32(cur, 0), None).as_f32();
-                        let y = EclGetVarFloat(enemy, arg_f32(cur, 1), None).as_f32();
-                        let z = EclGetVarFloat(enemy, arg_f32(cur, 2), None).as_f32();
+                        let x = ResolveFloatOperand(enemy, arg_f32(cur, 0), None).as_f32();
+                        let y = ResolveFloatOperand(enemy, arg_f32(cur, 1), None).as_f32();
+                        let z = ResolveFloatOperand(enemy, arg_f32(cur, 2), None).as_f32();
                         enemy.shoot_offset = D3DXVECTOR3::new(x, y, z);
                     }
                     Some(EclOpcode::LaserCreate) | Some(EclOpcode::LaserCreateAimed) => {
                         let args = arg_struct::<EclRawInstrLaserArgs>(cur, 0);
                         let position = enemy.position + enemy.shoot_offset;
-                        let angle = EclGetVarFloat(enemy, args.angle, None).as_f32();
-                        let speed = EclGetVarFloat(enemy, args.speed, None).as_f32();
-                        let start_offset = EclGetVarFloat(enemy, args.start_offset, None).as_f32();
-                        let end_offset = EclGetVarFloat(enemy, args.end_offset, None).as_f32();
-                        let max_length = EclGetVarFloat(enemy, args.max_length, None).as_f32();
+                        let angle = ResolveFloatOperand(enemy, args.angle, None).as_f32();
+                        let speed = ResolveFloatOperand(enemy, args.speed, None).as_f32();
+                        let start_offset = ResolveFloatOperand(enemy, args.start_offset, None).as_f32();
+                        let end_offset = ResolveFloatOperand(enemy, args.end_offset, None).as_f32();
+                        let max_length = ResolveFloatOperand(enemy, args.max_length, None).as_f32();
                         let shooter = &mut enemy.laser_props;
                         shooter.position = position;
                         shooter.sprite = args.sprite;
@@ -1916,12 +1916,12 @@ pub fn run_ecl(enemy: &mut Enemy) -> ZunResult {
                         }
                     }
                     Some(EclOpcode::LaserIndex) => {
-                        enemy.laser_store = EclGetVar(enemy, arg_i32(cur, 0), None).as_i32();
+                        enemy.laser_store = ResolveOperand(enemy, arg_i32(cur, 0), None).as_i32();
                     }
                     Some(EclOpcode::LaserRotate) => {
                         let id = arg_i32(cur, 0) as usize;
                         if let Some(&handle) = enemy.lasers.get(id) {
-                            let delta = EclGetVarFloat(enemy, arg_f32(cur, 1), None).as_f32();
+                            let delta = ResolveFloatOperand(enemy, arg_f32(cur, 1), None).as_f32();
                             bullet::with_laser(handle, |laser| laser.angle += delta);
                         }
                     }
@@ -1930,7 +1930,7 @@ pub fn run_ecl(enemy: &mut Enemy) -> ZunResult {
                         if let Some(&handle) = enemy.lasers.get(id)
                             && let Some(pos) = bullet::with_laser(handle, |laser| laser.pos) {
                                 let angle = player(|p| p.AngleToPlayer(&pos))
-                                    + EclGetVarFloat(enemy, arg_f32(cur, 1), None).as_f32();
+                                    + ResolveFloatOperand(enemy, arg_f32(cur, 1), None).as_f32();
                                 bullet::with_laser(handle, |laser| laser.angle = angle);
                             }
                     }
@@ -2221,7 +2221,7 @@ pub fn run_ecl(enemy: &mut Enemy) -> ZunResult {
                         };
                     }
                     Some(EclOpcode::EclTimeAdd) => {
-                        let add = EclGetVar(enemy, arg_i32(cur, 0), None).as_i32();
+                        let add = ResolveOperand(enemy, arg_i32(cur, 0), None).as_i32();
                         enemy.current_context.time.increment(add);
                     }
                     Some(EclOpcode::DropItemId) => {
@@ -2236,9 +2236,9 @@ pub fn run_ecl(enemy: &mut Enemy) -> ZunResult {
                     }
                     Some(EclOpcode::EnemyCreate) => {
                         let mut args = arg_struct::<EclRawInstrEnemyCreateArgs>(cur, 0);
-                        args.pos.x = EclGetVarFloat(enemy, args.pos.x, None).as_f32();
-                        args.pos.y = EclGetVarFloat(enemy, args.pos.y, None).as_f32();
-                        args.pos.z = EclGetVarFloat(enemy, args.pos.z, None).as_f32();
+                        args.pos.x = ResolveFloatOperand(enemy, args.pos.x, None).as_f32();
+                        args.pos.y = ResolveFloatOperand(enemy, args.pos.y, None).as_f32();
+                        args.pos.z = ResolveFloatOperand(enemy, args.pos.z, None).as_f32();
                         enemy_manager::sync_checked_out_enemy(enemy);
                         let _ = enemy_manager::spawn_enemy(
                             args.sub_id,
@@ -2465,6 +2465,44 @@ fn update_pose(enemy: &mut Enemy) {
     enemy.anm_pose_current = new_pose as u8;
 }
 
+/// Gensokyo-era names for the Cirno `EnemyScripts` type and methods.
+pub type EclManager = EnemyScripts;
+pub type EclManagerExtraData = EnemyScriptsStar;
+
+impl EnemyScripts {
+    pub fn Unload(&mut self) {
+        self.Release();
+    }
+
+    pub fn SetContextSub(&self, ctx: &mut crate::enemy::EclContext, sub_id: i16) {
+        self.StartSub(ctx, sub_id);
+    }
+
+    pub fn RunEcl(&mut self, enemy: &mut Enemy) -> ZunResult {
+        self.RunEnemy(enemy)
+    }
+}
+
+pub fn EclGetVar<'a>(
+    enemy: &'a mut Enemy,
+    id: i32,
+    value_type: Option<&mut EclValueType>,
+) -> EclVarRef<'a> {
+    ResolveOperand(enemy, id, value_type)
+}
+
+pub fn EclGetVarFloat<'a>(
+    enemy: &'a mut Enemy,
+    value: f32,
+    value_type: Option<&mut EclValueType>,
+) -> EclVarRef<'a> {
+    ResolveFloatOperand(enemy, value, value_type)
+}
+
+pub fn EclSetVar(enemy: &mut Enemy, out_id: i32, value: EclVarRef<'_>) {
+    ScriptSet(enemy, out_id, value);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2519,8 +2557,8 @@ mod tests {
         assert_eq!(size_of::<EclRawInstrSpellcardStartArgs>(), 0x26);
         assert_eq!(size_of::<EclRawInstrEnemyCreateArgs>(), 0x18);
         assert_eq!(size_of::<EclRawHeader>(), 0x10);
-        assert_eq!(size_of::<EclManagerExtraData>(), 0x160);
-        assert_eq!(size_of::<EclManager>(), 0x16c);
+        assert_eq!(size_of::<EnemyScriptsStar>(), 0x160);
+        assert_eq!(size_of::<EnemyScripts>(), 0x16c);
     }
 
     #[test]
@@ -2535,12 +2573,12 @@ mod tests {
     fn ecl_get_var_float_resolves_float_variable_ids() {
         let mut enemy = Enemy::default();
         enemy.current_context.float0 = 2.75;
-        let resolved = EclGetVarFloat(&mut enemy, EclVarId::F0 as i32 as f32, None);
+        let resolved = ResolveFloatOperand(&mut enemy, EclVarId::F0 as i32 as f32, None);
         assert!((resolved.as_f32() - 2.75).abs() < 1e-6);
-        let literal = EclGetVarFloat(&mut enemy, 3.25, None);
+        let literal = ResolveFloatOperand(&mut enemy, 3.25, None);
         assert!((literal.as_f32() - 3.25).abs() < 1e-6);
         crate::gamemanager::with_game_manager(|gm| gm.difficulty = 2);
-        let difficulty = EclGetVarFloat(&mut enemy, EclVarId::Difficulty as i32 as f32, None);
+        let difficulty = ResolveFloatOperand(&mut enemy, EclVarId::Difficulty as i32 as f32, None);
         assert_eq!(difficulty.as_f32().to_bits(), 2);
     }
 
