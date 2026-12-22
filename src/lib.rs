@@ -16,9 +16,13 @@
 /// U+FF5E fullwidth tilde, ASCII space, official English subtitle and period.
 pub const GAME_TITLE: &str = "東方紅魔郷　～ the Embodiment of Scarlet Devil.";
 
-// Base and shared types (Cirno `common.h`, `timer.h`, `rng.cpp`, `utils.cpp`,
-// `chain.h`, `system.cpp`).
+// Base and shared types in the Cirno `/src` file order: `common.h`,
+// `timer.h`, `rng.cpp`, `utils.cpp`, `chain.h`, `system.cpp`.
 pub mod compat;
+pub mod timer;
+pub mod rng;
+pub mod utils;
+pub mod chain;
 pub mod core;
 
 // Archives and file streams (Cirno `archive.cpp`, `bitstream.cpp`, `file.cpp`).

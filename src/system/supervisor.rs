@@ -1733,7 +1733,7 @@ pub fn timer_decrement(timer: &mut crate::core::ZunTimer, value: i32) {
     timer_decrement_with(mult, speed, timer, value);
 }
 
-/// Installs the supervisor's `ZunTimer` hooks in `core::timer`.
+/// Installs the supervisor's `Timer` hooks in the crate-root `timer` module.
 pub fn install_timer_hooks() {
     fn tick(frames: &mut i32, subframes: &mut f32) {
         let (mult, speed) = with_supervisor(|s| (s.framerate_multiplier, s.game_speed));
