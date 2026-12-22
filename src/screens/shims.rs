@@ -258,12 +258,12 @@ impl SoundPlayerShim {
 
 /// `ScreenEffect_DrawRect`.
 pub fn screen_effect_draw_rect(rect: &FloatRect, color: D3DCOLOR) {
-    crate::game::screen_effect::screen_effect_draw_rect(rect, color);
+    crate::screeneffect::screen_effect_draw_rect(rect, color);
 }
 
 /// `SCREEN_EFFECT_FADE_IN`.
 pub fn screen_effect_fade_in(duration: i32, color: D3DCOLOR) {
-    let _ = crate::game::screen_effect::screen_effect_fade_in(duration.max(0) as u32, color);
+    let _ = crate::screeneffect::screen_effect_fade_in(duration.max(0) as u32, color);
 }
 
 /// TODO(port): replace with the real `AsciiManager`.
@@ -934,11 +934,11 @@ pub fn sound_player() -> SoundPlayerShim {
 pub fn with_supervisor<R>(f: impl FnOnce(&mut crate::system::supervisor::Supervisor) -> R) -> R {
     crate::system::supervisor::with_supervisor(f)
 }
-/// Applies `f` to the real `g_GameManager` from `crate::system::game_manager`.
+/// Applies `f` to the real `g_GameManager` from `crate::gamemanager`.
 pub fn with_game_manager<R>(
-    f: impl FnOnce(&mut crate::system::game_manager::GameManager) -> R,
+    f: impl FnOnce(&mut crate::gamemanager::GameManager) -> R,
 ) -> R {
-    crate::system::game_manager::with_game_manager(f)
+    crate::gamemanager::with_game_manager(f)
 }
 /// TODO(port): real `g_AsciiManager`.
 pub fn ascii_manager() -> AsciiManagerHandle {
@@ -1142,7 +1142,7 @@ mod tests {
 
     #[test]
     fn real_manager_field_order() {
-        use crate::system::game_manager::GameManager;
+        use crate::gamemanager::GameManager;
         use crate::system::supervisor::Supervisor;
         assert!(offset_of!(GameManager, catk) < offset_of!(GameManager, clrd));
         assert!(offset_of!(GameManager, clrd) < offset_of!(GameManager, pscr));
@@ -1151,7 +1151,7 @@ mod tests {
 
     #[test]
     fn extra_unlock_logic() {
-        let mut gm = crate::system::game_manager::GameManager::new();
+        let mut gm = crate::gamemanager::GameManager::new();
         assert!(!gm.has_extra_unlocked(0, 0));
         for slot in gm.clrd[0].stages_cleared_without_continues.iter_mut() {
             *slot = ALL_CLEARED as u8;
@@ -1162,7 +1162,7 @@ mod tests {
 
     #[test]
     fn replay_path_copy() {
-        let mut gm = crate::system::game_manager::GameManager::new();
+        let mut gm = crate::gamemanager::GameManager::new();
         gm.set_replay_path("./replay/th6_01.rpy");
         assert_eq!(gm.replay_path[0], b'.' as c_char);
         assert_eq!(gm.replay_path[19], 0);

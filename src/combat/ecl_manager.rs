@@ -2539,7 +2539,7 @@ mod tests {
         assert!((resolved.as_f32() - 2.75).abs() < 1e-6);
         let literal = EclGetVarFloat(&mut enemy, 3.25, None);
         assert!((literal.as_f32() - 3.25).abs() < 1e-6);
-        crate::system::game_manager::with_game_manager(|gm| gm.difficulty = 2);
+        crate::gamemanager::with_game_manager(|gm| gm.difficulty = 2);
         let difficulty = EclGetVarFloat(&mut enemy, EclVarId::Difficulty as i32 as f32, None);
         assert_eq!(difficulty.as_f32().to_bits(), 2);
     }
@@ -2613,7 +2613,7 @@ mod tests {
                 timeline_offset: 0,
             };
         });
-        crate::system::game_manager::with_game_manager(|gm| {
+        crate::gamemanager::with_game_manager(|gm| {
             gm.is_in_replay = FALSE;
             gm.character = 1; // Marisa
             gm.shot_type = 0; // MarisaA (shottype = 2)
@@ -2637,7 +2637,7 @@ mod tests {
         let res = run_ecl(&mut enemy);
         assert_eq!(res, ZunResult::ZunSuccess);
 
-        crate::system::game_manager::with_game_manager(|gm| {
+        crate::gamemanager::with_game_manager(|gm| {
             assert_eq!(gm.spellcards_captured, 1);
             assert_eq!(gm.catk[0].captures, 1);
             assert_eq!(gm.catk[0].recent_shot_types[0], 2);

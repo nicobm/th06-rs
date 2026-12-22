@@ -407,7 +407,7 @@ impl StageMenu {
                 right: shims::GAME_REGION_POS_X + shims::GAME_REGION_WIDTH,
                 bottom: shims::GAME_REGION_POS_Y + shims::GAME_REGION_HEIGHT,
             };
-            crate::game::screen_effect::screen_effect_draw_rect(&rect, 0x8000_0000);
+            crate::screeneffect::screen_effect_draw_rect(&rect, 0x8000_0000);
         }
         for vm in &mut self.vms {
             if vm.is_visible() != FALSE {
@@ -609,7 +609,7 @@ impl StageMenu {
                 right: shims::GAME_REGION_POS_X + shims::GAME_REGION_WIDTH,
                 bottom: shims::GAME_REGION_POS_Y + shims::GAME_REGION_HEIGHT,
             };
-            crate::game::screen_effect::screen_effect_draw_rect(&rect, 0x8000_0000);
+            crate::screeneffect::screen_effect_draw_rect(&rect, 0x8000_0000);
         }
         if self.cur_state == RetryGameMenuState::CursorYes as u32
             || self.cur_state == RetryGameMenuState::CursorNo as u32

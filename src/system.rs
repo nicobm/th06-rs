@@ -6,12 +6,12 @@
 
 pub mod global;
 pub mod controller;
-pub mod game_manager;
 pub mod main_loop;
 pub mod shims;
 pub mod supervisor;
 
-pub use game_manager::*;
 pub use main_loop::*;
 pub use shims::*;
 pub use supervisor::*;
+pub use crate::gamemanager as game_manager;
+pub use crate::gamemanager::*;

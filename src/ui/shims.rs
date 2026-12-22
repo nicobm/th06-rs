@@ -797,9 +797,9 @@ pub fn anm_manager() -> AnmManagerShim {
     AnmManagerShim::new()
 }
 pub fn with_game_manager<R>(
-    f: impl FnOnce(&mut crate::system::game_manager::GameManager) -> R,
+    f: impl FnOnce(&mut crate::gamemanager::GameManager) -> R,
 ) -> R {
-    crate::system::game_manager::with_game_manager(f)
+    crate::gamemanager::with_game_manager(f)
 }
 pub fn with_supervisor<R>(f: impl FnOnce(&mut crate::system::supervisor::Supervisor) -> R) -> R {
     crate::system::supervisor::with_supervisor(f)
@@ -809,7 +809,7 @@ pub fn with_d3d_device<R>(f: impl FnOnce(&mut crate::system::shims::D3dDeviceShi
 }
 #[must_use]
 pub fn stage_name() -> String {
-    crate::player::stage::with_stage(|stg| {
+    crate::stage::with_stage(|stg| {
         let Some(header) = stg.std_header() else {
             return String::new();
         };
@@ -818,14 +818,14 @@ pub fn stage_name() -> String {
 }
 #[must_use]
 pub fn stage_song_name(idx: usize) -> Option<String> {
-    crate::player::stage::with_stage(|stg| {
+    crate::stage::with_stage(|stg| {
         let header = stg.std_header()?;
         header.song_names.get(idx).map(|b| read_stage_cstr(b))
     })
 }
 #[must_use]
 pub fn stage_song_path(idx: usize) -> Option<String> {
-    crate::player::stage::with_stage(|stg| {
+    crate::stage::with_stage(|stg| {
         let header = stg.std_header()?;
         header.song_paths.get(idx).map(|b| read_stage_ascii_cstr(b))
     })

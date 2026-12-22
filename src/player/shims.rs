@@ -151,12 +151,12 @@ pub fn effect_manager<R>(
     crate::game::effect_manager::effect_manager(f)
 }
 
-pub fn item_manager<R>(f: impl FnOnce(&mut crate::game::item_manager::ItemManager) -> R) -> R {
-    crate::game::item_manager::item_manager(f)
+pub fn item_manager<R>(f: impl FnOnce(&mut crate::item::ItemManager) -> R) -> R {
+    crate::item::item_manager(f)
 }
 
-pub fn game_manager<R>(f: impl FnOnce(&mut crate::system::game_manager::GameManager) -> R) -> R {
-    crate::system::game_manager::with_game_manager(f)
+pub fn game_manager<R>(f: impl FnOnce(&mut crate::gamemanager::GameManager) -> R) -> R {
+    crate::gamemanager::with_game_manager(f)
 }
 
 pub fn supervisor<R>(f: impl FnOnce(&mut crate::system::supervisor::Supervisor) -> R) -> R {
@@ -192,7 +192,7 @@ pub fn d3d_set_viewport(viewport: &D3DVIEWPORT8) {
 
 /// `ScreenEffect_DrawRect`.
 pub fn screen_effect_draw_rect(rect: &crate::core::FloatRect, color: D3DCOLOR) {
-    crate::game::screen_effect::screen_effect_draw_rect(rect, color);
+    crate::screeneffect::screen_effect_draw_rect(rect, color);
 }
 
 /// Mirrors `SetupCameraStageBackground` from `GameManager.cpp`.
@@ -289,7 +289,7 @@ mod tests {
 
     #[test]
     fn bounds_check_matches_cpp() {
-        let mut gm = crate::system::game_manager::GameManager::new();
+        let mut gm = crate::gamemanager::GameManager::new();
         gm.game_region_size = crate::core::Float2 { x: 384.0, y: 448.0 };
         assert_eq!(gm.is_in_bounds(192.0, 224.0, 10.0, 10.0), TRUE);
         assert_eq!(gm.is_in_bounds(0.0, 224.0, 10.0, 10.0), TRUE);

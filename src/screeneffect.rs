@@ -1,7 +1,7 @@
 //! `ScreenEffect.hpp` / `ScreenEffect.cpp` — fade and screen-shake jobs.
 //!
 //! The C++ code uses a global `g_FuncChain` and a DirectX 8 device. Both are
-//! reached through the core chain and the inert shims in [`super::shims`];
+//! reached through the core chain and the inert shims in [`crate::game::shims`];
 //! all fade/shake arithmetic and callback control flow are translated as-is.
 
 use std::cell::RefCell;
@@ -14,13 +14,13 @@ use crate::core::{
     TH_CHAIN_PRIO_DRAW_SCREENEFFECT,
 };
 
-use super::shims::{
+use crate::game::shims::{
     supervisor, GAME_REGION_HEIGHT, GAME_REGION_POS_BOTTOM, GAME_REGION_POS_RIGHT,
     GAME_REGION_POS_X, GAME_REGION_POS_Y, GAME_REGION_WIDTH, GAME_WINDOW_HEIGHT,
     GAME_WINDOW_WIDTH,
 };
 use crate::spriteengine::anm_manager;
-use crate::system::game_manager::with_game_manager as game_manager;
+use crate::gamemanager::with_game_manager as game_manager;
 
 /// `enum ScreenEffectType`
 #[repr(i32)]

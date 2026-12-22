@@ -12,18 +12,18 @@ AsciiManager	src/ascii.rs;src/ui/shims.rs	verified	ASCII queues, popups, StageMe
 Global	src/chain.rs;src/system/global.rs;src/rng.rs;src/utils.rs;src/system/controller.rs;src/system/main_loop.rs;src/compat/d3dx.rs	verified	Chain, RNG, error context, file-system helpers, controller input, D3DX math and running-instance guard; Linux input backend replaces Win32/DirectInput
 BombData	src/combat/bomb_data.rs	verified	Reimu and Marisa bomb calc/draw routines, damage regions, timers and ANM scripts
 Supervisor	src/system/supervisor.rs;src/system/shims.rs	verified	Configuration, PBG3 archive setup, state machine, chain registration, audio selection and frame timing
-Stage	src/player/stage.rs;src/player/shims.rs	verified	STD stage-data interpreter, object scripts, camera/fog helpers and draw passes
+Stage	src/stage.rs;src/player/shims.rs	verified	STD stage-data interpreter, object scripts, camera/fog helpers and draw passes
 zwave	src/audio/zwave.rs;src/audio/dsound_shim.rs;src/audio/output.rs	verified	DirectSound COM moves to the pure-Rust buffer/device layer plus oxisound mixer; WAV parsing, classes, buffer positions, volume, looping, notifications, streaming and control flow are implemented and tested
 Ending	src/ending.rs;src/screens/shims.rs	verified	Staff-roll opcode interpreter, fades, ending selection, parser and chain callbacks
 MidiOutput	src/sound/midi_output.rs;src/sound/shims.rs;src/audio/output.rs	verified	WinMM MIDI output is replaced by the pure-Rust software synthesizer fed by the frame-pumped multimedia timer; file parsing, delta timing, looping, fades, channel state, pitch bend, message packing and playback are implemented and tested
 main	src/system/main_loop.rs;src/system/shims.rs;src/platform.rs	verified	WinMain/GameWindow frame loop, present/device recovery, window procedure and state wiring on the Wayland/winit + wgpu platform; tests cover frame/time helpers, window placement, device retry/init/present paths, single-instance guard and live asset gameplay
 SoundPlayer	src/sound/sound_player.rs;src/sound/shims.rs;src/audio/output.rs;src/audio/dsound_shim.rs	verified	Sound queues, WAV/BGM loading, loop points, fades and SE/BGM playback through the pure-Rust oxisound mixer
 EffectManager	src/game/effect_manager.rs;src/game/effect.rs	verified	Particle pool, effect callbacks, spawning, update and draw jobs
-GameManager	src/system/game_manager.rs	verified	Stage lifecycle, score/config state, camera setup and update/draw chain callbacks
-ItemManager	src/game/item_manager.rs	verified	Item pool, gravity, attraction, pickup, power conversion and draw routines
-MusicRoom	src/game/music_room.rs	verified	Music room menu, track selection, comments parser and chain callbacks
+GameManager	src/gamemanager.rs	verified	Stage lifecycle, score/config state, camera setup and update/draw chain callbacks
+ItemManager	src/item.rs	verified	Item pool, gravity, attraction, pickup, power conversion and draw routines
+MusicRoom	src/musicscreen.rs	verified	Music room menu, track selection, comments parser and chain callbacks
 ReplayManager	src/replay/manager.rs;src/replay/file_format.rs;src/replay/shims.rs;src/game/replay_data.rs	verified	Replay recording, playback, fast-forward, stage snapshots, checksum/obfuscation and on-disk format
-ScreenEffect	src/game/screen_effect.rs;src/game/shims.rs	verified	Fade in/out, screen shake, viewport and rectangle draw jobs
+ScreenEffect	src/screeneffect.rs;src/game/shims.rs	verified	Fade in/out, screen shake, viewport and rectangle draw jobs
 TextHelper	src/textsurface.rs;src/spriteengine/shims.rs;src/sound/shims.rs	verified	Win32 GDI calls are replaced by a pure-Rust ab_glyph/bitmap rasterizer over DIB sections; buffer allocation, pixel formats, alpha inversion, DrawText/TextOut, surface copy and the RenderTextToTexture pipeline are implemented and tested
 Pbg3Archive	src/archive/pbg3_archive.rs;src/archive/pbg3_entry.rs	verified	PBG3 header parsing, entry lookup, LZSS decompression and archive loading
 Pbg3Reader	src/archive/pbg3_reader.rs	verified	Bit-level PBG3 archive reader, seeks, offset and checksum tracking with module-local bit-stream and file round-trip tests

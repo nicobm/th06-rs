@@ -137,9 +137,9 @@ thread_local! {
 
 /// The real game manager; the replay manager records/plays back its state.
 fn with_game_manager<R>(
-    f: impl FnOnce(&mut crate::system::game_manager::GameManager) -> R,
+    f: impl FnOnce(&mut crate::gamemanager::GameManager) -> R,
 ) -> R {
-    crate::system::game_manager::with_game_manager(f)
+    crate::gamemanager::with_game_manager(f)
 }
 /// The real supervisor; the replay manager reads its frame pacing for the
 /// slowdown estimate.
@@ -376,7 +376,7 @@ extern "C" fn added_callback_playback(_arg: *mut c_void) -> ZunResult {
         if !state.has_data {
             // C++ `OpenPath(mgr->replayPath, !g_GameManager.demoMode)`: demo
             // replays live inside the PBG3 archives, user replays on disk.
-            let is_external = crate::system::game_manager::with_game_manager(|g| g.demo_mode == 0);
+            let is_external = crate::gamemanager::with_game_manager(|g| g.demo_mode == 0);
             let bytes = match crate::core::file_system::open_path(
                 &state.replay_path,
                 if is_external { 1 } else { 0 },

@@ -362,7 +362,7 @@ impl GameConfiguration {
         self.pad_y_axis = 600;
         self.music_mode = music_mode as u8;
         self.play_sounds = 1;
-        self.default_difficulty = crate::system::game_manager::Difficulty::Normal as u8;
+        self.default_difficulty = crate::gamemanager::Difficulty::Normal as u8;
         self.windowed = 0;
         self.frameskip_config = 0;
         self.controller_mapping = shims::controller_mapping();
@@ -1215,11 +1215,11 @@ pub extern "C" fn supervisor_on_update(arg: *mut c_void) -> ChainCallbackResult 
     if with_supervisor(|s| s.cur_state == -1)
         && std::env::var_os("TH06_VERIFY_START_ENDING").is_some()
     {
-        crate::system::game_manager::with_game_manager(|gm| {
-            gm.difficulty = crate::system::game_manager::Difficulty::Normal as i32;
+        crate::gamemanager::with_game_manager(|gm| {
+            gm.difficulty = crate::gamemanager::Difficulty::Normal as i32;
             gm.character = 0;
             gm.shot_type = 0;
-            gm.current_stage = crate::system::game_manager::StageNumber::Stage6 as i32;
+            gm.current_stage = crate::gamemanager::StageNumber::Stage6 as i32;
             gm.is_in_practice_mode = 0;
             gm.is_in_replay = FALSE;
             gm.continues_used = 0;
@@ -1426,7 +1426,7 @@ pub fn draw_fps_counter() {
         LAST_FPS_TEXT.with(|cell| {
             *cell.borrow_mut() = format!("{fps:.2}fps");
         });
-        let in_gameplay = crate::system::game_manager::with_game_manager(|gm| gm.is_in_gameplay);
+        let in_gameplay = crate::gamemanager::with_game_manager(|gm| gm.is_in_gameplay);
         if in_gameplay != 0 {
             with_supervisor(|s| {
                 let frame_time = 60.0 / s.framerate_multiplier;

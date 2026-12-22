@@ -4,11 +4,11 @@
 use crate::compat::{BOOL, D3DXVECTOR3, FALSE, TRUE};
 use crate::core::{color_set_alpha, ramp_up, sincosmul, ZunTimer};
 
-use super::anm_idx::{
+use crate::game::anm_idx::{
     ANM_SCRIPT_ITEMS_START, ANM_SPRITE_ITEM_INDICATORS_START, ANM_SPRITE_ITEM_START,
 };
-use super::anm_vm::AnmVm;
-use super::shims::{
+use crate::game::anm_vm::AnmVm;
+use crate::game::shims::{
     Difficulty, MAX_POWER, POWER_PER_LEVEL, SOUND_EXTEND, SOUND_ITEM_COLLECT, SOUND_POWERUP,
 };
 use crate::spriteengine::anm_manager;
@@ -16,7 +16,7 @@ use crate::system::supervisor::with_supervisor as supervisor;
 use crate::combat::bullet::bullet_manager;
 use crate::player::player::with_player as player;
 use crate::sound::sound_player::with_sound_player as sound_player;
-use crate::system::game_manager::with_game_manager as game_manager;
+use crate::gamemanager::with_game_manager as game_manager;
 use crate::ascii::with_ascii_manager as ascii_manager;
 use crate::gui::with_gui as gui;
 use crate::core::COLOR_WHITE;
@@ -776,7 +776,7 @@ mod tests {
                 D3DXVECTOR3::new(player_pos.x + 12.0, player_pos.y + 12.0, 0.0);
             p.player_state = crate::player::player::PlayerState::PLAYER_STATE_ALIVE as i8;
         });
-        crate::system::game_manager::with_game_manager(|gm| {
+        crate::gamemanager::with_game_manager(|gm| {
             gm.current_power = (MAX_POWER - 1) as u16;
             gm.game_region_size = crate::core::Float2 { x: 384.0, y: 448.0 };
         });
@@ -806,7 +806,7 @@ mod tests {
         on_update_global();
 
         assert_eq!(
-            crate::system::game_manager::with_game_manager(|gm| gm.current_power),
+            crate::gamemanager::with_game_manager(|gm| gm.current_power),
             MAX_POWER as u16
         );
         item_manager(|mgr| {

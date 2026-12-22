@@ -317,7 +317,7 @@ pub fn game_window_render() -> RenderResult {
                 #[cfg(feature = "vulkan")]
                 {
                     let in_gameplay =
-                        crate::system::game_manager::with_game_manager(|gm| gm.is_in_gameplay);
+                        crate::gamemanager::with_game_manager(|gm| gm.is_in_gameplay);
                     if in_gameplay != 0 && force_clear == FALSE {
                         crate::platform::clear(shims::D3DCLEAR_TARGET, fog_color);
                     }

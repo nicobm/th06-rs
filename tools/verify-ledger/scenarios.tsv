@@ -12,7 +12,7 @@ text_helper_pipeline	headless	test:src/textsurface.rs::render_text_to_texture_co
 anm_vm	headless	test:src/spriteengine/anm_manager.rs::run_anm_interprets_instructions_until_static	ANM bytecode interpreter execution
 ecl_vm	headless	test:src/combat/ecl_manager.rs::opcode_discriminants	ECL opcode dispatch table
 player_collision	headless	test:src/player/player.rs::collisions_and_item_box	Player hitbox, graze and item collection checks
-music_room_parser	headless	test:src/game/music_room.rs::parse_musiccmt_reads_paths_titles_and_lines	Music room comment/track parser
+music_room_parser	headless	test:src/musicscreen.rs::parse_musiccmt_reads_paths_titles_and_lines	Music room comment/track parser
 ending_fades	headless	test:src/ending.rs::fade_ramps	Ending fade timing and ramp behavior
 result_ranking	headless	test:src/resultscreen.rs::get_high_score_filters_by_shottype_and_difficulty	High-score filtering by shot type and difficulty
 title_vulkan	live-assets	example:tools/verify_gameplay.rs::title_vulkan	Boot title frame on Vulkan with real assets

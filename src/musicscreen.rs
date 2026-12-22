@@ -10,11 +10,11 @@ use crate::core::{
     COLOR_MUSIC_ROOM_SONG_TITLE_SHADOW, COLOR_MUSIC_ROOM_SONG_TITLE_TEXT, COLOR_WHITE,
 };
 
-use super::anm_idx::{
+use crate::game::anm_idx::{
     AnmFileIdx, AnmScriptText, ANM_OFFSET_MUSIC00, ANM_OFFSET_MUSIC01, ANM_OFFSET_MUSIC02,
 };
-use super::anm_vm::{AnmVm, AnmVmAnchor};
-use super::shims::{SUPERVISOR_STATE_MAINMENU, TEXT_RIGHT_ARROW};
+use crate::game::anm_vm::{AnmVm, AnmVmAnchor};
+use crate::game::shims::{SUPERVISOR_STATE_MAINMENU, TEXT_RIGHT_ARROW};
 use crate::spriteengine::anm_manager;
 use crate::system::supervisor::with_supervisor as supervisor;
 use crate::ascii::with_ascii_manager as ascii_manager;

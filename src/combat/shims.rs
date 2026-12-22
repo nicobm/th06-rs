@@ -101,7 +101,7 @@ pub const MAX_CANCEL_REGION_COUNT: usize = 16;
 // ---------------------------------------------------------------------------
 
 // Canonical score/config types and gameplay singletons.
-pub use crate::system::game_manager::{
+pub use crate::gamemanager::{
     with_game_manager as game_manager, Catk, Difficulty, GameManager, StageNumber, CATK_COUNT,
 };
 pub const MAX_SPELL_ATTEMPTS: i32 = 9999;
@@ -113,8 +113,8 @@ pub use crate::game::effect_manager::{
     effect_manager, with_effect, EffectManager, MAX_EFFECT_COUNT,
 };
 
-pub use crate::game::item_manager::{item_manager, ItemManager};
-pub use crate::player::stage::{with_stage as stage, Stage};
+pub use crate::item::{item_manager, ItemManager};
+pub use crate::stage::{with_stage as stage, Stage};
 pub use crate::sound::sound_player::{with_sound_player as sound_player, SoundIdx, SoundPlayer};
 pub use crate::ascii::{with_ascii_manager as ascii_manager, AsciiManager};
 
@@ -236,7 +236,7 @@ pub const LEVEL_UNREACHABLE: i32 = 999;
 pub const MAX_POWER: i32 = POWER_PER_LEVEL * 8;
 
 /// `ItemManager.hpp` item enums (canonical definitions).
-pub use crate::game::item_manager::{ItemState, ItemType};
+pub use crate::item::{ItemState, ItemType};
 
 pub const ITEM_RANDOM_ITEM: i32 = ItemType::RandomItem as i32;
 pub const ITEM_POWER_SMALL: i32 = ItemType::PowerSmall as i32;
@@ -248,7 +248,7 @@ pub const ITEM_STATE_FALLING: i32 = ItemState::Falling as i32;
 pub const ITEM_STATE_MAGNETED: i32 = ItemState::Magneted as i32;
 pub const ITEM_STATE_SPAWNED_BY_PLAYER_DEATH: i32 =
     ItemState::SpawnedByPlayerDeath as i32;
-pub const ITEM_DROP_RANGE: f32 = crate::game::item_manager::ITEM_DROP_RANGE;
+pub const ITEM_DROP_RANGE: f32 = crate::item::ITEM_DROP_RANGE;
 
 /// TODO(port): from `EffectManager.hpp`.
 #[repr(i32)]
@@ -325,7 +325,7 @@ pub fn ScreenEffect_RegisterChain(
     effect_param2: u32,
     unused_effect_param: u32,
 ) -> usize {
-    crate::game::screen_effect::screen_effect_register_chain(
+    crate::screeneffect::screen_effect_register_chain(
         effect_type,
         duration,
         effect_param1,
@@ -335,7 +335,7 @@ pub fn ScreenEffect_RegisterChain(
 }
 
 pub fn ScreenEffect_DrawRect(rect: &crate::core::FloatRect, color: D3DCOLOR) {
-    crate::game::screen_effect::screen_effect_draw_rect(rect, color);
+    crate::screeneffect::screen_effect_draw_rect(rect, color);
 }
 
 /// TODO(port): from `Stage.hpp`.

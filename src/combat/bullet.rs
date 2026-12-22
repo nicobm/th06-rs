@@ -1677,7 +1677,7 @@ extern "C" fn on_update(_arg: *mut c_void) -> ChainCallbackResult {
     if game_manager(|g| g.is_time_stopped) != 0 {
         return ChainCallbackResult::Continue;
     }
-    crate::game::item_manager::on_update_global();
+    crate::item::on_update_global();
     bullet_manager(|mgr| mgr.OnUpdate())
 }
 

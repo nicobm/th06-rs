@@ -22,7 +22,7 @@ use crate::core::{
 };
 use crate::game::{AnmVm, ANM_OFFSET_STAGEBG, ANM_SCRIPT_EFFECTS_SPELLCARD_BACKGROUND};
 
-use super::shims::*;
+use crate::player::shims::*;
 use StdObjectFlags::STD_OBJECT_RUN_ANMS;
 
 // ---------------------------------------------------------------------------

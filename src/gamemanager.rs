@@ -3,7 +3,7 @@
 //! Holds the score/HUD state, the rank tables, the score.dat records and the
 //! chain callbacks that set up and tear down a stage. Managers that have not
 //! been ported yet are called through the documented no-ops in
-//! [`super::shims`].
+//! [`crate::system::shims`].
 
 use std::ffi::c_char;
 
@@ -16,8 +16,8 @@ use crate::core::{
     ChainCallbackResult, ChainDeletedCallback, ChainElem, Float2, ZunResult,
 };
 
-use super::shims;
-use super::supervisor::{
+use crate::system::shims;
+use crate::system::supervisor::{
     with_supervisor, SupervisorState, GAME_REGION_HEIGHT, GAME_REGION_POS_X, GAME_REGION_POS_Y,
     GAME_REGION_WIDTH,
 };
@@ -817,8 +817,8 @@ pub extern "C" fn game_manager_added_callback(_arg: *mut c_void) -> ZunResult {
             s.default_config.bomb_count = bombs;
             s.default_config.life_count = lives;
         }
-        let _ = s.load_pbg3(super::supervisor::CM_PBG3_INDEX, shims::CM_DAT_FILE);
-        let _ = s.load_pbg3(super::supervisor::ST_PBG3_INDEX, shims::ST_DAT_FILE);
+        let _ = s.load_pbg3(crate::system::supervisor::CM_PBG3_INDEX, shims::CM_DAT_FILE);
+        let _ = s.load_pbg3(crate::system::supervisor::ST_PBG3_INDEX, shims::ST_DAT_FILE);
     });
 
     if is_in_replay == TRUE {
@@ -883,8 +883,8 @@ pub extern "C" fn game_manager_added_callback(_arg: *mut c_void) -> ZunResult {
     if demo_mode == 0 {
         let song1 = shims::stage_song_path(1);
         let song0 = shims::stage_song_path(0);
-        let _ = super::supervisor::read_midi_file(1, &song1);
-        let _ = super::supervisor::play_audio(&song0);
+        let _ = crate::system::supervisor::read_midi_file(1, &song1);
+        let _ = crate::system::supervisor::play_audio(&song0);
     }
     with_game_manager(|mgr| {
         mgr.is_in_retry_menu = 0;
@@ -932,7 +932,7 @@ pub extern "C" fn game_manager_deleted_callback(_arg: *mut c_void) -> ZunResult 
     });
     let demo_mode = with_game_manager(|mgr| mgr.demo_mode);
     if demo_mode == 0 {
-        let _ = super::supervisor::stop_audio();
+        let _ = crate::system::supervisor::stop_audio();
     }
     shims::stage_cut_chain();
     shims::bullet_manager_cut_chain();

@@ -138,7 +138,7 @@ Guardrails passing: 3 / 3 (100.00%).
 | TextHelper DIB/texture pipeline | ui | `test:src/textsurface.rs::render_text_to_texture_copies_glyph_pixels_to_output_surface` | covered | Glyph rasterization, alpha inversion, surface copy, scaled blit and clip rect |
 | ANM VM execution | anm | `test:src/spriteengine/anm_manager.rs::run_anm_interprets_instructions_until_static` | covered | ANM opcode execution and stop conditions |
 | ECL opcode discriminants | ecl | `test:src/combat/ecl_manager.rs::opcode_discriminants` | covered | Tagged ECL opcode table values |
-| STD stage layout | stage | `test:src/player/stage.rs::raw_instruction_args` | covered | STD instruction argument layout |
+| STD stage layout | stage | `test:src/stage.rs::raw_instruction_args` | covered | STD instruction argument layout |
 | CLI version identity | cli | `test:tools/cli.rs::version_reports_package_and_commit_without_assets` | covered | --version/-V report package version and embedded git commit without assets |
 
 ### Required scenario coverage
@@ -158,7 +158,7 @@ Guardrails passing: 3 / 3 (100.00%).
 | anm_vm | headless | `test:src/spriteengine/anm_manager.rs::run_anm_interprets_instructions_until_static` | covered | ANM bytecode interpreter execution |
 | ecl_vm | headless | `test:src/combat/ecl_manager.rs::opcode_discriminants` | covered | ECL opcode dispatch table |
 | player_collision | headless | `test:src/player/player.rs::collisions_and_item_box` | covered | Player hitbox, graze and item collection checks |
-| music_room_parser | headless | `test:src/game/music_room.rs::parse_musiccmt_reads_paths_titles_and_lines` | covered | Music room comment/track parser |
+| music_room_parser | headless | `test:src/musicscreen.rs::parse_musiccmt_reads_paths_titles_and_lines` | covered | Music room comment/track parser |
 | ending_fades | headless | `test:src/ending.rs::fade_ramps` | covered | Ending fade timing and ramp behavior |
 | result_ranking | headless | `test:src/resultscreen.rs::get_high_score_filters_by_shottype_and_difficulty` | covered | High-score filtering by shot type and difficulty |
 | title_vulkan | live-assets | `example:tools/verify_gameplay.rs::title_vulkan` | covered | Boot title frame on Vulkan with real assets |

@@ -8,8 +8,8 @@
 #[allow(clippy::module_inception)]
 pub mod player;
 pub mod shims;
-pub mod stage;
 
 pub use player::*;
 pub use shims::*;
-pub use stage::*;
+pub use crate::stage as stage;
+pub use crate::stage::*;

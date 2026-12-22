@@ -3,7 +3,7 @@
 //!
 //! Every item below is deliberately inert: it preserves the call sequence and
 //! the numeric constants of the original build so the translated game loop in
-//! [`crate::system::supervisor`], [`crate::system::game_manager`] and
+//! [`crate::system::supervisor`], [`crate::gamemanager`] and
 //! [`crate::system::main_loop`] stays comparable to the C++ source. No DirectX,
 //! DirectInput, Win32, audio or asset work happens here.
 //!
@@ -1230,7 +1230,7 @@ pub struct BulletManagerShim {
 pub struct GuiShim {
     pub unused: u8,
 }
-/// Bridge to the real `Stage` in `crate::player::stage`.
+/// Bridge to the real `Stage` in `crate::stage`.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct StageShim {
@@ -1269,7 +1269,7 @@ pub fn midi_output<R>(f: impl FnOnce(&mut MidiOutputShim) -> R) -> R {
 }
 pub fn stage<R>(f: impl FnOnce(&mut StageShim) -> R) -> R {
     let (sky_fog_color, sky_needs_setup) =
-        crate::player::stage::with_stage(|real| (real.sky.fog_color, real.sky_needs_setup as BOOL));
+        crate::stage::with_stage(|real| (real.sky.fog_color, real.sky_needs_setup as BOOL));
     let (result, new_sky_needs_setup) = STAGE.with(|cell| {
         let mut shim = cell.borrow_mut();
         shim.sky_fog_color = sky_fog_color;
@@ -1277,7 +1277,7 @@ pub fn stage<R>(f: impl FnOnce(&mut StageShim) -> R) -> R {
         let result = f(&mut shim);
         (result, (shim.sky_needs_setup != FALSE) as i8)
     });
-    crate::player::stage::with_stage(|real| {
+    crate::stage::with_stage(|real| {
         real.sky_needs_setup = new_sky_needs_setup;
     });
     result
@@ -1286,7 +1286,7 @@ pub fn stage<R>(f: impl FnOnce(&mut StageShim) -> R) -> R {
 /// Reads `std_file->songPaths[idx]` from the live `Stage`.
 #[must_use]
 pub fn stage_song_path(idx: usize) -> String {
-    crate::player::stage::with_stage(|stg| {
+    crate::stage::with_stage(|stg| {
         let Some(header) = stg.std_header() else {
             return String::new();
         };
@@ -1323,11 +1323,11 @@ pub fn ending_register_chain() -> ZunResult {
 }
 /// Delegates to `Stage_RegisterChain` in `src/player/stage.rs`.
 pub fn stage_register_chain(stage: i32) -> ZunResult {
-    crate::player::stage::Stage_RegisterChain(stage as u32)
+    crate::stage::Stage_RegisterChain(stage as u32)
 }
 /// Delegates to `Stage_CutChain` in `src/player/stage.rs`.
 pub fn stage_cut_chain() {
-    crate::player::stage::Stage_CutChain();
+    crate::stage::Stage_CutChain();
 }
 /// Delegates to `Player_RegisterChain` in `src/player/player.rs`.
 pub fn player_register_chain(unk: u8) -> ZunResult {
@@ -1384,7 +1384,7 @@ pub fn gui_cut_chain() {
     crate::gui::gui_cut_chain();
 }
 pub fn music_room_register_chain() -> ZunResult {
-    crate::game::music_room::music_room_register_chain()
+    crate::musicscreen::music_room_register_chain()
 }
 pub fn effect_manager_register_chain() -> ZunResult {
     crate::game::effect_manager::effect_manager_register_chain()
@@ -1393,10 +1393,10 @@ pub fn effect_manager_cut_chain() {
     crate::game::effect_manager::effect_manager_cut_chain();
 }
 pub fn screen_effect_set_viewport(color: crate::compat::D3DCOLOR) {
-    crate::game::screen_effect::screen_effect_set_viewport(color);
+    crate::screeneffect::screen_effect_set_viewport(color);
 }
 pub fn screen_effect_fade_out(duration: u32, color: crate::compat::D3DCOLOR) {
-    let _ = crate::game::screen_effect::screen_effect_fade_out(duration, color);
+    let _ = crate::screeneffect::screen_effect_fade_out(duration, color);
 }
 pub fn replay_register_chain(mode: i32, path: &str) -> ZunResult {
     crate::replay::register_chain(mode, path)
