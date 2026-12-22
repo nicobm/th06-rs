@@ -117,10 +117,10 @@ reference checkout (`config/mapping.csv` joined with
 | :--- | :--- | :--- | ---: | ---: | :--- |
 | `MainMenu` | `src/mainmenu.rs`<br>`src/screens/shims.rs` | verified | 21 | 20,301 | Title, options, replay browser, difficulty/character selection, cursor and configuration flows |
 | `ResultScreen` | `src/resultscreen.rs`<br>`src/screens/shims.rs` | verified | 24 | 17,904 | Score.dat parsing/writing, rankings, name entry, replay save/load and result menu flows |
-| `AnmManager` | `src/spriteengine/anm_manager.rs`<br>`src/spriteengine/shims.rs`<br>`src/game/anm_vm.rs`<br>`src/game/anm_idx.rs`<br>`src/compat/d3dx.rs` | verified | 37 | 17,687 | ANM archive loading, VM opcodes, sprites, draw transforms, surfaces and text/surface helpers; GPU state bridged to the wgpu platform |
+| `AnmManager` | `src/spriteengine/anm_manager.rs`<br>`src/spriteengine/shims.rs`<br>`src/spriteengine/anm_vm.rs`<br>`src/spriteengine/anm_idx.rs`<br>`src/compat/d3dx.rs` | verified | 37 | 17,687 | ANM archive loading, VM opcodes, sprites, draw transforms, surfaces and text/surface helpers; GPU state bridged to the wgpu platform |
 | `Gui` | `src/gui.rs`<br>`src/ui/shims.rs` | verified | 29 | 17,049 | HUD, spellcard and MSG dialogue VM, portraits, bonus panels and pause/result state |
 | `EclManager` | `src/enemyscript.rs`<br>`src/enemy.rs` | verified | 16 | 16,943 | ECL bytecode VM, tagged stack, arithmetic, jumps and host opcodes |
-| `Player` | `src/player/player.rs`<br>`src/player/shims.rs` | verified | 30 | 16,910 | Movement, options, shots, collision, bombs, death/respawn and draw routines |
+| `Player` | `src/player.rs`<br>`src/player/shims.rs` | verified | 30 | 16,910 | Movement, options, shots, collision, bombs, death/respawn and draw routines |
 | `BulletManager` | `src/bullet.rs`<br>`src/combat/shims.rs` | verified | 17 | 15,821 | Bullet and laser pools, spawn patterns, EX state machine, graze/cancel items and draw passes |
 | `EnemyEclInstr` | `src/enemyscriptpattern.rs` | verified | 17 | 10,587 | Seventeen boss and stage EX instructions with original difficulty branches and bugs |
 | `EnemyManager` | `src/enemy_manager.rs`<br>`src/enemy.rs`<br>`src/combat/shims.rs` | verified | 18 | 9,540 | Enemy slots, ECL timeline, spell effects, callbacks and drops |

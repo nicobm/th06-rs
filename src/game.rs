@@ -8,15 +8,13 @@
 //! (renderer, managers and globals); the game logic in the other modules is
 //! translated from the C++ source.
 
-pub mod anm_idx;
-pub mod anm_vm;
 pub mod replay_data;
 pub mod shims;
 
-pub use anm_idx::*;
-pub use anm_vm::*;
 pub use replay_data::*;
 pub use shims::*;
+pub use crate::spriteengine::anm_idx::*;
+pub use crate::spriteengine::anm_vm::*;
 pub use crate::effect as effect_data;
 pub use crate::effect::*;
 pub use crate::effect_manager as effect;

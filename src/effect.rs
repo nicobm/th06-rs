@@ -3,7 +3,7 @@
 use crate::compat::{D3DXQUATERNION, D3DXVECTOR3};
 use crate::core::ZunTimer;
 
-use crate::game::anm_vm::AnmVm;
+use crate::spriteengine::anm_vm::AnmVm;
 
 /// `enum EffectCallbackResult`
 #[repr(i32)]

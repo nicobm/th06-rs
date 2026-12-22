@@ -82,10 +82,10 @@ impl AnmManager {
 pub const SCRIPT_RUNNING: i32 = 0;
 
 // ---------------------------------------------------------------------------
-// Player (unified with real `crate::player::player::Player`)
+// Player (unified with real `crate::player::Player`)
 // ---------------------------------------------------------------------------
 
-pub use crate::player::player::{BombCallback, BombInfo, Player, PlayerRect};
+pub use crate::player::{BombCallback, BombInfo, Player, PlayerRect};
 
 pub const MAX_BOMB_PROJECTILES: usize = 8;
 pub const VMS_PER_BOMB_PROJECTILE: usize = 4;
@@ -185,7 +185,7 @@ thread_local! {
 }
 
 pub fn player<R>(f: impl FnOnce(&mut Player) -> R) -> R {
-    crate::player::player::with_player(f)
+    crate::player::with_player(f)
 }
 pub fn anm_manager<R>(f: impl FnOnce(&mut AnmManager) -> R) -> R {
     let mut shim = AnmManager { unused: 0 };

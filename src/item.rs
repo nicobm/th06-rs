@@ -4,17 +4,17 @@
 use crate::compat::{BOOL, D3DXVECTOR3, FALSE, TRUE};
 use crate::core::{color_set_alpha, ramp_up, sincosmul, ZunTimer};
 
-use crate::game::anm_idx::{
+use crate::spriteengine::anm_idx::{
     ANM_SCRIPT_ITEMS_START, ANM_SPRITE_ITEM_INDICATORS_START, ANM_SPRITE_ITEM_START,
 };
-use crate::game::anm_vm::AnmVm;
+use crate::spriteengine::anm_vm::AnmVm;
 use crate::game::shims::{
     Difficulty, MAX_POWER, POWER_PER_LEVEL, SOUND_EXTEND, SOUND_ITEM_COLLECT, SOUND_POWERUP,
 };
 use crate::spriteengine::anm_manager;
 use crate::system::supervisor::with_supervisor as supervisor;
 use crate::combat::bullet::bullet_manager;
-use crate::player::player::with_player as player;
+use crate::player::with_player as player;
 use crate::sound::sound_player::with_sound_player as sound_player;
 use crate::gamemanager::with_game_manager as game_manager;
 use crate::ascii::with_ascii_manager as ascii_manager;
@@ -768,13 +768,13 @@ mod tests {
     #[test]
     fn full_power_bullet_cancel_does_not_reenter_item_manager() {
         let player_pos = D3DXVECTOR3::new(192.0, 300.0, 0.0);
-        crate::player::player::with_player(|p| {
+        crate::player::with_player(|p| {
             p.position = player_pos;
             p.grab_item_size = D3DXVECTOR3::new(24.0, 24.0, 5.0);
             p.grab_item_top_left = D3DXVECTOR3::new(player_pos.x - 12.0, player_pos.y - 12.0, 0.0);
             p.grab_item_bottom_right =
                 D3DXVECTOR3::new(player_pos.x + 12.0, player_pos.y + 12.0, 0.0);
-            p.player_state = crate::player::player::PlayerState::PLAYER_STATE_ALIVE as i8;
+            p.player_state = crate::player::PlayerState::PLAYER_STATE_ALIVE as i8;
         });
         crate::gamemanager::with_game_manager(|gm| {
             gm.current_power = (MAX_POWER - 1) as u16;

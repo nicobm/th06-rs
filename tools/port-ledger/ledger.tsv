@@ -1,10 +1,10 @@
 cxx_module	rust_targets	status	notes
-AnmManager	src/spriteengine/anm_manager.rs;src/spriteengine/shims.rs;src/game/anm_vm.rs;src/game/anm_idx.rs;src/compat/d3dx.rs	verified	ANM archive loading, VM opcodes, sprites, draw transforms, surfaces and text/surface helpers; GPU state bridged to the wgpu platform
+AnmManager	src/spriteengine/anm_manager.rs;src/spriteengine/shims.rs;src/spriteengine/anm_vm.rs;src/spriteengine/anm_idx.rs;src/compat/d3dx.rs	verified	ANM archive loading, VM opcodes, sprites, draw transforms, surfaces and text/surface helpers; GPU state bridged to the wgpu platform
 ResultScreen	src/resultscreen.rs;src/screens/shims.rs	verified	Score.dat parsing/writing, rankings, name entry, replay save/load and result menu flows
 MainMenu	src/mainmenu.rs;src/screens/shims.rs	verified	Title, options, replay browser, difficulty/character selection, cursor and configuration flows
 Gui	src/gui.rs;src/ui/shims.rs	verified	HUD, spellcard and MSG dialogue VM, portraits, bonus panels and pause/result state
 EclManager	src/enemyscript.rs;src/enemy.rs	verified	ECL bytecode VM, tagged stack, arithmetic, jumps and host opcodes
-Player	src/player/player.rs;src/player/shims.rs	verified	Movement, options, shots, collision, bombs, death/respawn and draw routines
+Player	src/player.rs;src/player/shims.rs	verified	Movement, options, shots, collision, bombs, death/respawn and draw routines
 BulletManager	src/bullet.rs;src/combat/shims.rs	verified	Bullet and laser pools, spawn patterns, EX state machine, graze/cancel items and draw passes
 EnemyEclInstr	src/enemyscriptpattern.rs	verified	Seventeen boss and stage EX instructions with original difficulty branches and bugs
 EnemyManager	src/enemy_manager.rs;src/enemy.rs;src/combat/shims.rs	verified	Enemy slots, ECL timeline, spell effects, callbacks and drops

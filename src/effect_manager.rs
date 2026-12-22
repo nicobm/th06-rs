@@ -8,7 +8,7 @@ use crate::core::{
     TH_CHAIN_PRIO_CALC_EFFECTMANAGER, TH_CHAIN_PRIO_DRAW_EFFECTMANAGER, ZUN_2PI, ZUN_PI,
 };
 
-use crate::game::anm_idx::{
+use crate::spriteengine::anm_idx::{
     AnmFileIdx, AnmScriptBullet4, ANM_OFFSET_EFFECTS, ANM_SCRIPT_EFFECTS_SPELLCARD_BACKGROUND,
 };
 use crate::effect::{Effect, EffectCallbackResult, EffectInfo};

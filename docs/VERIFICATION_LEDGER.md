@@ -157,7 +157,7 @@ Guardrails passing: 3 / 3 (100.00%).
 | text_helper_pipeline | headless | `test:src/textsurface.rs::render_text_to_texture_copies_glyph_pixels_to_output_surface` | covered | DIB glyph rasterization through texture copy and clipping |
 | anm_vm | headless | `test:src/spriteengine/anm_manager.rs::run_anm_interprets_instructions_until_static` | covered | ANM bytecode interpreter execution |
 | ecl_vm | headless | `test:src/enemyscript.rs::opcode_discriminants` | covered | ECL opcode dispatch table |
-| player_collision | headless | `test:src/player/player.rs::collisions_and_item_box` | covered | Player hitbox, graze and item collection checks |
+| player_collision | headless | `test:src/player.rs::collisions_and_item_box` | covered | Player hitbox, graze and item collection checks |
 | music_room_parser | headless | `test:src/musicscreen.rs::parse_musiccmt_reads_paths_titles_and_lines` | covered | Music room comment/track parser |
 | ending_fades | headless | `test:src/ending.rs::fade_ramps` | covered | Ending fade timing and ramp behavior |
 | result_ranking | headless | `test:src/resultscreen.rs::get_high_score_filters_by_shottype_and_difficulty` | covered | High-score filtering by shot type and difficulty |

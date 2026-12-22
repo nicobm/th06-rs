@@ -566,7 +566,7 @@ fn script_id_offset(manager: &AnmManager, vm: &AnmVm) -> i32 {
 }
 
 // ---------------------------------------------------------------------------
-// Raw instruction helpers (`AnmRawInstr` lives in crate::game::anm_vm)
+// Raw instruction helpers (`AnmRawInstr` lives in crate::spriteengine::anm_vm)
 // ---------------------------------------------------------------------------
 
 const ANM_OFFSET_BITS: u32 = 24;

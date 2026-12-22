@@ -1331,11 +1331,11 @@ pub fn stage_cut_chain() {
 }
 /// Delegates to `Player_RegisterChain` in `src/player/player.rs`.
 pub fn player_register_chain(unk: u8) -> ZunResult {
-    crate::player::player::Player_RegisterChain(unk)
+    crate::player::Player_RegisterChain(unk)
 }
 /// Delegates to `Player_CutChain` in `src/player/player.rs`.
 pub fn player_cut_chain() {
-    crate::player::player::Player_CutChain();
+    crate::player::Player_CutChain();
 }
 /// Delegates to `BulletManager_RegisterChain` in `src/combat/bullet.rs`.
 ///
