@@ -5,6 +5,8 @@
 //! been ported yet are called through the documented no-ops in
 //! [`crate::system::shims`].
 
+#![allow(non_snake_case)]
+
 use std::ffi::c_char;
 
 use crate::compat::{
@@ -308,7 +310,7 @@ impl GameManager {
     }
 
     #[must_use]
-    pub fn has_extra_unlocked(&self, character: i32, shottype: i32) -> bool {
+    pub fn IsExtraUnlocked(&self, character: i32, shottype: i32) -> bool {
         let idx = crate::core::shottype_id(character, shottype) as usize;
         let cleared = &self.clrd[idx].stages_cleared_without_continues;
         cleared[Difficulty::Normal as usize] == ALL_CLEARED as u8
@@ -337,19 +339,19 @@ impl GameManager {
     pub const fn get_bombs(&self) -> i32 {
         self.bombs_remaining as i32
     }
-    pub fn add_score(&mut self, points: i32) {
+    pub fn AddScore(&mut self, points: i32) {
         self.score = self.score.wrapping_add(points as u32);
     }
     #[must_use]
-    pub const fn rank_lerp_int(&self, min_val: i32, max_val: i32) -> i32 {
+    pub const fn RankLerpInt(&self, min_val: i32, max_val: i32) -> i32 {
         self.rank * (max_val - min_val) / 32 + min_val
     }
     #[must_use]
-    pub fn rank_lerp_float(&self, min_val: f32, max_val: f32) -> f32 {
+    pub fn RankLerpFloat(&self, min_val: f32, max_val: f32) -> f32 {
         self.rank as f32 * (max_val - min_val) / 32.0 + min_val
     }
     #[must_use]
-    pub fn is_in_bounds(&self, x: f32, y: f32, width: f32, height: f32) -> BOOL {
+    pub fn IsInPlayArea(&self, x: f32, y: f32, width: f32, height: f32) -> BOOL {
         is_in_bounds(
             self.game_region_size.x,
             self.game_region_size.y,
@@ -360,7 +362,7 @@ impl GameManager {
         )
     }
 
-    pub fn increase_subrank(&mut self, amount: i32) {
+    pub fn AddSubRank(&mut self, amount: i32) {
         self.sub_rank += amount;
         while self.sub_rank >= 100 {
             self.rank += 1;
@@ -371,7 +373,7 @@ impl GameManager {
         }
     }
 
-    pub fn decrease_subrank(&mut self, amount: i32) {
+    pub fn SubSubRank(&mut self, amount: i32) {
         self.sub_rank -= amount;
         while self.sub_rank < 0 {
             self.rank -= 1;
@@ -390,34 +392,57 @@ impl GameManager {
     }
 }
 
-/// C++-named inline helpers retained for the gameplay modules that still use
-/// the original call spelling.
+/// Gensokyo-era method and helper names kept for existing call sites.
 #[allow(non_snake_case)]
 impl GameManager {
-    pub fn AddScore(&mut self, points: i32) {
-        self.add_score(points);
+    #[must_use]
+    pub fn has_extra_unlocked(&self, character: i32, shottype: i32) -> bool {
+        self.IsExtraUnlocked(character, shottype)
     }
+
+    pub fn add_score(&mut self, points: i32) {
+        self.AddScore(points);
+    }
+
+    pub fn increase_subrank(&mut self, amount: i32) {
+        self.AddSubRank(amount);
+    }
+
+    pub fn decrease_subrank(&mut self, amount: i32) {
+        self.SubSubRank(amount);
+    }
+
     pub fn IncreaseSubrank(&mut self, amount: i32) {
-        self.increase_subrank(amount);
+        self.AddSubRank(amount);
     }
+
     pub fn DecreaseSubrank(&mut self, amount: i32) {
-        self.decrease_subrank(amount);
+        self.SubSubRank(amount);
     }
+
     #[must_use]
     pub const fn GetLives(&self) -> i32 {
         self.lives_remaining as i32
     }
+
     #[must_use]
     pub fn IsInBounds(&self, x: f32, y: f32, width: f32, height: f32) -> BOOL {
-        self.is_in_bounds(x, y, width, height)
+        self.IsInPlayArea(x, y, width, height)
     }
+
     #[must_use]
-    pub const fn RankLerpInt(&self, min_val: i32, max_val: i32) -> i32 {
-        self.rank * (max_val - min_val) / 32 + min_val
+    pub fn is_in_bounds(&self, x: f32, y: f32, width: f32, height: f32) -> BOOL {
+        self.IsInPlayArea(x, y, width, height)
     }
+
     #[must_use]
-    pub fn RankLerpFloat(&self, min_val: f32, max_val: f32) -> f32 {
-        self.rank as f32 * (max_val - min_val) / 32.0 + min_val
+    pub const fn rank_lerp_int(&self, min_val: i32, max_val: i32) -> i32 {
+        self.RankLerpInt(min_val, max_val)
+    }
+
+    #[must_use]
+    pub fn rank_lerp_float(&self, min_val: f32, max_val: f32) -> f32 {
+        self.RankLerpFloat(min_val, max_val)
     }
 }
 
@@ -460,6 +485,34 @@ thread_local! {
 /// Applies `f` to the global `g_GameManager`.
 pub fn with_game_manager<R>(f: impl FnOnce(&mut GameManager) -> R) -> R {
     G_GAME_MANAGER.with(|cell| f(&mut cell.borrow_mut()))
+}
+
+/// Cirno `GameManager` chain callbacks and static registration methods.
+#[allow(non_snake_case)]
+impl GameManager {
+    pub extern "C" fn OnUpdate(arg: *mut c_void) -> ChainCallbackResult {
+        game_manager_on_update(arg)
+    }
+
+    pub extern "C" fn OnDraw(arg: *mut c_void) -> ChainCallbackResult {
+        game_manager_on_draw(arg)
+    }
+
+    pub extern "C" fn AddedCallback(arg: *mut c_void) -> ZunResult {
+        game_manager_added_callback(arg)
+    }
+
+    pub extern "C" fn DeletedCallback(arg: *mut c_void) -> ZunResult {
+        game_manager_deleted_callback(arg)
+    }
+
+    pub fn RegisterChain() -> ZunResult {
+        register_chain()
+    }
+
+    pub fn RemoveChain() {
+        cut_chain();
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -535,7 +588,7 @@ pub extern "C" fn game_manager_on_update(arg: *mut c_void) -> ChainCallbackResul
         s.viewport.maxZ = 1.0;
     });
 
-    setup_camera(0.0);
+    SetupCamera(0.0);
     let fog_color = shims::stage(|stage| stage.sky_fog_color);
     with_supervisor(|s| {
         let vp = s.viewport;
@@ -621,7 +674,7 @@ pub extern "C" fn game_manager_on_draw(arg: *mut c_void) -> ChainCallbackResult 
 }
 
 /// `SetupCamera(f32)`.
-pub fn setup_camera(extra_render_distance: f32) {
+pub fn SetupCamera(extra_render_distance: f32) {
     let facing = with_game_manager(|mgr| mgr.stage_camera_facing_dir);
     let camera_distance = with_supervisor(|s| {
         let half_width = s.viewport.width as f32 / 2.0;
@@ -652,7 +705,7 @@ pub fn setup_camera(extra_render_distance: f32) {
 }
 
 /// `SetupCameraStageBackground(f32)`.
-pub fn setup_camera_stage_background(extra_render_distance: f32) {
+pub fn SetupCameraStageBackground(extra_render_distance: f32) {
     let camera_distance = with_supervisor(|s| {
         let half_width = s.viewport.width as f32 / 2.0;
         let half_height = s.viewport.height as f32 / 2.0;
@@ -961,10 +1014,10 @@ pub fn register_chain() -> ZunResult {
 
     let chain_mgr = func_chain();
     let calc = chain_mgr.create_elem_with(
-        game_manager_on_update as ChainCallback,
+        GameManager::OnUpdate as ChainCallback,
         sentinel,
-        Some(game_manager_added_callback as ChainAddedCallback),
-        Some(game_manager_deleted_callback as ChainDeletedCallback),
+        Some(GameManager::AddedCallback as ChainAddedCallback),
+        Some(GameManager::DeletedCallback as ChainDeletedCallback),
     );
     GM_CALC_HANDLE.with(|c| c.set(calc));
     if chain_mgr
@@ -973,7 +1026,12 @@ pub fn register_chain() -> ZunResult {
     {
         return ZunResult::ZunError;
     }
-    let draw = chain_mgr.create_elem_with(game_manager_on_draw as ChainCallback, sentinel, None, None);
+    let draw = chain_mgr.create_elem_with(
+        GameManager::OnDraw as ChainCallback,
+        sentinel,
+        None,
+        None,
+    );
     GM_DRAW_HANDLE.with(|c| c.set(draw));
     let _ = chain_mgr.add_to_draw_chain(draw, crate::core::TH_CHAIN_PRIO_DRAW_GAMEMANAGER);
     ZunResult::ZunSuccess
@@ -984,6 +1042,15 @@ pub fn cut_chain() {
     let chain_mgr = func_chain();
     chain_mgr.cut(GM_CALC_HANDLE.with(|c| c.replace(std::ptr::null_mut())));
     chain_mgr.cut(GM_DRAW_HANDLE.with(|c| c.replace(std::ptr::null_mut())));
+}
+
+/// Gensokyo-era helper names kept as compatibility aliases.
+pub fn setup_camera(extra_render_distance: f32) {
+    SetupCamera(extra_render_distance);
+}
+
+pub fn setup_camera_stage_background(extra_render_distance: f32) {
+    SetupCameraStageBackground(extra_render_distance);
 }
 
 #[cfg(test)]

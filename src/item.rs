@@ -1,6 +1,8 @@
 //! `ItemManager.hpp` / `ItemManager.cpp` — dropped items, their movement and
 //! pick-up effects.
 
+#![allow(non_snake_case)]
+
 use crate::compat::{BOOL, D3DXVECTOR3, FALSE, TRUE};
 use crate::core::{color_set_alpha, ramp_up, sincosmul, ZunTimer};
 
@@ -131,7 +133,7 @@ impl Default for ItemManager {
 
 impl ItemManager {
     /// `void ItemManager::SpawnItem(D3DXVECTOR3 *position, i32 type, i32 state)`
-    pub fn spawn_item(&mut self, position: &D3DXVECTOR3, item_type: i32, state: i32) {
+    pub fn SpawnItem(&mut self, position: &D3DXVECTOR3, item_type: i32, state: i32) {
         let mut i = 0i32;
         let mut current = self.next_index.clamp(0, MAX_ITEMS as i32) as usize;
         while i < MAX_ITEMS as i32 {
@@ -184,7 +186,7 @@ impl ItemManager {
     }
 
     /// `void ItemManager::OnUpdate()`
-    pub fn on_update(&mut self) {
+    pub fn UpdateItems(&mut self) {
         let mut start = 0usize;
         let mut item_acquired: BOOL = FALSE;
         while let Some(pending) = self.on_update_range(start, &mut item_acquired) {
@@ -570,7 +572,7 @@ impl ItemManager {
     }
 
     /// `void ItemManager::MagnetAllItems()`
-    pub fn magnet_all_items(&mut self) {
+    pub fn CollectAll(&mut self) {
         for item in self.items.iter_mut().take(MAX_ITEMS) {
             if item.is_in_use == 0 {
                 continue;
@@ -580,7 +582,7 @@ impl ItemManager {
     }
 
     /// `void ItemManager::OnDraw()`
-    pub fn on_draw(&mut self) {
+    pub fn DrawItems(&mut self) {
         for cur in self.items.iter_mut().take(MAX_ITEMS) {
             if cur.is_in_use == 0 {
                 continue;
@@ -617,18 +619,33 @@ impl ItemManager {
     }
 }
 
-/// C++-named helpers retained for the translated combat modules.
+/// Gensokyo-era method names kept as compatibility aliases.
 #[allow(non_snake_case)]
 impl ItemManager {
-    pub fn SpawnItem(&mut self, position: &D3DXVECTOR3, item_type: i32, state: i32) {
-        self.spawn_item(position, item_type, state);
+    pub fn spawn_item(&mut self, position: &D3DXVECTOR3, item_type: i32, state: i32) {
+        self.SpawnItem(position, item_type, state);
     }
+
+    pub fn on_update(&mut self) {
+        self.UpdateItems();
+    }
+
+    pub fn on_draw(&mut self) {
+        self.DrawItems();
+    }
+
+    pub fn magnet_all_items(&mut self) {
+        self.CollectAll();
+    }
+
     pub fn OnDraw(&mut self) {
-        self.on_draw();
+        self.DrawItems();
     }
+
     pub fn MagnetAllItems(&mut self) {
-        self.magnet_all_items();
+        self.CollectAll();
     }
+
     pub fn Reset(&mut self) {
         *self = Self::default();
     }
