@@ -6,7 +6,7 @@
 
 use std::cell::RefCell;
 
-use crate::anm::{anm_manager, current_draw_vertices, sprite_texture_id};
+use crate::spriteengine::{anm_manager, current_draw_vertices, sprite_texture_id};
 use crate::game::{AnmVm, ANM_OFFSET_TITLE01};
 use crate::platform;
 

@@ -21,7 +21,7 @@ use std::time::{Duration, Instant};
 
 use ab_glyph::{Font, FontRef, GlyphId, PxScale, ScaleFont};
 
-use crate::anm::shims::{fallback_glyph_5x7, load_system_fonts};
+use crate::spriteengine::shims::{fallback_glyph_5x7, load_system_fonts};
 use crate::compat::{BOOL, D3DCOLOR, DWORD, HRESULT, LPARAM, LPCTSTR, MSG, S_OK, UINT, WPARAM};
 pub use crate::compat::{FALSE, HDC, HWND, TRUE};
 use crate::core::ZunResult;

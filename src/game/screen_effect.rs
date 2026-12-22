@@ -19,7 +19,7 @@ use super::shims::{
     GAME_REGION_POS_X, GAME_REGION_POS_Y, GAME_REGION_WIDTH, GAME_WINDOW_HEIGHT,
     GAME_WINDOW_WIDTH,
 };
-use crate::anm::anm_manager;
+use crate::spriteengine::anm_manager;
 use crate::system::game_manager::with_game_manager as game_manager;
 
 /// `enum ScreenEffectType`

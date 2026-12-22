@@ -435,42 +435,42 @@ impl AnmManagerShim {
     }
 
     pub fn load_anm(&self, idx: i32, path: &str, offset: i32) -> ZunResult {
-        crate::anm::anm_manager(|m| m.load_anm(idx, path, offset))
+        crate::spriteengine::anm_manager(|m| m.load_anm(idx, path, offset))
     }
 
     pub fn unload_anm(&self, idx: i32) {
-        crate::anm::anm_manager(|m| m.unload_anm(idx));
+        crate::spriteengine::anm_manager(|m| m.unload_anm(idx));
     }
 
     pub fn set_script(&self, vm: &mut AnmVm, script: i32) {
-        crate::anm::anm_manager(|m| m.set_script(vm, script));
+        crate::spriteengine::anm_manager(|m| m.set_script(vm, script));
     }
 
     pub fn set_sprite(&self, vm: &mut AnmVm, sprite: i32) {
-        let _ = crate::anm::anm_manager(|m| m.set_sprite(vm, sprite));
+        let _ = crate::spriteengine::anm_manager(|m| m.set_sprite(vm, sprite));
     }
 
     pub fn set_new_sprite(&self, vm: &mut AnmVm, sprite: i32) {
-        crate::anm::anm_manager(|m| m.set_new_sprite(vm, sprite));
+        crate::spriteengine::anm_manager(|m| m.set_new_sprite(vm, sprite));
     }
 
     #[must_use]
     pub fn get_sprite(&self, sprite: i32) -> usize {
-        crate::anm::anm_manager(|m| m.get_sprite(sprite))
+        crate::spriteengine::anm_manager(|m| m.get_sprite(sprite))
     }
 
     pub fn run_anm(&self, vm: &mut AnmVm) -> i32 {
-        crate::anm::anm_manager(|m| m.run_anm(vm))
+        crate::spriteengine::anm_manager(|m| m.run_anm(vm))
     }
 
     pub fn draw_2d(&self, vm: &AnmVm) -> ZunResult {
-        crate::anm::anm_manager(|m| m.draw_2d(vm))
+        crate::spriteengine::anm_manager(|m| m.draw_2d(vm))
     }
     pub fn draw_2d_rotated(&self, vm: &AnmVm) -> ZunResult {
-        crate::anm::anm_manager(|m| m.draw_2d_rotated(vm))
+        crate::spriteengine::anm_manager(|m| m.draw_2d_rotated(vm))
     }
     pub fn draw_3d(&self, vm: &AnmVm) -> ZunResult {
-        crate::anm::anm_manager(|m| m.draw_3d(vm))
+        crate::spriteengine::anm_manager(|m| m.draw_3d(vm))
     }
 
     pub fn draw_text_to_texture_left(
@@ -482,7 +482,7 @@ impl AnmManagerShim {
         args: &[FormatArg<'_>],
     ) {
         let text = format_text(fmt, args);
-        crate::anm::anm_manager(|m| m.draw_text_to_texture_left(vm, text_color, shadow_color, &text));
+        crate::spriteengine::anm_manager(|m| m.draw_text_to_texture_left(vm, text_color, shadow_color, &text));
     }
     pub fn draw_text_to_texture_center(
         &self,
@@ -493,7 +493,7 @@ impl AnmManagerShim {
         args: &[FormatArg<'_>],
     ) {
         let text = format_text(fmt, args);
-        crate::anm::anm_manager(|m| {
+        crate::spriteengine::anm_manager(|m| {
             m.draw_text_to_texture_center(vm, text_color, shadow_color, &text)
         });
     }
@@ -506,28 +506,28 @@ impl AnmManagerShim {
         args: &[FormatArg<'_>],
     ) {
         let text = format_text(fmt, args);
-        crate::anm::anm_manager(|m| {
+        crate::spriteengine::anm_manager(|m| {
             m.draw_text_to_texture_right(vm, text_color, shadow_color, &text)
         });
     }
 
     pub fn request_back_buffer_copy(&self, file: i32, x: f32, y: f32, width: f32, height: f32) {
-        crate::anm::anm_manager(|m| {
+        crate::spriteengine::anm_manager(|m| {
             m.request_back_buffer_copy(file, x as i32, y as i32, width as i32, height as i32)
         });
     }
 
     pub fn clear_vertex_shader(&self) {
-        crate::anm::anm_manager(|m| m.clear_vertex_shader());
+        crate::spriteengine::anm_manager(|m| m.clear_vertex_shader());
     }
     pub fn clear_color_op(&self) {
-        crate::anm::anm_manager(|m| m.clear_color_op());
+        crate::spriteengine::anm_manager(|m| m.clear_color_op());
     }
     pub fn clear_blend_mode(&self) {
-        crate::anm::anm_manager(|m| m.clear_blend_mode());
+        crate::spriteengine::anm_manager(|m| m.clear_blend_mode());
     }
     pub fn clear_z_write(&self) {
-        crate::anm::anm_manager(|m| m.clear_z_write());
+        crate::spriteengine::anm_manager(|m| m.clear_z_write());
     }
 }
 

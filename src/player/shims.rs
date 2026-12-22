@@ -124,7 +124,7 @@ pub fn dummy_sprite() -> AnmLoadedSprite {
 /// TODO(port): the real manager always sets a sprite with every script.
 #[must_use]
 pub fn sprite_size(vm: &AnmVm) -> (f32, f32) {
-    crate::anm::anm_manager::sprite_ref(vm).map_or((1.0, 1.0), |s| (s.width, s.height))
+    crate::spriteengine::anm_manager::sprite_ref(vm).map_or((1.0, 1.0), |s| (s.width, s.height))
 }
 
 // ---------------------------------------------------------------------------
@@ -133,8 +133,8 @@ pub fn sprite_size(vm: &AnmVm) -> (f32, f32) {
 // transitions share one source of truth.
 // ---------------------------------------------------------------------------
 
-pub fn anm_manager<R>(f: impl FnOnce(&mut crate::anm::anm_manager::AnmManager) -> R) -> R {
-    crate::anm::anm_manager::anm_manager(f)
+pub fn anm_manager<R>(f: impl FnOnce(&mut crate::spriteengine::anm_manager::AnmManager) -> R) -> R {
+    crate::spriteengine::anm_manager::anm_manager(f)
 }
 
 pub fn bullet_manager<R>(f: impl FnOnce(&mut crate::combat::bullet::BulletManager) -> R) -> R {

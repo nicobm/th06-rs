@@ -13,7 +13,7 @@ use super::anm_idx::{
 };
 use super::effect::{Effect, EffectCallbackResult, EffectInfo};
 use super::shims::{StageNumber, SCRIPT_RUNNING};
-use crate::anm::anm_manager;
+use crate::spriteengine::anm_manager;
 use crate::system::game_manager::with_game_manager as game_manager;
 use crate::system::supervisor::with_supervisor as supervisor;
 

@@ -9,7 +9,7 @@ score_dat_serialization	headless	test:src/screens/result_screen.rs::write_score_
 midi_playback	headless	test:src/sound/midi_output.rs::end_to_end_playback_pumps_timer_and_sends_note_on	SMF parse, timer pump, note-on forwarding
 wav_dsound_streaming	headless	test:src/audio/zwave.rs::sound_manager_creates_plays_and_streams_buffers	WAV buffers, notification positions, streaming notification, fadeout
 text_helper_pipeline	headless	test:src/sound/text_helper.rs::render_text_to_texture_copies_glyph_pixels_to_output_surface	DIB glyph rasterization through texture copy and clipping
-anm_vm	headless	test:src/anm/anm_manager.rs::run_anm_interprets_instructions_until_static	ANM bytecode interpreter execution
+anm_vm	headless	test:src/spriteengine/anm_manager.rs::run_anm_interprets_instructions_until_static	ANM bytecode interpreter execution
 ecl_vm	headless	test:src/combat/ecl_manager.rs::opcode_discriminants	ECL opcode dispatch table
 player_collision	headless	test:src/player/player.rs::collisions_and_item_box	Player hitbox, graze and item collection checks
 music_room_parser	headless	test:src/game/music_room.rs::parse_musiccmt_reads_paths_titles_and_lines	Music room comment/track parser

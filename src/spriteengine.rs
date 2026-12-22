@@ -1,4 +1,4 @@
-//! `AnmManager.hpp` / `AnmManager.cpp` — the animation manager.
+//! `spriteengine.cpp` / `sprite.h` animation manager.
 //!
 //! This module is intentionally self-contained: the ported manager uses the
 //! shared [`crate::compat`], [`crate::core`], [`crate::game`],

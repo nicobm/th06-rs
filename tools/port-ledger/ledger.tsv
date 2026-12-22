@@ -1,5 +1,5 @@
 cxx_module	rust_targets	status	notes
-AnmManager	src/anm/anm_manager.rs;src/anm/shims.rs;src/game/anm_vm.rs;src/game/anm_idx.rs;src/compat/d3dx.rs	verified	ANM archive loading, VM opcodes, sprites, draw transforms, surfaces and text/surface helpers; GPU state bridged to the wgpu platform
+AnmManager	src/spriteengine/anm_manager.rs;src/spriteengine/shims.rs;src/game/anm_vm.rs;src/game/anm_idx.rs;src/compat/d3dx.rs	verified	ANM archive loading, VM opcodes, sprites, draw transforms, surfaces and text/surface helpers; GPU state bridged to the wgpu platform
 ResultScreen	src/screens/result_screen.rs;src/screens/shims.rs	verified	Score.dat parsing/writing, rankings, name entry, replay save/load and result menu flows
 MainMenu	src/screens/main_menu.rs;src/screens/shims.rs	verified	Title, options, replay browser, difficulty/character selection, cursor and configuration flows
 Gui	src/ui/gui.rs;src/ui/shims.rs	verified	HUD, spellcard and MSG dialogue VM, portraits, bonus panels and pause/result state
@@ -24,7 +24,7 @@ ItemManager	src/game/item_manager.rs	verified	Item pool, gravity, attraction, pi
 MusicRoom	src/game/music_room.rs	verified	Music room menu, track selection, comments parser and chain callbacks
 ReplayManager	src/replay/manager.rs;src/replay/file_format.rs;src/replay/shims.rs;src/game/replay_data.rs	verified	Replay recording, playback, fast-forward, stage snapshots, checksum/obfuscation and on-disk format
 ScreenEffect	src/game/screen_effect.rs;src/game/shims.rs	verified	Fade in/out, screen shake, viewport and rectangle draw jobs
-TextHelper	src/sound/text_helper.rs;src/anm/shims.rs;src/sound/shims.rs	verified	Win32 GDI calls are replaced by a pure-Rust ab_glyph/bitmap rasterizer over DIB sections; buffer allocation, pixel formats, alpha inversion, DrawText/TextOut, surface copy and the RenderTextToTexture pipeline are implemented and tested
+TextHelper	src/sound/text_helper.rs;src/spriteengine/shims.rs;src/sound/shims.rs	verified	Win32 GDI calls are replaced by a pure-Rust ab_glyph/bitmap rasterizer over DIB sections; buffer allocation, pixel formats, alpha inversion, DrawText/TextOut, surface copy and the RenderTextToTexture pipeline are implemented and tested
 Pbg3Archive	src/archive/pbg3_archive.rs;src/archive/pbg3_entry.rs	verified	PBG3 header parsing, entry lookup, LZSS decompression and archive loading
 Pbg3Reader	src/archive/pbg3_reader.rs	verified	Bit-level PBG3 archive reader, seeks, offset and checksum tracking with module-local bit-stream and file round-trip tests
 FileAbstraction	src/archive/file_abstraction.rs	verified	Win32 file API wrapper mapped to safe std::fs handles while preserving open/read/write/seek semantics

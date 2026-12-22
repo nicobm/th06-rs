@@ -117,7 +117,7 @@ reference checkout (`config/mapping.csv` joined with
 | :--- | :--- | :--- | ---: | ---: | :--- |
 | `MainMenu` | `src/screens/main_menu.rs`<br>`src/screens/shims.rs` | verified | 21 | 20,301 | Title, options, replay browser, difficulty/character selection, cursor and configuration flows |
 | `ResultScreen` | `src/screens/result_screen.rs`<br>`src/screens/shims.rs` | verified | 24 | 17,904 | Score.dat parsing/writing, rankings, name entry, replay save/load and result menu flows |
-| `AnmManager` | `src/anm/anm_manager.rs`<br>`src/anm/shims.rs`<br>`src/game/anm_vm.rs`<br>`src/game/anm_idx.rs`<br>`src/compat/d3dx.rs` | verified | 37 | 17,687 | ANM archive loading, VM opcodes, sprites, draw transforms, surfaces and text/surface helpers; GPU state bridged to the wgpu platform |
+| `AnmManager` | `src/spriteengine/anm_manager.rs`<br>`src/spriteengine/shims.rs`<br>`src/game/anm_vm.rs`<br>`src/game/anm_idx.rs`<br>`src/compat/d3dx.rs` | verified | 37 | 17,687 | ANM archive loading, VM opcodes, sprites, draw transforms, surfaces and text/surface helpers; GPU state bridged to the wgpu platform |
 | `Gui` | `src/ui/gui.rs`<br>`src/ui/shims.rs` | verified | 29 | 17,049 | HUD, spellcard and MSG dialogue VM, portraits, bonus panels and pause/result state |
 | `EclManager` | `src/combat/ecl_manager.rs`<br>`src/combat/enemy.rs` | verified | 16 | 16,943 | ECL bytecode VM, tagged stack, arithmetic, jumps and host opcodes |
 | `Player` | `src/player/player.rs`<br>`src/player/shims.rs` | verified | 30 | 16,910 | Movement, options, shots, collision, bombs, death/respawn and draw routines |
@@ -140,7 +140,7 @@ reference checkout (`config/mapping.csv` joined with
 | `MusicRoom` | `src/game/music_room.rs` | verified | 8 | 3,956 | Music room menu, track selection, comments parser and chain callbacks |
 | `ReplayManager` | `src/replay/manager.rs`<br>`src/replay/file_format.rs`<br>`src/replay/shims.rs`<br>`src/game/replay_data.rs` | verified | 11 | 3,918 | Replay recording, playback, fast-forward, stage snapshots, checksum/obfuscation and on-disk format |
 | `ScreenEffect` | `src/game/screen_effect.rs`<br>`src/game/shims.rs` | verified | 11 | 2,910 | Fade in/out, screen shake, viewport and rectangle draw jobs |
-| `TextHelper` | `src/sound/text_helper.rs`<br>`src/anm/shims.rs`<br>`src/sound/shims.rs` | verified | 11 | 2,283 | Win32 GDI calls are replaced by a pure-Rust ab_glyph/bitmap rasterizer over DIB sections; buffer allocation, pixel formats, alpha inversion, DrawText/TextOut, surface copy and the RenderTextToTexture pipeline are implemented and tested |
+| `TextHelper` | `src/sound/text_helper.rs`<br>`src/spriteengine/shims.rs`<br>`src/sound/shims.rs` | verified | 11 | 2,283 | Win32 GDI calls are replaced by a pure-Rust ab_glyph/bitmap rasterizer over DIB sections; buffer allocation, pixel formats, alpha inversion, DrawText/TextOut, surface copy and the RenderTextToTexture pipeline are implemented and tested |
 | `Pbg3Archive` | `src/archive/pbg3_archive.rs`<br>`src/archive/pbg3_entry.rs` | verified | 9 | 1,651 | PBG3 header parsing, entry lookup, LZSS decompression and archive loading |
 | `Pbg3Reader` | `src/archive/pbg3_reader.rs` | verified | 12 | 721 | Bit-level PBG3 archive reader, seeks, offset and checksum tracking with module-local bit-stream and file round-trip tests |
 | `FileAbstraction` | `src/archive/file_abstraction.rs` | verified | 12 | 700 | Win32 file API wrapper mapped to safe std::fs handles while preserving open/read/write/seek semantics |

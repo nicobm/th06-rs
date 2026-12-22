@@ -123,8 +123,8 @@ impl Default for AnmManagerShim {
     }
 }
 
-fn with_real_anm<R>(f: impl FnOnce(&mut crate::anm::AnmManager) -> R) -> R {
-    crate::anm::anm_manager(f)
+fn with_real_anm<R>(f: impl FnOnce(&mut crate::spriteengine::AnmManager) -> R) -> R {
+    crate::spriteengine::anm_manager(f)
 }
 
 impl AnmManagerShim {

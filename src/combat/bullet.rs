@@ -676,7 +676,7 @@ fn set_effects_color_table(with_texture_blending: bool) {
 /// would in the original code.
 #[must_use]
 pub fn sprite_height(vm: &AnmVm) -> f32 {
-    crate::anm::anm_manager::sprite_ref(vm).map_or(0.0, |s| s.height)
+    crate::spriteengine::anm_manager::sprite_ref(vm).map_or(0.0, |s| s.height)
 }
 
 /// Clamps a bullet colour before indexing one of the colour tables. C++ uses
@@ -1489,7 +1489,7 @@ fn finish_laser_frame(laser: &mut Laser) {
 
 #[must_use]
 pub fn sprite_width(vm: &AnmVm) -> f32 {
-    crate::anm::anm_manager::sprite_ref(vm).map_or(0.0, |s| s.width)
+    crate::spriteengine::anm_manager::sprite_ref(vm).map_or(0.0, |s| s.width)
 }
 
 fn draw_vm_for_state(bullet: &mut Bullet) -> &mut AnmVm {

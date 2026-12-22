@@ -3,7 +3,7 @@
 //! Run from a folder containing the game's DAT archives:
 //!   TH06_DUMP_FRAME=/tmp/frame.rgba cargo run --offline --example preview_anm
 
-use th06::anm::{current_draw_vertices, AnmManager};
+use th06::spriteengine::{current_draw_vertices, AnmManager};
 use th06::assets;
 use th06::game::{AnmVm, ANM_OFFSET_TITLE01};
 
@@ -72,7 +72,7 @@ fn main() {
             eprintln!("platform init: {error}");
             return;
         }
-        let texture_id = th06::anm::sprite_texture_id(&vm);
+        let texture_id = th06::spriteengine::sprite_texture_id(&vm);
         println!("sprite texture: {texture_id:?}");
         if let Some(id) = texture_id {
             if let Some((width, height, pixels)) = manager.texture_rgba(id) {

@@ -3,7 +3,7 @@
 //!
 //! Run from a folder containing `IN.DAT`, `ST.DAT`, `TL.DAT`, ...
 
-use th06::anm::AnmManager;
+use th06::spriteengine::AnmManager;
 use th06::assets;
 use th06::game::{ANM_OFFSET_TEXT, ANM_OFFSET_TITLE01};
 

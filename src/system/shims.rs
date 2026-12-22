@@ -1147,7 +1147,7 @@ impl SoundPlayerShim {
     }
 }
 
-/// Bridge to the real `AnmManager` in `crate::anm`.
+/// Bridge to the real `AnmManager` in `crate::spriteengine`.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
 pub struct AnmManagerShim {
@@ -1156,47 +1156,47 @@ pub struct AnmManagerShim {
 
 impl AnmManagerShim {
     pub fn clear_vertex_shader(&mut self) {
-        crate::anm::anm_manager(|m| m.clear_vertex_shader());
+        crate::spriteengine::anm_manager(|m| m.clear_vertex_shader());
     }
     pub fn clear_sprite(&mut self) {
-        crate::anm::anm_manager(|m| m.clear_sprite());
+        crate::spriteengine::anm_manager(|m| m.clear_sprite());
     }
     pub fn clear_texture(&mut self) {
-        crate::anm::anm_manager(|m| m.clear_texture());
+        crate::spriteengine::anm_manager(|m| m.clear_texture());
     }
     pub fn clear_color_op(&mut self) {
-        crate::anm::anm_manager(|m| m.clear_color_op());
+        crate::spriteengine::anm_manager(|m| m.clear_color_op());
     }
     pub fn clear_blend_mode(&mut self) {
-        crate::anm::anm_manager(|m| m.clear_blend_mode());
+        crate::spriteengine::anm_manager(|m| m.clear_blend_mode());
     }
     pub fn clear_z_write(&mut self) {
-        crate::anm::anm_manager(|m| m.clear_z_write());
+        crate::spriteengine::anm_manager(|m| m.clear_z_write());
     }
     pub fn setup_vertex_buffer(&mut self) {
-        crate::anm::anm_manager(|m| m.setup_vertex_buffer());
+        crate::spriteengine::anm_manager(|m| m.setup_vertex_buffer());
     }
     pub fn release_vertex_buffer(&mut self) {
-        crate::anm::anm_manager(|m| m.release_vertex_buffer());
+        crate::spriteengine::anm_manager(|m| m.release_vertex_buffer());
     }
     pub fn release_current_surfaces(&mut self) {
-        crate::anm::anm_manager(|m| m.release_current_surfaces());
+        crate::spriteengine::anm_manager(|m| m.release_current_surfaces());
     }
     pub fn back_buffer_effects(&mut self) {
-        crate::anm::anm_manager(|m| m.back_buffer_effects());
+        crate::spriteengine::anm_manager(|m| m.back_buffer_effects());
     }
     pub fn load_anm(&mut self, idx: i32, path: &str, offset: i32) -> ZunResult {
         self.last_anm = idx;
-        crate::anm::anm_manager(|m| m.load_anm(idx, path, offset))
+        crate::spriteengine::anm_manager(|m| m.load_anm(idx, path, offset))
     }
     pub fn unload_anm(&mut self, idx: i32) {
-        crate::anm::anm_manager(|m| m.unload_anm(idx));
+        crate::spriteengine::anm_manager(|m| m.unload_anm(idx));
     }
     pub fn load_surface(&mut self, surface: i32, path: &str) -> ZunResult {
-        crate::anm::anm_manager(|m| m.load_surface(surface, path))
+        crate::spriteengine::anm_manager(|m| m.load_surface(surface, path))
     }
     pub fn unload_surface(&mut self, surface: i32) {
-        crate::anm::anm_manager(|m| m.unload_surface(surface));
+        crate::spriteengine::anm_manager(|m| m.unload_surface(surface));
     }
     pub fn copy_surface_to_back_buffer(
         &mut self,
@@ -1206,7 +1206,7 @@ impl AnmManagerShim {
         dst_x: i32,
         dst_y: i32,
     ) {
-        crate::anm::anm_manager(|m| {
+        crate::spriteengine::anm_manager(|m| {
             m.copy_surface_to_back_buffer(file, src_x, src_y, dst_x, dst_y)
         });
     }

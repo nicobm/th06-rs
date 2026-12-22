@@ -36,7 +36,7 @@ pub mod audio;
 
 // Sprite engine and text rendering (Cirno `spriteengine.cpp`,
 // `textsurface.cpp`).
-pub mod anm;
+pub mod spriteengine;
 
 // Shared gameplay state, effects and managers (Cirno `effect.cpp`,
 // `screeneffect.cpp`, `item.cpp`, `gamemanager.cpp`).

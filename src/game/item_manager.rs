@@ -11,7 +11,7 @@ use super::anm_vm::AnmVm;
 use super::shims::{
     Difficulty, MAX_POWER, POWER_PER_LEVEL, SOUND_EXTEND, SOUND_ITEM_COLLECT, SOUND_POWERUP,
 };
-use crate::anm::anm_manager;
+use crate::spriteengine::anm_manager;
 use crate::system::supervisor::with_supervisor as supervisor;
 use crate::combat::bullet::bullet_manager;
 use crate::player::player::with_player as player;

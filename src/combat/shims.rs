@@ -12,7 +12,7 @@ use crate::core::{ZunResult, ZunTimer};
 use crate::game::AnmVm;
 
 // ---------------------------------------------------------------------------
-// Animation manager (delegated to `crate::anm::anm_manager`)
+// Animation manager (delegated to `crate::spriteengine::anm_manager`)
 // ---------------------------------------------------------------------------
 
 #[repr(C)]
@@ -23,58 +23,58 @@ pub struct AnmManager {
 
 impl AnmManager {
     pub fn SetScript(&mut self, vm: &mut AnmVm, script: i32) {
-        crate::anm::anm_manager(|m| m.set_script(vm, script));
+        crate::spriteengine::anm_manager(|m| m.set_script(vm, script));
     }
 
     pub fn SetNewScript(&mut self, vm: &mut AnmVm, script: i32) {
-        crate::anm::anm_manager(|m| m.set_new_script(vm, script));
+        crate::spriteengine::anm_manager(|m| m.set_new_script(vm, script));
     }
 
     pub fn SetSprite(&mut self, vm: &mut AnmVm, sprite: i32) {
-        crate::anm::anm_manager(|m| {
+        crate::spriteengine::anm_manager(|m| {
             let _ = m.set_sprite(vm, sprite);
         });
     }
 
     pub fn SetNewSprite(&mut self, vm: &mut AnmVm, sprite: i32) {
-        crate::anm::anm_manager(|m| m.set_new_sprite(vm, sprite));
+        crate::spriteengine::anm_manager(|m| m.set_new_sprite(vm, sprite));
     }
 
     #[must_use]
     pub fn RunAnm(&mut self, vm: &mut AnmVm) -> i32 {
-        crate::anm::anm_manager(|m| m.run_anm(vm))
+        crate::spriteengine::anm_manager(|m| m.run_anm(vm))
     }
 
     pub fn Draw3D(&mut self, vm: &AnmVm) {
-        crate::anm::anm_manager(|m| {
+        crate::spriteengine::anm_manager(|m| {
             let _ = m.draw_3d(vm);
         });
     }
 
     pub fn Draw2D(&mut self, vm: &AnmVm) {
-        crate::anm::anm_manager(|m| {
+        crate::spriteengine::anm_manager(|m| {
             let _ = m.draw_2d(vm);
         });
     }
 
     pub fn Draw3DRotated(&mut self, vm: &AnmVm) {
-        crate::anm::anm_manager(|m| {
+        crate::spriteengine::anm_manager(|m| {
             let _ = m.draw_3d_rotated(vm);
         });
     }
 
     pub fn Draw2DRotated(&mut self, vm: &AnmVm) {
-        crate::anm::anm_manager(|m| {
+        crate::spriteengine::anm_manager(|m| {
             let _ = m.draw_2d_rotated(vm);
         });
     }
 
     pub fn LoadAnm(&mut self, file: i32, path: &str, offset: i32) -> ZunResult {
-        crate::anm::anm_manager(|m| m.load_anm(file, path, offset))
+        crate::spriteengine::anm_manager(|m| m.load_anm(file, path, offset))
     }
 
     pub fn UnloadAnm(&mut self, file: i32) {
-        crate::anm::anm_manager(|m| m.unload_anm(file));
+        crate::spriteengine::anm_manager(|m| m.unload_anm(file));
     }
 }
 
