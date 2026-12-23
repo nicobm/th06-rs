@@ -121,7 +121,7 @@ reference checkout (`config/mapping.csv` joined with
 
 | C++ module | Rust target(s) | Status | Functions | Bytes | Notes |
 | :--- | :--- | :--- | ---: | ---: | :--- |
-| `MainMenu` | `src/mainmenu.rs`<br>`src/unsorted.rs` | verified | 21 | 20,301 | Title, options, replay browser, difficulty/character selection, cursor and configuration flows |
+| `MainMenu` | `src/mainmenu.rs`<br>`src/unsorted.rs` | verified | 21 | 20,301 | Title, options, replay browser, difficulty/character selection, cursor and configuration flows; options defaults preserve the live window mode and Key Config accepts ESC as a bindable key with swap semantics |
 | `ResultScreen` | `src/resultscreen.rs`<br>`src/unsorted.rs` | verified | 24 | 17,904 | Score.dat parsing/writing, rankings, name entry, replay save/load and result menu flows |
 | `SpriteEngine` | `src/spriteengine.rs`<br>`src/common.rs` | verified | 37 | 17,687 | ANM archive loading, VM opcodes, sprites, draw transforms, surfaces and text/surface helpers; GPU state bridged to the wgpu platform |
 | `Gui` | `src/gui.rs`<br>`src/unsorted.rs` | verified | 29 | 17,049 | HUD, spellcard and MSG dialogue VM, portraits, bonus panels and pause/result state |
@@ -138,7 +138,7 @@ reference checkout (`config/mapping.csv` joined with
 | `zwave` | `src/dsutil.rs` | verified | 29 | 6,715 | DirectSound COM moves to the pure-Rust buffer/device layer plus oxisound mixer; WAV parsing, classes, buffer positions, volume, looping, notifications, streaming and control flow are implemented and tested |
 | `Ending` | `src/ending.rs`<br>`src/unsorted.rs` | verified | 10 | 6,179 | Staff-roll opcode interpreter, fades, ending selection, parser and chain callbacks |
 | `MidiOutput` | `src/sound.rs`<br>`src/dsutil.rs` | verified | 28 | 5,729 | WinMM MIDI output is replaced by the pure-Rust software synthesizer fed by the frame-pumped multimedia timer; file parsing, delta timing, looping, fades, channel state, pitch bend, message packing and playback are implemented and tested |
-| `main` | `src/system.rs`<br>`src/platform.rs` | verified | 8 | 5,510 | WinMain/GameWindow frame loop, present/device recovery, window procedure and state wiring on the Wayland/winit + wgpu platform; tests cover frame/time helpers, window placement, device retry/init/present paths, single-instance guard and live asset gameplay |
+| `main` | `src/system.rs`<br>`src/platform.rs` | verified | 8 | 5,510 | WinMain/GameWindow frame loop, present/device recovery, window procedure and state wiring on the Wayland/winit + wgpu platform; 640x480 logical offscreen scene blit handles 4:3 scaling with lower fill cost; tests cover frame/time helpers, canvas fit, key rebinding, window placement, device retry/init/present paths, single-instance guard and live asset gameplay |
 | `SoundPlayer` | `src/sound.rs`<br>`src/dsutil.rs` | verified | 14 | 4,626 | Sound queues, WAV/BGM loading, loop points, fades and SE/BGM playback through the pure-Rust oxisound mixer |
 | `EffectManager` | `src/effect.rs` | verified | 15 | 4,465 | Particle pool, effect callbacks, spawning, update and draw jobs |
 | `GameManager` | `src/gamemanager.rs` | verified | 13 | 4,443 | Stage lifecycle, score/config state, camera setup and update/draw chain callbacks |

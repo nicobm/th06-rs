@@ -6,7 +6,7 @@ Rust translation of the th06 (東方紅魔郷　～ the Embodiment of Scarlet De
 
 ## Install
 
-Dependencies: Rust + `gcc`/`cc`, a Wayland session, Vulkan (or OpenGL/Mesa Zink fallback), PipeWire/PulseAudio, and optional Japanese fonts (a built-in ASCII fallback is used otherwise).
+Dependencies: Rust + `gcc`/`cc`, a Wayland session with `libxkbcommon`, Vulkan (or OpenGL/Mesa Zink fallback), PipeWire/PulseAudio, and optional Japanese fonts (a built-in ASCII fallback is used otherwise).
 
 ```bash
 cargo build --release
@@ -44,7 +44,7 @@ Also provide `bgm/th06_01.wav` … `bgm/th06_17.wav` (17 PCM tracks). ASCII name
 ## Technologies
 
 - Rust 2024, `#![forbid(unsafe_code)]`, no `unwrap`/`panic` lint violations.
-- `winit` (Wayland-only) + pure-Rust `xkbcommon-rs`; `wgpu` (Vulkan, OpenGL fallback).
+- `winit` (Wayland-only, `xkbcommon-dl` over `libxkbcommon`); `wgpu` (Vulkan, OpenGL fallback).
 - Pure-Rust `oxisound-pulse` stereo audio over PulseAudio/PipeWire sockets.
 - `ab_glyph`, `flate2` pure-Rust backend, `png`, `jpeg-decoder`; no SDL, X11, or C/C++ build dependencies.
 

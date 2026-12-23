@@ -48,6 +48,5 @@ Upstream references and attribution
 - Touhou Project game assets and characters remain Copyright (C) Team Shanghai
   Alice. This repository contains no game data.
 
-Third-party Rust dependencies and the vendored xkbcommon-dl shim retain their
-respective upstream licenses (MIT, Apache-2.0, BSD, Zlib and other
-GPL-3.0-compatible licenses).
+Third-party Rust dependencies retain their respective upstream licenses
+(MIT, Apache-2.0, BSD, Zlib and other GPL-3.0-compatible licenses).

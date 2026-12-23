@@ -1,7 +1,7 @@
 //! Native platform backend: Wayland window/input via `winit`, Vulkan rendering
 //! via `wgpu` with an OpenGL (Mesa Zink) fallback. No SDL, no X11, no native
-//! build toolchain. Keyboard layouts are compiled by pure-Rust `xkbcommon-rs`
-//! through the local `xkbcommon-dl` shim (no `libxkbcommon` runtime).
+//! build toolchain. Keyboard layouts use winit's dynamically loaded
+//! `xkbcommon-dl` backend (`libxkbcommon` at runtime).
 //!
 //! Everything here is feature-gated (`vulkan`). With `--no-default-features`
 //! the crate stays headless and its tests need no display or GPU.
@@ -124,6 +124,29 @@ const LOGICAL_WIDTH: f32 = 640.0;
 const LOGICAL_HEIGHT: f32 = 480.0;
 const D3DCLEAR_TARGET: u32 = 0x0000_0001;
 
+/// Fits the 4:3 logical canvas inside `target_width x target_height`,
+/// returning `(scale, offset_x, offset_y, canvas_width, canvas_height)`.
+#[must_use]
+fn fit_canvas(target_width: u32, target_height: u32) -> (f32, f32, f32, f32, f32) {
+    let scale = (target_width as f32 / LOGICAL_WIDTH).min(target_height as f32 / LOGICAL_HEIGHT);
+    let canvas_w = (LOGICAL_WIDTH * scale).round().max(1.0);
+    let canvas_h = (LOGICAL_HEIGHT * scale).round().max(1.0);
+    let ox = ((target_width as f32 - canvas_w) * 0.5).floor().max(0.0);
+    let oy = ((target_height as f32 - canvas_h) * 0.5).floor().max(0.0);
+    (scale, ox, oy, canvas_w, canvas_h)
+}
+
+/// Blit rectangle as `(x, y, width, height)`, clamped to the target.
+#[must_use]
+fn canvas_blit_rect(target_width: u32, target_height: u32) -> (u32, u32, u32, u32) {
+    let (_, ox, oy, canvas_w, canvas_h) = fit_canvas(target_width, target_height);
+    let sc_x = (ox.round() as i64).clamp(0, target_width as i64) as u32;
+    let sc_y = (oy.round() as i64).clamp(0, target_height as i64) as u32;
+    let sc_w = (canvas_w as i64).clamp(1, (target_width as i64 - sc_x as i64).max(1)) as u32;
+    let sc_h = (canvas_h as i64).clamp(1, (target_height as i64 - sc_y as i64).max(1)) as u32;
+    (sc_x, sc_y, sc_w, sc_h)
+}
+
 const SHADER: &str = r#"
 struct VertexInput {
     @location(0) clip_pos: vec4f,
@@ -174,6 +197,11 @@ fn fs_textured(input: VertexOutput) -> @location(0) vec4f {
     }
     let rgb = mix(input.fog_color_op.xyz, out_color.rgb, input.fog_factor);
     return vec4f(rgb, out_color.a);
+}
+
+@fragment
+fn fs_copy(input: VertexOutput) -> @location(0) vec4f {
+    return textureSample(sprite_texture, sprite_sampler, input.uv);
 }
 "#;
 
@@ -360,6 +388,14 @@ pub fn poll_captured_key() -> Option<KeyCode> {
     captured_key_slot().lock().ok().and_then(|mut s| s.take())
 }
 
+fn rebind_primary_key(keys: &mut [KeyCode; 9], action: usize, code: KeyCode) {
+    let old = keys[action];
+    if let Some(other) = keys.iter().position(|&k| k == code) {
+        keys[other] = old;
+    }
+    keys[action] = code;
+}
+
 /// Rebinds one of the 9 primary gameplay actions on the fly (swapping if
 /// another action already used `code`).
 pub fn set_primary_key(action: usize, code: KeyCode) {
@@ -367,11 +403,7 @@ pub fn set_primary_key(action: usize, code: KeyCode) {
         return;
     }
     if let Ok(mut keys) = primary_keys().lock() {
-        let old = keys[action];
-        if let Some(other) = keys.iter().position(|&k| k == code) {
-            keys[other] = old;
-        }
-        keys[action] = code;
+        rebind_primary_key(&mut keys, action, code);
     }
 }
 
@@ -635,6 +667,11 @@ impl ApplicationHandler<PlatformEvent> for WaylandHandler {
                     }
                     return;
                 }
+                // Key-repeat presses carry no new edge and would otherwise
+                // re-arm a key swallowed while capturing a rebind (e.g. ESC).
+                if repeat {
+                    return;
+                }
                 let bit = key_bit(code);
                 if bit != 0 {
                     let bits = &self.input.bits;
@@ -712,7 +749,11 @@ struct VulkanBackend {
     queue: wgpu::Queue,
     surface: wgpu::Surface<'static>,
     surface_config: wgpu::SurfaceConfiguration,
-    depth_view: wgpu::TextureView,
+    scene_view: wgpu::TextureView,
+    scene_depth_view: wgpu::TextureView,
+    scene_bind_group: wgpu::BindGroup,
+    blit_pipeline: wgpu::RenderPipeline,
+    blit_quad: wgpu::Buffer,
     pipelines: HashMap<PipelineKey, wgpu::RenderPipeline>,
     legacy_pipeline: wgpu::RenderPipeline,
     legacy_textured_pipeline: wgpu::RenderPipeline,
@@ -841,6 +882,73 @@ impl VulkanBackend {
                 stencil: wgpu::StencilState::default(),
                 bias: wgpu::DepthBiasState::default(),
             }),
+            multisample: wgpu::MultisampleState::default(),
+            multiview_mask: None,
+            cache: None,
+        })
+    }
+
+    fn build_blit_pipeline(
+        device: &wgpu::Device,
+        shader: &wgpu::ShaderModule,
+        format: wgpu::TextureFormat,
+        layout: &wgpu::PipelineLayout,
+    ) -> wgpu::RenderPipeline {
+        let vertex_layout = wgpu::VertexBufferLayout {
+            array_stride: std::mem::size_of::<GpuVertex>() as u64,
+            step_mode: wgpu::VertexStepMode::Vertex,
+            attributes: &[
+                wgpu::VertexAttribute {
+                    format: wgpu::VertexFormat::Float32x4,
+                    offset: 0,
+                    shader_location: 0,
+                },
+                wgpu::VertexAttribute {
+                    format: wgpu::VertexFormat::Float32x2,
+                    offset: 16,
+                    shader_location: 1,
+                },
+                wgpu::VertexAttribute {
+                    format: wgpu::VertexFormat::Float32x4,
+                    offset: 24,
+                    shader_location: 2,
+                },
+                wgpu::VertexAttribute {
+                    format: wgpu::VertexFormat::Float32x4,
+                    offset: 40,
+                    shader_location: 3,
+                },
+                wgpu::VertexAttribute {
+                    format: wgpu::VertexFormat::Float32,
+                    offset: 56,
+                    shader_location: 4,
+                },
+            ],
+        };
+        device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("th06-blit-pipeline"),
+            layout: Some(layout),
+            vertex: wgpu::VertexState {
+                module: shader,
+                entry_point: Some("vs_main"),
+                buffers: &[Some(vertex_layout)],
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: shader,
+                entry_point: Some("fs_copy"),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format,
+                    blend: None,
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+            }),
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                ..Default::default()
+            },
+            depth_stencil: None,
             multisample: wgpu::MultisampleState::default(),
             multiview_mask: None,
             cache: None,
@@ -1154,7 +1262,71 @@ fn fs_textured(input: VertexOutput) -> @location(0) vec4f {
                             ..Default::default()
                         });
 
-                        let depth_view = Self::create_depth_view(&device, width, height);
+                        let scene_texture = device.create_texture(&wgpu::TextureDescriptor {
+                            label: Some("th06-scene-640x480"),
+                            size: wgpu::Extent3d {
+                                width: LOGICAL_WIDTH as u32,
+                                height: LOGICAL_HEIGHT as u32,
+                                depth_or_array_layers: 1,
+                            },
+                            mip_level_count: 1,
+                            sample_count: 1,
+                            dimension: wgpu::TextureDimension::D2,
+                            texture_binding_view_dimension: None,
+                            format: preferred_format,
+                            usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                                | wgpu::TextureUsages::TEXTURE_BINDING
+                                | wgpu::TextureUsages::COPY_SRC,
+                            view_formats: &[],
+                        });
+                        let scene_view =
+                            scene_texture.create_view(&wgpu::TextureViewDescriptor::default());
+                        let scene_depth_view = Self::create_depth_view(
+                            &device,
+                            LOGICAL_WIDTH as u32,
+                            LOGICAL_HEIGHT as u32,
+                        );
+                        let scene_bind_group =
+                            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                                label: Some("th06-scene-bind-group"),
+                                layout: &bind_group_layout,
+                                entries: &[
+                                    wgpu::BindGroupEntry {
+                                        binding: 0,
+                                        resource: wgpu::BindingResource::TextureView(&scene_view),
+                                    },
+                                    wgpu::BindGroupEntry {
+                                        binding: 1,
+                                        resource: wgpu::BindingResource::Sampler(&sampler_clamp),
+                                    },
+                                ],
+                            });
+                        let blit_pipeline = Self::build_blit_pipeline(
+                            &device,
+                            &shader,
+                            preferred_format,
+                            &pipeline_layout,
+                        );
+                        let blit_vertex = |x: f32, y: f32, u: f32, v: f32| GpuVertex {
+                            clip_pos: [x, y, 0.0, 1.0],
+                            uv: [u, v],
+                            color: [1.0, 1.0, 1.0, 1.0],
+                            fog_color_op: [0.0, 0.0, 0.0, 0.0],
+                            fog_factor: 1.0,
+                            _pad: 0.0,
+                        };
+                        let blit_quad = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                            label: Some("th06-blit-quad"),
+                            contents: &vertices_as_bytes(&[
+                                blit_vertex(-1.0, 1.0, 0.0, 0.0),
+                                blit_vertex(1.0, 1.0, 1.0, 0.0),
+                                blit_vertex(-1.0, -1.0, 0.0, 1.0),
+                                blit_vertex(-1.0, -1.0, 0.0, 1.0),
+                                blit_vertex(1.0, 1.0, 1.0, 0.0),
+                                blit_vertex(1.0, -1.0, 1.0, 1.0),
+                            ]),
+                            usage: wgpu::BufferUsages::VERTEX,
+                        });
 
                         let mut backend = Self {
                             _instance: instance,
@@ -1162,7 +1334,11 @@ fn fs_textured(input: VertexOutput) -> @location(0) vec4f {
                             queue,
                             surface,
                             surface_config: config,
-                            depth_view,
+                            scene_view,
+                            scene_depth_view,
+                            scene_bind_group,
+                            blit_pipeline,
+                            blit_quad,
                             pipelines,
                             legacy_pipeline,
                             legacy_textured_pipeline,
@@ -1258,7 +1434,6 @@ fn fs_textured(input: VertexOutput) -> @location(0) vec4f {
             self.surface_config.width = w;
             self.surface_config.height = h;
             self.surface.configure(&self.device, &self.surface_config);
-            self.depth_view = Self::create_depth_view(&self.device, w, h);
         }
     }
 
@@ -1561,12 +1736,7 @@ fn fs_textured(input: VertexOutput) -> @location(0) vec4f {
             pass.set_vertex_buffer(0, vbuf.slice(..));
             // Preserve the original 4:3 aspect ratio with black pillarbox/letterbox
             // bars whenever the window or fullscreen monitor is wider/taller.
-            let scale =
-                (target_width as f32 / LOGICAL_WIDTH).min(target_height as f32 / LOGICAL_HEIGHT);
-            let canvas_w = (LOGICAL_WIDTH * scale).round().max(1.0);
-            let canvas_h = (LOGICAL_HEIGHT * scale).round().max(1.0);
-            let ox = ((target_width as f32 - canvas_w) * 0.5).floor().max(0.0);
-            let oy = ((target_height as f32 - canvas_h) * 0.5).floor().max(0.0);
+            let (scale, ox, oy, canvas_w, canvas_h) = fit_canvas(target_width, target_height);
             let mut current_pipeline: Option<PipelineKey> = None;
 
             for batch in batches {
@@ -1617,7 +1787,7 @@ fn fs_textured(input: VertexOutput) -> @location(0) vec4f {
         }
     }
 
-    fn encode_batches(
+    fn encode_scene_and_blit(
         &self,
         encoder: &mut wgpu::CommandEncoder,
         target_view: &wgpu::TextureView,
@@ -1625,16 +1795,43 @@ fn fs_textured(input: VertexOutput) -> @location(0) vec4f {
         vertex_buffer: Option<&wgpu::Buffer>,
         batches: &[Batch],
     ) {
+        // Rasterize the game at its native 640x480 logical resolution, then
+        // stretch the scene into the 4:3 canvas of the output target. This
+        // matches the original D3D backbuffer path and cuts fill-rate cost on
+        // high-resolution and software-rendered displays.
         self.encode_batches_to(
             encoder,
-            target_view,
-            &self.depth_view,
-            self.width,
-            self.height,
+            &self.scene_view,
+            &self.scene_depth_view,
+            LOGICAL_WIDTH as u32,
+            LOGICAL_HEIGHT as u32,
             clear,
             vertex_buffer,
             batches,
         );
+        let (sc_x, sc_y, sc_w, sc_h) = canvas_blit_rect(self.width, self.height);
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("th06-blit-pass"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: target_view,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            depth_stencil_attachment: None,
+            timestamp_writes: None,
+            occlusion_query_set: None,
+            multiview_mask: None,
+        });
+        pass.set_pipeline(&self.blit_pipeline);
+        pass.set_bind_group(0, &self.scene_bind_group, &[]);
+        pass.set_viewport(sc_x as f32, sc_y as f32, sc_w as f32, sc_h as f32, 0.0, 1.0);
+        pass.set_scissor_rect(sc_x, sc_y, sc_w, sc_h);
+        pass.set_vertex_buffer(0, self.blit_quad.slice(..));
+        pass.draw(0..6, 0..1);
     }
 
     fn render_to_offscreen_and_dump(
@@ -1662,7 +1859,7 @@ fn fs_textured(input: VertexOutput) -> @location(0) vec4f {
         let mut encoder = self
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-        self.encode_batches(
+        self.encode_scene_and_blit(
             &mut encoder,
             &offscreen_view,
             clear,
@@ -1707,11 +1904,7 @@ fn fs_textured(input: VertexOutput) -> @location(0) vec4f {
             })
         };
 
-        let pillarboxed =
-            (self.width as f32 * LOGICAL_HEIGHT - self.height as f32 * LOGICAL_WIDTH).abs() > 1.0;
-        let clear = if pillarboxed {
-            wgpu::Color::BLACK
-        } else if let Some(color) = clear_color {
+        let clear = if let Some(color) = clear_color {
             let [r, g, b, a] = decode_argb(color);
             wgpu::Color {
                 r: f64::from(r),
@@ -1732,7 +1925,7 @@ fn fs_textured(input: VertexOutput) -> @location(0) vec4f {
         batches.clear();
         self.build_geometry(
             quads,
-            pillarboxed,
+            false,
             clear_color,
             &mut all_vertices,
             &mut batches,
@@ -1759,7 +1952,6 @@ fn fs_textured(input: VertexOutput) -> @location(0) vec4f {
         } else {
             self.vertex_buffer.as_ref()
         };
-
         if let Some(frame) = frame.as_ref() {
             let view = frame
                 .texture
@@ -1767,7 +1959,13 @@ fn fs_textured(input: VertexOutput) -> @location(0) vec4f {
             let mut encoder = self
                 .device
                 .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-            self.encode_batches(&mut encoder, &view, clear, vertex_buffer, &batches);
+            self.encode_scene_and_blit(
+                &mut encoder,
+                &view,
+                clear,
+                vertex_buffer,
+                &batches,
+            );
             self.queue.submit(std::iter::once(encoder.finish()));
             if should_dump {
                 if self.surface_supports_copy_src {
@@ -2714,6 +2912,31 @@ mod tests {
         assert_eq!(parse_key_name("u"), 0);
         assert_eq!(parse_key_name("enter"), button::TH_BUTTON_ENTER);
         assert_eq!(parse_key_name("esc"), button::TH_BUTTON_MENU);
+    }
+
+    #[test]
+    fn escape_can_be_bound_and_swaps_existing_action() {
+        let mut keys = DEFAULT_PRIMARY_KEYS;
+        // Binding ESC (currently Menu) to Skip swaps Menu onto Skip's old key.
+        rebind_primary_key(&mut keys, 8, KeyCode::Escape);
+        assert_eq!(keys[8], KeyCode::Escape);
+        assert_eq!(keys[3], KeyCode::KeyI);
+        // Rebinding Menu back to ESC restores the original assignment.
+        rebind_primary_key(&mut keys, 3, KeyCode::Escape);
+        assert_eq!(keys[3], KeyCode::Escape);
+        assert_eq!(keys[8], KeyCode::KeyI);
+    }
+
+    #[test]
+    fn logical_canvas_fits_4_3_with_black_bars() {
+        assert_eq!(fit_canvas(640, 480), (1.0, 0.0, 0.0, 640.0, 480.0));
+        assert_eq!(fit_canvas(1024, 768), (1.6, 0.0, 0.0, 1024.0, 768.0));
+        assert_eq!(fit_canvas(1920, 1080), (2.25, 240.0, 0.0, 1440.0, 1080.0));
+        assert_eq!(fit_canvas(800, 800), (1.25, 0.0, 100.0, 800.0, 600.0));
+        assert_eq!(canvas_blit_rect(1920, 1080), (240, 0, 1440, 1080));
+        assert_eq!(canvas_blit_rect(800, 800), (0, 100, 800, 600));
+        let (x, y, w, h) = canvas_blit_rect(641, 480);
+        assert!(x + w <= 641 && y + h <= 480);
     }
 
     #[test]

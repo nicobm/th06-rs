@@ -89,9 +89,3 @@ panic = "deny"
 
 [profile.dev]
 opt-level = 1
-
-# winit's Wayland backend talks to xkbcommon-dl; swap the dlopen C binding for
-# a pure-Rust implementation backed by xkbcommon-rs so no libxkbcommon C
-# library is needed at runtime.
-[patch.crates-io]
-xkbcommon-dl = { path = "vendor/xkbcommon-dl" }

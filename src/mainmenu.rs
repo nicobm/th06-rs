@@ -1268,21 +1268,9 @@ impl MainMenu {
                 }
                 Some(OptionsCursor::Setdefault) => {
                     crate::system::supervisor::stop_audio();
-                    with_supervisor(|sup| {
-                        sup.cfg.life_count = shims::DEFAULT_LIFE_COUNT as u8;
-                        sup.cfg.bomb_count = shims::DEFAULT_BOMB_COUNT as u8;
-                        sup.cfg.music_mode = shims::MUSIC_MODE_WAV as u8;
-                        sup.cfg.play_sounds = 1;
-                        sup.cfg.default_difficulty = 1;
-                        sup.cfg.windowed = 1;
-                        sup.cfg.frameskip_config = 0;
-                    });
-                    self.windowed = 1;
+                    with_supervisor(|sup| reset_options_config_defaults(&mut sup.cfg));
                     #[cfg(feature = "vulkan")]
-                    {
-                        crate::platform::set_fullscreen(false);
-                        crate::platform::reset_default_keys();
-                    }
+                    crate::platform::reset_default_keys();
                     crate::system::supervisor::setup_midi_playback("bgm/th06_01.mid");
                     crate::system::supervisor::play_audio("bgm/th06_01.mid");
                 }
@@ -1438,6 +1426,18 @@ fn refresh_rate_sample(frame_count: i32, delta_time: i32) -> f32 {
     frame_count as f32 * 1000.0 / delta_time as f32
 }
 
+/// Options -> Default Settings config reset. The display mode is intentionally
+/// untouched so resetting options never switches the live window between
+/// fullscreen and windowed mode.
+fn reset_options_config_defaults(cfg: &mut crate::system::supervisor::GameConfiguration) {
+    cfg.life_count = shims::DEFAULT_LIFE_COUNT as u8;
+    cfg.bomb_count = shims::DEFAULT_BOMB_COUNT as u8;
+    cfg.music_mode = shims::MUSIC_MODE_WAV as u8;
+    cfg.play_sounds = 1;
+    cfg.default_difficulty = 1;
+    cfg.frameskip_config = 0;
+}
+
 thread_local! {
     static KEY_REBIND_ROW: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
 }
@@ -1491,12 +1491,8 @@ fn keyconfig_case(menu: &mut MainMenu) {
 
         if let Some(row) = rebinding {
             if let Some(code) = crate::platform::poll_captured_key() {
-                if code != winit::keyboard::KeyCode::Escape {
-                    crate::platform::set_primary_key(row, code);
-                    sound_player().QueueSound(SOUND_MENU_SELECT, 0);
-                } else {
-                    sound_player().QueueSound(SOUND_MENU_CANCEL, 0);
-                }
+                crate::platform::set_primary_key(row, code);
+                sound_player().QueueSound(SOUND_MENU_SELECT, 0);
                 KEY_REBIND_ROW.with(|c| c.set(None));
             }
             return;
@@ -2671,6 +2667,30 @@ mod tests {
         assert_eq!(refresh_rate_sample(30, 500), 60.0);
         assert_eq!(refresh_rate_sample(31, 500), 62.0);
         assert_eq!(refresh_rate_sample(62, 500), 124.0);
+    }
+
+    #[test]
+    fn options_default_settings_preserve_window_mode() {
+        for windowed in [0, 1] {
+            let mut cfg = crate::system::supervisor::GameConfiguration {
+                life_count: 4,
+                bomb_count: 2,
+                music_mode: MUSIC_MODE_MIDI as u8,
+                play_sounds: 0,
+                default_difficulty: 4,
+                windowed,
+                frameskip_config: 2,
+                ..Default::default()
+            };
+            reset_options_config_defaults(&mut cfg);
+            assert_eq!(cfg.windowed, windowed);
+            assert_eq!(cfg.life_count, shims::DEFAULT_LIFE_COUNT as u8);
+            assert_eq!(cfg.bomb_count, shims::DEFAULT_BOMB_COUNT as u8);
+            assert_eq!(cfg.music_mode, shims::MUSIC_MODE_WAV as u8);
+            assert_eq!(cfg.play_sounds, 1);
+            assert_eq!(cfg.default_difficulty, 1);
+            assert_eq!(cfg.frameskip_config, 0);
+        }
     }
 
     #[test]
