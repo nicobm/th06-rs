@@ -1747,7 +1747,7 @@ pub fn UpdateBullets(player: &mut Player) {
                         bullet.velocity.x = vector_x * bullet.speed / vec_length;
                         bullet.velocity.y = vector_y * bullet.speed / vec_length;
                     } else if bullet.speed < 10.0 {
-                        bullet.speed += 0.33333333;
+                        bullet.speed += 0.33333334;
                         let vector_x = bullet.velocity.x;
                         let vector_y = bullet.velocity.y;
                         let vec_length = (zun_square(vector_x) + zun_square(vector_y)).sqrt();

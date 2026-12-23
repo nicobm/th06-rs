@@ -43,7 +43,7 @@ impl Rng {
     }
 
     pub fn get_random_f32(&mut self) -> f32 {
-        self.get_random_u32() as f32 / 0xffff_ffffu32 as f32
+        self.get_random_u32() as f32 / 4_294_967_296.0_f32
     }
 
     pub fn get_random_u16_in_range(&mut self, range: u16) -> u16 {

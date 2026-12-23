@@ -965,7 +965,11 @@ pub fn ResolveOperand<'a>(
             || x == EclVarId::PlayerPosZ as i32 =>
         {
             set_type(&mut value_type, EclValueType::Readonly);
-            let idx = (x - EclVarId::PlayerPosX as i32) as usize;
+            let idx = match x {
+                v if v == EclVarId::PlayerPosX as i32 => 0,
+                v if v == EclVarId::PlayerPosY as i32 => 1,
+                _ => 2,
+            };
             EclVarRef::LiteralFloat(player(|p| match idx {
                 0 => p.position.x,
                 1 => p.position.y,
@@ -1013,7 +1017,11 @@ fn math_inc_dec_readonly(enemy: &mut Enemy, var_id: i32, delta: i32) -> bool {
             || x == EclVarId::PlayerPosY as i32
             || x == EclVarId::PlayerPosZ as i32 =>
         {
-            let idx = (x - EclVarId::PlayerPosX as i32) as usize;
+            let idx = match x {
+                v if v == EclVarId::PlayerPosX as i32 => 0,
+                v if v == EclVarId::PlayerPosY as i32 => 1,
+                _ => 2,
+            };
             player(|p| {
                 let field = match idx {
                     0 => &mut p.position.x,
@@ -2543,6 +2551,31 @@ mod tests {
         crate::gamemanager::with_game_manager(|gm| gm.difficulty = 2);
         let difficulty = ResolveFloatOperand(&mut enemy, EclVarId::Difficulty as i32 as f32, None);
         assert_eq!(difficulty.as_f32().to_bits(), 2);
+    }
+
+    #[test]
+    fn ecl_player_position_operands_map_to_each_axis() {
+        crate::player::with_player(|p| {
+            p.position = D3DXVECTOR3::new(12.5, 34.25, 0.75);
+        });
+        let mut enemy = Enemy::default();
+        for (var, expected) in [
+            (EclVarId::PlayerPosX, 12.5f32),
+            (EclVarId::PlayerPosY, 34.25),
+            (EclVarId::PlayerPosZ, 0.75),
+        ] {
+            let resolved = ResolveOperand(&mut enemy, var as i32, None);
+            assert!((resolved.as_f32() - expected).abs() < 1e-6, "{var:?}");
+            let float_resolved =
+                ResolveFloatOperand(&mut enemy, var as i32 as f32, None).as_f32();
+            assert!((float_resolved - expected).abs() < 1e-6, "{var:?}");
+        }
+        assert!(math_inc_dec_readonly(
+            &mut enemy,
+            EclVarId::PlayerPosY as i32,
+            1
+        ));
+        crate::player::with_player(|p| assert_eq!(p.position.y.to_bits(), 34.25f32.to_bits() + 1));
     }
 
     #[test]
