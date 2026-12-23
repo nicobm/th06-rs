@@ -4,13 +4,46 @@ Copyright (C) 2026 Nicolas (nicobm)
 This project is licensed under the GNU General Public License, version 3 only
 (GPL-3.0-only). See the LICENSE file for the full license text.
 
-Upstream reference and attribution
-----------------------------------
+Upstream references and attribution
+-----------------------------------
 
 - Cirno-Labs/th06 (https://github.com/Cirno-Labs/th06)
   Copyright (C) Cirno-Labs/th06 contributors. Licensed under GPL-3.0. Used as
-  the C++ decompilation and behavioral reference; any code incorporated from
-  it remains under GPL-3.0 with this attribution.
+  the primary C++ decompilation reference for behavior, naming, layout and
+  replay parity; any code incorporated from it remains under GPL-3.0 with
+  this attribution.
+
+- GensokyoClub/th06 (https://github.com/GensokyoClub/th06)
+  Dedicated to the public domain under CC0 1.0 Universal. Original base and
+  additional C++ decompilation reference for function/struct inventory and
+  data layouts.
+
+- N0zoM1z0/th06 (https://github.com/N0zoM1z0/th06)
+  Verification and audit reference for strict authored-function boundaries,
+  relocation inventories and two-oracle checking. Its original code is under
+  the MIT license reproduced below.
+
+  MIT License
+
+  Copyright (c) 2026 N0zoM1z0
+
+  Permission is hereby granted, free of charge, to any person obtaining a copy
+  of this software and associated documentation files (the "Software"), to deal
+  in the Software without restriction, including without limitation the rights
+  to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+  copies of the Software, and to permit persons to whom the Software is
+  furnished to do so, subject to the following conditions:
+
+  The above copyright notice and this permission notice shall be included in all
+  copies or substantial portions of the Software.
+
+  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+  IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+  FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+  AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+  LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+  OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+  SOFTWARE.
 
 - Touhou Project game assets and characters remain Copyright (C) Team Shanghai
   Alice. This repository contains no game data.

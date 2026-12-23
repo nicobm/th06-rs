@@ -5,6 +5,12 @@ by the Rust port, and how much of that coverage is backed by Rust module tests.
 It is computed by the Rust tool `tools/bin/port-ledger.rs`; no Python, shell
 scripting or manual counting is used for the published numbers.
 
+The port uses three C++ references: [Cirno-Labs/th06](https://github.com/Cirno-Labs/th06)
+(GPL-3.0, primary behavior, naming, layout and replay-parity reference),
+[GensokyoClub/th06](https://github.com/GensokyoClub/th06) (CC0, original port
+base and data-layout reference), and [N0zoM1z0/th06](https://github.com/N0zoM1z0/th06)
+(MIT, strict authored-function and relocation audit reference).
+
 ## What the percentages mean
 
 The denominator is the set of **authored, byte-exact functions** recorded by
