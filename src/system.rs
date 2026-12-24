@@ -2200,6 +2200,12 @@ fn create_shim_device() -> Option<Box<D3dDeviceShim>> {
     Some(Box::new(D3dDeviceShim::default()))
 }
 
+/// The port always launches in fullscreen, regardless of the saved
+/// `windowed` configuration byte from a previous session.
+pub fn force_startup_fullscreen(cfg: &mut crate::system::supervisor::GameConfiguration) {
+    cfg.windowed = 0;
+}
+
 /// `(style, x, y)` passed to `CreateWindow` for windowed/fullscreen modes.
 #[must_use]
 pub fn game_window_placement(windowed: bool) -> (DWORD, i32, i32) {
@@ -2668,7 +2674,11 @@ pub fn win_main(
     let config_path = resolved_config_path();
     let config_failed = with_supervisor(|s| {
         s.h_instance = h_instance;
-        s.load_config(&config_path).is_error()
+        let failed = s.load_config(&config_path).is_error();
+        if !failed {
+            force_startup_fullscreen(&mut s.cfg);
+        }
+        failed
     });
     if config_failed {
         flush();
@@ -6452,6 +6462,19 @@ mod tests {
             offset_of!(Supervisor, startup_time_before_menu_music)
                 < offset_of!(Supervisor, d3d_caps)
         );
+    }
+
+    #[test]
+    fn startup_config_always_starts_fullscreen() {
+        let mut cfg = GameConfiguration {
+            windowed: 1,
+            life_count: 4,
+            ..Default::default()
+        };
+        crate::system::force_startup_fullscreen(&mut cfg);
+        assert_eq!(cfg.windowed, 0);
+        // Other saved settings are preserved.
+        assert_eq!(cfg.life_count, 4);
     }
 
     #[test]

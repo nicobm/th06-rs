@@ -11,7 +11,7 @@ EnemyManager	src/enemy.rs;src/unsorted.rs	verified	Enemy slots, ECL timeline, sp
 AsciiText	src/ascii.rs;src/unsorted.rs	verified	ASCII queues, popups, PauseMenu pause/retry menus, formatting and glyph selection
 Global	src/chain.rs;src/system.rs;src/rng.rs;src/utils.rs;src/common.rs	verified	Chain, RNG, error context, file-system helpers, controller input, D3DX math and running-instance guard; Linux input backend replaces Win32/DirectInput
 BombData	src/bomb.rs	verified	Reimu and Marisa bomb calc/draw routines, damage regions, timers and ANM scripts
-Supervisor	src/system.rs	verified	Configuration, PBG3 archive setup, state machine, chain registration, audio selection and frame timing
+Supervisor	src/system.rs	verified	Configuration, PBG3 archive setup, state machine, chain registration, audio selection and frame timing; startup always forces fullscreen while preserving other saved settings
 Stage	src/stage.rs;src/player.rs	verified	STD stage-data interpreter, object scripts, camera/fog helpers and draw passes
 zwave	src/dsutil.rs	verified	DirectSound COM moves to the pure-Rust buffer/device layer plus oxisound mixer; WAV parsing, classes, buffer positions, volume, looping, notifications, streaming and control flow are implemented and tested
 Ending	src/ending.rs;src/unsorted.rs	verified	Staff-roll opcode interpreter, fades, ending selection, parser and chain callbacks

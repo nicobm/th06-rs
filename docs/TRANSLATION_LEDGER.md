@@ -133,7 +133,7 @@ reference checkout (`config/mapping.csv` joined with
 | `AsciiText` | `src/ascii.rs`<br>`src/unsorted.rs` | verified | 21 | 9,398 | ASCII queues, popups, PauseMenu pause/retry menus, formatting and glyph selection |
 | `Global` | `src/chain.rs`<br>`src/system.rs`<br>`src/rng.rs`<br>`src/utils.rs`<br>`src/common.rs` | verified | 34 | 8,782 | Chain, RNG, error context, file-system helpers, controller input, D3DX math and running-instance guard; Linux input backend replaces Win32/DirectInput |
 | `BombData` | `src/bomb.rs` | verified | 9 | 8,352 | Reimu and Marisa bomb calc/draw routines, damage regions, timers and ANM scripts |
-| `Supervisor` | `src/system.rs` | verified | 23 | 6,913 | Configuration, PBG3 archive setup, state machine, chain registration, audio selection and frame timing |
+| `Supervisor` | `src/system.rs` | verified | 23 | 6,913 | Configuration, PBG3 archive setup, state machine, chain registration, audio selection and frame timing; startup always forces fullscreen while preserving other saved settings |
 | `Stage` | `src/stage.rs`<br>`src/player.rs` | verified | 12 | 6,722 | STD stage-data interpreter, object scripts, camera/fog helpers and draw passes |
 | `zwave` | `src/dsutil.rs` | verified | 29 | 6,715 | DirectSound COM moves to the pure-Rust buffer/device layer plus oxisound mixer; WAV parsing, classes, buffer positions, volume, looping, notifications, streaming and control flow are implemented and tested |
 | `Ending` | `src/ending.rs`<br>`src/unsorted.rs` | verified | 10 | 6,179 | Staff-roll opcode interpreter, fades, ending selection, parser and chain callbacks |
