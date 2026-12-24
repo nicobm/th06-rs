@@ -1,18 +1,24 @@
 # Handover: EaRA replay parity
 
-Status as of 2026-12-23 on branch `cirno-rewrite`.
+> Historical note: this handover was written on the former `cirno-rewrite`
+> branch, which has since been folded into `main`. The observations and next
+> steps below are retained for reference; re-run the replay corpus against
+> current `main` to confirm EaRA parity.
+
+Status as of 2026-12-23 (historical, on `cirno-rewrite`):
 
 ## Current state
 
-- 16 of 17 reference replays already pass with exact expected final scores.
-- Only `th6_udEaRA.rpy` (Easy / ReimuA) fails.
+- 16 of 17 reference replays pass with exact expected final scores.
+- Only `th6_udEaRA.rpy` (Easy / ReimuA) was still failing at the time of this
+  handover.
 - This commit keeps three intended reference-parity fixes and removes all
   temporary replay-debug instrumentation:
   - `Rng::get_random_f32` uses the explicit `4_294_967_296.0_f32` denominator.
   - ReimuA homing speed increment is `0.33333334f32`.
   - ECL `PlayerPosX/Y/Z` operands map to explicit axis indices `0/1/2` in
     `ResolveOperand` and `math_inc_dec_readonly`, with a regression test.
-- Do not merge to `main` until EaRA parity is fixed.
+- The branch was not to be merged into `main` until EaRA parity was fixed.
 
 ## EaRA stage 5 oracle and observations
 
@@ -111,8 +117,8 @@ These are outside the repository and may disappear; regenerate if needed.
    cargo run --release --bin port-ledger -- --check
    cargo run --release --bin verify-ledger -- --check
    ```
-7. Commit in English on `cirno-rewrite`; do not push or merge to `main`
-   until EaRA parity is fixed.
+7. Commit in English; originally this work stayed on `cirno-rewrite` and was
+   not pushed or merged into `main` until EaRA parity was fixed.
 
 ## Headless replay run pattern
 
