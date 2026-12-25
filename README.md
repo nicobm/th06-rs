@@ -71,7 +71,14 @@ function snapshot and the Rust module ledger.
 The generated verification coverage ledger is documented in
 [docs/VERIFICATION_LEDGER.md](docs/VERIFICATION_LEDGER.md). Percentages are
 computed by `cargo run --release --bin verify-ledger` from Rust test evidence,
-required runtime scenario rows and repository guardrails.
+required runtime scenario rows, the 17 bundled World Record `.rpy` recordings
+in `tools/replays/` (93 stages across Easy/Normal/Hard/Lunatic and Extra), and
+repository guardrails. Reproduce the 1:1 replay parity check against your local
+assets with:
+
+```bash
+cargo run --release --bin replay-parity -- --assets "/path/to/touhou6_folder"
+```
 
 <!-- VERIFY-LEDGER:START -->
 | Metric | Covered | Required | Coverage |

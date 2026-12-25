@@ -4,7 +4,7 @@ These 17 player recordings (`.rpy`) come from the
 [Embodiment of Scarlet Devil world record table](https://maribelhearn.com/wr)
 via the `Cirno-Labs/th06` replay corpus. They cover all four shot types
 (`ReimuA`, `ReimuB`, `MarisaA`, `MarisaB`) across Easy, Normal, Hard, and
-Lunatic, plus `ReimuA` on Extra (97 stages total).
+Lunatic, plus `ReimuA` on Extra (93 stages total).
 
 `manifest.json` retains each recording's source URL, credited player, date,
 shot type, difficulty, expected final score, and SHA-1 hash. The recordings

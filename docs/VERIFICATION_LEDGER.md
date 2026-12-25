@@ -40,7 +40,7 @@ behind unit tests.
 Rows in `tools/verify-ledger/replays.tsv` track full-run behavioral parity
 against the 17 TH06 v1.02h World Record `.rpy` recordings bundled in
 `tools/replays/` (with provenance in `tools/replays/manifest.json`; all 4 shot
-types across Easy, Normal, Hard and Lunatic, plus ReimuA Extra — 97 stages
+types across Easy, Normal, Hard and Lunatic, plus ReimuA Extra — 93 stages
 total). `verify-ledger` validates that every listed `.rpy` file is present in
 `tools/replays/` with a valid `T6RP` header, and `tools/bin/replay-parity.rs`
 executes them headlessly through the real `th06-rs` engine, verifying natural
