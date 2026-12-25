@@ -80,6 +80,8 @@ required runtime scenario rows and repository guardrails.
 | Headless scenarios | 16 | 16 | 100.00% |
 | Live-asset scenarios | 20 | 20 | 100.00% |
 | All required scenarios | 36 | 36 | 100.00% |
+| World-record replay parity (1:1) | 17 | 17 | 100.00% |
+| World-record replay stages exact | 93 | 93 | 100.00% |
 | Engineering guardrails | 3 | 3 | 100.00% |
 <!-- VERIFY-LEDGER:END -->
 

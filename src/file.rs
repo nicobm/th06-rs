@@ -97,6 +97,7 @@ impl File {
     /// `fopen`-style open: the first of `r`, `w` or `a` in `mode` selects the
     /// access mode, exactly like the C++ scan loop.
     pub fn Open(&mut self, filename: &str, mode: &str) -> BOOL {
+        self.Close();
         let mut is_append_mode = false;
         let mut creation_disposition: DWORD = 0;
         let mut found = false;
@@ -341,5 +342,17 @@ mod tests {
         let mut file = File::new();
         assert_eq!(file.Open(&temp_path("mode"), "xyz"), FALSE);
         assert!(!file.is_open());
+    }
+
+    #[test]
+    fn open_closes_existing_handle_before_mode_check() {
+        let path = temp_path("reopen");
+        let mut file = File::new();
+        assert_eq!(file.Open(&path, "wb"), TRUE);
+        assert!(file.is_open());
+        assert_eq!(file.Open(&path, "xyz"), FALSE);
+        assert!(!file.is_open());
+        assert_eq!(file.access, 0);
+        let _ = std::fs::remove_file(path);
     }
 }

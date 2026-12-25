@@ -915,7 +915,7 @@ impl Gui {
                         imp.boss_health_bar_state = BossHealthBarState::FadingOut as u8;
                     }
                     if self.boss_ui_alpha > 0 {
-                        self.boss_ui_alpha -= 4;
+                        self.boss_ui_alpha = self.boss_ui_alpha.wrapping_sub(4);
                     } else {
                         self.boss_ui_alpha = 0;
                     }

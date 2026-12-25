@@ -5430,10 +5430,6 @@ impl Supervisor {
             if let Some(midi) = self.midi_output.as_deref_mut() {
                 midi.play_file(midi_file_idx);
             }
-            // Fall back to WAV stage/boss tracks when WAV assets are present on disk.
-            if crate::assets::resolve_path("bgm/th06_01.wav").is_some() {
-                return TRUE;
-            }
             return FALSE;
         }
         TRUE
@@ -5453,16 +5449,6 @@ impl Supervisor {
             MusicMode::Midi => {
                 if let Some(midi) = self.midi_output.as_deref_mut() {
                     midi.load_and_play(path);
-                }
-                if crate::assets::resolve_path(&wav_path).is_some() {
-                    shims::sound_player(|player| {
-                        player.LoadBgm(&wav_path);
-                        if player.LoadBgmLoop(&pos_path) < ZunResult::ZunSuccess as i32 {
-                            player.PlayBgm(FALSE);
-                        } else {
-                            player.PlayBgm(TRUE);
-                        }
-                    });
                 }
                 ZunResult::ZunSuccess
             }
@@ -5555,19 +5541,7 @@ pub fn play_audio(path: &str) -> ZunResult {
         with_supervisor(|s| s.midi_output = midi);
     }
     match mode {
-        MusicMode::Midi => {
-            if crate::assets::resolve_path(&wav_path).is_some() {
-                shims::sound_player(|player| {
-                    player.LoadBgm(&wav_path);
-                    if player.LoadBgmLoop(&pos_path) < ZunResult::ZunSuccess as i32 {
-                        player.PlayBgm(FALSE);
-                    } else {
-                        player.PlayBgm(TRUE);
-                    }
-                });
-            }
-            ZunResult::ZunSuccess
-        }
+        MusicMode::Midi => ZunResult::ZunSuccess,
         MusicMode::Wav => {
             shims::sound_player(|player| {
                 player.LoadBgm(&wav_path);
@@ -5601,10 +5575,7 @@ pub fn stop_audio() -> ZunResult {
         with_supervisor(|s| s.midi_output = midi);
     }
     match mode {
-        MusicMode::Midi => {
-            shims::sound_player(|player| player.StopBgm());
-            ZunResult::ZunSuccess
-        }
+        MusicMode::Midi => ZunResult::ZunSuccess,
         MusicMode::Wav => {
             shims::sound_player(|player| player.StopBgm());
             ZunResult::ZunSuccess
@@ -5631,15 +5602,7 @@ pub fn fade_out_music(fade_out_seconds: f32) -> ZunResult {
         with_supervisor(|s| s.midi_output = midi);
     }
     match mode {
-        MusicMode::Midi => {
-            let seconds = if game_speed == 0.0 || game_speed > 1.0 {
-                fade_out_seconds
-            } else {
-                fade_out_seconds / game_speed
-            };
-            shims::sound_player(|player| player.FadeOutBgm(seconds));
-            ZunResult::ZunSuccess
-        }
+        MusicMode::Midi => ZunResult::ZunSuccess,
         MusicMode::Wav => {
             let seconds = if game_speed == 0.0 || game_speed > 1.0 {
                 fade_out_seconds
@@ -5667,9 +5630,6 @@ pub fn play_midi_file(midi_file_idx: i32) -> BOOL {
         }
         if midi.is_some() {
             with_supervisor(|s| s.midi_output = midi);
-        }
-        if crate::assets::resolve_path("bgm/th06_01.wav").is_some() {
-            return TRUE;
         }
         return FALSE;
     }

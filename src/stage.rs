@@ -15,7 +15,7 @@ use crate::common::{
     c_void, d3dx_vec3_project, BOOL, D3DCOLOR, D3DVIEWPORT8, D3DXMATRIX, D3DXVECTOR3, FALSE, TRUE,
 };
 use crate::core::{
-    color_channel, color_set_alpha, ramp_up, zun_lerp, ChainAddedCallback, ChainCallback,
+    color_channel, color_set_alpha, zun_lerp, ChainAddedCallback, ChainCallback,
     ChainCallbackResult, ChainDeletedCallback, ChainElem, Float2, FloatRect, ZunResult, Timer,
     COLOR_BLACK, TH_CHAIN_PRIO_CALC_STAGE, TH_CHAIN_PRIO_DRAW_HIGH_PRIO_STAGE,
     TH_CHAIN_PRIO_DRAW_LOW_PRIO_STAGE,
@@ -1057,11 +1057,7 @@ pub fn Stage_OnDrawLowPrio(stage: &mut Stage) -> ChainCallbackResult {
                 right: GAME_REGION_POS_RIGHT,
                 bottom: GAME_REGION_POS_BOTTOM,
             };
-            let alpha = ramp_up(
-                255.0,
-                stage.spellcard_ticks as f32,
-                SPELL_BACKGROUND_FADE_IN_DURATION as f32,
-            ) as i32;
+            let alpha = (stage.spellcard_ticks * 0xff) / SPELL_BACKGROUND_FADE_IN_DURATION;
             DrawColorRect(&game_region, color_set_alpha(COLOR_BLACK, alpha as u32));
         }
     }

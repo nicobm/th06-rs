@@ -35,6 +35,16 @@ The summary reports headless coverage, live-asset coverage, and combined
 scenario coverage separately so a missing live-asset harness does not hide
 behind unit tests.
 
+### World-record replay parity (1:1 behavioral oracle)
+
+Rows in `tools/verify-ledger/replays.tsv` track full-run behavioral parity
+against the 17 TH06 v1.02h World Record `.rpy` recordings from the
+`Cirno-Labs/th06` corpus (all 4 shot types across Easy, Normal, Hard and
+Lunatic, plus ReimuA Extra — 97 stages total). Each replay is executed
+headlessly through the real `th06-rs` engine by `tools/bin/replay-parity.rs`,
+verifying natural completion, exact stage order, and exact end-of-stage and
+final scores down to the last point.
+
 ### Engineering guardrails
 
 The tool checks repository-level constraints directly from the checkout:
@@ -71,6 +81,7 @@ cargo test
 cargo clippy --all-targets -- -D warnings
 cargo build --release
 cargo run --example verify_gameplay -- /path/to/touhou6_assets
+cargo run --release --bin replay-parity -- --assets /path/to/touhou6_assets --dir /path/to/th06/replays
 ```
 
 `--check` validates evidence references (files and test/case names), not that
@@ -108,9 +119,11 @@ diagnostic; do not copy its output by hand into these tables.
 | Headless scenarios | 16 | 16 | 100.00% |
 | Live-asset scenarios | 20 | 20 | 100.00% |
 | All required scenarios | 36 | 36 | 100.00% |
+| World-record replay parity (1:1) | 17 | 17 | 100.00% |
+| World-record replay stages exact | 93 | 93 | 100.00% |
 | Engineering guardrails | 3 | 3 | 100.00% |
 
-Detected Rust `#[test]` functions: 323.
+Detected Rust `#[test]` functions: 325.
 
 ### Engineering guardrails
 
@@ -181,4 +194,26 @@ Guardrails passing: 3 / 3 (100.00%).
 | ending_playback | live-assets | `example:tools/verify_gameplay.rs::ending_playback` | covered | Verification harness enters the real Ending state and renders the ED/TL ending script with text |
 | all_shot_types_and_difficulties | live-assets | `example:tools/verify_gameplay.rs::all_shot_types_and_difficulties` | covered | All 5 difficulties (including Extra) x 2 characters x 2 shot types start stage 1; selection screens verified distinct |
 | live_audio_wav_bgm_and_sfx | live-assets | `example:tools/verify_gameplay.rs::live_audio_wav_bgm_and_sfx` | covered | Headless audio-enabled runs capture non-silent title WAV BGM and menu SFX from the software mixer |
+
+### World-record replay parity (`replay-parity`)
+
+| Replay | Shot | Difficulty | Stages | Expected score | Status | Notes |
+| :--- | :--- | :--- | ---: | ---: | :--- | :--- |
+| `th6_udEaRA.rpy` | ReimuA | Easy | 5 | 151209550 | verified | All 5 stages exact score via replay-parity |
+| `th6_udEaRB.rpy` | ReimuB | Easy | 5 | 174733570 | verified | All 5 stages exact score via replay-parity |
+| `th6_udEaMA.rpy` | MarisaA | Easy | 5 | 152283550 | verified | All 5 stages exact score via replay-parity |
+| `th6_udEaMB.rpy` | MarisaB | Easy | 5 | 156937990 | verified | All 5 stages exact score via replay-parity |
+| `th6_udNoRA.rpy` | ReimuA | Normal | 6 | 312301490 | verified | All 6 stages exact score via replay-parity |
+| `th6_udNoRB.rpy` | ReimuB | Normal | 6 | 366299400 | verified | All 6 stages exact score via replay-parity |
+| `th6_udNoMA.rpy` | MarisaA | Normal | 6 | 315314580 | verified | All 6 stages exact score via replay-parity |
+| `th6_udNoMB.rpy` | MarisaB | Normal | 6 | 320191010 | verified | All 6 stages exact score via replay-parity |
+| `th6_udHaRA.rpy` | ReimuA | Hard | 6 | 409240370 | verified | All 6 stages exact score via replay-parity |
+| `th6_udHaRB.rpy` | ReimuB | Hard | 6 | 551876370 | verified | All 6 stages exact score via replay-parity |
+| `th6_udHaMA.rpy` | MarisaA | Hard | 6 | 430720540 | verified | All 6 stages exact score via replay-parity |
+| `th6_udHaMB.rpy` | MarisaB | Hard | 6 | 441425110 | verified | All 6 stages exact score via replay-parity |
+| `th6_udLuRA.rpy` | ReimuA | Lunatic | 6 | 629490000 | verified | All 6 stages exact score via replay-parity |
+| `th6_udLuRB.rpy` | ReimuB | Lunatic | 6 | 804515970 | verified | All 6 stages exact score via replay-parity |
+| `th6_udLuMA.rpy` | MarisaA | Lunatic | 6 | 615678330 | verified | All 6 stages exact score via replay-parity |
+| `th6_udLuMB.rpy` | MarisaB | Lunatic | 6 | 680854500 | verified | All 6 stages exact score via replay-parity |
+| `th6_udExRA.rpy` | ReimuA | Extra | 1 | 650554360 | verified | Extra stage exact score via replay-parity |
 <!-- VERIFICATION-LEDGER:END -->

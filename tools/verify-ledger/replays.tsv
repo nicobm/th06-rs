@@ -1,0 +1,18 @@
+replay	shot	difficulty	stages	expected_score	status	notes
+th6_udEaRA.rpy	ReimuA	Easy	5	151209550	verified	All 5 stages exact score via replay-parity
+th6_udEaRB.rpy	ReimuB	Easy	5	174733570	verified	All 5 stages exact score via replay-parity
+th6_udEaMA.rpy	MarisaA	Easy	5	152283550	verified	All 5 stages exact score via replay-parity
+th6_udEaMB.rpy	MarisaB	Easy	5	156937990	verified	All 5 stages exact score via replay-parity
+th6_udNoRA.rpy	ReimuA	Normal	6	312301490	verified	All 6 stages exact score via replay-parity
+th6_udNoRB.rpy	ReimuB	Normal	6	366299400	verified	All 6 stages exact score via replay-parity
+th6_udNoMA.rpy	MarisaA	Normal	6	315314580	verified	All 6 stages exact score via replay-parity
+th6_udNoMB.rpy	MarisaB	Normal	6	320191010	verified	All 6 stages exact score via replay-parity
+th6_udHaRA.rpy	ReimuA	Hard	6	409240370	verified	All 6 stages exact score via replay-parity
+th6_udHaRB.rpy	ReimuB	Hard	6	551876370	verified	All 6 stages exact score via replay-parity
+th6_udHaMA.rpy	MarisaA	Hard	6	430720540	verified	All 6 stages exact score via replay-parity
+th6_udHaMB.rpy	MarisaB	Hard	6	441425110	verified	All 6 stages exact score via replay-parity
+th6_udLuRA.rpy	ReimuA	Lunatic	6	629490000	verified	All 6 stages exact score via replay-parity
+th6_udLuRB.rpy	ReimuB	Lunatic	6	804515970	verified	All 6 stages exact score via replay-parity
+th6_udLuMA.rpy	MarisaA	Lunatic	6	615678330	verified	All 6 stages exact score via replay-parity
+th6_udLuMB.rpy	MarisaB	Lunatic	6	680854500	verified	All 6 stages exact score via replay-parity
+th6_udExRA.rpy	ReimuA	Extra	1	650554360	verified	Extra stage exact score via replay-parity

@@ -221,13 +221,22 @@ fn advance_while_line_end(ending: &mut Ending) {
 }
 
 fn skip_to_next_line(ending: &mut Ending) {
-    while !matches!(
-        byte_at(&ending.end_file_data, ending.end_file_data_ptr),
-        b'\n' | b'\r' | 0
-    ) {
+    while ending.end_file_data_ptr < ending.end_file_data.len()
+        && !matches!(
+            byte_at(&ending.end_file_data, ending.end_file_data_ptr),
+            b'\n' | b'\r'
+        )
+    {
         ending.end_file_data_ptr += 1;
     }
-    advance_while_line_end(ending);
+    while ending.end_file_data_ptr < ending.end_file_data.len()
+        && matches!(
+            byte_at(&ending.end_file_data, ending.end_file_data_ptr),
+            b'\n' | b'\r'
+        )
+    {
+        ending.end_file_data_ptr += 1;
+    }
 }
 
 /// Clears every VM script id, as the `CLEAR` opcode does.
@@ -839,5 +848,17 @@ mod tests {
     fn atoi_prefix() {
         assert_eq!(atoi_bytes(b"42 7\0\0"), 42);
         assert_eq!(atoi_bytes(b"-15\0"), -15);
+    }
+
+    #[test]
+    fn skip_to_next_line_ignores_embedded_nul_and_preserves_leading_nul() {
+        let mut ending = Ending {
+            end_file_data: b"@x\0rest\r\n\0next".to_vec(),
+            end_file_data_ptr: 0,
+            ..Ending::default()
+        };
+        skip_to_next_line(&mut ending);
+        assert_eq!(ending.end_file_data_ptr, 9);
+        assert_eq!(ending.end_file_data[ending.end_file_data_ptr], 0);
     }
 }

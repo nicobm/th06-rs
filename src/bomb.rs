@@ -119,9 +119,9 @@ pub fn UpdateReimuABomb(player: &mut Player) {
             player.bomb.projectile_position[idx] = player.position;
             let angle_x = with_rng(|rng| rng.get_random_f32_in_range(ZUN_2PI)) - ZUN_PI;
             player.bomb.projectile_velocity[idx].x =
-                angle_x.cos() * player.bomb.projectile_custom[idx];
+                ((angle_x as f64).cos() as f32) * player.bomb.projectile_custom[idx];
             player.bomb.projectile_velocity[idx].y =
-                angle_x.sin() * player.bomb.projectile_custom[idx];
+                ((angle_x as f64).sin() as f32) * player.bomb.projectile_custom[idx];
             player.damage_region_damage_dealt[idx] = 0;
             let base = idx * VMS_PER_BOMB_PROJECTILE;
             anm_manager(|anm| {

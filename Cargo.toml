@@ -52,6 +52,10 @@ path = "tools/bin/port-ledger.rs"
 name = "verify-ledger"
 path = "tools/bin/verify-ledger.rs"
 
+[[bin]]
+name = "replay-parity"
+path = "tools/bin/replay-parity.rs"
+
 [features]
 default = ["vulkan"]
 # Wayland-only window/input + Vulkan renderer. No X11, no SDL, no native
