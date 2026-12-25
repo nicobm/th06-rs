@@ -386,7 +386,8 @@ fn main() -> ExitCode {
             }
             "-h" | "--help" => {
                 println!(
-                    "Usage: replay-parity --assets <ASSETS_DIR> [--dir <REPLAY_DIR>] [REPLAY.rpy ...]"
+                    "Usage: replay-parity --assets <ASSETS_DIR> [--dir <REPLAY_DIR>] [REPLAY.rpy ...]\n\
+                     When no replay files or --dir are passed, defaults to tools/replays/."
                 );
                 return ExitCode::SUCCESS;
             }
@@ -404,6 +405,18 @@ fn main() -> ExitCode {
             assets_dir.display()
         );
         return ExitCode::from(2);
+    }
+    if replays.is_empty() {
+        let default_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tools/replays");
+        if default_dir.is_dir() {
+            match collect_replays(&default_dir) {
+                Ok(mut list) => replays.append(&mut list),
+                Err(e) => {
+                    eprintln!("error: {e}");
+                    return ExitCode::from(2);
+                }
+            }
+        }
     }
     if replays.is_empty() {
         eprintln!("error: pass at least one .rpy file or --dir <REPLAY_DIR>");

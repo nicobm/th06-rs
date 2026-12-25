@@ -343,9 +343,24 @@ fn validate_replays(root: &Path, rows: &[ReplayRow]) -> Result<(Coverage, Covera
     if !harness.is_file() {
         bail!("missing replay parity harness {}", harness.display());
     }
+    let replay_dir = root.join("tools/replays");
     let mut replays = Coverage::default();
     let mut stages = Coverage::default();
     for row in rows {
+        let replay_path = replay_dir.join(&row.replay);
+        if !replay_path.is_file() {
+            bail!(
+                "{}: missing bundled replay file {}",
+                row.replay,
+                replay_path.display()
+            );
+        }
+        let header = fs::read(&replay_path).map_err(|error| {
+            LedgerError(format!("read {}: {error}", replay_path.display()))
+        })?;
+        if header.get(0..4) != Some(b"T6RP") {
+            bail!("{}: not a valid T6RP replay file", replay_path.display());
+        }
         replays.total += 1;
         stages.total += row.stages;
         if row.status == "verified" {

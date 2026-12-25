@@ -38,12 +38,14 @@ behind unit tests.
 ### World-record replay parity (1:1 behavioral oracle)
 
 Rows in `tools/verify-ledger/replays.tsv` track full-run behavioral parity
-against the 17 TH06 v1.02h World Record `.rpy` recordings from the
-`Cirno-Labs/th06` corpus (all 4 shot types across Easy, Normal, Hard and
-Lunatic, plus ReimuA Extra — 97 stages total). Each replay is executed
-headlessly through the real `th06-rs` engine by `tools/bin/replay-parity.rs`,
-verifying natural completion, exact stage order, and exact end-of-stage and
-final scores down to the last point.
+against the 17 TH06 v1.02h World Record `.rpy` recordings bundled in
+`tools/replays/` (with provenance in `tools/replays/manifest.json`; all 4 shot
+types across Easy, Normal, Hard and Lunatic, plus ReimuA Extra — 97 stages
+total). `verify-ledger` validates that every listed `.rpy` file is present in
+`tools/replays/` with a valid `T6RP` header, and `tools/bin/replay-parity.rs`
+executes them headlessly through the real `th06-rs` engine, verifying natural
+completion, exact stage order, and exact end-of-stage and final scores down to
+the last point.
 
 ### Engineering guardrails
 
@@ -81,7 +83,7 @@ cargo test
 cargo clippy --all-targets -- -D warnings
 cargo build --release
 cargo run --example verify_gameplay -- /path/to/touhou6_assets
-cargo run --release --bin replay-parity -- --assets /path/to/touhou6_assets --dir /path/to/th06/replays
+cargo run --release --bin replay-parity -- --assets /path/to/touhou6_assets
 ```
 
 `--check` validates evidence references (files and test/case names), not that
