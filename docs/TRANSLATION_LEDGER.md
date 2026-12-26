@@ -113,9 +113,6 @@ reference checkout (`config/mapping.csv` joined with
 | C++ reference authored functions exact | 510 / 510 (100.00%) | 241,266 / 241,266 (100.00%) |
 | Rust implementation present (verified + ported + partial) | 510 / 510 (100.00%) | 241,266 / 241,266 (100.00%) |
 | Rust verified by module tests | 510 / 510 (100.00%) | 241,266 / 241,266 (100.00%) |
-| Rust ported (not unit-verified per module) | 0 / 510 (0.00%) | 0 / 241,266 (0.00%) |
-| Rust partial / approximate | 0 / 510 (0.00%) | 0 / 241,266 (0.00%) |
-| Excluded (debug-only C++ code) | 0 / 510 (0.00%) | 0 / 241,266 (0.00%) |
 
 ### Per-module ledger
 

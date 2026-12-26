@@ -125,7 +125,7 @@ diagnostic; do not copy its output by hand into these tables.
 | World-record replay stages exact | 93 | 93 | 100.00% |
 | Engineering guardrails | 3 | 3 | 100.00% |
 
-Detected Rust `#[test]` functions: 326.
+Detected Rust `#[test]` functions: 327.
 
 ### Engineering guardrails
 

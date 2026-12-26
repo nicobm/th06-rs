@@ -361,6 +361,19 @@ fn validate_replays(root: &Path, rows: &[ReplayRow]) -> Result<(Coverage, Covera
         if header.get(0..4) != Some(b"T6RP") {
             bail!("{}: not a valid T6RP replay file", replay_path.display());
         }
+        let version = header
+            .get(4..6)
+            .map(|bytes| u16::from_le_bytes([bytes[0], bytes[1]]));
+        let expected_version = th06::common::core::GAME_VERSION as u16;
+        if version != Some(expected_version) {
+            bail!(
+                "{}: replay version {} does not match port version 0x{expected_version:04x}",
+                replay_path.display(),
+                version
+                    .map(|value| format!("0x{value:04x}"))
+                    .unwrap_or_else(|| "missing".to_owned())
+            );
+        }
         replays.total += 1;
         stages.total += row.stages;
         if row.status == "verified" {

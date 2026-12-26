@@ -540,22 +540,63 @@ fn compute_totals(snapshot: &BTreeMap<String, Stat>, ledger: &[LedgerRow]) -> To
     totals
 }
 
+fn append_summary_row(
+    table: &mut String,
+    label: &str,
+    stat: Stat,
+    total: Stat,
+) {
+    if stat.functions == 0 {
+        return;
+    }
+    table.push_str(&format!(
+        "| {label} | {} | {} |\n",
+        count_cell(stat, total),
+        byte_cell(stat, total),
+    ));
+}
+
 fn render_summary_table(totals: &Totals) -> String {
-    format!(
-        "| Measure | Functions | Authored C++ bytes |\n| :--- | ---: | ---: |\n| C++ reference authored functions exact | {} | {} |\n| Rust implementation present (verified + ported + partial) | {} | {} |\n| Rust verified by module tests | {} | {} |\n| Rust ported (not unit-verified per module) | {} | {} |\n| Rust partial / approximate | {} | {} |\n| Excluded (debug-only C++ code) | {} | {} |\n",
-        count_cell(totals.reference, totals.reference),
-        byte_cell(totals.reference, totals.reference),
-        count_cell(totals.implemented, totals.reference),
-        byte_cell(totals.implemented, totals.reference),
-        count_cell(totals.verified, totals.reference),
-        byte_cell(totals.verified, totals.reference),
-        count_cell(totals.ported, totals.reference),
-        byte_cell(totals.ported, totals.reference),
-        count_cell(totals.partial, totals.reference),
-        byte_cell(totals.partial, totals.reference),
-        count_cell(totals.excluded, totals.reference),
-        byte_cell(totals.excluded, totals.reference),
-    )
+    let mut table = String::from(
+        "| Measure | Functions | Authored C++ bytes |\n| :--- | ---: | ---: |\n",
+    );
+    append_summary_row(
+        &mut table,
+        "C++ reference authored functions exact",
+        totals.reference,
+        totals.reference,
+    );
+    append_summary_row(
+        &mut table,
+        "Rust implementation present (verified + ported + partial)",
+        totals.implemented,
+        totals.reference,
+    );
+    append_summary_row(
+        &mut table,
+        "Rust verified by module tests",
+        totals.verified,
+        totals.reference,
+    );
+    append_summary_row(
+        &mut table,
+        "Rust ported (not unit-verified per module)",
+        totals.ported,
+        totals.reference,
+    );
+    append_summary_row(
+        &mut table,
+        "Rust partial / approximate",
+        totals.partial,
+        totals.reference,
+    );
+    append_summary_row(
+        &mut table,
+        "Excluded (debug-only C++ code)",
+        totals.excluded,
+        totals.reference,
+    );
+    table
 }
 
 fn render_readme(totals: &Totals) -> String {
@@ -807,6 +848,66 @@ mod tests {
         snapshot.insert("Gui".to_owned(), Stat { functions: 1, bytes: 2 });
         let ledger = Vec::new();
         assert!(validate_snapshot(&snapshot, &ledger).is_err());
+    }
+
+    fn totals_with_counts(ported: u64, partial: u64, excluded: u64) -> Totals {
+        let reference = Stat {
+            functions: 10,
+            bytes: 100,
+        };
+        let verified = Stat {
+            functions: 10 - ported - partial - excluded,
+            bytes: 100 - (ported + partial + excluded) * 10,
+        };
+        let mut implemented = verified;
+        implemented.add(Stat {
+            functions: ported + partial,
+            bytes: (ported + partial) * 10,
+        });
+        Totals {
+            reference,
+            verified,
+            ported: Stat {
+                functions: ported,
+                bytes: ported * 10,
+            },
+            partial: Stat {
+                functions: partial,
+                bytes: partial * 10,
+            },
+            excluded: Stat {
+                functions: excluded,
+                bytes: excluded * 10,
+            },
+            implemented,
+        }
+    }
+
+    #[test]
+    fn summary_omits_categories_with_zero_functions() {
+        let empty = totals_with_counts(0, 0, 0);
+        let readme = render_readme(&empty);
+        let docs = render_docs(&BTreeMap::new(), &[], &empty);
+        for output in [&readme, &docs] {
+            assert!(output.contains("| Rust verified by module tests |"));
+            assert!(!output.contains("| Rust ported (not unit-verified per module) |"));
+            assert!(!output.contains("| Rust partial / approximate |"));
+            assert!(!output.contains("| Excluded (debug-only C++ code) |"));
+            assert!(!output.contains("(0.00%)"));
+        }
+
+        let populated = totals_with_counts(1, 2, 3);
+        let readme = render_readme(&populated);
+        let docs = render_docs(&BTreeMap::new(), &[], &populated);
+        for output in [&readme, &docs] {
+            for label in [
+                "| Rust ported (not unit-verified per module) |",
+                "| Rust partial / approximate |",
+                "| Excluded (debug-only C++ code) |",
+            ] {
+                assert!(output.contains(label));
+            }
+        }
     }
 
     #[test]
