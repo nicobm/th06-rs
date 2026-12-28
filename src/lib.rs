@@ -102,5 +102,10 @@ pub mod platform;
     not(any(feature = "vulkan", feature = "gl"))
 ))]
 compile_error!("the `platform` feature requires either `vulkan` or `gl`");
+#[cfg(all(feature = "vulkan", feature = "gl"))]
+compile_error!(
+    "the `vulkan` and `gl` features are mutually exclusive; use \
+     `--no-default-features --features gl` for the pure OpenGL/EGL build"
+);
 pub mod installer;
 pub mod version;

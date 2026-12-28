@@ -6,19 +6,18 @@ Rust translation of the th06 (東方紅魔郷　～ the Embodiment of Scarlet De
 
 ## Install
 
-Dependencies: Rust + `gcc`/`cc`, a Wayland session with `libxkbcommon`, Vulkan (default), PipeWire/PulseAudio, and optional Japanese fonts (a built-in ASCII fallback is used otherwise). The default build is pure Vulkan and does not compile the OpenGL/EGL crates. On a host without Vulkan, build the pure OpenGL/Mesa Zink fallback instead:
+Dependencies: Rust + `gcc`/`cc`, a Wayland session with `libxkbcommon`, Vulkan or OpenGL/Mesa Zink, PipeWire/PulseAudio, and optional Japanese fonts (a built-in ASCII fallback is used otherwise). The build is either pure Vulkan or pure OpenGL/EGL, never both:
 
 ```bash
+# Pure Vulkan (default):
 cargo build --release
-# Host without Vulkan (pure GL/EGL build):
+# Pure OpenGL/EGL without Vulkan (for hosts without Vulkan):
 cargo build --release --no-default-features --features gl
-# Optional dual-backend build for runtime `TH06_BACKEND=gl` selection:
-cargo build --release --features gl
 cargo run --release -- install "/path/to/touhou6_assets.zip"
 th06
 ```
 
-At build time `build.rs` checks for a Vulkan loader and ICD JSON on the host and warns with the exact GL command when the default Vulkan-only build is requested on a machine without Vulkan. `--release` is recommended for playable performance.
+At build time `build.rs` checks for a Vulkan loader and ICD JSON on the host and warns with the exact pure-GL command when the default Vulkan-only build is requested on a machine without Vulkan. `--release` is recommended for playable performance.
 
 ## Usage
 
@@ -28,7 +27,7 @@ th06 --assets "/path/to/touhou6_folder"
 th06 --version    # th06 v1.0.0 (commit <short-hash>)
 ```
 
-Use `TH06_BACKEND=gl` (only in a build compiled with the `gl` feature) to force OpenGL/Zink and `TH06_NO_AUDIO=1` to disable audio. Controls: `WASD` move, `J` shoot/confirm, `K` bomb/cancel, `L` focus, `I` skip dialogue, `Enter` accept, `Esc` pause/back, `F11`/`Alt+Enter` fullscreen; classic arrows/`Z`/`X`/`Shift` also work. USB/Bluetooth gamepads use the Xbox layout with plug-and-play hotplug.
+Use `TH06_NO_AUDIO=1` to disable audio. Controls: `WASD` move, `J` shoot/confirm, `K` bomb/cancel, `L` focus, `I` skip dialogue, `Enter` accept, `Esc` pause/back, `F11`/`Alt+Enter` fullscreen; classic arrows/`Z`/`X`/`Shift` also work. USB/Bluetooth gamepads use the Xbox layout with plug-and-play hotplug.
 
 ## Required Game Files
 
@@ -48,7 +47,7 @@ Also provide `bgm/th06_01.wav` … `bgm/th06_17.wav` (17 PCM tracks). ASCII name
 ## Technologies
 
 - Rust 2024, `#![forbid(unsafe_code)]`, no `unwrap`/`panic` lint violations.
-- `winit` (Wayland-only, `xkbcommon-dl` over `libxkbcommon`); `wgpu` (pure Vulkan by default, optional pure OpenGL/EGL fallback behind the `gl` feature).
+- `winit` (Wayland-only, `xkbcommon-dl` over `libxkbcommon`); `wgpu` (pure Vulkan default, or pure OpenGL/EGL via `--no-default-features --features gl`).
 - Pure-Rust `oxisound-pulse` stereo audio over PulseAudio/PipeWire sockets.
 - `ab_glyph`, `flate2` pure-Rust backend, `png`, `jpeg-decoder`; no SDL, X11, or C/C++ build dependencies.
 

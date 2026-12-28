@@ -1,8 +1,8 @@
-//! Native platform backend: Wayland window/input via `winit`, Vulkan rendering
-//! via `wgpu` by default, with an optional pure OpenGL (Mesa Zink) fallback
-//! selected by the `gl` Cargo feature. No SDL, no X11, no native build
-//! toolchain. Keyboard layouts use winit's dynamically loaded `xkbcommon-dl`
-//! backend (`libxkbcommon` at runtime).
+//! Native platform backend: Wayland window/input via `winit`, with either pure
+//! Vulkan rendering via `wgpu` (default `vulkan` feature) or pure OpenGL (Mesa
+//! Zink) rendering (`--no-default-features --features gl`). No SDL, no X11, no
+//! native build toolchain. Keyboard layouts use winit's dynamically loaded
+//! `xkbcommon-dl` backend (`libxkbcommon` at runtime).
 //!
 //! Everything here is feature-gated (`platform`). With `--no-default-features`
 //! the crate stays headless and its tests need no display or GPU.
@@ -1106,19 +1106,6 @@ fn fs_textured(input: VertexOutput) -> @location(0) vec4f {
                         let order = [wgpu::Backends::VULKAN];
                         #[cfg(all(feature = "gl", not(feature = "vulkan")))]
                         let order = [wgpu::Backends::GL];
-                        #[cfg(all(feature = "vulkan", feature = "gl"))]
-                        let order = {
-                            let force_gl = std::env::var("TH06_BACKEND")
-                                .map(|v| {
-                                    matches!(v.to_ascii_lowercase().as_str(), "gl" | "zink")
-                                })
-                                .unwrap_or(false);
-                            if force_gl {
-                                [wgpu::Backends::GL, wgpu::Backends::VULKAN]
-                            } else {
-                                [wgpu::Backends::VULKAN, wgpu::Backends::GL]
-                            }
-                        };
 
                         let mut chosen = None;
                         let mut errors = Vec::new();
