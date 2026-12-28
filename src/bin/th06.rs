@@ -1,7 +1,8 @@
 //! Entry point and CLI for the pure-Rust `th06` port.
 //!
 //! With the default `vulkan` feature this runs the original `WinMain` control
-//! flow against a Wayland window and a Vulkan/GL device. Supports `install`,
+//! flow against a Wayland window and a pure Vulkan device (the optional `gl`
+//! feature builds a pure OpenGL/Zink fallback instead). Supports `install`,
 //! `verify`, `--assets <DIR>`, and clear terminal guidance when assets are
 //! missing.
 
@@ -39,7 +40,7 @@ fn resolved_dump_path() -> Option<PathBuf> {
 /// Re-executes the binary with `FONTCONFIG_FILE` set for `sctk-adwaita`
 /// Japanese title rendering. Edition 2024 makes `std::env::set_var` unsafe, so
 /// the environment is passed to a child process instead.
-#[cfg(feature = "vulkan")]
+#[cfg(feature = "platform")]
 fn reexec_with_csd_fontconfig() {
     if std::env::var_os("FONTCONFIG_FILE").is_some()
         || std::env::var_os("TH06_CSD_FONTCONFIG_REEXEC").is_some()
@@ -147,11 +148,11 @@ fn main() {
 
     // Resolve absolute paths before switching CWD into the asset/save folder so
     // `cfg.cfg`, `score.dat`, `log.txt`, and `replay/` stay isolated there.
-    #[cfg(feature = "vulkan")]
+    #[cfg(feature = "platform")]
     reexec_with_csd_fontconfig();
-    #[cfg(feature = "vulkan")]
+    #[cfg(feature = "platform")]
     th06::platform::set_frame_dump_path(resolved_dump_path());
-    #[cfg(not(feature = "vulkan"))]
+    #[cfg(not(feature = "platform"))]
     let _ = resolved_dump_path();
     let abs_root = std::fs::canonicalize(&root).unwrap_or(root);
     th06::assets::set_assets_root_override(abs_root.clone());

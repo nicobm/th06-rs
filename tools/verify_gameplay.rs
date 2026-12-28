@@ -468,34 +468,39 @@ fn main() -> ExitCode {
         "stage1 did not leave title screen ({stage_diff:.2}%)"
     );
 
-    let (rc_gl, stderr_gl) = run_case(
-        &binary,
-        "gl_zink_fallback",
-        &assets_dir,
-        gl_png,
-        60,
-        65,
-        None,
-        Some("gl"),
-    )
-    .expect("gl_zink_fallback execution error");
-    assert!(
-        rc_gl == 0 && !stderr_gl.to_ascii_lowercase().contains("panic"),
-        "gl_fallback panicked"
-    );
-    assert!(gl_png.exists(), "gl_fallback did not produce PNG");
-    let (gw, gh, gl_rgb) = decode_png_rgb(gl_png).expect("decode gl_png");
-    assert_eq!(
-        (gw, gh),
-        (w, h),
-        "gl_fallback resolution {gw}x{gh} differs from title {w}x{h}"
-    );
-    let gl_stats = image_stats(&gl_rgb);
-    println!(
-        "  gl_fallback stats: {gw}x{gh} non_black_pct={:.2} mean_luma={:.2} distinct_colors_sampled={}",
-        gl_stats.non_black_pct, gl_stats.mean_luma, gl_stats.distinct_colors_sampled
-    );
-    assert!(gl_stats.non_black_pct > 15.0, "gl_fallback looks blank");
+    #[cfg(feature = "gl")]
+    {
+        let (rc_gl, stderr_gl) = run_case(
+            &binary,
+            "gl_zink_fallback",
+            &assets_dir,
+            gl_png,
+            60,
+            65,
+            None,
+            Some("gl"),
+        )
+        .expect("gl_zink_fallback execution error");
+        assert!(
+            rc_gl == 0 && !stderr_gl.to_ascii_lowercase().contains("panic"),
+            "gl_fallback panicked"
+        );
+        assert!(gl_png.exists(), "gl_fallback did not produce PNG");
+        let (gw, gh, gl_rgb) = decode_png_rgb(gl_png).expect("decode gl_png");
+        assert_eq!(
+            (gw, gh),
+            (w, h),
+            "gl_fallback resolution {gw}x{gh} differs from title {w}x{h}"
+        );
+        let gl_stats = image_stats(&gl_rgb);
+        println!(
+            "  gl_fallback stats: {gw}x{gh} non_black_pct={:.2} mean_luma={:.2} distinct_colors_sampled={}",
+            gl_stats.non_black_pct, gl_stats.mean_luma, gl_stats.distinct_colors_sampled
+        );
+        assert!(gl_stats.non_black_pct > 15.0, "gl_fallback looks blank");
+    }
+    #[cfg(not(feature = "gl"))]
+    let _ = &gl_png;
 
     // --- Additional live-asset screens/scenarios ---
     let pause_png = Path::new("/tmp/th06_test_pause.png");

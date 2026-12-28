@@ -14,7 +14,7 @@ use std::mem::size_of;
 use std::ptr;
 
 use crate::common::{BOOL, D3DCOLOR, D3DXVECTOR3, FALSE, TRUE};
-#[cfg(not(feature = "vulkan"))]
+#[cfg(not(feature = "platform"))]
 use crate::core::is_invalid_button;
 use crate::core::{
     button, color_alpha, color_set_alpha, func_chain, is_pressed, was_pressed,
@@ -23,7 +23,7 @@ use crate::core::{
     COLOR_START_MENU_ITEM_INACTIVE, COLOR_TRANSPARENT_WHITE, COLOR_WHITE, GAME_ERROR_CONTEXT,
     TH_CHAIN_PRIO_CALC_MAINMENU, TH_CHAIN_PRIO_DRAW_MAINMENU,
 };
-#[cfg(not(feature = "vulkan"))]
+#[cfg(not(feature = "platform"))]
 use crate::game::ANM_SPRITE_TITLE01_START;
 use crate::game::{
     AnmFileIdx, AnmVm, ReplayData, ANM_OFFSET_REPLAY, ANM_OFFSET_SELECT01, ANM_OFFSET_SELECT02,
@@ -1097,7 +1097,7 @@ impl MainMenu {
                 music_mode,
             );
         }
-        #[cfg(feature = "vulkan")]
+        #[cfg(feature = "platform")]
         {
             let live_windowed = if crate::platform::is_fullscreen() {
                 0
@@ -1175,7 +1175,7 @@ impl MainMenu {
                     }
                     self.windowed -= 1;
                     with_supervisor(|s| s.cfg.windowed = self.windowed);
-                    #[cfg(feature = "vulkan")]
+                    #[cfg(feature = "platform")]
                     crate::platform::set_fullscreen(self.windowed == 0);
                 }
                 _ => {}
@@ -1242,7 +1242,7 @@ impl MainMenu {
                         self.windowed = 0;
                     }
                     with_supervisor(|s| s.cfg.windowed = self.windowed);
-                    #[cfg(feature = "vulkan")]
+                    #[cfg(feature = "platform")]
                     crate::platform::set_fullscreen(self.windowed == 0);
                 }
                 _ => {}
@@ -1254,7 +1254,7 @@ impl MainMenu {
                     sound_player().QueueSound(SOUND_MOVE_CURSOR, 0);
                     self.windowed = if self.windowed == 0 { 1 } else { 0 };
                     with_supervisor(|s| s.cfg.windowed = self.windowed);
-                    #[cfg(feature = "vulkan")]
+                    #[cfg(feature = "platform")]
                     crate::platform::set_fullscreen(self.windowed == 0);
                 }
                 Some(OptionsCursor::Keyconfig) => {
@@ -1269,7 +1269,7 @@ impl MainMenu {
                 Some(OptionsCursor::Setdefault) => {
                     crate::system::supervisor::stop_audio();
                     with_supervisor(|sup| reset_options_config_defaults(&mut sup.cfg));
-                    #[cfg(feature = "vulkan")]
+                    #[cfg(feature = "platform")]
                     crate::platform::reset_default_keys();
                     crate::system::supervisor::setup_midi_playback("bgm/th06_01.mid");
                     crate::system::supervisor::play_audio("bgm/th06_01.mid");
@@ -1462,7 +1462,7 @@ fn keyconfig_case(menu: &mut MainMenu) {
     // Hide the legacy DirectInput joystick numeric sprites (`00`) when running
     // with the native Wayland keyboard backend and render live key labels
     // beside each row instead.
-    #[cfg(feature = "vulkan")]
+    #[cfg(feature = "platform")]
     {
         for _ in 0..KEY_CONFIG_BUTTON_COUNT * 3 {
             menu.vms[vm_index].base.flags.set_is_visible_override(false);
@@ -1498,7 +1498,7 @@ fn keyconfig_case(menu: &mut MainMenu) {
             return;
         }
     }
-    #[cfg(not(feature = "vulkan"))]
+    #[cfg(not(feature = "platform"))]
     {
         let m = &menu.control_mapping;
         let buttons: [ControllerButton; KEY_CONFIG_BUTTON_COUNT] = [
@@ -1626,7 +1626,7 @@ fn keyconfig_case(menu: &mut MainMenu) {
         last_joystick_input = idx as ControllerButton;
         shims::set_last_joystick_input(last_joystick_input);
         if was_pressed(button::TH_BUTTON_RETURNMENU) {
-            #[cfg(feature = "vulkan")]
+            #[cfg(feature = "platform")]
             crate::platform::cancel_key_capture();
             KEY_REBIND_ROW.with(|c| c.set(None));
             menu.game_state = MenuState::Options as i32;
@@ -1640,7 +1640,7 @@ fn keyconfig_case(menu: &mut MainMenu) {
         }
         if was_pressed(button::TH_BUTTON_SELECTMENU) {
             match menu.cursor {
-                #[cfg(feature = "vulkan")]
+                #[cfg(feature = "platform")]
                 c if (0..KEY_CONFIG_BUTTON_COUNT as i32).contains(&c) => {
                     KEY_REBIND_ROW.with(|cell| cell.set(Some(c as usize)));
                     crate::platform::begin_key_capture();
@@ -1648,7 +1648,7 @@ fn keyconfig_case(menu: &mut MainMenu) {
                 }
                 c if c == KEY_CONFIG_BUTTON_COUNT as i32 => {
                     sound_player().QueueSound(SOUND_MENU_SELECT, 0);
-                    #[cfg(feature = "vulkan")]
+                    #[cfg(feature = "platform")]
                     crate::platform::reset_default_keys();
                     menu.control_mapping = crate::system::controller::default_xbox_mapping();
                 }

@@ -2034,7 +2034,7 @@ fn finish_frame() {
 
 /// `GameWindow::Render` — the central frame limiter and chain dispatch.
 pub fn game_window_render() -> RenderResult {
-    #[cfg(feature = "vulkan")]
+    #[cfg(feature = "platform")]
     if crate::platform::is_closing() {
         with_game_window(|w| w.is_app_closing = TRUE);
         return RenderResult::ExitSuccess;
@@ -2085,7 +2085,7 @@ pub fn game_window_render() -> RenderResult {
                     }
                     force_clear
                 });
-                #[cfg(feature = "vulkan")]
+                #[cfg(feature = "platform")]
                 {
                     let in_gameplay =
                         crate::gamemanager::with_game_manager(|gm| gm.is_in_gameplay);
@@ -2094,10 +2094,10 @@ pub fn game_window_render() -> RenderResult {
                     }
                     crate::platform::begin_frame();
                 }
-                #[cfg(not(feature = "vulkan"))]
+                #[cfg(not(feature = "platform"))]
                 let _ = force_clear;
                 let res = func_chain().run_draw_chain();
-                #[cfg(feature = "vulkan")]
+                #[cfg(feature = "platform")]
                 crate::platform::end_frame();
                 with_supervisor(|s| {
                     if let Some(dev) = s.d3d_device.as_deref_mut() {
@@ -2130,11 +2130,11 @@ pub fn game_window_render() -> RenderResult {
         }
 
         let wayland_live = {
-            #[cfg(feature = "vulkan")]
+            #[cfg(feature = "platform")]
             {
                 crate::platform::is_initialized()
             }
-            #[cfg(not(feature = "vulkan"))]
+            #[cfg(not(feature = "platform"))]
             {
                 false
             }
@@ -2305,7 +2305,7 @@ pub fn game_window_create_game_window(h_instance: HINSTANCE) {
                 + shims::get_system_metrics(SM_CYCAPTION),
         )
     };
-    #[cfg(feature = "vulkan")]
+    #[cfg(feature = "platform")]
     if let Err(error) = crate::platform::init_windowed(
         super::shims::WAYLAND_WINDOW_WIDTH,
         super::shims::WAYLAND_WINDOW_HEIGHT,
@@ -2314,7 +2314,7 @@ pub fn game_window_create_game_window(h_instance: HINSTANCE) {
     ) {
         crate::debug_print!("Wayland/Vulkan init failed: {error}");
     }
-    #[cfg(feature = "vulkan")]
+    #[cfg(feature = "platform")]
     {
         // With Wayland there is no Win32 WM_ACTIVATEAPP message to set this.
         with_game_window(|window| window.is_app_active = TRUE);
@@ -3487,7 +3487,7 @@ impl D3dDeviceShim {
     /// TODO(port): `IDirect3DDevice8::Present`.
     #[must_use]
     pub fn present(&mut self) -> HRESULT {
-        #[cfg(feature = "vulkan")]
+        #[cfg(feature = "platform")]
         crate::platform::present();
         self.present_result
     }
@@ -3503,7 +3503,7 @@ impl D3dDeviceShim {
     /// `IDirect3DDevice8::SetViewport`.
     pub fn set_viewport(&mut self, viewport: &crate::common::D3DVIEWPORT8) {
         self.viewport = *viewport;
-        #[cfg(feature = "vulkan")]
+        #[cfg(feature = "platform")]
         crate::platform::set_viewport(
             viewport.x,
             viewport.y,
@@ -3529,9 +3529,9 @@ impl D3dDeviceShim {
         _z: f32,
         _stencil: DWORD,
     ) {
-        #[cfg(feature = "vulkan")]
+        #[cfg(feature = "platform")]
         crate::platform::clear(flags, color);
-        #[cfg(not(feature = "vulkan"))]
+        #[cfg(not(feature = "platform"))]
         let _ = (flags, color);
     }
     /// `IDirect3DDevice8::BeginScene`.
@@ -3542,7 +3542,7 @@ impl D3dDeviceShim {
     pub fn set_texture(&mut self, _stage: DWORD, _texture: *mut c_void) {}
     /// `IDirect3DDevice8::SetRenderState`.
     pub fn set_render_state(&mut self, state: u32, value: DWORD) {
-        #[cfg(feature = "vulkan")]
+        #[cfg(feature = "platform")]
         match state {
             D3DRS_FOGENABLE => crate::platform::set_fog(Some(value != 0), None, None, None),
             D3DRS_FOGCOLOR => crate::platform::set_fog(None, Some(value), None, None),
@@ -3554,7 +3554,7 @@ impl D3dDeviceShim {
             D3DRS_ZWRITEENABLE => crate::platform::set_z_write(value != 0),
             _ => {}
         }
-        #[cfg(not(feature = "vulkan"))]
+        #[cfg(not(feature = "platform"))]
         let _ = (state, value);
     }
     /// TODO(port): `IDirect3DDevice8::SetTextureStageState`.
@@ -3572,7 +3572,7 @@ impl D3dDeviceShim {
     }
 }
 
-#[cfg(feature = "vulkan")]
+#[cfg(feature = "platform")]
 const D3DPT_TRIANGLESTRIP_RAW: u32 = 5;
 
 /// Shared helper used by UI/game/system D3D shims to queue 2D untextured
@@ -3582,12 +3582,12 @@ pub fn queue_d3d_primitive_up(
     count: u32,
     vertices: &[(f32, f32, f32, crate::common::D3DCOLOR)],
 ) {
-    #[cfg(feature = "vulkan")]
+    #[cfg(feature = "platform")]
     if primitive_type == D3DPT_TRIANGLESTRIP_RAW && count == 2 && vertices.len() >= 4 {
         let quad = [vertices[0], vertices[1], vertices[2], vertices[3]];
         crate::platform::queue_colored_rect_xyzrwh(&quad, false);
     }
-    #[cfg(not(feature = "vulkan"))]
+    #[cfg(not(feature = "platform"))]
     let _ = (primitive_type, count, vertices);
 }
 
@@ -4083,7 +4083,7 @@ pub fn controller_get_input() -> u16 {
         return overridden;
     }
     let mut bits = 0u16;
-    #[cfg(feature = "vulkan")]
+    #[cfg(feature = "platform")]
     if crate::platform::is_initialized() {
         bits |= crate::platform::raw_input_bits();
     }

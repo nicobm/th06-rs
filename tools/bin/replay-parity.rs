@@ -199,11 +199,11 @@ fn run_single_replay(assets_dir: &Path, plan: &ReplayPlan) -> Result<Vec<Observe
         .and_then(|v| v.parse().ok());
 
     for _step in 0..MAX_FRAMES_PER_REPLAY {
-        #[cfg(feature = "vulkan")]
+        #[cfg(feature = "platform")]
         th06::platform::begin_frame();
         let calc_res = func_chain().run_calc_chain();
         let _ = func_chain().run_draw_chain();
-        #[cfg(feature = "vulkan")]
+        #[cfg(feature = "platform")]
         th06::platform::begin_frame();
 
         let (cur_state, wanted_state) = with_supervisor(|s| (s.cur_state, s.wanted_state));

@@ -804,10 +804,10 @@ thread_local! {
         std::cell::RefCell::new(SpriteEngine::new());
     /// Fast thread-local cache of texture/surface generations already uploaded
     /// to the GPU backend, avoiding per-quad `Mutex` locks during dense patterns.
-    #[cfg(feature = "vulkan")]
+    #[cfg(feature = "platform")]
     static UPLOADED_ANM_GENS: std::cell::RefCell<[u64; MAX_TEXTURE_FILES + 8]> =
         const { std::cell::RefCell::new([0; MAX_TEXTURE_FILES + 8]) };
-    #[cfg(feature = "vulkan")]
+    #[cfg(feature = "platform")]
     static UPLOADED_SURF_GENS: std::cell::RefCell<[u64; MAX_SURFACES]> =
         const { std::cell::RefCell::new([0; MAX_SURFACES]) };
 }
@@ -1602,7 +1602,7 @@ impl SpriteEngine {
             Some(idx) => idx,
             None => return,
         };
-        #[cfg(feature = "vulkan")]
+        #[cfg(feature = "platform")]
         {
             UPLOADED_ANM_GENS.with(|cell| cell.borrow_mut()[index] = 0);
             crate::platform::unload_texture(crate::platform::TextureKey::Anm(texture_id));
@@ -2013,12 +2013,12 @@ impl SpriteEngine {
                 );
             });
         }
-        #[cfg(feature = "vulkan")]
+        #[cfg(feature = "platform")]
         self.emit_2d_quad(vm, round_vertices != FALSE);
         ZunResult::ZunSuccess
     }
 
-    #[cfg(feature = "vulkan")]
+    #[cfg(feature = "platform")]
     fn sync_anm_texture(&self, texture_id: i32) -> crate::platform::TextureKey {
         if let Some(index) = valid_texture_index(texture_id)
             && let Some(tex) = self.textures[index].as_deref()
@@ -2042,7 +2042,7 @@ impl SpriteEngine {
         crate::platform::TextureKey::SolidWhite
     }
 
-    #[cfg(feature = "vulkan")]
+    #[cfg(feature = "platform")]
     fn sync_surface_texture(
         &self,
         surface_idx: i32,
@@ -2069,7 +2069,7 @@ impl SpriteEngine {
         Some((surf.width, surf.height, key))
     }
 
-    #[cfg(feature = "vulkan")]
+    #[cfg(feature = "platform")]
     fn emit_2d_quad(&self, vm: &AnmVm, add_half_pixel: bool) {
         let sp_opt = self.sprite_for(vm);
         let texture_id = sp_opt.map_or(NO_TEXTURE, |s| s.texture_id);
@@ -2164,7 +2164,7 @@ impl SpriteEngine {
         });
     }
 
-    #[cfg(feature = "vulkan")]
+    #[cfg(feature = "platform")]
     fn emit_3d_quad(&self, vm: &AnmVm, world: &D3DXMATRIX) {
         let sp_opt = self.sprite_for(vm);
         let texture_id = sp_opt.map_or(NO_TEXTURE, |s| s.texture_id);
@@ -2265,7 +2265,7 @@ impl SpriteEngine {
         });
     }
 
-    #[cfg(feature = "vulkan")]
+    #[cfg(feature = "platform")]
     #[allow(clippy::too_many_arguments)]
     fn emit_surface_quad(
         &self,
@@ -2557,7 +2557,7 @@ impl SpriteEngine {
         self.set_render_vertex_info_shader();
         self.set_render_state_for_vm(vm);
         self.draw_3d_primitive();
-        #[cfg(feature = "vulkan")]
+        #[cfg(feature = "platform")]
         self.emit_3d_quad(vm, &world);
         ZunResult::ZunSuccess
     }
@@ -2596,7 +2596,7 @@ impl SpriteEngine {
         }
         self.set_render_state_for_vm(vm);
         self.draw_3d_primitive();
-        #[cfg(feature = "vulkan")]
+        #[cfg(feature = "platform")]
         self.emit_3d_quad(vm, &world);
         ZunResult::ZunSuccess
     }
@@ -3111,7 +3111,7 @@ impl SpriteEngine {
             Some(idx) => idx,
             None => return,
         };
-        #[cfg(feature = "vulkan")]
+        #[cfg(feature = "platform")]
         {
             UPLOADED_SURF_GENS.with(|cell| cell.borrow_mut()[index] = 0);
             crate::platform::unload_texture(crate::platform::TextureKey::Surface(surface_idx));
@@ -3163,7 +3163,7 @@ impl SpriteEngine {
                 &dst,
             );
         });
-        #[cfg(feature = "vulkan")]
+        #[cfg(feature = "platform")]
         self.emit_surface_quad(
             surface_idx,
             src_x,
@@ -3219,7 +3219,7 @@ impl SpriteEngine {
                 &dst,
             );
         });
-        #[cfg(feature = "vulkan")]
+        #[cfg(feature = "platform")]
         self.emit_surface_quad(surface_idx, src_x, src_y, width, height, dst_x, dst_y);
     }
 
@@ -3269,7 +3269,7 @@ impl SpriteEngine {
         // C++ uses the live backbuffer; the Vulkan port keeps the geometry of
         // the last presented logical frame so it can be re-rendered and read
         // back synchronously here.
-        #[cfg(feature = "vulkan")]
+        #[cfg(feature = "platform")]
         {
             if let Some(pixels) = crate::platform::capture_backbuffer_rect(
                 src_x,
@@ -3285,7 +3285,7 @@ impl SpriteEngine {
                 tex.generation = next_texture_gen();
             }
         }
-        #[cfg(not(feature = "vulkan"))]
+        #[cfg(not(feature = "platform"))]
         let _ = (src_x, src_y, width, height);
     }
 }

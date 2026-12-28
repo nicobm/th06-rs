@@ -66,7 +66,7 @@ fn main() {
         vertex[4..8].copy_from_slice(&corner[1].to_le_bytes());
     }
 
-    #[cfg(feature = "vulkan")]
+    #[cfg(feature = "platform")]
     {
         if let Err(error) = th06::platform::init(640, 480, "th06 ANM preview") {
             eprintln!("platform init: {error}");

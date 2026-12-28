@@ -282,9 +282,9 @@ impl D3dDeviceShim {
         _z: f32,
         _stencil: u32,
     ) {
-        #[cfg(feature = "vulkan")]
+        #[cfg(feature = "platform")]
         crate::platform::clear(flags, color);
-        #[cfg(not(feature = "vulkan"))]
+        #[cfg(not(feature = "platform"))]
         let _ = (flags, color);
     }
 
@@ -293,7 +293,7 @@ impl D3dDeviceShim {
         if self.present_result != 0 {
             return self.present_result;
         }
-        #[cfg(feature = "vulkan")]
+        #[cfg(feature = "platform")]
         crate::platform::present();
         0
     }
@@ -301,7 +301,7 @@ impl D3dDeviceShim {
     pub fn reset(&mut self, _params: &D3dPresentParametersShim) {}
 
     pub fn set_viewport(&mut self, viewport: &D3DVIEWPORT8) {
-        #[cfg(feature = "vulkan")]
+        #[cfg(feature = "platform")]
         crate::platform::set_viewport(
             viewport.x,
             viewport.y,
@@ -310,14 +310,14 @@ impl D3dDeviceShim {
             viewport.minZ,
             viewport.maxZ,
         );
-        #[cfg(not(feature = "vulkan"))]
+        #[cfg(not(feature = "platform"))]
         let _ = viewport;
     }
 
     pub fn set_texture_stage_state(&mut self, _stage: u32, _state: u32, _value: u32) {}
 
     pub fn set_render_state(&mut self, state: u32, value: u32) {
-        #[cfg(feature = "vulkan")]
+        #[cfg(feature = "platform")]
         match state {
             crate::system::shims::D3DRS_ZFUNC => {
                 crate::platform::set_z_test(value != crate::system::shims::D3DCMP_ALWAYS);
@@ -327,7 +327,7 @@ impl D3dDeviceShim {
             }
             _ => {}
         }
-        #[cfg(not(feature = "vulkan"))]
+        #[cfg(not(feature = "platform"))]
         let _ = (state, value);
     }
 
@@ -2403,17 +2403,17 @@ pub struct D3dDeviceShim;
 impl D3dDeviceShim {
     #[allow(clippy::too_many_arguments)]
     pub fn set_render_state(&mut self, state: u32, value: u32) {
-        #[cfg(feature = "vulkan")]
+        #[cfg(feature = "platform")]
         match state {
             D3DRS_ZFUNC => crate::platform::set_z_test(value != D3DCMP_ALWAYS),
             D3DRS_ZWRITEENABLE => crate::platform::set_z_write(value != 0),
             _ => {}
         }
-        #[cfg(not(feature = "vulkan"))]
+        #[cfg(not(feature = "platform"))]
         let _ = (state, value);
     }
     pub fn set_viewport(&mut self, viewport: &D3DVIEWPORT8) {
-        #[cfg(feature = "vulkan")]
+        #[cfg(feature = "platform")]
         crate::platform::set_viewport(
             viewport.x,
             viewport.y,
@@ -2422,7 +2422,7 @@ impl D3dDeviceShim {
             viewport.minZ,
             viewport.maxZ,
         );
-        #[cfg(not(feature = "vulkan"))]
+        #[cfg(not(feature = "platform"))]
         let _ = viewport;
     }
     pub fn set_texture_stage_state(&mut self, _stage: u32, _state: u32, _value: u32) {}

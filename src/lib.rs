@@ -94,7 +94,13 @@ pub use unsorted::{combat, game, screens, ui};
 
 // Supervisor, window loop and live platform/audio backends.
 pub mod assets;
-#[cfg(feature = "vulkan")]
+#[cfg(feature = "platform")]
 pub mod platform;
+
+#[cfg(all(
+    feature = "platform",
+    not(any(feature = "vulkan", feature = "gl"))
+))]
+compile_error!("the `platform` feature requires either `vulkan` or `gl`");
 pub mod installer;
 pub mod version;
