@@ -1,5 +1,9 @@
 {
  "source": "https://maribelhearn.com/wr",
+ "additional_sources": [
+  "normal reimu replays EoSD.zip (30 TH06 v1.02h Reimu Normal replays; 10 th06nc 0x010f replays excluded as incompatible)",
+  "more touhou 6 reimu normal replays.zip (66 TH06 v1.02h Reimu Normal replays; 2 verified desyncs tracked in the verification ledger)"
+ ],
  "fetched": "2026-11-04",
  "replays": [
   {
@@ -171,6 +175,966 @@
    "date": "10/01/2026",
    "url": "https://maribelhearn.com/media/replays/680854500/th6_udLuMB.rpy",
    "sha1": "6c152aea3ed3f9fb3c293f7065b59c2a3b3c4c56"
+  },
+  {
+   "file": "th6_ud4389.rpy",
+   "shot": "ReimuA",
+   "difficulty": "Normal",
+   "score": 84985710,
+   "player": "CEGA",
+   "date": "10/09/2022",
+   "source": "normal reimu replays EoSD.zip",
+   "sha1": "5cf4d6cca54b1e0067a6e7ab5db0abc7d8e719a2"
+  },
+  {
+   "file": "th6_ud4518.rpy",
+   "shot": "ReimuB",
+   "difficulty": "Normal",
+   "score": 85445050,
+   "player": "Marbles",
+   "date": "16/10/2022",
+   "source": "normal reimu replays EoSD.zip",
+   "sha1": "b675d9ad05b8661bdac657a6eecb3459c6548af2"
+  },
+  {
+   "file": "th6_ud4710.rpy",
+   "shot": "ReimuA",
+   "difficulty": "Normal",
+   "score": 86557830,
+   "player": "CEGA",
+   "date": "20/12/2022",
+   "source": "normal reimu replays EoSD.zip",
+   "sha1": "56b856781a5b5ae876a9e46d75ae98dc785cce7c"
+  },
+  {
+   "file": "th6_ud4968.rpy",
+   "shot": "ReimuB",
+   "difficulty": "Normal",
+   "score": 76185830,
+   "player": "Yasna",
+   "date": "27/02/2023",
+   "source": "normal reimu replays EoSD.zip",
+   "sha1": "1ae83188a4b01b3c8e1f3c37ec82d8da44f32245"
+  },
+  {
+   "file": "th6_ud5082.rpy",
+   "shot": "ReimuA",
+   "difficulty": "Normal",
+   "score": 155375500,
+   "player": "smilelkj",
+   "date": "10/04/2023",
+   "source": "normal reimu replays EoSD.zip",
+   "sha1": "981e780c67e418d7ad5ed1667faddc19ebabca0a"
+  },
+  {
+   "file": "th6_ud5112.rpy",
+   "shot": "ReimuB",
+   "difficulty": "Normal",
+   "score": 146884090,
+   "player": "smilelkj",
+   "date": "22/04/2023",
+   "source": "normal reimu replays EoSD.zip",
+   "sha1": "a97ce7f8ce0c3905016473d9bff981f1534c971b"
+  },
+  {
+   "file": "th6_ud5113.rpy",
+   "shot": "ReimuB",
+   "difficulty": "Normal",
+   "score": 76396550,
+   "player": "TACAPIRU",
+   "date": "22/04/2023",
+   "source": "normal reimu replays EoSD.zip",
+   "sha1": "f880a9ae16a2e2e273764b658922b362836d7e84"
+  },
+  {
+   "file": "th6_ud5122.rpy",
+   "shot": "ReimuA",
+   "difficulty": "Normal",
+   "score": 67139740,
+   "player": "ACBorgia",
+   "date": "23/04/2023",
+   "source": "normal reimu replays EoSD.zip",
+   "sha1": "d8af065eb2fbdcc9a39d01b01f9f7742f501055b"
+  },
+  {
+   "file": "th6_ud5277.rpy",
+   "shot": "ReimuB",
+   "difficulty": "Normal",
+   "score": 45385340,
+   "player": "Umm",
+   "date": "26/01/2013",
+   "source": "normal reimu replays EoSD.zip",
+   "sha1": "6466e23503054e34cc66ccf1711f122c4185c44d"
+  },
+  {
+   "file": "th6_ud5554.rpy",
+   "shot": "ReimuA",
+   "difficulty": "Normal",
+   "score": 109338910,
+   "player": "Pepe",
+   "date": "10/08/2023",
+   "source": "normal reimu replays EoSD.zip",
+   "sha1": "290fd88742403cc18e22ad53b511d36d6c91dc30"
+  },
+  {
+   "file": "th6_ud5631.rpy",
+   "shot": "ReimuA",
+   "difficulty": "Normal",
+   "score": 51954210,
+   "player": "Aki",
+   "date": "16/09/2023",
+   "source": "normal reimu replays EoSD.zip",
+   "sha1": "5a538d8ead752a8991d0cd0e2678ec895a372949"
+  },
+  {
+   "file": "th6_ud5667.rpy",
+   "shot": "ReimuA",
+   "difficulty": "Normal",
+   "score": 54970730,
+   "player": "SteeUmi",
+   "date": "04/10/2023",
+   "source": "normal reimu replays EoSD.zip",
+   "sha1": "d0c912ff2aab870045ad9be91eacd25b79e1979a"
+  },
+  {
+   "file": "th6_ud5686.rpy",
+   "shot": "ReimuB",
+   "difficulty": "Normal",
+   "score": 71445600,
+   "player": "P",
+   "date": "18/10/2023",
+   "source": "normal reimu replays EoSD.zip",
+   "sha1": "353b2bb9a6335194dc01592da6f177358ab2d552"
+  },
+  {
+   "file": "th6_ud6043.rpy",
+   "shot": "ReimuA",
+   "difficulty": "Normal",
+   "score": 95305350,
+   "player": "Niiue",
+   "date": "25/02/2024",
+   "source": "normal reimu replays EoSD.zip",
+   "sha1": "ba987e2547667b1c8dca11847168cd4c8770a096"
+  },
+  {
+   "file": "th6_ud6098.rpy",
+   "shot": "ReimuA",
+   "difficulty": "Normal",
+   "score": 95331270,
+   "player": "Ambos",
+   "date": "26/03/2023",
+   "source": "normal reimu replays EoSD.zip",
+   "sha1": "1148d7a8d5a786d084be1acc51fe64903bbbe62b"
+  },
+  {
+   "file": "th6_ud6165.rpy",
+   "shot": "ReimuA",
+   "difficulty": "Normal",
+   "score": 77541690,
+   "player": "1st 1CC.",
+   "date": "18/01/2024",
+   "source": "normal reimu replays EoSD.zip",
+   "sha1": "994941ed3bae2554c41c4279c9ebc814123b1e70"
+  },
+  {
+   "file": "th6_ud6278.rpy",
+   "shot": "ReimuB",
+   "difficulty": "Normal",
+   "score": 135524580,
+   "player": "CEGA",
+   "date": "26/05/2024",
+   "source": "normal reimu replays EoSD.zip",
+   "sha1": "e4e921650663d0a0ba33e7f0ae03660b93468c32"
+  },
+  {
+   "file": "th6_ud6377.rpy",
+   "shot": "ReimuA",
+   "difficulty": "Normal",
+   "score": 67852710,
+   "player": "SIUUU",
+   "date": "07/07/2024",
+   "source": "normal reimu replays EoSD.zip",
+   "sha1": "1e39918bebf7f0ad778639f16299df0f3a240b86"
+  },
+  {
+   "file": "th6_ud6609.rpy",
+   "shot": "ReimuB",
+   "difficulty": "Normal",
+   "score": 95906000,
+   "player": "1cc:D",
+   "date": "28/09/2024",
+   "source": "normal reimu replays EoSD.zip",
+   "sha1": "920adb5a91ea092b5876029e5a6944906c9600cd"
+  },
+  {
+   "file": "th6_ud6665.rpy",
+   "shot": "ReimuA",
+   "difficulty": "Normal",
+   "score": 70495330,
+   "player": "SANTO1cc",
+   "date": "10/10/2024",
+   "source": "normal reimu replays EoSD.zip",
+   "sha1": "fdbdeef1ed5d1dac9f559e9adf8d0b98255dae2e"
+  },
+  {
+   "file": "th6_ud6719.rpy",
+   "shot": "ReimuA",
+   "difficulty": "Normal",
+   "score": 169514910,
+   "player": "smilelkj",
+   "date": "08/11/2024",
+   "source": "normal reimu replays EoSD.zip",
+   "sha1": "41734a527cdb2d2dfb3bfd05b41dde2a84c2c28a"
+  },
+  {
+   "file": "th6_ud6818.rpy",
+   "shot": "ReimuB",
+   "difficulty": "Normal",
+   "score": 53740840,
+   "player": "burata",
+   "date": "11/05/2024",
+   "source": "normal reimu replays EoSD.zip",
+   "sha1": "ea44befe54fcf6821bb65ccc92e06a1767923918"
+  },
+  {
+   "file": "th6_ud6851.rpy",
+   "shot": "ReimuB",
+   "difficulty": "Normal",
+   "score": 76932380,
+   "player": "NOOBERT",
+   "date": "16/01/2025",
+   "source": "normal reimu replays EoSD.zip",
+   "sha1": "cc7d6387e36d33f690622eee94e4d81936e5ca90"
+  },
+  {
+   "file": "th6_ud6953.rpy",
+   "shot": "ReimuA",
+   "difficulty": "Normal",
+   "score": 63446900,
+   "player": "HanN1CC",
+   "date": "26/01/2025",
+   "source": "normal reimu replays EoSD.zip",
+   "sha1": "2063b48c5a97acd1160cc42254ab7f43a4e61c20"
+  },
+  {
+   "file": "th6_ud7051.rpy",
+   "shot": "ReimuB",
+   "difficulty": "Normal",
+   "score": 72007700,
+   "player": "YIPEEEEE",
+   "date": "19/03/2025",
+   "source": "normal reimu replays EoSD.zip",
+   "sha1": "93801537308f1d3ab86c1b32e862aded199ec8dc"
+  },
+  {
+   "file": "th6_ud7107.rpy",
+   "shot": "ReimuB",
+   "difficulty": "Normal",
+   "score": 75625340,
+   "player": "JUL",
+   "date": "11/04/2025",
+   "source": "normal reimu replays EoSD.zip",
+   "sha1": "a1280cfdb77316b1d5ab2c6d32fe0989829d8699"
+  },
+  {
+   "file": "th6_ud7177.rpy",
+   "shot": "ReimuB",
+   "difficulty": "Normal",
+   "score": 97997170,
+   "player": "Ambos",
+   "date": "19/04/2025",
+   "source": "normal reimu replays EoSD.zip",
+   "sha1": "090f19d35d0ce854c12e80a7d910ea0b4b677254"
+  },
+  {
+   "file": "th6_ud8156.rpy",
+   "shot": "ReimuA",
+   "difficulty": "Normal",
+   "score": 68129710,
+   "player": "Lyra0.1C",
+   "date": "23/03/2026",
+   "source": "normal reimu replays EoSD.zip",
+   "sha1": "1fa6e49df1ac760923f9d0554781a876acbdf0d8"
+  },
+  {
+   "file": "th6_ud8505.rpy",
+   "shot": "ReimuB",
+   "difficulty": "Normal",
+   "score": 48030600,
+   "player": "",
+   "date": "31/07/2026",
+   "source": "normal reimu replays EoSD.zip",
+   "sha1": "47a39c148fdf4ffd40f8059084c71b1fffe20dba"
+  },
+  {
+   "file": "th6_ud8551.rpy",
+   "shot": "ReimuA",
+   "difficulty": "Normal",
+   "score": 159683840,
+   "player": "smilelkj",
+   "date": "10/09/2026",
+   "source": "normal reimu replays EoSD.zip",
+   "sha1": "fa1c0fd436a9f57340e3000f4ce9a920a49e0a5a"
+  },
+  {
+   "file": "th6_ud0009.rpy",
+   "shot": "ReimuA",
+   "difficulty": "Normal",
+   "score": 132721240,
+   "player": "Maxim",
+   "date": "01/11/2017",
+   "source": "more touhou 6 reimu normal replays.zip",
+   "sha1": "b9f64105620a15d66b4a4f93366c41c1b9acb6bc"
+  },
+  {
+   "file": "th6_ud0047.rpy",
+   "shot": "ReimuB",
+   "difficulty": "Normal",
+   "score": 86744900,
+   "player": "RetPow",
+   "date": "16/03/2018",
+   "source": "more touhou 6 reimu normal replays.zip",
+   "sha1": "74d167e2f0f6e4aab2f0e5894143c124d769a780"
+  },
+  {
+   "file": "th6_ud0133.rpy",
+   "shot": "ReimuA",
+   "difficulty": "Normal",
+   "score": 53857720,
+   "player": "HH123",
+   "date": "16/09/2018",
+   "source": "more touhou 6 reimu normal replays.zip",
+   "sha1": "c05dea1e4b5471de34130188ddc812e636148058"
+  },
+  {
+   "file": "th6_ud0203.rpy",
+   "shot": "ReimuA",
+   "difficulty": "Normal",
+   "score": 149932210,
+   "player": "Nic NN",
+   "date": "22/01/2018",
+   "source": "more touhou 6 reimu normal replays.zip",
+   "sha1": "a510cc0d809913af6fccacf25752ec5f9085e97a"
+  },
+  {
+   "file": "th6_ud0272.rpy",
+   "shot": "ReimuB",
+   "difficulty": "Normal",
+   "score": 140438710,
+   "player": "GAME PLS",
+   "date": "10/01/2019",
+   "source": "more touhou 6 reimu normal replays.zip",
+   "sha1": "df862ac6eb1ff5a4df9874ab3b417e1ff7bf71d8"
+  },
+  {
+   "file": "th6_ud0437.rpy",
+   "shot": "ReimuA",
+   "difficulty": "Normal",
+   "score": 160347760,
+   "player": "C�N-NMNB",
+   "date": "14/05/2019",
+   "source": "more touhou 6 reimu normal replays.zip",
+   "sha1": "fab332d069b63ca95a7523b46622e8cc4d96c439"
+  },
+  {
+   "file": "th6_ud0438.rpy",
+   "shot": "ReimuB",
+   "difficulty": "Normal",
+   "score": 156539450,
+   "player": "C�N-NMNB",
+   "date": "17/05/2019",
+   "source": "more touhou 6 reimu normal replays.zip",
+   "sha1": "eb59318a9b909a85479b1617479ab81d26128a3e"
+  },
+  {
+   "file": "th6_ud0459.rpy",
+   "shot": "ReimuA",
+   "difficulty": "Normal",
+   "score": 104186960,
+   "player": "HOES MAD",
+   "date": "09/06/2019",
+   "source": "more touhou 6 reimu normal replays.zip",
+   "sha1": "b29c6f107171116cc3d39ac0961570fe14a5a054"
+  },
+  {
+   "file": "th6_ud0497.rpy",
+   "shot": "ReimuB",
+   "difficulty": "Normal",
+   "score": 263899900,
+   "player": "wik",
+   "date": "08/07/2019",
+   "source": "more touhou 6 reimu normal replays.zip",
+   "sha1": "5a23d4b3089252f5d1e7f628ccf3a55c464c6985"
+  },
+  {
+   "file": "th6_ud0499.rpy",
+   "shot": "ReimuA",
+   "difficulty": "Normal",
+   "score": 55617150,
+   "player": "MAF",
+   "date": "09/07/2019",
+   "source": "more touhou 6 reimu normal replays.zip",
+   "sha1": "4c396c5ab95a06407314560092a9047c92f4078c"
+  },
+  {
+   "file": "th6_ud0606.rpy",
+   "shot": "ReimuA",
+   "difficulty": "Normal",
+   "score": 59748100,
+   "player": "MOUAIS",
+   "date": "29/09/2019",
+   "source": "more touhou 6 reimu normal replays.zip",
+   "sha1": "e4b2dafcad9e5e1080c8ef5af7454387c60ae988"
+  },
+  {
+   "file": "th6_ud0607.rpy",
+   "shot": "ReimuA",
+   "difficulty": "Normal",
+   "score": 103819240,
+   "player": "MOUI",
+   "date": "01/10/2019",
+   "source": "more touhou 6 reimu normal replays.zip",
+   "sha1": "80b8fa80a565f794a862b1e0c10474c917ded440"
+  },
+  {
+   "file": "th6_ud0608.rpy",
+   "shot": "ReimuA",
+   "difficulty": "Normal",
+   "score": 76844480,
+   "player": "TY SANAR",
+   "date": "01/10/2019",
+   "source": "more touhou 6 reimu normal replays.zip",
+   "sha1": "b712375055ac6e7d6314bb437de0b7cab864fea7"
+  },
+  {
+   "file": "th6_ud0634.rpy",
+   "shot": "ReimuB",
+   "difficulty": "Normal",
+   "score": 86763360,
+   "player": "YMATRE",
+   "date": "20/10/2019",
+   "source": "more touhou 6 reimu normal replays.zip",
+   "sha1": "d72c08b7561c3ea3e314e5eb9e7d8e6ebe5694e0"
+  },
+  {
+   "file": "th6_ud0674.rpy",
+   "shot": "ReimuB",
+   "difficulty": "Normal",
+   "score": 299165640,
+   "player": "wik",
+   "date": "21/12/2019",
+   "source": "more touhou 6 reimu normal replays.zip",
+   "sha1": "e3a140cc4fe19093b75ec6aa9ad1a3397c27f2aa"
+  },
+  {
+   "file": "th6_ud0685.rpy",
+   "shot": "ReimuA",
+   "difficulty": "Normal",
+   "score": 66548630,
+   "player": "FOLLOWME",
+   "date": "30/12/2019",
+   "source": "more touhou 6 reimu normal replays.zip",
+   "sha1": "9eac85b3ed815103be085d588be3c7c61353813b"
+  },
+  {
+   "file": "th6_ud0692.rpy",
+   "shot": "ReimuA",
+   "difficulty": "Normal",
+   "score": 31159620,
+   "player": ":)",
+   "date": "04/01/2020",
+   "source": "more touhou 6 reimu normal replays.zip",
+   "sha1": "36ede55a924b3a4e7ddec7060ceddef2f3d5d4a0"
+  },
+  {
+   "file": "th6_ud0715.rpy",
+   "shot": "ReimuB",
+   "difficulty": "Normal",
+   "score": 86040050,
+   "player": "Virty1CC",
+   "date": "20/01/2020",
+   "source": "more touhou 6 reimu normal replays.zip",
+   "sha1": "daae29a6bc0dc3280fb42770023324e7a6c05e84"
+  },
+  {
+   "file": "th6_ud0778.rpy",
+   "shot": "ReimuA",
+   "difficulty": "Normal",
+   "score": 117167920,
+   "player": "Wow560",
+   "date": "25/02/2020",
+   "source": "more touhou 6 reimu normal replays.zip",
+   "sha1": "be5e9c2e3541d178c282b223647d93711c376c5b"
+  },
+  {
+   "file": "th6_ud0785.rpy",
+   "shot": "ReimuB",
+   "difficulty": "Normal",
+   "score": 88759980,
+   "player": "NOBOMB",
+   "date": "29/02/2020",
+   "source": "more touhou 6 reimu normal replays.zip",
+   "sha1": "77f538a0d27ee0f17bec9fb651d512fca31f62b5"
+  },
+  {
+   "file": "th6_ud0869.rpy",
+   "shot": "ReimuB",
+   "difficulty": "Normal",
+   "score": 96740270,
+   "player": "toimine",
+   "date": "05/04/2020",
+   "source": "more touhou 6 reimu normal replays.zip",
+   "sha1": "0589402c1166b9b58a4713ae247bf8710d7468c2"
+  },
+  {
+   "file": "th6_ud1122.rpy",
+   "shot": "ReimuB",
+   "difficulty": "Normal",
+   "score": 72687320,
+   "player": "REIMUB",
+   "date": "06/07/2019",
+   "source": "more touhou 6 reimu normal replays.zip",
+   "sha1": "c66baa20d2dab9980a71b350ce08ab558eb9b148"
+  },
+  {
+   "file": "th6_ud1489.rpy",
+   "shot": "ReimuA",
+   "difficulty": "Normal",
+   "score": 110672450,
+   "player": "Myau",
+   "date": "12/09/2020",
+   "source": "more touhou 6 reimu normal replays.zip",
+   "sha1": "af8dcc5f125e01dbb1e8e217ed8fc41fbe5eed97"
+  },
+  {
+   "file": "th6_ud1557.rpy",
+   "shot": "ReimuB",
+   "difficulty": "Normal",
+   "score": 9994810,
+   "player": "BTT",
+   "date": "18/10/2020",
+   "source": "more touhou 6 reimu normal replays.zip",
+   "sha1": "e5338b757eb8247ed30ff25ec08c55bfb6334b72"
+  },
+  {
+   "file": "th6_ud1614.rpy",
+   "shot": "ReimuB",
+   "difficulty": "Normal",
+   "score": 63512310,
+   "player": "Clrscr",
+   "date": "10/11/2020",
+   "source": "more touhou 6 reimu normal replays.zip",
+   "sha1": "3ea98554ec11087fd0135e728e8a8a409e03883c"
+  },
+  {
+   "file": "th6_ud1863.rpy",
+   "shot": "ReimuA",
+   "difficulty": "Normal",
+   "score": 8844530,
+   "player": "Borealis",
+   "date": "28/12/2020",
+   "source": "more touhou 6 reimu normal replays.zip",
+   "sha1": "ef4d1218e19fe539387da81bba884c17e8000104"
+  },
+  {
+   "file": "th6_ud2000.rpy",
+   "shot": "ReimuB",
+   "difficulty": "Normal",
+   "score": 102674150,
+   "player": "EZMODEE",
+   "date": "06/02/2021",
+   "source": "more touhou 6 reimu normal replays.zip",
+   "sha1": "6309acce67233ca1d17602dfedbaede2665a1433"
+  },
+  {
+   "file": "th6_ud2015.rpy",
+   "shot": "ReimuB",
+   "difficulty": "Normal",
+   "score": 80946020,
+   "player": "IIUITTO",
+   "date": "19/02/2021",
+   "source": "more touhou 6 reimu normal replays.zip",
+   "sha1": "658ac66d4f2a23902ef097075f468e8a4b4bed33"
+  },
+  {
+   "file": "th6_ud2091.rpy",
+   "shot": "ReimuB",
+   "difficulty": "Normal",
+   "score": 129566410,
+   "player": "NekuNB",
+   "date": "09/03/2021",
+   "source": "more touhou 6 reimu normal replays.zip",
+   "sha1": "d838b574482b6de050d2888122b84909636b71a8"
+  },
+  {
+   "file": "th6_ud2097.rpy",
+   "shot": "ReimuB",
+   "difficulty": "Normal",
+   "score": 100536140,
+   "player": "REDI",
+   "date": "09/03/2021",
+   "source": "more touhou 6 reimu normal replays.zip",
+   "sha1": "88e8222c4d7247fc858cd28740b6baa40dae81ed"
+  },
+  {
+   "file": "th6_ud2124.rpy",
+   "shot": "ReimuA",
+   "difficulty": "Normal",
+   "score": 97887580,
+   "player": "PCfrom99",
+   "date": "17/03/2021",
+   "source": "more touhou 6 reimu normal replays.zip",
+   "sha1": "f2716572d7e3b911975990264df9e56d78ec808e"
+  },
+  {
+   "file": "th6_ud2127.rpy",
+   "shot": "ReimuA",
+   "difficulty": "Normal",
+   "score": 55923670,
+   "player": "BOMBAD",
+   "date": "18/03/2021",
+   "source": "more touhou 6 reimu normal replays.zip",
+   "sha1": "e484859686d9e619dcfb22f4a4e11819d3e4ad15"
+  },
+  {
+   "file": "th6_ud2222.rpy",
+   "shot": "ReimuA",
+   "difficulty": "Normal",
+   "score": 69453900,
+   "player": "CEGA",
+   "date": "13/04/2021",
+   "source": "more touhou 6 reimu normal replays.zip",
+   "sha1": "97869fe91acc05d959c70054be35f288fa1a1f9c"
+  },
+  {
+   "file": "th6_ud2328.rpy",
+   "shot": "ReimuA",
+   "difficulty": "Normal",
+   "score": 89188540,
+   "player": "HYPE!!!!",
+   "date": "02/05/2021",
+   "source": "more touhou 6 reimu normal replays.zip",
+   "sha1": "22ef2e2de3ce1cdf4e08c32febf5ca68c940ee5d"
+  },
+  {
+   "file": "th6_ud2423.rpy",
+   "shot": "ReimuA",
+   "difficulty": "Normal",
+   "score": 96279120,
+   "player": "Tri 1cc",
+   "date": "15/05/2021",
+   "source": "more touhou 6 reimu normal replays.zip",
+   "sha1": "3eef591388ed67abe636614fda725c3139dfb464"
+  },
+  {
+   "file": "th6_ud2604.rpy",
+   "shot": "ReimuA",
+   "difficulty": "Normal",
+   "score": 82149080,
+   "player": "Octavius",
+   "date": "11/06/2021",
+   "source": "more touhou 6 reimu normal replays.zip",
+   "sha1": "fd565824b0c5ad2bb566b54c5881964f4516076a"
+  },
+  {
+   "file": "th6_ud2652.rpy",
+   "shot": "ReimuB",
+   "difficulty": "Normal",
+   "score": 87947850,
+   "player": "TriReiB",
+   "date": "22/06/2021",
+   "source": "more touhou 6 reimu normal replays.zip",
+   "sha1": "d0892f5bcc90cf25eab5ee2f6fa327cc29b35000"
+  },
+  {
+   "file": "th6_ud2814.rpy",
+   "shot": "ReimuB",
+   "difficulty": "Normal",
+   "score": 74074320,
+   "player": "Avtus",
+   "date": "16/06/2021",
+   "source": "more touhou 6 reimu normal replays.zip",
+   "sha1": "0c136cee50e869fba7befb7b3031ac9b9c6257fc"
+  },
+  {
+   "file": "th6_ud2892.rpy",
+   "shot": "ReimuA",
+   "difficulty": "Normal",
+   "score": 90132810,
+   "player": "MiShue",
+   "date": "07/08/2021",
+   "source": "more touhou 6 reimu normal replays.zip",
+   "sha1": "c23e8206a59c04428940ea43f0eac6fd77c514c3"
+  },
+  {
+   "file": "th6_ud2945.rpy",
+   "shot": "ReimuA",
+   "difficulty": "Normal",
+   "score": 25594750,
+   "player": "Norm 1cc",
+   "date": "25/11/2018",
+   "source": "more touhou 6 reimu normal replays.zip",
+   "sha1": "1d8149859b609c0aa5bbbab05ccdd9552c26dc7b"
+  },
+  {
+   "file": "th6_ud2946.rpy",
+   "shot": "ReimuB",
+   "difficulty": "Normal",
+   "score": 102090760,
+   "player": "Tomzacz",
+   "date": "29/01/2021",
+   "source": "more touhou 6 reimu normal replays.zip",
+   "sha1": "27f62211bbea2b901a8ca32ff86416af4751bfc4"
+  },
+  {
+   "file": "th6_ud2948.rpy",
+   "shot": "ReimuB",
+   "difficulty": "Normal",
+   "score": 66796500,
+   "player": "POGGGGGG",
+   "date": "11/04/2021",
+   "source": "more touhou 6 reimu normal replays.zip",
+   "sha1": "c843079875084161c9c593234598fd393e4ed7db"
+  },
+  {
+   "file": "th6_ud2951.rpy",
+   "shot": "ReimuA",
+   "difficulty": "Normal",
+   "score": 77998990,
+   "player": "GETREKT",
+   "date": "16/05/2020",
+   "source": "more touhou 6 reimu normal replays.zip",
+   "sha1": "54839b3a72b868b7055454a49e3b7b49079e42d7"
+  },
+  {
+   "file": "th6_ud2954.rpy",
+   "shot": "ReimuA",
+   "difficulty": "Normal",
+   "score": 62913950,
+   "player": "DANA",
+   "date": "05/02/2021",
+   "source": "more touhou 6 reimu normal replays.zip",
+   "sha1": "58681421eba1475c3535dc2fa8af5900151276b4"
+  },
+  {
+   "file": "th6_ud2958.rpy",
+   "shot": "ReimuA",
+   "difficulty": "Normal",
+   "score": 49007890,
+   "player": "SW2016CC",
+   "date": "09/09/2019",
+   "source": "more touhou 6 reimu normal replays.zip",
+   "sha1": "411e2c56919c8f4a8f9c6e9db6ee482f72dfbe3d"
+  },
+  {
+   "file": "th6_ud2988.rpy",
+   "shot": "ReimuB",
+   "difficulty": "Normal",
+   "score": 80687120,
+   "player": "WEW",
+   "date": "05/02/2019",
+   "source": "more touhou 6 reimu normal replays.zip",
+   "sha1": "c31ab029fed22ba0d9ad733b507a5d14f20db37c"
+  },
+  {
+   "file": "th6_ud3015.rpy",
+   "shot": "ReimuA",
+   "difficulty": "Normal",
+   "score": 61061910,
+   "player": "ARBY",
+   "date": "18/05/2020",
+   "source": "more touhou 6 reimu normal replays.zip",
+   "sha1": "d7148c1eb9712d92417e5781474cdc2b7f2a3832"
+  },
+  {
+   "file": "th6_ud3017.rpy",
+   "shot": "ReimuA",
+   "difficulty": "Normal",
+   "score": 57817030,
+   "player": "AAAAAAAA",
+   "date": "15/12/2017",
+   "source": "more touhou 6 reimu normal replays.zip",
+   "sha1": "3671153b2899f5ad236fa0a54cb22bf362702232"
+  },
+  {
+   "file": "th6_ud3035.rpy",
+   "shot": "ReimuB",
+   "difficulty": "Normal",
+   "score": 79385570,
+   "player": "AAAAAAAA",
+   "date": "10/03/2021",
+   "source": "more touhou 6 reimu normal replays.zip",
+   "sha1": "af1175d2af6bdee84e6da899330d3b09577f5ae5"
+  },
+  {
+   "file": "th6_ud3157.rpy",
+   "shot": "ReimuB",
+   "difficulty": "Normal",
+   "score": 72530670,
+   "player": "Octavius",
+   "date": "17/10/2021",
+   "source": "more touhou 6 reimu normal replays.zip",
+   "sha1": "b670d3e9f25fa320db36353bd996a07ef19036c1"
+  },
+  {
+   "file": "th6_ud3254.rpy",
+   "shot": "ReimuB",
+   "difficulty": "Normal",
+   "score": 80939730,
+   "player": "Tri 1cc",
+   "date": "13/11/2021",
+   "source": "more touhou 6 reimu normal replays.zip",
+   "sha1": "c507e228bebbb3277c7b4dda3a9d8d980e8b9051"
+  },
+  {
+   "file": "th6_ud3481.rpy",
+   "shot": "ReimuA",
+   "difficulty": "Normal",
+   "score": 101785900,
+   "player": "Furret78",
+   "date": "22/01/2022",
+   "source": "more touhou 6 reimu normal replays.zip",
+   "sha1": "1c2a06bac6b82a7047aaedca515adc12bd80bdbc"
+  },
+  {
+   "file": "th6_ud3664.rpy",
+   "shot": "ReimuA",
+   "difficulty": "Normal",
+   "score": 64738060,
+   "player": "Niyoto",
+   "date": "03/04/2021",
+   "source": "more touhou 6 reimu normal replays.zip",
+   "sha1": "420e59e179bcf455791e7fc56e83195cfb039f4f"
+  },
+  {
+   "file": "th6_ud3794.rpy",
+   "shot": "ReimuA",
+   "difficulty": "Normal",
+   "score": 51056420,
+   "player": "TasosNB",
+   "date": "23/04/2022",
+   "source": "more touhou 6 reimu normal replays.zip",
+   "sha1": "e57d115cec61dbdea30a782a82a795501a65ec30"
+  },
+  {
+   "file": "th6_ud3825.rpy",
+   "shot": "ReimuA",
+   "difficulty": "Normal",
+   "score": 78418850,
+   "player": "NEPCLEAR",
+   "date": "01/05/2022",
+   "source": "more touhou 6 reimu normal replays.zip",
+   "sha1": "aaa97514af28d6adbb7acc653f605ec9ee846752"
+  },
+  {
+   "file": "th6_ud3854.rpy",
+   "shot": "ReimuB",
+   "difficulty": "Normal",
+   "score": 69301310,
+   "player": "Elzer",
+   "date": "05/05/2022",
+   "source": "more touhou 6 reimu normal replays.zip",
+   "sha1": "98194ce1ad428638154554f5b4c1e083707bf21c"
+  },
+  {
+   "file": "th6_ud4013.rpy",
+   "shot": "ReimuA",
+   "difficulty": "Normal",
+   "score": 79473880,
+   "player": "Niyoto",
+   "date": "11/06/2022",
+   "source": "more touhou 6 reimu normal replays.zip",
+   "sha1": "797a3f3329f410b31c4de60aa6244971058ff12b"
+  },
+  {
+   "file": "th6_ud4016.rpy",
+   "shot": "ReimuB",
+   "difficulty": "Normal",
+   "score": 75406830,
+   "player": "CEGA",
+   "date": "12/06/2022",
+   "source": "more touhou 6 reimu normal replays.zip",
+   "sha1": "0ec2d9d135fa466189402cb52b1a9cf7a79cb9af"
+  },
+  {
+   "file": "th6_ud4146.rpy",
+   "shot": "ReimuA",
+   "difficulty": "Normal",
+   "score": 66611150,
+   "player": "DUALKOP",
+   "date": "23/07/2022",
+   "source": "more touhou 6 reimu normal replays.zip",
+   "sha1": "46638e2b4f49c66daaca60405d3711a08c7b21ac"
+  },
+  {
+   "file": "th6_ud4157.rpy",
+   "shot": "ReimuA",
+   "difficulty": "Normal",
+   "score": 76618310,
+   "player": "Bruh",
+   "date": "19/11/2021",
+   "source": "more touhou 6 reimu normal replays.zip",
+   "sha1": "6a17c1937e23ae325d7a9bd881278dee9a582dd8"
+  },
+  {
+   "file": "th6_ud4191.rpy",
+   "shot": "ReimuA",
+   "difficulty": "Normal",
+   "score": 94386200,
+   "player": "Som3body",
+   "date": "27/07/2022",
+   "source": "more touhou 6 reimu normal replays.zip",
+   "sha1": "eafe08021ae2a82dbb38a2424ca4a327c6bbadd7"
+  },
+  {
+   "file": "th6_ud4197.rpy",
+   "shot": "ReimuA",
+   "difficulty": "Normal",
+   "score": 69484140,
+   "player": "AAAAAA!!",
+   "date": "02/08/2022",
+   "source": "more touhou 6 reimu normal replays.zip",
+   "sha1": "286d55bb50c5213b079a8478313e8910865c7f87"
+  },
+  {
+   "file": "th6_ud4246.rpy",
+   "shot": "ReimuA",
+   "difficulty": "Normal",
+   "score": 75328420,
+   "player": "Rofstyx4",
+   "date": "21/02/2022",
+   "source": "more touhou 6 reimu normal replays.zip",
+   "sha1": "dae07a81f6e8ef82df917987d917b9a2f3772cf4"
+  },
+  {
+   "file": "th6_ud4305.rpy",
+   "shot": "ReimuA",
+   "difficulty": "Normal",
+   "score": 66600050,
+   "player": "CEGA",
+   "date": "22/08/2022",
+   "source": "more touhou 6 reimu normal replays.zip",
+   "sha1": "f8664f240eb3534d6cf1f484d706c9bc38ff16e2"
+  },
+  {
+   "file": "th6_ud4312.rpy",
+   "shot": "ReimuB",
+   "difficulty": "Normal",
+   "score": 72199190,
+   "player": "ELE",
+   "date": "24/08/2022",
+   "source": "more touhou 6 reimu normal replays.zip",
+   "sha1": "82690aa796ce7631fcf026b4a9c363b1fa218091"
+  },
+  {
+   "file": "th6_ud4353.rpy",
+   "shot": "ReimuA",
+   "difficulty": "Normal",
+   "score": 91626790,
+   "player": "CEGA",
+   "date": "31/08/2022",
+   "source": "more touhou 6 reimu normal replays.zip",
+   "sha1": "b56f3f947924698abc5d0b837c21f6adc446f749"
   }
  ]
 }

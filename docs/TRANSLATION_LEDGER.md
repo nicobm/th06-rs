@@ -141,7 +141,7 @@ reference checkout (`config/mapping.csv` joined with
 | `GameManager` | `src/gamemanager.rs` | verified | 13 | 4,443 | Stage lifecycle, score/config state, camera setup and update/draw chain callbacks |
 | `ItemManager` | `src/item.rs` | verified | 5 | 4,261 | Item pool, gravity, attraction, pickup, power conversion and draw routines |
 | `MusicRoom` | `src/musicscreen.rs` | verified | 8 | 3,956 | Music room menu, track selection, comments parser and chain callbacks |
-| `ReplayManager` | `src/replay.rs`<br>`src/unsorted.rs` | verified | 11 | 3,918 | Replay recording, playback, fast-forward, stage snapshots, checksum/obfuscation and on-disk format |
+| `ReplayManager` | `src/replay.rs`<br>`src/unsorted.rs` | verified | 11 | 3,918 | Replay recording, playback, fast-forward, stage snapshots, checksum/obfuscation and on-disk format; 113 bundled v1.02h replays tracked by replay-parity (111 verified, 2 known desyncs) |
 | `ScreenEffect` | `src/screeneffect.rs`<br>`src/unsorted.rs` | verified | 11 | 2,910 | Fade in/out, screen shake, viewport and rectangle draw jobs |
 | `TextHelper` | `src/textsurface.rs`<br>`src/spriteengine.rs`<br>`src/sound.rs` | verified | 11 | 2,283 | Win32 GDI calls are replaced by a pure-Rust ab_glyph/bitmap rasterizer over DIB sections; buffer allocation, pixel formats, alpha inversion, DrawText/TextOut, surface copy and the RenderTextToTexture pipeline are implemented and tested |
 | `DatArchive` | `src/archive.rs` | verified | 9 | 1,651 | PBG3 header parsing, entry lookup, LZSS decompression and archive loading |

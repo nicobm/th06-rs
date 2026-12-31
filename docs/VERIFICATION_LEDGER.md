@@ -38,10 +38,12 @@ behind unit tests.
 ### World-record replay parity (1:1 behavioral oracle)
 
 Rows in `tools/verify-ledger/replays.tsv` track full-run behavioral parity
-against the 17 TH06 v1.02h World Record `.rpy` recordings bundled in
-`tools/replays/` (with provenance in `tools/replays/manifest.json`; all 4 shot
-types across Easy, Normal, Hard and Lunatic, plus ReimuA Extra — 93 stages
-total). `verify-ledger` validates that every listed `.rpy` file is present in
+against the 113 TH06 v1.02h `.rpy` recordings bundled in `tools/replays/`
+(with provenance in `tools/replays/manifest.json`: 17 World Record runs across
+all 4 shot types on Easy, Normal, Hard and Lunatic plus ReimuA Extra, and 96
+additional ReimuA/ReimuB Normal runs — 111 verified exact-score runs covering
+647 stages plus 2 known ReimuB desync runs). `verify-ledger`
+validates that every listed `.rpy` file is present in
 `tools/replays/` with a valid `T6RP` header, and `tools/bin/replay-parity.rs`
 executes them headlessly through the real `th06-rs` engine, verifying natural
 completion, exact stage order, and exact end-of-stage and final scores down to
@@ -121,8 +123,8 @@ diagnostic; do not copy its output by hand into these tables.
 | Headless scenarios | 16 | 16 | 100.00% |
 | Live-asset scenarios | 20 | 20 | 100.00% |
 | All required scenarios | 36 | 36 | 100.00% |
-| World-record replay parity (1:1) | 17 | 17 | 100.00% |
-| World-record replay stages exact | 93 | 93 | 100.00% |
+| World-record replay parity (1:1) | 111 | 113 | 98.23% |
+| World-record replay stages exact | 647 | 659 | 98.18% |
 | Engineering guardrails | 3 | 3 | 100.00% |
 
 Detected Rust `#[test]` functions: 331.
@@ -218,4 +220,100 @@ Guardrails passing: 3 / 3 (100.00%).
 | `th6_udLuMA.rpy` | MarisaA | Lunatic | 6 | 615678330 | verified | All 6 stages exact score via replay-parity |
 | `th6_udLuMB.rpy` | MarisaB | Lunatic | 6 | 680854500 | verified | All 6 stages exact score via replay-parity |
 | `th6_udExRA.rpy` | ReimuA | Extra | 1 | 650554360 | verified | Extra stage exact score via replay-parity |
+| `th6_ud4389.rpy` | ReimuA | Normal | 6 | 84985710 | verified | All 6 stages exact score via replay-parity |
+| `th6_ud4518.rpy` | ReimuB | Normal | 6 | 85445050 | verified | All 6 stages exact score via replay-parity |
+| `th6_ud4710.rpy` | ReimuA | Normal | 6 | 86557830 | verified | All 6 stages exact score via replay-parity |
+| `th6_ud4968.rpy` | ReimuB | Normal | 6 | 76185830 | verified | All 6 stages exact score via replay-parity |
+| `th6_ud5082.rpy` | ReimuA | Normal | 6 | 155375500 | verified | All 6 stages exact score via replay-parity |
+| `th6_ud5112.rpy` | ReimuB | Normal | 6 | 146884090 | verified | All 6 stages exact score via replay-parity |
+| `th6_ud5113.rpy` | ReimuB | Normal | 6 | 76396550 | verified | All 6 stages exact score via replay-parity |
+| `th6_ud5122.rpy` | ReimuA | Normal | 6 | 67139740 | verified | All 6 stages exact score via replay-parity |
+| `th6_ud5277.rpy` | ReimuB | Normal | 6 | 45385340 | verified | All 6 stages exact score via replay-parity |
+| `th6_ud5554.rpy` | ReimuA | Normal | 6 | 109338910 | verified | All 6 stages exact score via replay-parity |
+| `th6_ud5631.rpy` | ReimuA | Normal | 5 | 51954210 | verified | All 5 stages exact score via replay-parity |
+| `th6_ud5667.rpy` | ReimuA | Normal | 6 | 54970730 | verified | All 6 stages exact score via replay-parity |
+| `th6_ud5686.rpy` | ReimuB | Normal | 6 | 71445600 | verified | All 6 stages exact score via replay-parity |
+| `th6_ud6043.rpy` | ReimuA | Normal | 6 | 95305350 | verified | All 6 stages exact score via replay-parity |
+| `th6_ud6098.rpy` | ReimuA | Normal | 6 | 95331270 | verified | All 6 stages exact score via replay-parity |
+| `th6_ud6165.rpy` | ReimuA | Normal | 6 | 77541690 | verified | All 6 stages exact score via replay-parity |
+| `th6_ud6278.rpy` | ReimuB | Normal | 6 | 135524580 | verified | All 6 stages exact score via replay-parity |
+| `th6_ud6377.rpy` | ReimuA | Normal | 6 | 67852710 | verified | All 6 stages exact score via replay-parity |
+| `th6_ud6609.rpy` | ReimuB | Normal | 6 | 95906000 | verified | All 6 stages exact score via replay-parity |
+| `th6_ud6665.rpy` | ReimuA | Normal | 6 | 70495330 | verified | All 6 stages exact score via replay-parity |
+| `th6_ud6719.rpy` | ReimuA | Normal | 6 | 169514910 | verified | All 6 stages exact score via replay-parity |
+| `th6_ud6818.rpy` | ReimuB | Normal | 6 | 53740840 | verified | All 6 stages exact score via replay-parity |
+| `th6_ud6851.rpy` | ReimuB | Normal | 6 | 76932380 | verified | All 6 stages exact score via replay-parity |
+| `th6_ud6953.rpy` | ReimuA | Normal | 6 | 63446900 | verified | All 6 stages exact score via replay-parity |
+| `th6_ud7051.rpy` | ReimuB | Normal | 6 | 72007700 | verified | All 6 stages exact score via replay-parity |
+| `th6_ud7107.rpy` | ReimuB | Normal | 6 | 75625340 | verified | All 6 stages exact score via replay-parity |
+| `th6_ud7177.rpy` | ReimuB | Normal | 6 | 97997170 | verified | All 6 stages exact score via replay-parity |
+| `th6_ud8156.rpy` | ReimuA | Normal | 6 | 68129710 | verified | All 6 stages exact score via replay-parity |
+| `th6_ud8505.rpy` | ReimuB | Normal | 6 | 48030600 | verified | All 6 stages exact score via replay-parity |
+| `th6_ud8551.rpy` | ReimuA | Normal | 6 | 159683840 | verified | All 6 stages exact score via replay-parity |
+| `th6_ud0009.rpy` | ReimuA | Normal | 6 | 132721240 | verified | All 6 stages exact score via replay-parity |
+| `th6_ud0047.rpy` | ReimuB | Normal | 6 | 86744900 | verified | All 6 stages exact score via replay-parity |
+| `th6_ud0133.rpy` | ReimuA | Normal | 6 | 53857720 | verified | All 6 stages exact score via replay-parity |
+| `th6_ud0203.rpy` | ReimuA | Normal | 6 | 149932210 | verified | All 6 stages exact score via replay-parity |
+| `th6_ud0272.rpy` | ReimuB | Normal | 6 | 140438710 | verified | All 6 stages exact score via replay-parity |
+| `th6_ud0437.rpy` | ReimuA | Normal | 6 | 160347760 | verified | All 6 stages exact score via replay-parity |
+| `th6_ud0438.rpy` | ReimuB | Normal | 6 | 156539450 | verified | All 6 stages exact score via replay-parity |
+| `th6_ud0459.rpy` | ReimuA | Normal | 6 | 104186960 | verified | All 6 stages exact score via replay-parity |
+| `th6_ud0497.rpy` | ReimuB | Normal | 6 | 263899900 | verified | All 6 stages exact score via replay-parity |
+| `th6_ud0499.rpy` | ReimuA | Normal | 6 | 55617150 | verified | All 6 stages exact score via replay-parity |
+| `th6_ud0606.rpy` | ReimuA | Normal | 5 | 59748100 | verified | All 5 stages exact score via replay-parity |
+| `th6_ud0607.rpy` | ReimuA | Normal | 6 | 103819240 | verified | All 6 stages exact score via replay-parity |
+| `th6_ud0608.rpy` | ReimuA | Normal | 6 | 76844480 | verified | All 6 stages exact score via replay-parity |
+| `th6_ud0634.rpy` | ReimuB | Normal | 6 | 86763360 | verified | All 6 stages exact score via replay-parity |
+| `th6_ud0674.rpy` | ReimuB | Normal | 6 | 299165640 | verified | All 6 stages exact score via replay-parity |
+| `th6_ud0685.rpy` | ReimuA | Normal | 6 | 66548630 | verified | All 6 stages exact score via replay-parity |
+| `th6_ud0692.rpy` | ReimuA | Normal | 6 | 31159620 | verified | All 6 stages exact score via replay-parity |
+| `th6_ud0715.rpy` | ReimuB | Normal | 6 | 86040050 | verified | All 6 stages exact score via replay-parity |
+| `th6_ud0778.rpy` | ReimuA | Normal | 6 | 117167920 | verified | All 6 stages exact score via replay-parity |
+| `th6_ud0785.rpy` | ReimuB | Normal | 6 | 88759980 | verified | All 6 stages exact score via replay-parity |
+| `th6_ud0869.rpy` | ReimuB | Normal | 6 | 96740270 | verified | All 6 stages exact score via replay-parity |
+| `th6_ud1122.rpy` | ReimuB | Normal | 6 | 72687320 | verified | All 6 stages exact score via replay-parity |
+| `th6_ud1489.rpy` | ReimuA | Normal | 6 | 110672450 | verified | All 6 stages exact score via replay-parity |
+| `th6_ud1557.rpy` | ReimuB | Normal | 3 | 9994810 | verified | All 3 stages exact score via replay-parity |
+| `th6_ud1614.rpy` | ReimuB | Normal | 6 | 63512310 | desync | Desync in Stage 2: game over at frame 8320 with score 6113620 (expected end score 9669430 at frame 11281) |
+| `th6_ud1863.rpy` | ReimuA | Normal | 3 | 8844530 | verified | All 3 stages exact score via replay-parity |
+| `th6_ud2000.rpy` | ReimuB | Normal | 6 | 102674150 | verified | All 6 stages exact score via replay-parity |
+| `th6_ud2015.rpy` | ReimuB | Normal | 6 | 80946020 | desync | Desync in Stage 4: game over at frame 14419 with score 50684180 (expected end score 58518170 at frame 18238) |
+| `th6_ud2091.rpy` | ReimuB | Normal | 6 | 129566410 | verified | All 6 stages exact score via replay-parity |
+| `th6_ud2097.rpy` | ReimuB | Normal | 6 | 100536140 | verified | All 6 stages exact score via replay-parity |
+| `th6_ud2124.rpy` | ReimuA | Normal | 6 | 97887580 | verified | All 6 stages exact score via replay-parity |
+| `th6_ud2127.rpy` | ReimuA | Normal | 6 | 55923670 | verified | All 6 stages exact score via replay-parity |
+| `th6_ud2222.rpy` | ReimuA | Normal | 6 | 69453900 | verified | All 6 stages exact score via replay-parity |
+| `th6_ud2328.rpy` | ReimuA | Normal | 6 | 89188540 | verified | All 6 stages exact score via replay-parity |
+| `th6_ud2423.rpy` | ReimuA | Normal | 6 | 96279120 | verified | All 6 stages exact score via replay-parity |
+| `th6_ud2604.rpy` | ReimuA | Normal | 6 | 82149080 | verified | All 6 stages exact score via replay-parity |
+| `th6_ud2652.rpy` | ReimuB | Normal | 6 | 87947850 | verified | All 6 stages exact score via replay-parity |
+| `th6_ud2814.rpy` | ReimuB | Normal | 6 | 74074320 | verified | All 6 stages exact score via replay-parity |
+| `th6_ud2892.rpy` | ReimuA | Normal | 6 | 90132810 | verified | All 6 stages exact score via replay-parity |
+| `th6_ud2945.rpy` | ReimuA | Normal | 4 | 25594750 | verified | All 4 stages exact score via replay-parity |
+| `th6_ud2946.rpy` | ReimuB | Normal | 6 | 102090760 | verified | All 6 stages exact score via replay-parity |
+| `th6_ud2948.rpy` | ReimuB | Normal | 6 | 66796500 | verified | All 6 stages exact score via replay-parity |
+| `th6_ud2951.rpy` | ReimuA | Normal | 6 | 77998990 | verified | All 6 stages exact score via replay-parity |
+| `th6_ud2954.rpy` | ReimuA | Normal | 6 | 62913950 | verified | All 6 stages exact score via replay-parity |
+| `th6_ud2958.rpy` | ReimuA | Normal | 6 | 49007890 | verified | All 6 stages exact score via replay-parity |
+| `th6_ud2988.rpy` | ReimuB | Normal | 6 | 80687120 | verified | All 6 stages exact score via replay-parity |
+| `th6_ud3015.rpy` | ReimuA | Normal | 6 | 61061910 | verified | All 6 stages exact score via replay-parity |
+| `th6_ud3017.rpy` | ReimuA | Normal | 6 | 57817030 | verified | All 6 stages exact score via replay-parity |
+| `th6_ud3035.rpy` | ReimuB | Normal | 6 | 79385570 | verified | All 6 stages exact score via replay-parity |
+| `th6_ud3157.rpy` | ReimuB | Normal | 6 | 72530670 | verified | All 6 stages exact score via replay-parity |
+| `th6_ud3254.rpy` | ReimuB | Normal | 6 | 80939730 | verified | All 6 stages exact score via replay-parity |
+| `th6_ud3481.rpy` | ReimuA | Normal | 6 | 101785900 | verified | All 6 stages exact score via replay-parity |
+| `th6_ud3664.rpy` | ReimuA | Normal | 6 | 64738060 | verified | All 6 stages exact score via replay-parity |
+| `th6_ud3794.rpy` | ReimuA | Normal | 6 | 51056420 | verified | All 6 stages exact score via replay-parity |
+| `th6_ud3825.rpy` | ReimuA | Normal | 6 | 78418850 | verified | All 6 stages exact score via replay-parity |
+| `th6_ud3854.rpy` | ReimuB | Normal | 6 | 69301310 | verified | All 6 stages exact score via replay-parity |
+| `th6_ud4013.rpy` | ReimuA | Normal | 6 | 79473880 | verified | All 6 stages exact score via replay-parity |
+| `th6_ud4016.rpy` | ReimuB | Normal | 6 | 75406830 | verified | All 6 stages exact score via replay-parity |
+| `th6_ud4146.rpy` | ReimuA | Normal | 6 | 66611150 | verified | All 6 stages exact score via replay-parity |
+| `th6_ud4157.rpy` | ReimuA | Normal | 6 | 76618310 | verified | All 6 stages exact score via replay-parity |
+| `th6_ud4191.rpy` | ReimuA | Normal | 6 | 94386200 | verified | All 6 stages exact score via replay-parity |
+| `th6_ud4197.rpy` | ReimuA | Normal | 6 | 69484140 | verified | All 6 stages exact score via replay-parity |
+| `th6_ud4246.rpy` | ReimuA | Normal | 6 | 75328420 | verified | All 6 stages exact score via replay-parity |
+| `th6_ud4305.rpy` | ReimuA | Normal | 6 | 66600050 | verified | All 6 stages exact score via replay-parity |
+| `th6_ud4312.rpy` | ReimuB | Normal | 6 | 72199190 | verified | All 6 stages exact score via replay-parity |
+| `th6_ud4353.rpy` | ReimuA | Normal | 6 | 91626790 | verified | All 6 stages exact score via replay-parity |
 <!-- VERIFICATION-LEDGER:END -->
