@@ -782,11 +782,32 @@ const MIXER_SAMPLE_RATE: u32 = 44_100;
 const CHUNK_FRAMES: usize = 512;
 const STREAM_BUFFER_SECS: f32 = 0.08;
 
-/// Prints audio-backend diagnostics to `stderr` when `TH06_AUDIO_DEBUG=1`.
+/// Number of recent audio diagnostic lines kept in memory for startup failure
+/// reports.
+const AUDIO_DEBUG_HISTORY_LIMIT: usize = 96;
+
+static AUDIO_DEBUG_HISTORY: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// Records an audio diagnostic line for the startup failure report and, when
+/// `TH06_AUDIO_DEBUG` is set, also prints it to `stderr`.
 pub(crate) fn audio_debug(args: std::fmt::Arguments<'_>) {
-    if std::env::var_os("TH06_AUDIO_DEBUG").is_some() {
-        eprintln!("[audio] {args}");
+    let line = args.to_string();
+    if let Ok(mut history) = AUDIO_DEBUG_HISTORY.lock() {
+        if history.len() >= AUDIO_DEBUG_HISTORY_LIMIT {
+            history.remove(0);
+        }
+        history.push(line.clone());
     }
+    if std::env::var_os("TH06_AUDIO_DEBUG").is_some() {
+        eprintln!("[audio] {line}");
+    }
+}
+
+/// Returns the recent audio diagnostic history (oldest first, bounded).
+pub(crate) fn recent_audio_debug() -> Vec<String> {
+    AUDIO_DEBUG_HISTORY
+        .lock()
+        .map_or_else(|_| Vec::new(), |history| history.clone())
 }
 
 /// Opens the default PulseAudio/PipeWire sink with the game's visible title as
