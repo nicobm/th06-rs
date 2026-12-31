@@ -1121,6 +1121,10 @@ fn fs_textured(input: VertexOutput) -> @location(0) vec4f {
                         let (instance, surface, adapter) =
                             chosen.ok_or_else(|| errors.join("; "))?;
                         let info = adapter.get_info();
+                        let _ = VIDEO_ADAPTER_INFO.set(format!(
+                            "{} ({:?}, driver: {})",
+                            info.name, info.backend, info.driver
+                        ));
                         crate::debug_print!(
                             "GPU adapter: {} ({:?}, driver={})\n",
                             info.name,
@@ -2327,6 +2331,32 @@ fn fs_textured(input: VertexOutput) -> @location(0) vec4f {
 }
 
 static BACKEND: OnceLock<Mutex<Option<VulkanBackend>>> = OnceLock::new();
+static VIDEO_ADAPTER_INFO: OnceLock<String> = OnceLock::new();
+static VIDEO_INIT_ERROR: OnceLock<String> = OnceLock::new();
+
+/// Human-readable graphics backend selected at compile time.
+#[cfg(all(feature = "vulkan", not(feature = "gl")))]
+pub const VIDEO_BACKEND_NAME: &str = "Vulkan (wgpu)";
+
+/// Human-readable graphics backend selected at compile time.
+#[cfg(all(feature = "gl", not(feature = "vulkan")))]
+pub const VIDEO_BACKEND_NAME: &str = "OpenGL/EGL (wgpu)";
+
+/// Human-readable graphics backend selected at compile time.
+#[cfg(not(any(feature = "vulkan", feature = "gl")))]
+pub const VIDEO_BACKEND_NAME: &str = "none";
+
+/// Adapter details reported by wgpu after [`init`] succeeds.
+#[must_use]
+pub fn video_adapter_info() -> Option<&'static str> {
+    VIDEO_ADAPTER_INFO.get().map(String::as_str)
+}
+
+/// Error reported by the last failed [`init_windowed`] attempt.
+#[must_use]
+pub fn video_init_error() -> Option<&'static str> {
+    VIDEO_INIT_ERROR.get().map(String::as_str)
+}
 
 thread_local! {
     static FRAME_DUMP_PATH_OVERRIDE: std::cell::RefCell<Option<std::path::PathBuf>> =
@@ -2366,7 +2396,13 @@ pub fn init_windowed(
     if guard.is_some() {
         return Ok(());
     }
-    let created = VulkanBackend::new(width, height, title, windowed)?;
+    let created = match VulkanBackend::new(width, height, title, windowed) {
+        Ok(created) => created,
+        Err(err) => {
+            let _ = VIDEO_INIT_ERROR.set(err.clone());
+            return Err(err);
+        }
+    };
     *guard = Some(created);
     Ok(())
 }

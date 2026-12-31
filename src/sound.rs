@@ -3185,15 +3185,27 @@ impl SoundPlayer {
 
         let bytes = match crate::core::file_system::open_path(path, FALSE) {
             Some(bytes) => bytes,
-            None => return ZunResult::ZunError,
+            None => {
+                crate::dsutil::output::audio_debug(format_args!(
+                    "LoadSound({idx}, {path}): file not found"
+                ));
+                return ZunResult::ZunError;
+            }
         };
         crate::dsutil::output::store_sfx_wav(idx, &bytes);
         if bytes.len() < 12 || &bytes[0..4] != b"RIFF" {
+            crate::dsutil::output::audio_debug(format_args!(
+                "LoadSound({idx}, {path}): not a RIFF WAV file ({} bytes)",
+                bytes.len()
+            ));
             dev::log_error(dev::TH_ERR_NOT_A_WAV_FILE_A, Some(path));
             return ZunResult::ZunError;
         }
         let file_size = i32::from_le_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]);
         if &bytes[8..12] != b"WAVE" {
+            crate::dsutil::output::audio_debug(format_args!(
+                "LoadSound({idx}, {path}): missing WAVE header"
+            ));
             dev::log_error(dev::TH_ERR_NOT_A_WAV_FILE_B, Some(path));
             return ZunResult::ZunError;
         }
@@ -3202,6 +3214,9 @@ impl SoundPlayer {
         let (fmt_offset, _fmt_size) = match get_wav_format_data(cursor, b"fmt ", remaining) {
             Some(v) => v,
             None => {
+                crate::dsutil::output::audio_debug(format_args!(
+                    "LoadSound({idx}, {path}): missing fmt chunk"
+                ));
                 dev::log_error(dev::TH_ERR_NOT_A_WAV_FILE_B, Some(path));
                 return ZunResult::ZunError;
             }
@@ -3209,6 +3224,9 @@ impl SoundPlayer {
         let wavData = match parse_waveformatex(cursor.get(fmt_offset..).unwrap_or(&[])) {
             Some(wav) => wav,
             None => {
+                crate::dsutil::output::audio_debug(format_args!(
+                    "LoadSound({idx}, {path}): invalid WAVEFORMATEX"
+                ));
                 dev::log_error(dev::TH_ERR_NOT_A_WAV_FILE_B, Some(path));
                 return ZunResult::ZunError;
             }
@@ -3216,6 +3234,9 @@ impl SoundPlayer {
         let (data_offset, format_size) = match get_wav_format_data(cursor, b"data", remaining) {
             Some(v) => v,
             None => {
+                crate::dsutil::output::audio_debug(format_args!(
+                    "LoadSound({idx}, {path}): missing data chunk"
+                ));
                 dev::log_error(dev::TH_ERR_NOT_A_WAV_FILE_B, Some(path));
                 return ZunResult::ZunError;
             }
@@ -3249,13 +3270,23 @@ impl SoundPlayer {
 
     /// `SoundPlayer::LoadBgm(char *path)`
     pub fn LoadBgm(&mut self, path: &str) -> ZunResult {
+        crate::dsutil::output::audio_debug(format_args!("LoadBgm({path})"));
         if self.manager.is_none() {
+            crate::dsutil::output::audio_debug(format_args!(
+                "LoadBgm({path}): sound manager not initialized"
+            ));
             return ZunResult::ZunError;
         }
         if dev::supervisor(|s| s.cfg.play_sounds) == 0 {
+            crate::dsutil::output::audio_debug(format_args!(
+                "LoadBgm({path}): skipped because SFX/BGM are disabled in config"
+            ));
             return ZunResult::ZunError;
         }
         if self.dsoundHdl.is_none() {
+            crate::dsutil::output::audio_debug(format_args!(
+                "LoadBgm({path}): DirectSound handle unavailable"
+            ));
             return ZunResult::ZunError;
         }
         self.StopBgm();
@@ -3264,25 +3295,42 @@ impl SoundPlayer {
         let resolved_path = crate::assets::resolve_path(path)
             .map(|p| p.to_string_lossy().into_owned())
             .unwrap_or_else(|| path.to_owned());
-        let _ = crate::dsutil::output::load_bgm_wav(&resolved_path);
+        let wav_loaded = crate::dsutil::output::load_bgm_wav(&resolved_path);
+        if !wav_loaded {
+            crate::dsutil::output::audio_debug(format_args!(
+                "LoadBgm({path}): mixer decode failed for {resolved_path}"
+            ));
+        }
 
         let mut waveFile = CWaveFile::new();
         let res = waveFile.Open(&resolved_path, None, WAVEFILE_READ);
         if failed(res) {
+            crate::dsutil::output::audio_debug(format_args!(
+                "LoadBgm({path}): CWaveFile::Open failed for {resolved_path} (hr={res:#x})"
+            ));
             dev::debug("error : wav file load error %s\n");
             waveFile.Close();
             return ZunResult::ZunError;
         }
         if waveFile.GetSize() == 0 {
+            crate::dsutil::output::audio_debug(format_args!(
+                "LoadBgm({path}): WAV file is empty ({resolved_path})"
+            ));
             waveFile.Close();
             return ZunResult::ZunError;
         }
         waveFile.Close();
         let Some(wfx) = waveFile.m_wfx else {
+            crate::dsutil::output::audio_debug(format_args!(
+                "LoadBgm({path}): missing WAVEFORMATEX ({resolved_path})"
+            ));
             return ZunResult::ZunError;
         };
         let (blockAlign, numSamplesPerSec) = (wfx.nBlockAlign as DWORD, wfx.nSamplesPerSec);
         if blockAlign == 0 {
+            crate::dsutil::output::audio_debug(format_args!(
+                "LoadBgm({path}): invalid block alignment ({resolved_path})"
+            ));
             return ZunResult::ZunError;
         }
         let mut notifySize = numSamplesPerSec
@@ -3311,9 +3359,15 @@ impl SoundPlayer {
             None => return ZunResult::ZunError,
         };
         if failed(res) {
+            crate::dsutil::output::audio_debug(format_args!(
+                "LoadBgm({path}): CreateStreaming failed for {resolved_path} (hr={res:#x})"
+            ));
             dev::debug(dev::TH_ERR_SOUNDPLAYER_FAILED_TO_CREATE_BGM_SOUND_BUFFER);
             return ZunResult::ZunError;
         }
+        crate::dsutil::output::audio_debug(format_args!(
+            "LoadBgm({path}): streaming buffer created for {resolved_path} rate={numSamplesPerSec} block_align={blockAlign}"
+        ));
         dev::debug("comp\n");
         ZunResult::ZunSuccess
     }
@@ -3324,20 +3378,38 @@ impl SoundPlayer {
             return ZunResult::ZunError;
         }
         if dev::supervisor(|s| s.cfg.play_sounds) == 0 {
+            crate::dsutil::output::audio_debug(format_args!(
+                "LoadBgmLoop({path}): skipped because SFX/BGM are disabled in config"
+            ));
             return ZunResult::ZunError;
         }
         if self.backgroundMusic.is_none() {
+            crate::dsutil::output::audio_debug(format_args!(
+                "LoadBgmLoop({path}): no BGM streaming buffer loaded"
+            ));
             return ZunResult::ZunError;
         }
         let bytes = match crate::core::file_system::open_path(path, FALSE) {
             Some(bytes) => bytes,
-            None => return ZunResult::ZunError,
+            None => {
+                crate::dsutil::output::audio_debug(format_args!(
+                    "LoadBgmLoop({path}): .pos file not found"
+                ));
+                return ZunResult::ZunError;
+            }
         };
         if bytes.len() < std::mem::size_of::<PosFile>() {
+            crate::dsutil::output::audio_debug(format_args!(
+                "LoadBgmLoop({path}): .pos file too short ({} bytes)",
+                bytes.len()
+            ));
             return ZunResult::ZunError;
         }
         let loop_start = i32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
         let loop_end = i32::from_le_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]);
+        crate::dsutil::output::audio_debug(format_args!(
+            "LoadBgmLoop({path}): loop points {loop_start}..{loop_end}"
+        ));
         crate::dsutil::output::set_bgm_loop(loop_start, loop_end);
         let Some(bgm) = self.backgroundMusic.as_deref_mut() else {
             return ZunResult::ZunError;
@@ -3351,17 +3423,29 @@ impl SoundPlayer {
 
     /// `SoundPlayer::PlayBgm(BOOL isLooping)`
     pub fn PlayBgm(&mut self, isLooping: crate::common::BOOL) -> ZunResult {
+        crate::dsutil::output::audio_debug(format_args!(
+            "PlayBgm(looping={})",
+            isLooping != FALSE
+        ));
         dev::debug("play BGM\n");
         let Some(bgm) = self.backgroundMusic.as_deref_mut() else {
+            crate::dsutil::output::audio_debug(format_args!(
+                "PlayBgm: no BGM buffer loaded"
+            ));
             return ZunResult::ZunError;
         };
         if failed(bgm.Reset()) {
+            crate::dsutil::output::audio_debug(format_args!("PlayBgm: Reset failed"));
             return ZunResult::ZunError;
         }
         if failed(bgm.base.fill_buffer_slot(0, isLooping)) {
+            crate::dsutil::output::audio_debug(format_args!(
+                "PlayBgm: fill_buffer_slot failed"
+            ));
             return ZunResult::ZunError;
         }
         if failed(bgm.base.Play(0, DSBPLAY_LOOPING)) {
+            crate::dsutil::output::audio_debug(format_args!("PlayBgm: buffer Play failed"));
             return ZunResult::ZunError;
         }
         crate::dsutil::output::play_bgm(isLooping != FALSE);
@@ -3372,6 +3456,7 @@ impl SoundPlayer {
 
     /// `SoundPlayer::StopBgm()`
     pub fn StopBgm(&mut self) {
+        crate::dsutil::output::audio_debug(format_args!("StopBgm"));
         crate::dsutil::output::stop_bgm();
         let Some(bgm) = self.backgroundMusic.as_deref_mut() else {
             return;
@@ -3400,6 +3485,9 @@ impl SoundPlayer {
         self.soundBuffersToPlay.fill(SoundIdx::NoSound as i32);
         for (i, path) in G_SOUND_EFFECT_FILES.iter().enumerate() {
             if self.LoadSound(i, path) != ZunResult::ZunSuccess {
+                crate::dsutil::output::audio_debug(format_args!(
+                    "LoadSounds: failed to load SFX {i} ({path})"
+                ));
                 dev::log_error(
                     dev::TH_ERR_SOUNDPLAYER_FAILED_TO_LOAD_SOUND_FILE,
                     Some(path),
@@ -3407,6 +3495,10 @@ impl SoundPlayer {
                 return ZunResult::ZunError;
             }
         }
+        crate::dsutil::output::audio_debug(format_args!(
+            "LoadSounds: loaded {} SFX clips",
+            crate::dsutil::output::sfx_clip_count()
+        ));
         let sound_effects = G_SOUND_EFFECTS;
         for (i, effect) in sound_effects.iter().enumerate() {
             let idx = effect.fileIdx as usize;
@@ -3494,6 +3586,7 @@ impl SoundPlayer {
 
     /// `SoundPlayer::FadeOut(float seconds)`
     pub fn FadeOutBgm(&mut self, seconds: f32) {
+        crate::dsutil::output::audio_debug(format_args!("FadeOutBgm({seconds}s)"));
         crate::dsutil::output::fade_out_bgm(seconds);
         if let Some(bgm) = self.backgroundMusic.as_deref_mut() {
             bgm.StartFadeOut(seconds);

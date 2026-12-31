@@ -1406,6 +1406,13 @@ pub fn ensure_monitor_started() {
     });
 }
 
+/// Number of verified gamepads currently opened by the hotplug monitor.
+#[must_use]
+pub fn connected_gamepad_count() -> usize {
+    ensure_monitor_started();
+    hub().lock().map_or(0, |guard| guard.devices.len())
+}
+
 /// Polls all connected Linux gamepads and returns the combined `TH_BUTTON_*`
 /// bitmask using `mapping` and the configured axis deadzones.
 #[must_use]
@@ -1799,6 +1806,106 @@ fn resolved_config_path() -> String {
 use super::supervisor::{
     supervisor_register_chain, with_supervisor, GAME_WINDOW_HEIGHT, GAME_WINDOW_WIDTH,
 };
+
+/// Human-readable name for the configured BGM playback mode.
+#[must_use]
+const fn music_mode_label(mode: u8) -> &'static str {
+    match mode {
+        0 => "OFF",
+        1 => "WAV",
+        2 => "MIDI",
+        _ => "UNKNOWN",
+    }
+}
+
+/// Prints the seven-line startup subsystem summary before the title screen.
+#[cfg(feature = "platform")]
+fn print_startup_status() {
+    use std::io::Write as _;
+
+    let (music_mode, play_sounds, life_count) = with_supervisor(|s| {
+        (s.cfg.music_mode, s.cfg.play_sounds, s.cfg.life_count)
+    });
+    let audio = crate::dsutil::output::audio_status();
+    let tracks = crate::assets::available_bgm_track_count();
+    let sfx = crate::dsutil::output::sfx_clip_count();
+    let archives: Vec<(&str, bool)> = crate::assets::with_assets(|assets| {
+        crate::assets::ARCHIVE_SLOTS
+            .iter()
+            .map(|slot| (*slot, assets.has_loaded_archive(slot)))
+            .collect()
+    });
+    let archives_ok = archives.iter().all(|(_, loaded)| *loaded);
+
+    println!(
+        "{} — {} (v1.02h)",
+        crate::version::label(),
+        crate::GAME_TITLE
+    );
+    if let Some(adapter) = crate::platform::video_adapter_info() {
+        println!(
+            "[ OK ] Video: {} — {adapter}",
+            crate::platform::VIDEO_BACKEND_NAME
+        );
+    } else {
+        let reason =
+            crate::platform::video_init_error().unwrap_or("backend not initialized");
+        println!(
+            "[FAIL] Video: {} — {reason}",
+            crate::platform::VIDEO_BACKEND_NAME
+        );
+    }
+    match audio {
+        Ok(description) if tracks > 0 && sfx > 0 => {
+            println!("[ OK ] Audio: {description}");
+        }
+        Ok(description) => {
+            println!(
+                "[FAIL] Audio: {description} — {tracks} BGM tracks, {sfx} SFX loaded"
+            );
+        }
+        Err(err) if err.contains("TH06_NO_AUDIO") => {
+            println!("[SKIP] Audio: {err}");
+        }
+        Err(err) => println!("[FAIL] Audio: {err}"),
+    }
+    if std::env::var_os("TH06_NO_GAMEPAD").is_some() {
+        println!(
+            "[ OK ] Input: Wayland keyboard/mouse — gamepad disabled by TH06_NO_GAMEPAD"
+        );
+    } else {
+        let gamepads = crate::system::controller::connected_gamepad_count();
+        println!(
+            "[ OK ] Input: Wayland keyboard/mouse + gamepad hotplug — {gamepads} gamepad(s) detected"
+        );
+    }
+    let archive_list = archives
+        .iter()
+        .map(|(slot, loaded)| {
+            format!("{slot}.DAT {}", if *loaded { "OK" } else { "MISSING" })
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    println!(
+        "{} Assets: {archive_list} — {tracks} BGM tracks, {sfx} SFX loaded",
+        if archives_ok { "[ OK ]" } else { "[FAIL]" }
+    );
+    let config_ok = music_mode != 0 || play_sounds != 0;
+    println!(
+        "{} Config: {} — music={}, SFX={}, lives={}",
+        if config_ok { "[ OK ]" } else { "[WARN]" },
+        if super::supervisor::config_loaded_from_file() {
+            CONFIG_FILE
+        } else {
+            "defaults"
+        },
+        music_mode_label(music_mode),
+        if play_sounds != 0 { "ON" } else { "OFF" },
+        life_count
+    );
+    println!("[ OK ] Startup complete — opening title screen");
+    let _ = std::io::stdout().flush();
+}
 
 #[repr(i32)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -2796,6 +2903,7 @@ pub fn win_main(
         SPIF_SENDCHANGE,
     );
 
+    let mut startup_reported = false;
     loop {
         game_window_create_game_window(h_instance);
         if game_window_init_d3d_rendering() != 0 {
@@ -2810,6 +2918,11 @@ pub fn win_main(
         // thread-local default object and needs no allocation here.
 
         if supervisor_register_chain().is_success() {
+            if !startup_reported {
+                #[cfg(feature = "platform")]
+                print_startup_status();
+                startup_reported = true;
+            }
             if with_supervisor(|s| s.is_windowed() == FALSE) {
                 let _ = shims::show_cursor(FALSE);
             }
@@ -2928,6 +3041,14 @@ mod tests {
             )
         );
         assert_eq!(game_window_placement(false), (WS_OVERLAPPEDWINDOW, 0, 0));
+    }
+
+    #[test]
+    fn startup_music_mode_labels() {
+        assert_eq!(music_mode_label(0), "OFF");
+        assert_eq!(music_mode_label(1), "WAV");
+        assert_eq!(music_mode_label(2), "MIDI");
+        assert_eq!(music_mode_label(9), "UNKNOWN");
     }
 
     #[test]
@@ -4666,6 +4787,16 @@ use super::shims::{
     MidiOutputShim,
 };
 
+static CONFIG_FROM_FILE: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+/// Whether the last [`Supervisor::load_config`] came from a valid on-disk file
+/// rather than falling back to defaults.
+#[must_use]
+pub fn config_loaded_from_file() -> bool {
+    CONFIG_FROM_FILE.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 // ---------------------------------------------------------------------------
 // Constants from Supervisor.hpp and the 1.02h i18n template.
 // ---------------------------------------------------------------------------
@@ -5399,6 +5530,7 @@ impl Supervisor {
         self.cfg = GameConfiguration::zeroed();
         self.cfg.opts.set(OPT_USE_SW_TEXTURE_BLENDING, TRUE);
 
+        let mut loaded_from_file = false;
         let bytes = file_system::open_path(path, TRUE);
         match bytes {
             Some(data) => {
@@ -5413,6 +5545,8 @@ impl Supervisor {
                         if is_config_corrupt(&self.cfg, data.len() as i32) {
                             self.cfg.set_defaults(default_music_mode());
                             log(shims::ERR_CONFIG_CORRUPTED);
+                        } else {
+                            loaded_from_file = true;
                         }
                         // Keep the loaded mapping verbatim for on-disk parity;
                         // the Linux gamepad backend sanitizes legacy placeholder
@@ -5427,6 +5561,10 @@ impl Supervisor {
                 log(shims::ERR_CONFIG_NOT_FOUND);
             }
         }
+        CONFIG_FROM_FILE.store(
+            loaded_from_file,
+            std::sync::atomic::Ordering::Relaxed,
+        );
 
         let opts = self.cfg.opts;
         if opts.dont_use_vertex_buf() != FALSE {
@@ -5512,6 +5650,10 @@ impl Supervisor {
 
     /// `Supervisor::PlayAudio`; the original replaces the extension in-place.
     pub fn play_audio(&mut self, path: &str) -> ZunResult {
+        crate::dsutil::output::audio_debug(format_args!(
+            "Supervisor::play_audio({path}) music_mode={:?}",
+            MusicMode::from_raw(self.cfg.music_mode)
+        ));
         let (wav_path, pos_path) = shims::audio_paths(path);
         match MusicMode::from_raw(self.cfg.music_mode) {
             MusicMode::Midi => {
@@ -5536,6 +5678,10 @@ impl Supervisor {
     }
 
     pub fn stop_audio(&mut self) -> ZunResult {
+        crate::dsutil::output::audio_debug(format_args!(
+            "Supervisor::stop_audio music_mode={:?}",
+            MusicMode::from_raw(self.cfg.music_mode)
+        ));
         match MusicMode::from_raw(self.cfg.music_mode) {
             MusicMode::Midi => {
                 if let Some(midi) = self.midi_output.as_deref_mut() {
@@ -5552,6 +5698,10 @@ impl Supervisor {
     }
 
     pub fn fade_out_music(&mut self, fade_out_seconds: f32) -> ZunResult {
+        crate::dsutil::output::audio_debug(format_args!(
+            "Supervisor::fade_out_music({fade_out_seconds}s) music_mode={:?}",
+            MusicMode::from_raw(self.cfg.music_mode)
+        ));
         match MusicMode::from_raw(self.cfg.music_mode) {
             MusicMode::Midi => {
                 if let Some(midi) = self.midi_output.as_deref_mut() {

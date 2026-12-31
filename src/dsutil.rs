@@ -782,6 +782,13 @@ const MIXER_SAMPLE_RATE: u32 = 44_100;
 const CHUNK_FRAMES: usize = 512;
 const STREAM_BUFFER_SECS: f32 = 0.08;
 
+/// Prints audio-backend diagnostics to `stderr` when `TH06_AUDIO_DEBUG=1`.
+pub(crate) fn audio_debug(args: std::fmt::Arguments<'_>) {
+    if std::env::var_os("TH06_AUDIO_DEBUG").is_some() {
+        eprintln!("[audio] {args}");
+    }
+}
+
 /// Opens the default PulseAudio/PipeWire sink with the game's visible title as
 /// both the client `application.name` and stream `node.name`.
 fn open_output_stream(
@@ -878,6 +885,8 @@ pub fn parse_pcm_wav(bytes: &[u8]) -> Option<(u32, u16, Vec<i16>)> {
 #[derive(Clone)]
 struct StereoClip {
     sample_rate: u32,
+    /// Source channel count reported by the WAV header.
+    channels: u16,
     frames: usize,
     /// Interleaved stereo `f32` in `[-1.0, 1.0]`.
     samples: Arc<[f32]>,
@@ -905,6 +914,7 @@ impl StereoClip {
         }
         Some(Self {
             sample_rate: rate,
+            channels,
             frames,
             samples: Arc::from(stereo),
         })
@@ -1225,9 +1235,32 @@ struct AudioEngine {
 }
 
 static ENGINE: OnceLock<AudioEngine> = OnceLock::new();
+static AUDIO_STATUS: OnceLock<Result<String, String>> = OnceLock::new();
+
+/// Returns the result of opening the real-time audio stream, for startup
+/// diagnostics and local troubleshooting.
+pub fn audio_status() -> Result<String, String> {
+    match AUDIO_STATUS.get() {
+        Some(Ok(description)) => Ok(description.clone()),
+        Some(Err(err)) => Err(err.clone()),
+        None => Err("audio backend not initialized".to_owned()),
+    }
+}
+
+/// Number of decoded sound-effect buffers currently resident in the mixer.
+#[must_use]
+pub fn sfx_clip_count() -> usize {
+    ENGINE
+        .get()
+        .and_then(|engine| engine.mixer.lock().ok())
+        .map_or(0, |mixer| {
+            mixer.sfx_clips.iter().filter(|clip| clip.is_some()).count()
+        })
+}
 
 fn start_audio_thread(mixer: Arc<Mutex<MixerState>>) {
     if cfg!(test) {
+        audio_debug(format_args!("audio thread skipped in test build"));
         return;
     }
     if let Some(capture_path) = std::env::var_os("TH06_AUDIO_CAPTURE") {
@@ -1237,10 +1270,21 @@ fn start_audio_thread(mixer: Arc<Mutex<MixerState>>) {
             .filter(|&frames| frames > 0)
             .unwrap_or(44_100 * 4);
         let capture_path = std::path::PathBuf::from(capture_path);
+        audio_debug(format_args!(
+            "software capture sink requested -> {} ({max_frames} frames)",
+            capture_path.display()
+        ));
+        let _ = AUDIO_STATUS.set(Ok(
+            "software capture via TH06_AUDIO_CAPTURE (44.1 kHz stereo)".to_owned(),
+        ));
         let _ = std::thread::Builder::new()
             .name("th06-audio-capture".to_owned())
             .spawn(move || {
                 let Ok(mut file) = std::fs::File::create(&capture_path) else {
+                    audio_debug(format_args!(
+                        "failed to create audio capture file {}",
+                        capture_path.display()
+                    ));
                     return;
                 };
                 let mut buf = [0.0f32; CHUNK_FRAMES * 2];
@@ -1259,7 +1303,10 @@ fn start_audio_thread(mixer: Arc<Mutex<MixerState>>) {
                     for sample in &buf {
                         bytes.extend_from_slice(&sample.to_le_bytes());
                     }
-                    if file.write_all(&bytes).is_err() {
+                    if let Err(err) = file.write_all(&bytes) {
+                        audio_debug(format_args!(
+                            "audio capture write failed; thread exiting: {err}"
+                        ));
                         return;
                     }
                     written += CHUNK_FRAMES as u64;
@@ -1271,18 +1318,34 @@ fn start_audio_thread(mixer: Arc<Mutex<MixerState>>) {
         return;
     }
     if std::env::var_os("TH06_NO_AUDIO").is_some() {
+        let _ = AUDIO_STATUS.set(Err("disabled by TH06_NO_AUDIO".to_owned()));
+        audio_debug(format_args!("audio disabled by TH06_NO_AUDIO"));
         return;
     }
+    let runtime_dir =
+        std::env::var("XDG_RUNTIME_DIR").unwrap_or_else(|_| "<unset>".to_owned());
+    audio_debug(format_args!(
+        "opening default Pulse/PipeWire sink (XDG_RUNTIME_DIR={runtime_dir})"
+    ));
     let config = StreamConfig::builder()
         .sample_rate(MIXER_SAMPLE_RATE)
         .channels(2)
         .buffer_size(CHUNK_FRAMES as u32)
         .buffer_capacity_secs(STREAM_BUFFER_SECS)
         .build();
-    let Ok(mut stream) = open_output_stream(config) else {
-        return;
+    let mut stream = match open_output_stream(config) {
+        Ok(stream) => {
+            audio_debug(format_args!("Pulse/PipeWire output stream opened"));
+            stream
+        }
+        Err(err) => {
+            let message = format!("Pulse/PipeWire open failed: {err}");
+            let _ = AUDIO_STATUS.set(Err(message.clone()));
+            audio_debug(format_args!("{message}"));
+            return;
+        }
     };
-    let _ = std::thread::Builder::new()
+    let spawn_result = std::thread::Builder::new()
         .name("th06-audio".to_owned())
         .spawn(move || {
             let mut buf = [0.0f32; CHUNK_FRAMES * 2];
@@ -1306,11 +1369,26 @@ fn start_audio_thread(mixer: Arc<Mutex<MixerState>>) {
                         Err(OxiSoundError::Overrun(_)) => {
                             std::thread::sleep(Duration::from_millis(4));
                         }
-                        Err(_) => return,
+                        Err(err) => {
+                            audio_debug(format_args!(
+                                "audio stream write failed; thread exiting: {err}"
+                            ));
+                            return;
+                        }
                     }
                 }
             }
         });
+    if let Err(err) = spawn_result {
+        let message = format!("failed to spawn audio thread: {err}");
+        let _ = AUDIO_STATUS.set(Err(message.clone()));
+        audio_debug(format_args!("{message}"));
+        return;
+    }
+    let _ = AUDIO_STATUS.set(Ok(
+        "PipeWire/PulseAudio via oxisound-pulse (44.1 kHz stereo)".to_owned(),
+    ));
+    audio_debug(format_args!("audio thread started"));
 }
 
 fn engine() -> &'static AudioEngine {
@@ -1333,12 +1411,19 @@ pub fn load_bgm_wav(path: &str) -> bool {
         .or_else(|| crate::core::file_system::open_path(path, 0))
         .or_else(|| std::fs::read(path).ok());
     let Some(bytes) = bytes else {
+        audio_debug(format_args!("load_bgm_wav: failed to read {path}"));
         return false;
     };
     let Some(clip) = StereoClip::from_wav_bytes(&bytes) else {
+        audio_debug(format_args!(
+            "load_bgm_wav: WAV decode failed for {path} ({} bytes)",
+            bytes.len()
+        ));
         return false;
     };
     let frames = clip.frames;
+    let sample_rate = clip.sample_rate;
+    let channels = clip.channels;
     if let Ok(mut guard) = engine().mixer.lock() {
         guard.bgm.clip = Some(clip);
         guard.bgm.playing = false;
@@ -1349,12 +1434,16 @@ pub fn load_bgm_wav(path: &str) -> bool {
         guard.bgm.gain = 1.0;
         guard.bgm.fade_step_per_sample = 0.0;
     }
+    audio_debug(format_args!(
+        "load_bgm_wav: loaded {path} frames={frames} sample_rate={sample_rate} channels={channels} loop=0..{frames}"
+    ));
     record_audio_event(&format!("bgm_load {path}"));
     true
 }
 
 /// Installs `.pos` loop sample-frame points for the staged BGM track.
 pub fn set_bgm_loop(loop_start_frames: i32, loop_end_frames: i32) {
+    let mut applied = (0usize, 0usize);
     if let Ok(mut guard) = engine().mixer.lock() {
         let total = guard.bgm.clip.as_ref().map(|c| c.frames).unwrap_or(0);
         let start = loop_start_frames.max(0) as usize;
@@ -1365,20 +1454,29 @@ pub fn set_bgm_loop(loop_start_frames: i32, loop_end_frames: i32) {
         } else {
             total
         };
+        applied = (guard.bgm.loop_start, guard.bgm.loop_end);
     }
+    audio_debug(format_args!(
+        "set_bgm_loop: requested {loop_start_frames}..{loop_end_frames}, applied {}..{}",
+        applied.0, applied.1
+    ));
 }
 
 /// Begins playing the staged BGM track from the start.
 pub fn play_bgm(is_looping: bool) {
-    if let Ok(mut guard) = engine().mixer.lock()
-        && guard.bgm.clip.is_some() {
+    if let Ok(mut guard) = engine().mixer.lock() {
+        if guard.bgm.clip.is_some() {
             guard.bgm.playing = true;
             guard.bgm.looping = is_looping;
             guard.bgm.cursor = 0.0;
             guard.bgm.gain = 1.0;
             guard.bgm.fade_step_per_sample = 0.0;
+            audio_debug(format_args!("play_bgm: playback started looping={is_looping}"));
             record_audio_event(&format!("bgm_play looping={is_looping}"));
+        } else {
+            audio_debug(format_args!("play_bgm: ignored (no staged BGM clip)"));
         }
+    }
 }
 
 /// Stops BGM playback immediately.
@@ -1387,6 +1485,7 @@ pub fn stop_bgm() {
         && let Ok(mut guard) = eng.mixer.lock() {
             guard.bgm.playing = false;
             guard.bgm.fade_step_per_sample = 0.0;
+            audio_debug(format_args!("stop_bgm: playback stopped"));
         }
 }
 
@@ -1411,6 +1510,7 @@ pub fn fade_out_bgm(seconds: f32) {
     if let Some(eng) = ENGINE.get()
         && let Ok(mut guard) = eng.mixer.lock()
             && guard.bgm.playing {
+                audio_debug(format_args!("fade_out_bgm: fading out over {seconds}s"));
                 if seconds <= 0.0 {
                     guard.bgm.playing = false;
                     guard.bgm.gain = 0.0;
@@ -1424,14 +1524,27 @@ pub fn fade_out_bgm(seconds: f32) {
 /// Decodes and caches a WAV sound effect in slot `file_idx`.
 pub fn store_sfx_wav(file_idx: usize, wav_bytes: &[u8]) {
     if file_idx >= MAX_SFX_SLOTS {
+        audio_debug(format_args!(
+            "store_sfx_wav: slot {file_idx} out of range (max {MAX_SFX_SLOTS})"
+        ));
         return;
     }
     let Some(clip) = StereoClip::from_wav_bytes(wav_bytes) else {
+        audio_debug(format_args!(
+            "store_sfx_wav({file_idx}): WAV decode failed ({} bytes)",
+            wav_bytes.len()
+        ));
         return;
     };
+    let frames = clip.frames;
+    let sample_rate = clip.sample_rate;
+    let channels = clip.channels;
     if let Ok(mut guard) = engine().mixer.lock() {
         guard.sfx_clips[file_idx] = Some(clip);
     }
+    audio_debug(format_args!(
+        "store_sfx_wav({file_idx}): loaded frames={frames} sample_rate={sample_rate} channels={channels}"
+    ));
 }
 
 /// Triggers a cached SFX clip using DirectSound millibel attenuation.

@@ -208,6 +208,26 @@ impl AssetIndex {
         None
     }
 
+    /// Returns `true` when `path` resolves to an archive entry or loose file,
+    /// without decompressing or reading the file contents.
+    pub fn has_entry(&mut self, path: &str) -> bool {
+        let key = Self::archive_key(path);
+        for (_, archive) in &mut self.archives {
+            if archive.FindEntry(key) >= 0 {
+                return true;
+            }
+        }
+        self.loose_path(path).is_file()
+    }
+
+    /// Returns `true` when the canonical archive slot (`IN`, `MD`, `ST`, `CM`,
+    /// `ED`, `TL`) was loaded successfully by [`AssetIndex::load`].
+    #[must_use]
+    pub fn has_loaded_archive(&self, slot: &str) -> bool {
+        let name = format!("{slot}.DAT");
+        self.archives.iter().any(|(loaded, _)| loaded == &name)
+    }
+
     /// Lists every entry name available in the loaded archives.
     #[must_use]
     pub fn entry_names(&self) -> Vec<String> {
@@ -231,6 +251,20 @@ thread_local! {
 
 pub fn with_assets<R>(f: impl FnOnce(&mut AssetIndex) -> R) -> R {
     ASSETS.with(|assets| f(&mut assets.borrow_mut()))
+}
+
+/// Number of BGM WAV tracks shipped with the original game (`th06_01`..`17`).
+pub const BGM_TRACK_COUNT: usize = 17;
+
+/// Counts how many of the game's BGM WAV tracks are available either inside
+/// the loaded PBG3 archives or as loose files in the asset root.
+#[must_use]
+pub fn available_bgm_track_count() -> usize {
+    with_assets(|assets| {
+        (1..=BGM_TRACK_COUNT)
+            .filter(|idx| assets.has_entry(&format!("bgm/th06_{idx:02}.wav")))
+            .count()
+    })
 }
 
 /// Resolves the game's internal file name to the name used on the original
