@@ -6,7 +6,7 @@ Rust translation of the th06 (東方紅魔郷　～ the Embodiment of Scarlet De
 
 ## Install
 
-Dependencies: Rust + `gcc`/`cc`, a Wayland session with `libxkbcommon`, Vulkan or OpenGL/Mesa Zink, PipeWire/PulseAudio, and optional Japanese fonts (a built-in ASCII fallback is used otherwise). The build is either pure Vulkan or pure OpenGL/EGL, never both:
+Dependencies: Rust toolchain only at build time (all Cargo crates and the build script are pure Rust; no C compiler, `git`, `ldconfig`, or fontconfig lookup required), plus a Wayland session with `libxkbcommon`, runtime `libwayland-client`, Vulkan or OpenGL/Mesa Zink, and PipeWire/PulseAudio. No external `fc-match`/`fc-list`/`gsettings`/`dbus-send` calls are used for window decorations; Japanese fonts are not needed for the game itself. The build is either pure Vulkan or pure OpenGL/EGL, never both:
 
 ```bash
 # Pure Vulkan (default):
@@ -47,9 +47,9 @@ Also provide `bgm/th06_01.wav` … `bgm/th06_17.wav` (17 PCM tracks). ASCII name
 ## Technologies
 
 - Rust 2024, `#![forbid(unsafe_code)]`, no `unwrap`/`panic` lint violations.
-- `winit` (Wayland-only, `xkbcommon-dl` over `libxkbcommon`); `wgpu` (pure Vulkan default, or pure OpenGL/EGL via `--no-default-features --features gl`).
+- `winit` (Wayland-only, no `sctk-adwaita`/fontconfig; `xkbcommon-dl` over runtime `libxkbcommon`); `wgpu` (pure Vulkan default, or pure OpenGL/EGL via `--no-default-features --features gl`).
 - Pure-Rust `oxisound-pulse` stereo audio over PulseAudio/PipeWire sockets.
-- `ab_glyph`, `flate2` pure-Rust backend, `png`, `jpeg-decoder`; no SDL, X11, or C/C++ build dependencies.
+- `ab_glyph`, `flate2` pure-Rust backend, `png`, `jpeg-decoder`; no SDL, X11, C/C++ build dependencies, or vendored crates. Build-time git identity uses the pure-Rust `gix` crate.
 
 ## Translation Ledger
 

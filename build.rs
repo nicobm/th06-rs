@@ -1,14 +1,47 @@
-//! Embeds the git build identity used by `th06 --version` and checks the
-//! build host for the Vulkan runtime required by the default feature set.
+//! Embeds the git build identity used by `th06 --version` (read with the
+//! pure-Rust `gix` crate, no `git` subprocess) and checks the build host for
+//! the Vulkan runtime required by the default feature set.
 
-fn git(args: &[&str]) -> Option<String> {
-    let output = std::process::Command::new("git").args(args).output().ok()?;
-    if !output.status.success() {
+use std::path::Path;
+
+fn git_dir_from_repo(repo: &gix::Repository) -> &Path {
+    repo.git_dir()
+}
+
+fn git_identity() -> Option<(String, bool, std::path::PathBuf)> {
+    let root = std::env::var_os("CARGO_MANIFEST_DIR")?;
+    let repo = gix::open(root).ok()?;
+    let head = repo.head_id().ok()?;
+    let full = head.detach().to_string();
+    let short: String = full.chars().take(7).collect();
+    if short.is_empty() {
         return None;
     }
-    let text = String::from_utf8(output.stdout).ok()?;
-    let trimmed = text.trim();
-    (!trimmed.is_empty()).then(|| trimmed.to_owned())
+    let dirty = repo.is_dirty().unwrap_or(false);
+    Some((short, dirty, git_dir_from_repo(&repo).to_path_buf()))
+}
+
+fn emit_git_rerun_paths(git_dir: &Path) {
+    println!(
+        "cargo:rerun-if-changed={}",
+        git_dir.join("HEAD").display()
+    );
+    println!(
+        "cargo:rerun-if-changed={}",
+        git_dir.join("index").display()
+    );
+    println!(
+        "cargo:rerun-if-changed={}",
+        git_dir.join("packed-refs").display()
+    );
+    if let Ok(head) = std::fs::read_to_string(git_dir.join("HEAD"))
+        && let Some(reference) = head.trim().strip_prefix("ref:")
+    {
+        println!(
+            "cargo:rerun-if-changed={}",
+            git_dir.join(reference.trim()).display()
+        );
+    }
 }
 
 fn has_vulkan_loader() -> bool {
@@ -27,20 +60,9 @@ fn has_vulkan_loader() -> bool {
     if let Ok(ld_path) = std::env::var("LD_LIBRARY_PATH") {
         dirs.extend(std::env::split_paths(&ld_path));
     }
-    if dirs.iter().any(|dir| {
+    dirs.iter().any(|dir| {
         dir.join("libvulkan.so.1").exists() || dir.join("libvulkan.so").exists()
-    }) {
-        return true;
-    }
-    std::process::Command::new("ldconfig")
-        .arg("-p")
-        .output()
-        .ok()
-        .filter(|output| output.status.success())
-        .is_some_and(|output| {
-            String::from_utf8_lossy(&output.stdout).contains("libvulkan.so.1")
-                || String::from_utf8_lossy(&output.stdout).contains("libvulkan.so ")
-        })
+    })
 }
 
 fn has_vulkan_icd() -> bool {
@@ -109,21 +131,13 @@ fn main() {
     println!("cargo:rerun-if-env-changed=VK_DRIVER_FILES");
     println!("cargo:rerun-if-env-changed=XDG_DATA_DIRS");
     check_vulkan_feature();
-    if let Some(git_dir) = git(&["rev-parse", "--absolute-git-dir"]) {
-        println!("cargo:rerun-if-changed={git_dir}/HEAD");
-        println!("cargo:rerun-if-changed={git_dir}/index");
-        println!("cargo:rerun-if-changed={git_dir}/packed-refs");
-        if let Some(head) = git(&["symbolic-ref", "-q", "HEAD"]) {
-            println!("cargo:rerun-if-changed={git_dir}/{head}");
+    let mut commit = "unknown".to_owned();
+    if let Some((short, dirty, git_dir)) = git_identity() {
+        emit_git_rerun_paths(&git_dir);
+        commit = short;
+        if dirty {
+            commit.push_str("-dirty");
         }
-    }
-    let mut commit =
-        git(&["rev-parse", "--short=7", "HEAD"]).unwrap_or_else(|| "unknown".to_owned());
-    if commit != "unknown"
-        && git(&["status", "--porcelain", "--untracked-files=no"])
-            .is_some_and(|status| !status.is_empty())
-    {
-        commit.push_str("-dirty");
     }
     println!("cargo:rustc-env=TH06_GIT_COMMIT={commit}");
 }

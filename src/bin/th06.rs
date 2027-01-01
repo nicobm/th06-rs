@@ -37,35 +37,6 @@ fn resolved_dump_path() -> Option<PathBuf> {
     })
 }
 
-/// Re-executes the binary with `FONTCONFIG_FILE` set for `sctk-adwaita`
-/// Japanese title rendering. Edition 2024 makes `std::env::set_var` unsafe, so
-/// the environment is passed to a child process instead.
-#[cfg(feature = "platform")]
-fn reexec_with_csd_fontconfig() {
-    if std::env::var_os("FONTCONFIG_FILE").is_some()
-        || std::env::var_os("TH06_CSD_FONTCONFIG_REEXEC").is_some()
-    {
-        return;
-    }
-    let Some(conf_path) =
-        th06::platform::prepare_wayland_csd_font_config(th06::GAME_TITLE)
-    else {
-        return;
-    };
-    let Ok(exe) = std::env::current_exe() else {
-        return;
-    };
-    let args: Vec<_> = std::env::args_os().skip(1).collect();
-    if let Ok(status) = std::process::Command::new(exe)
-        .args(args)
-        .env("FONTCONFIG_FILE", conf_path)
-        .env("TH06_CSD_FONTCONFIG_REEXEC", "1")
-        .status()
-    {
-        std::process::exit(status.code().unwrap_or(1));
-    }
-}
-
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut explicit_assets: Option<PathBuf> = None;
@@ -148,8 +119,6 @@ fn main() {
 
     // Resolve absolute paths before switching CWD into the asset/save folder so
     // `cfg.cfg`, `score.dat`, `log.txt`, and `replay/` stay isolated there.
-    #[cfg(feature = "platform")]
-    reexec_with_csd_fontconfig();
     #[cfg(feature = "platform")]
     th06::platform::set_frame_dump_path(resolved_dump_path());
     #[cfg(not(feature = "platform"))]
