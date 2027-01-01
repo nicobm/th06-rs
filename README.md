@@ -6,18 +6,15 @@ Rust translation of the th06 (東方紅魔郷　～ the Embodiment of Scarlet De
 
 ## Install
 
-Dependencies: Rust toolchain only at build time (all Cargo crates and the build script are pure Rust; no C compiler, `git`, `ldconfig`, or fontconfig lookup required), plus a Wayland session with `libxkbcommon`, runtime `libwayland-client`, Vulkan or OpenGL/Mesa Zink, and PipeWire/PulseAudio. No external `fc-match`/`fc-list`/`gsettings`/`dbus-send` calls are used for window decorations; Japanese fonts are not needed for the game itself. The build is either pure Vulkan or pure OpenGL/EGL, never both:
+Dependencies: Rust toolchain only at build time (all Cargo crates and the build script are pure Rust; no C compiler, `git`, `ldconfig`, or fontconfig lookup required), plus a Wayland session with `libxkbcommon`, runtime `libwayland-client`, Vulkan, and PipeWire/PulseAudio. No external `fc-match`/`fc-list`/`gsettings`/`dbus-send` calls are used for window decorations; Japanese fonts are not needed for the game itself. This port uses Vulkan only:
 
 ```bash
-# Pure Vulkan (default):
 cargo build --release
-# Pure OpenGL/EGL without Vulkan (for hosts without Vulkan):
-cargo build --release --no-default-features --features gl
 cargo run --release -- install "/path/to/touhou6_assets.zip"
 th06
 ```
 
-At build time `build.rs` checks for a Vulkan loader and ICD JSON on the host and warns with the exact pure-GL command when the default Vulkan-only build is requested on a machine without Vulkan. `--release` is recommended for playable performance.
+At build time `build.rs` checks for a Vulkan loader and ICD JSON on the host and warns when Vulkan is missing; Vulkan is required to run the game. `--release` is recommended for playable performance.
 
 ## Usage
 
@@ -47,7 +44,7 @@ Also provide `bgm/th06_01.wav` … `bgm/th06_17.wav` (17 PCM tracks). ASCII name
 ## Technologies
 
 - Rust 2024, `#![forbid(unsafe_code)]`, no `unwrap`/`panic` lint violations.
-- `winit` (Wayland-only, no `sctk-adwaita`/fontconfig; `xkbcommon-dl` over runtime `libxkbcommon`); `wgpu` (pure Vulkan default, or pure OpenGL/EGL via `--no-default-features --features gl`).
+- `winit` (Wayland-only, no `sctk-adwaita`/fontconfig; `xkbcommon-dl` over runtime `libxkbcommon`); `wgpu` with the Vulkan backend.
 - Pure-Rust `oxisound-pulse` stereo audio over PulseAudio/PipeWire sockets.
 - `ab_glyph`, `flate2` pure-Rust backend, `png`, `jpeg-decoder`; no SDL, X11, C/C++ build dependencies, or vendored crates. Build-time git identity uses the pure-Rust `gix` crate.
 
@@ -87,8 +84,8 @@ cargo run --release --bin replay-parity -- --assets "/path/to/touhou6_folder"
 | :--- | ---: | ---: | ---: |
 | Golden format / pipeline checks | 14 | 14 | 100.00% |
 | Headless scenarios | 16 | 16 | 100.00% |
-| Live-asset scenarios | 20 | 20 | 100.00% |
-| All required scenarios | 36 | 36 | 100.00% |
+| Live-asset scenarios | 19 | 19 | 100.00% |
+| All required scenarios | 35 | 35 | 100.00% |
 | World-record replay parity (1:1) | 111 | 113 | 98.23% |
 | World-record replay stages exact | 647 | 659 | 98.18% |
 | Engineering guardrails | 3 | 3 | 100.00% |

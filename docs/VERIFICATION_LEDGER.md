@@ -121,8 +121,8 @@ diagnostic; do not copy its output by hand into these tables.
 | :--- | ---: | ---: | ---: |
 | Golden format / pipeline checks | 14 | 14 | 100.00% |
 | Headless scenarios | 16 | 16 | 100.00% |
-| Live-asset scenarios | 20 | 20 | 100.00% |
-| All required scenarios | 36 | 36 | 100.00% |
+| Live-asset scenarios | 19 | 19 | 100.00% |
+| All required scenarios | 35 | 35 | 100.00% |
 | World-record replay parity (1:1) | 111 | 113 | 98.23% |
 | World-record replay stages exact | 647 | 659 | 98.18% |
 | Engineering guardrails | 3 | 3 | 100.00% |
@@ -182,7 +182,6 @@ Guardrails passing: 3 / 3 (100.00%).
 | menu_open_vulkan | live-assets | `example:tools/verify_gameplay.rs::menu_open_vulkan` | covered | Open main menu with scripted shoot input |
 | menu_down_vulkan | live-assets | `example:tools/verify_gameplay.rs::menu_down_vulkan` | covered | Menu cursor movement visible against menu-base capture |
 | stage1_vulkan | live-assets | `example:tools/verify_gameplay.rs::stage1_vulkan` | covered | Stage 1 gameplay frame differs from title and is non-blank |
-| gl_zink_fallback | live-assets | `example:tools/verify_gameplay.rs::gl_zink_fallback` | covered | Title renders through OpenGL/Zink fallback when built with the gl feature |
 | stage1_boss_and_spellcard | live-assets | `example:tools/verify_gameplay.rs::stage1_boss_and_spellcard` | covered | Scripted Easy MarisaA run reaches Stage 1 boss spellcard and clears into Stage 2 with distinct non-blank frames |
 | pause_menu | live-assets | `example:tools/verify_gameplay.rs::pause_menu` | covered | Open pause menu over stage 1 and verify frame contrast and overlay |
 | retry_after_death | live-assets | `example:tools/verify_gameplay.rs::retry_after_death` | covered | Scripted game over opens the retry/continue menu and confirming Yes resumes the stage with continue state |

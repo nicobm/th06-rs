@@ -3976,7 +3976,7 @@ impl D3dDeviceShim {
 const D3DPT_TRIANGLESTRIP_RAW: u32 = 5;
 
 /// Shared helper used by UI/game/system D3D shims to queue 2D untextured
-/// `VertexDiffuseXyzrwh` triangle-strip quads onto the Vulkan/GL renderer.
+/// `VertexDiffuseXyzrwh` triangle-strip quads onto the Vulkan renderer.
 pub fn queue_d3d_primitive_up(
     primitive_type: u32,
     count: u32,

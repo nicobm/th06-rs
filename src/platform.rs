@@ -1,6 +1,5 @@
-//! Native platform backend: Wayland window/input via `winit`, with either pure
-//! Vulkan rendering via `wgpu` (default `vulkan` feature) or pure OpenGL (Mesa
-//! Zink) rendering (`--no-default-features --features gl`). No SDL, no X11, no
+//! Native platform backend: Wayland window/input via `winit`, with pure
+//! Vulkan rendering via `wgpu`. No SDL, no X11, no
 //! native build toolchain, no sctk-adwaita/fontconfig. Wayland decorations use
 //! sctk's pure-Rust fallback frame. Keyboard layouts use winit's dynamically
 //! loaded `xkbcommon-dl` backend (`libxkbcommon` at runtime).
@@ -1103,10 +1102,7 @@ fn fs_textured(input: VertexOutput) -> @location(0) vec4f {
                                 .map_err(|e| format!("Wayland window: {e}"))?,
                         );
 
-                        #[cfg(all(feature = "vulkan", not(feature = "gl")))]
                         let order = [wgpu::Backends::VULKAN];
-                        #[cfg(all(feature = "gl", not(feature = "vulkan")))]
-                        let order = [wgpu::Backends::GL];
 
                         let mut chosen = None;
                         let mut errors = Vec::new();
@@ -2335,17 +2331,8 @@ static BACKEND: OnceLock<Mutex<Option<VulkanBackend>>> = OnceLock::new();
 static VIDEO_ADAPTER_INFO: OnceLock<String> = OnceLock::new();
 static VIDEO_INIT_ERROR: OnceLock<String> = OnceLock::new();
 
-/// Human-readable graphics backend selected at compile time.
-#[cfg(all(feature = "vulkan", not(feature = "gl")))]
+/// Human-readable graphics backend.
 pub const VIDEO_BACKEND_NAME: &str = "Vulkan (wgpu)";
-
-/// Human-readable graphics backend selected at compile time.
-#[cfg(all(feature = "gl", not(feature = "vulkan")))]
-pub const VIDEO_BACKEND_NAME: &str = "OpenGL/EGL (wgpu)";
-
-/// Human-readable graphics backend selected at compile time.
-#[cfg(not(any(feature = "vulkan", feature = "gl")))]
-pub const VIDEO_BACKEND_NAME: &str = "none";
 
 /// Adapter details reported by wgpu after [`init`] succeeds.
 #[must_use]

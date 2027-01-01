@@ -1,10 +1,8 @@
 //! Entry point and CLI for the pure-Rust `th06` port.
 //!
-//! With the default `vulkan` feature this runs the original `WinMain` control
-//! flow against a Wayland window and a pure Vulkan device (the optional `gl`
-//! feature builds a pure OpenGL/Zink fallback instead). Supports `install`,
-//! `verify`, `--assets <DIR>`, and clear terminal guidance when assets are
-//! missing.
+//! This runs the original `WinMain` control flow against a Wayland window and
+//! a Vulkan device. Supports `install`, `verify`, `--assets <DIR>`, and clear
+//! terminal guidance when assets are missing.
 
 #![forbid(unsafe_code)]
 #![deny(clippy::unwrap_used, clippy::panic)]
