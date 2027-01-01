@@ -685,7 +685,7 @@ pub fn print_cli_help() {
            th06 [--assets <DIR>]              Launch the game\n\
            th06 install <DIR_OR_ZIP>          Verify & install assets + .desktop to ~/.local\n\
            th06 verify <DIR_OR_ZIP>           Check assets & official v1.02h SHA-256 digests\n\
-           th06 --version                     Show version and build commit\n\
+           th06 --version                     Show build commit\n\
            th06 --help                        Show this help message"
     );
 }
@@ -1043,10 +1043,9 @@ mod tests {
     }
 
     #[test]
-    fn version_line_reports_package_and_commit() {
+    fn version_line_reports_commit() {
         let line = version_line();
-        assert!(line.starts_with("th06 "));
-        assert!(line.contains(" (commit "));
+        assert!(line.starts_with("th06 (commit "));
         assert_eq!(line, crate::version::label());
     }
 }

@@ -156,7 +156,7 @@ Guardrails passing: 3 / 3 (100.00%).
 | ANM VM execution | anm | `test:src/spriteengine.rs::run_anm_interprets_instructions_until_static` | covered | ANM opcode execution and stop conditions |
 | ECL opcode discriminants | ecl | `test:src/enemyscript.rs::opcode_discriminants` | covered | Tagged ECL opcode table values |
 | STD stage layout | stage | `test:src/stage.rs::raw_instruction_args` | covered | STD instruction argument layout |
-| CLI version identity | cli | `test:tools/cli.rs::version_reports_package_and_commit_without_assets` | covered | --version/-V report package version and embedded git commit without assets |
+| CLI version identity | cli | `test:tools/cli.rs::version_reports_commit_without_assets` | covered | --version/-V report embedded git commit without assets |
 
 ### Required scenario coverage
 
